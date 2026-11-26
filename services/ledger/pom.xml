@@ -105,11 +105,35 @@
       <version>${swagger-request-validator.version}</version>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-contract-verifier</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
     <finalName>ledger</finalName>
     <plugins>
+      <plugin>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-contract-maven-plugin</artifactId>
+        <version>${spring-cloud-contract.version}</version>
+        <extensions>true</extensions>
+        <configuration>
+          <testFramework>JUNIT5</testFramework>
+          <testMode>MOCKMVC</testMode>
+          <basePackageForTests>com.horus.bap.ledger.contracts</basePackageForTests>
+          <baseClassForTests>com.horus.bap.ledger.contracts.ContractBase</baseClassForTests>
+          <!-- Contracts under coredown/ run with the core switched off; every other contract uses baseClassForTests. -->
+          <baseClassMappings>
+            <baseClassMapping>
+              <contractPackageRegex>.*coredown.*</contractPackageRegex>
+              <baseClassFQN>com.horus.bap.ledger.contracts.CoreDownBase</baseClassFQN>
+            </baseClassMapping>
+          </baseClassMappings>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>

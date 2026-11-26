@@ -34,5 +34,19 @@
     <archunit.version>1.5.1</archunit.version>
     <bpm.version>1.0.0</bpm.version>
     <swagger-request-validator.version>3.0.0</swagger-request-validator.version>
+    <!-- D-052: consumer-driven contracts. Contract 5.0.x is the line for Spring Boot 4; it is not part of the 2026.0.0 release train BOM. -->
+    <spring-cloud-contract.version>5.0.3</spring-cloud-contract.version>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-contract-dependencies</artifactId>
+        <version>${spring-cloud-contract.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 </project>

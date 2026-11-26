@@ -1,0 +1,28 @@
+name: place_hold_insufficient_funds
+description: A hold above the available balance is refused with INSUFFICIENT_FUNDS and nothing is placed
+request:
+  method: POST
+  url: /api/v1/holds
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-hold-too-much
+  body:
+    paymentId: pmt_01JD00000000000000000000P2
+    accountId: acc_01JD00000000000000000000A1
+    amount:
+      currency: SGD
+      amountMinor: 500001
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+response:
+  status: 422
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: INSUFFICIENT_FUNDS
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

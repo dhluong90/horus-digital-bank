@@ -22,7 +22,9 @@ class BeanConfig {
 
     @Bean
     PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json) {
-        var factory = new JdkClientHttpRequestFactory();
+        // HTTP/1.1 only: the JDK client otherwise offers an h2c upgrade on POST bodies, which some servers answer with RST_STREAM.
+        var factory = new JdkClientHttpRequestFactory(
+                java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build());
         factory.setReadTimeout(props.readTimeout());
         return new RestPaymentProcess(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json);
     }

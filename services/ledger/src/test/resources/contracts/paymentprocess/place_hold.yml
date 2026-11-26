@@ -1,0 +1,37 @@
+# Edge payment-process -> ledger (D-052). Consumer: RestLedgerGateway.placeHold. Alice Tan, Everyday, S$200.00.
+name: place_hold
+description: A hold of S$200.00 on Alice's Everyday account is placed and the hold id is returned
+request:
+  method: POST
+  url: /api/v1/holds
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-hold-200
+  body:
+    paymentId: pmt_01JD00000000000000000000P1
+    accountId: acc_01JD00000000000000000000A1
+    amount:
+      currency: SGD
+      amountMinor: 20000
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+response:
+  status: 201
+  headers:
+    Content-Type: application/json
+  body:
+    holdId: hld_01JD0000000000000000000H01
+    status: PLACED
+    amount:
+      currency: SGD
+      amountMinor: 20000
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.holdId
+        type: by_regex
+        value: "hld_[0-9A-Z]{26}"

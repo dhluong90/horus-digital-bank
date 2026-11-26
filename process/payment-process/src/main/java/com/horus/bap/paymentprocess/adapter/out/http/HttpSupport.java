@@ -30,7 +30,10 @@ final class HttpSupport {
     }
 
     static RestClient client(RestClient.Builder builder, String baseUrl, DownstreamProperties p) {
-        var factory = new org.springframework.http.client.JdkClientHttpRequestFactory();
+        // HTTP/1.1 only: the JDK client otherwise offers an h2c upgrade on POST bodies, which some servers answer with RST_STREAM.
+        var http = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .connectTimeout(p.connectTimeout()).build();
+        var factory = new org.springframework.http.client.JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(p.readTimeout());
         return builder.baseUrl(baseUrl).requestFactory(factory).build();
     }
