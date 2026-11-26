@@ -3,8 +3,11 @@
 # the image build. Non-root, JRE only, one image for every environment (configuration by environment variables).
 FROM eclipse-temurin:25-jre-alpine
 ARG MODULE_DIR
+# Optional static bundle (the PWA for customer-bff). Defaults to an empty folder.
+ARG STATIC_DIR=deploy/static-empty
 RUN addgroup -S horus && adduser -S -G horus horus
 WORKDIR /app
 COPY ${MODULE_DIR}/target/*.jar /app/app.jar
+COPY ${STATIC_DIR} /app/static
 USER horus
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

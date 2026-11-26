@@ -29,14 +29,14 @@ Planning, with the POC skeleton in place: the build, CI and a local stack that s
 
 ## Quick start
 
-Needs JDK 25, Maven 3.9, Docker with Compose v2, Node 22 (tests only), `curl` and `jq`.
+Needs JDK 25, Maven 3.9, Docker with Compose v2, Node 22, `curl` and `jq`.
 
 ```bash
 git clone https://github.com/dhluong90/horus-digital-bank.git && cd horus-digital-bank
 make demo
 ```
 
-`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), the mock core and six services, waits until every container is healthy, then makes thin calls through the layers from the edge. Expected output ends with:
+`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), Keycloak (realm `horus-bank`, user `alice` with password `Alice-demo-1`, demo only), the mock core and six services, waits until every container is healthy, then signs in as Alice and makes thin calls through the layers from the edge. Expected output ends with:
 
 ```
 OK: edge-gateway -> payments-bff -> payment-process -> payments -> ledger -> core-mock
@@ -44,14 +44,18 @@ OK: edge-gateway -> customer-bff -> ledger -> core-mock
 OK: /process/v1/ping is 404 at the edge
 ```
 
+The scripted demo is in [docs/demo/POC-DEMO.md](docs/demo/POC-DEMO.md).
+
 | Command | What it does |
 |---|---|
 | `make build` | Compiles and runs every unit test (`mvn verify`) |
 | `make test` | `make build` plus the mock core tests |
-| `make demo` | Builds, starts the stack, waits for healthy, runs the smoke call |
+| `make demo` | Builds the jars and the PWA bundle, starts the stack, waits for healthy, runs the smoke calls |
+| `make demo-reset` | Drops every volume and starts again from the seed data |
+| `make e2e` | Runs the PWA's Playwright suite against the running stack |
 | `make down` | Stops the stack (`docker compose -f deploy/compose.yml down -v` also drops the data) |
 
-Only the edge publishes a port: `http://localhost:8080`. `/v1/payments/**` goes to `payments-bff`, the rest of `/v1/**` to `customer-bff`; everything else is 404. The edge limits each caller to 10 commands and 60 queries a minute. Every service answers `/actuator/health` inside the compose network.
+Only the edge (`http://localhost:8080`, PWA and API on one origin) and Keycloak (`http://localhost:8180`, the issuer URL that tokens carry) publish a port. Every `/v1` call needs a bearer token or the `hb_session` cookie except `POST /v1/sessions`; the PWA files and health probes are open. `/v1/payments/**` goes to `payments-bff`, the rest of `/v1/**` to `customer-bff`; everything else is 404. The edge limits each caller to 10 commands and 60 queries a minute. Every service answers `/actuator/health` inside the compose network.
 
 ### Layout of the skeleton
 
@@ -62,7 +66,7 @@ Only the edge publishes a port: `http://localhost:8080`. `/v1/payments/**` goes 
 | `experience/customer-bff`, `experience/payments-bff`, `process/payment-process`, `services/payments`, `services/ledger` | Hexagonal services (ADR-0002), each with a health endpoint. The three database services have their own schema and an empty Flyway baseline; the two BFFs keep session and step state in the same Redis and never call each other |
 | `libs/adapter-sdk/mock-servers/core` | Mock bank core, Node 22, no dependencies, seeded with the demo accounts |
 | `deploy/` | `compose.yml`, `Dockerfile.service`, database init script |
-| `tools/new-service.sh` | `tools/new-service.sh <domain\|process\|bff\|edge> <name> [--downstream name:/path]` scaffolds a service; the `adapter` kind is not scaffolded yet |
+| `tools/new-service.sh` | `tools/new-service.sh <domain\|process\|bff\|edge\|adapter> <name> [--downstream name:/path]` scaffolds a service |
 | `tools/install-engines.sh` | Installs the engines into `~/.m2` |
 
 ### The Horus engines

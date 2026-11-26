@@ -1,5 +1,5 @@
 # HORUS Digital Bank demo stack. Start with `make demo` from the repository root.
-# Only edge-gateway publishes a port (8080). Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
+# Only edge-gateway (8080) and Keycloak (8180, the browser sign-in page) publish ports. Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
 name: horus-digital-bank
 
 x-service: &service
@@ -51,6 +51,28 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       <<: *health
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: ["start-dev", "--import-realm", "--health-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin-demo}
+      # The browser and the services must see one issuer, so the public URL is fixed; JWKS is fetched on the compose network.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      SERVICES_CLIENT_SECRET: ${SERVICES_CLIENT_SECRET:-horus-services-demo}
+      CUSTOMER_BFF_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Alice-demo-1}
+    volumes:
+      - ./keycloak/horus-bank-realm.json:/opt/keycloak/data/import/horus-bank-realm.json:ro
+    ports: ["8180:8080"]
+    healthcheck:
+      # The image has no curl: open the readiness endpoint (management port 9000) with bash.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *200* ]]"]
+      <<: *health
+      start_period: 60s
 
   core-mock:
     build:
@@ -109,6 +131,8 @@ services:
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       PAYMENTS_URL: http://payments:8082
+    # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
+    ports: ["127.0.0.1:8081:8081"]
     depends_on:
       postgres: { condition: service_healthy }
       payments: { condition: service_healthy }
@@ -122,13 +146,23 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.service
-      args: { MODULE_DIR: experience/customer-bff }
+      args: { MODULE_DIR: experience/customer-bff, STATIC_DIR: "${PWA_DIST:-deploy/static-empty}" }
     environment:
       REDIS_HOST: redis
       LEDGER_URL: http://ledger:8083
+      # POC sign-in: the BFF exchanges username and password for tokens server-side and keeps them in the Redis session.
+      KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      KEYCLOAK_CLIENT_ID: customer-bff
+      KEYCLOAK_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
+      # The PWA bundle is copied to /app/static at image build and served on the edge origin.
+      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/app/static/
+      SESSION_COOKIE_NAME: hb_session
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     depends_on:
       redis: { condition: service_healthy }
       ledger: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8084/actuator/health/readiness"]
       <<: *health
@@ -143,9 +177,12 @@ services:
     environment:
       REDIS_HOST: redis
       PAYMENT_PROCESS_URL: http://payment-process:8081
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     depends_on:
       redis: { condition: service_healthy }
       payment-process: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8085/actuator/health/readiness"]
       <<: *health
@@ -160,10 +197,13 @@ services:
     environment:
       CUSTOMER_BFF_URL: http://customer-bff:8084
       PAYMENTS_BFF_URL: http://payments-bff:8085
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     ports: ["8080:8080"]
     depends_on:
       customer-bff: { condition: service_healthy }
       payments-bff: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/actuator/health/readiness"]
       <<: *health
