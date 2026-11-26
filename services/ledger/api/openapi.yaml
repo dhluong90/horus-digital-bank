@@ -170,7 +170,7 @@ paths:
 
         and records the core reference. Emits `ledger.hold.captured.v1` and `ledger.journal.posted.v1`. If the core is down the call answers `503`
 
-        and may be retried with the same key: the journal is kept and the core posting is idempotent on the key.
+        and may be retried with the same key: nothing is recorded and the core posting is idempotent on the key.
 
         '
       security:

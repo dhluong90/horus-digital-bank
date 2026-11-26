@@ -33,5 +33,6 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <archunit.version>1.5.1</archunit.version>
     <bpm.version>1.0.0</bpm.version>
+    <swagger-request-validator.version>3.0.0</swagger-request-validator.version>
   </properties>
 </project>

@@ -1,0 +1,55 @@
+package com.horus.bap.ledger.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.ledger.domain.model.Direction;
+import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.HoldState;
+import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.JournalLine;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class JournalTest {
+
+    private static final Money TWO_HUNDRED = Money.of("SGD", "200.00");
+
+    @Test
+    void transferBuildsOneDebitAndOneCreditOfTheSameAmount() {
+        Journal j = Journal.transfer("bank-a", "jnl_1", "pmt_1", "hld_1", "acc_alice", "acc_rohan", TWO_HUNDRED);
+        assertThat(j.lines()).extracting(JournalLine::direction).containsExactly(Direction.DEBIT, Direction.CREDIT);
+        assertThat(j.amount()).isEqualTo(TWO_HUNDRED);
+        assertThat(j.isPosted()).isFalse();
+    }
+
+    @Test
+    void unbalancedJournalIsRefused() {
+        assertThatThrownBy(() -> new Journal("bank-a", "jnl_1", "pmt_1", null, Journal.Status.PENDING, null, List.of(
+                new JournalLine("a", Direction.DEBIT, TWO_HUNDRED),
+                new JournalLine("b", Direction.CREDIT, Money.of("SGD", "199.99"))), null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("not balanced");
+    }
+
+    @Test
+    void transferBetweenTheSameAccountIsRefused() {
+        assertThatThrownBy(() -> Journal.transfer("bank-a", "jnl_1", "pmt_1", "hld_1", "a", "a", TWO_HUNDRED))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void holdMovesOnceFromPlacedToCapturedOrReleased() {
+        Hold hold = new Hold("bank-a", "hld_1", "pmt_1", "acc_alice", TWO_HUNDRED, HoldState.PLACED, "HLD-000001", Instant.EPOCH);
+        assertThat(hold.captured().status()).isEqualTo(HoldState.CAPTURED);
+        assertThatThrownBy(() -> hold.captured().released()).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> hold.released().captured()).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void holdNeedsAPositiveAmount() {
+        assertThatThrownBy(() -> new Hold("bank-a", "h", "p", "a", Money.zero("SGD"), HoldState.PLACED, "c", Instant.EPOCH))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}

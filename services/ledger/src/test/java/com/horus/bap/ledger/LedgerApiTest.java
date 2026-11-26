@@ -1,0 +1,210 @@
+package com.horus.bap.ledger;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** The ledger API against a real PostgreSQL, a fake core, and the OpenAPI contract (Swagger Request Validator). */
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@AutoConfigureMockMvc
+class LedgerApiTest {
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=ledger");
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+        r.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/demo-seed");
+    }
+
+    @TestConfiguration
+    static class Fakes {
+        @Bean
+        @Primary
+        FakeCore fakeCore() {
+            return new FakeCore();
+        }
+
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return token -> {
+                throw new IllegalStateException("tests use the jwt() post processor");
+            };
+        }
+    }
+
+    static final String ALICE_EVERYDAY = "acc_01JD00000000000000000000A1";
+    static final String ALICE_SAVINGS = "acc_01JD00000000000000000000A2";
+    static final String ROHAN_EVERYDAY = "acc_01JD00000000000000000000R1";
+    static final String SPEC = "api/openapi.yaml";
+
+    @Autowired MockMvc mvc;
+    @Autowired FakeCore core;
+    @Autowired JdbcClient jdbc;
+
+    @BeforeEach
+    void reset() {
+        core.reset();
+        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold, led_idempotency, led_outbox").update();
+    }
+
+    static RequestPostProcessor service() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_payments:write"),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_payments:read"));
+    }
+
+    static RequestPostProcessor alice() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_accounts:read"));
+    }
+
+    private String hold(String key, String account, long minor) throws Exception {
+        var body = """
+                {"paymentId":"pmt_01JD00000000000000000000P1","accountId":"%s","amount":{"currency":"SGD","amountMinor":%d}}"""
+                .formatted(account, minor);
+        var res = mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andReturn();
+        return com.jayway.jsonpath.JsonPath.read(res.getResponse().getContentAsString(), "$.holdId");
+    }
+
+    @Test
+    void aliceSeesBothAccountsWithBalancesFromTheCore() throws Exception {
+        mvc.perform(get("/api/v1/accounts").with(alice()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].name").value("Alice Tan, Everyday"))
+                .andExpect(jsonPath("$.data[0].balance.amountMinor").value(500000))
+                .andExpect(jsonPath("$.data[1].balance.amountMinor").value(1000000));
+    }
+
+    @Test
+    void anotherPartysAccountIsNotFound() throws Exception {
+        mvc.perform(get("/api/v1/accounts/" + ROHAN_EVERYDAY + "/balance").with(alice()))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+    }
+
+    @Test
+    void holdReducesAvailableBalanceAndReplayReturnsTheSameHold() throws Exception {
+        String holdId = hold("k-1", ALICE_EVERYDAY, 20000);
+        mvc.perform(get("/api/v1/accounts/" + ALICE_EVERYDAY + "/balance").with(alice()))
+                .andExpect(jsonPath("$.balance.amountMinor").value(500000))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(480000));
+        var replay = mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":20000}}"))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(jsonPath("$.holdId").value(holdId)).andExpect(openApi().isValid(SPEC));
+        assertThat(jdbc.sql("SELECT count(*) FROM led_hold").query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void sameKeyWithADifferentAmountIsRefused() throws Exception {
+        hold("k-2", ALICE_EVERYDAY, 20000);
+        mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-2").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":30000}}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+    }
+
+    @Test
+    void holdAboveTheAvailableBalanceIsRefusedAndNothingIsStored() throws Exception {
+        mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":500001}}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));
+        assertThat(jdbc.sql("SELECT count(*) FROM led_hold").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void captureMovesMoneyOnceAndPostsABalancedJournal() throws Exception {
+        String holdId = hold("k-4", ALICE_EVERYDAY, 20000);
+        var body = "{\"creditAccountId\":\"" + ROHAN_EVERYDAY + "\"}";
+        var first = mvc.perform(post("/api/v1/holds/" + holdId + ":capture").with(service()).header("Idempotency-Key", "k-5")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("POSTED")).andExpect(jsonPath("$.coreSyncStatus").value("SYNCED"))
+                .andExpect(jsonPath("$.lines.length()").value(2)).andReturn();
+        String journalId = com.jayway.jsonpath.JsonPath.read(first.getResponse().getContentAsString(), "$.journalId");
+        mvc.perform(post("/api/v1/holds/" + holdId + ":capture").with(service()).header("Idempotency-Key", "k-5")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.journalId").value(journalId));
+        assertThat(core.balanceOf("100-200001-1")).isEqualTo(480000);
+        assertThat(core.balanceOf("100-300001-5")).isEqualTo(50000);
+        assertThat(core.postingCalls).isEqualTo(1);
+        mvc.perform(get("/api/v1/journals/" + journalId).with(service())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        assertThat(jdbc.sql("SELECT count(*) FROM led_outbox WHERE event_type = 'ledger.journal.posted.v1'").query(Integer.class).single())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void releaseFreesTheAmountAndACapturedHoldCannotBeReleased() throws Exception {
+        String holdId = hold("k-6", ALICE_EVERYDAY, 20000);
+        mvc.perform(post("/api/v1/holds/" + holdId + ":release").with(service()).header("Idempotency-Key", "k-7"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("RELEASED"));
+        mvc.perform(get("/api/v1/accounts/" + ALICE_EVERYDAY + "/balance").with(alice()))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
+        mvc.perform(post("/api/v1/holds/" + holdId + ":capture").with(service()).header("Idempotency-Key", "k-8")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"creditAccountId\":\"" + ROHAN_EVERYDAY + "\"}"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HOLD_STATE_CONFLICT"));
+    }
+
+    @Test
+    void coreDownPlacesNothingAndTheSameKeyCanBeRetried() throws Exception {
+        core.down = true;
+        var body = "{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":20000}}";
+        mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-9").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("CORE_UNAVAILABLE"));
+        assertThat(jdbc.sql("SELECT count(*) FROM led_hold").query(Integer.class).single()).isZero();
+        core.down = false;
+        mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-9").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void aCustomerTokenCannotPlaceHolds() throws Exception {
+        mvc.perform(post("/api/v1/holds").with(alice()).header("Idempotency-Key", "k-10").contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void noTokenIsUnauthorised() throws Exception {
+        mvc.perform(get("/api/v1/accounts")).andExpect(status().isUnauthorized());
+    }
+}
