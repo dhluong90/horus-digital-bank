@@ -6,7 +6,7 @@ target/
 hs_err_pid*
 .gradle/
 build/
-out/
+/out/
 
 # Node
 node_modules/
@@ -31,3 +31,7 @@ coverage/
 .DS_Store
 .AppleDouble
 ._*
+
+# customer-web
+channels/customer-web/test-results/
+channels/customer-web/playwright-report/

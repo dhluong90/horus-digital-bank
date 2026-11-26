@@ -1,0 +1,47 @@
+/* =========================================================
+   THEME: design tokens of the Harbour Bank customer app.
+   Taken from design/prototype/customer-pwa.html (approved 26 Nov 2026).
+   White and mint-tinted white, one forest-green accent.
+   No component rule uses a raw colour, font or radius.
+   ========================================================= */
+:root {
+  /* 60: neutral surfaces */
+  --c-ground: #F6FAF7;
+  --c-surface: #FFFFFF;
+  --c-hair: #E3ECE6;
+  --c-mint: #E4F3EA;
+  --c-mint-2: #CDE8D9;
+  --c-control: #7D9A8B;
+  /* 30: structure */
+  --c-ink: #0D2A1E;
+  --c-ink-2: #355043;
+  --c-ink-3: #566D61;
+  --c-sky: #E4F1F8;  --c-sky-ink: #1B6389;
+  --c-sand: #FBF1DC; --c-sand-ink: #8A5300;
+  /* 10: accent, forest green */
+  --c-accent: #0F6B47;
+  --c-accent-2: #137A4F;
+  --c-accent-deep: #0A4A32;
+  --c-on-accent: #FFFFFF;
+  --c-on-accent-2: #D5EBDF;
+  --g-hero: linear-gradient(135deg, #137A4F 0%, #0F6B47 48%, #0A4A32 100%);
+  --g-welcome: linear-gradient(180deg, #CBE8EF 0%, #DCF1E8 46%, #F6FAF7 100%);
+  /* error: errors and rejections only */
+  --c-error: #B42318;
+  --c-error-soft: #FDECEA;
+  --c-stage: #E8F2EC;
+  --c-scrim: rgba(13, 42, 30, .40);
+
+  --f: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --t-hero: 44px; --t-big: 48px; --t-title: 26px; --t-h: 17px; --t-body: 16px; --t-small: 14px; --t-cap: 13px;
+
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px;
+
+  --r-tile: 14px; --r-card: 20px; --r-hero: 24px; --r-sheet: 28px; --r-round: 999px;
+
+  --e1: 0 1px 2px rgba(13, 60, 40, .05);
+  --e2: 0 6px 18px -8px rgba(13, 60, 40, .14);
+  --e3: 0 14px 30px -10px rgba(15, 107, 71, .35);
+  --e4: 0 16px 40px -8px rgba(13, 42, 30, .22);
+  --e5: 0 -12px 40px -12px rgba(13, 42, 30, .22);
+}
