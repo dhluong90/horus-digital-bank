@@ -1,0 +1,365 @@
+openapi: 3.1.0
+info:
+  title: customer-bff
+  version: 0.1.0
+  description: 'Channel shell BFF of the customer channel (service catalogue 2.2). Serves the PWA bundle and owns sign-in, the session,
+
+    accounts and balances, and every customer path no journey BFF claims. Payments are in `payments-bff`.
+
+    No database and no business rule: balances come from `ledger`, which reads the bank core.
+
+    Lists follow AP-11: `data`, `nextCursor`, `hasNext`. The POC returns every account on one page.
+
+    '
+tags:
+- name: session
+  description: Sign in and out.
+- name: accounts
+  description: Accounts and balances.
+paths:
+  /v1/sessions:
+    post:
+      operationId: createSession
+      tags:
+      - session
+      summary: Sign in
+      description: 'Signs in with the seeded demo login and sets the session cookie (HTTP-only, same-site). This call carries no money state,
+        so it is marked
+
+        `x-horus-query` and needs no `Idempotency-Key`. A wrong password answers `401` and sets no cookie.
+
+        '
+      x-horus-query: true
+      security:
+      - oidc:
+        - session:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionRequest'
+            examples:
+              alice:
+                value:
+                  username: alice
+                  password: Alice-demo-1
+      responses:
+        '201':
+          description: Signed in. The session cookie is set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+              examples:
+                alice:
+                  value:
+                    displayName: Alice Tan
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '429':
+          $ref: '#/components/responses/Problem429'
+      x-horus-error-codes:
+      - INVALID_CREDENTIALS
+      - RATE_LIMITED
+  /v1/sessions/current:
+    delete:
+      operationId: deleteSession
+      tags:
+      - session
+      summary: Sign out
+      description: Ends the session and clears the cookie.
+      security:
+      - oidc:
+        - session:write
+      responses:
+        '204':
+          description: Signed out.
+        '401':
+          $ref: '#/components/responses/Problem401'
+  /v1/home:
+    get:
+      operationId: getHome
+      tags:
+      - accounts
+      summary: Home screen data
+      description: The display name and every account with its balance, in one call. Balances are read from the bank core through the ledger on
+        every call, so they match the core.
+      security:
+      - oidc:
+        - accounts:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Home.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Home'
+              examples:
+                alice:
+                  value:
+                    displayName: Alice Tan
+                    accounts:
+                    - accountId: acc_01JZ0000000000000000000001
+                      name: Everyday
+                      maskedNumber: '0001'
+                      balance:
+                        currency: SGD
+                        amountMinor: 500000
+                      availableBalance:
+                        currency: SGD
+                        amountMinor: 500000
+                    - accountId: acc_01JZ0000000000000000000002
+                      name: Savings
+                      maskedNumber: '0002'
+                      balance:
+                        currency: SGD
+                        amountMinor: 1000000
+                      availableBalance:
+                        currency: SGD
+                        amountMinor: 1000000
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - RATE_LIMITED
+      - CORE_UNAVAILABLE
+  /v1/accounts:
+    get:
+      operationId: listAccounts
+      tags:
+      - accounts
+      summary: List the customer's accounts with balances
+      description: Accounts of the signed-in customer. `balance` is the ledger balance at the core; `availableBalance` is the balance less holds.
+      security:
+      - oidc:
+        - accounts:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from `nextCursor`.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: Page size (default 20)
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: One page of accounts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - RATE_LIMITED
+      - CORE_UNAVAILABLE
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            session:write: Sign in and out
+            accounts:read: Read accounts and balances
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Set by the edge, passed unchanged (AP-15).
+      schema:
+        type: string
+  responses:
+    Problem400:
+      description: Malformed request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem429:
+      description: Rate limit reached.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: A downstream service is not available.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    SessionRequest:
+      type: object
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          maxLength: 128
+          writeOnly: true
+    Session:
+      type: object
+      required:
+      - displayName
+      properties:
+        displayName:
+          type: string
+          example: Alice Tan
+    Account:
+      type: object
+      required:
+      - accountId
+      - name
+      - maskedNumber
+      - balance
+      - availableBalance
+      properties:
+        accountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+        name:
+          type: string
+          example: Everyday
+        maskedNumber:
+          type: string
+          description: Last four digits only
+          example: '0001'
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+    AccountList:
+      type: object
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    Home:
+      type: object
+      required:
+      - displayName
+      - accounts
+      properties:
+        displayName:
+          type: string
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 20000 is SGD 200.00 (AP-12)
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

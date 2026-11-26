@@ -1,0 +1,398 @@
+openapi: 3.1.0
+info:
+  title: payment-process
+  version: 0.1.0
+  description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
+
+    The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
+
+    Each call starts or reads one instance of the Horus Process Engine. The engines'' own APIs (`/api/bpm/**`) and the cockpit
+
+    (`/bpm/cockpit`) are served beside this contract and are not copied here.
+
+    The tenant and the customer come from the token. A payment of another customer or tenant answers `404`.
+
+    '
+tags:
+- name: payments
+  description: Start a payment and read its case.
+paths:
+  /process/v1/payments:
+    post:
+      operationId: startPayment
+      tags:
+      - payments
+      summary: Start a payment
+      description: 'Records the payment case and starts the process instance in one transaction, then answers `202`. The stages then run asynchronously:
+
+        create the order, check the limit rule set `pay-limits`, place a hold, post and sync to the core, complete or reject.
+
+        The business key is `(tenant, paymentType, Idempotency-Key)`: a replay returns the original answer.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentCommand'
+            examples:
+              aliceInternal:
+                value:
+                  paymentType: INTERNAL_TRANSFER
+                  debtorAccountId: acc_01JZ0000000000000000000001
+                  creditorAccountId: acc_01JZ0000000000000000000002
+                  instructedAmount:
+                    currency: SGD
+                    amountMinor: 20000
+                  remittanceInformation:
+                    unstructured: Top up savings
+      responses:
+        '202':
+          description: Accepted and recorded.
+          headers:
+            Location:
+              description: URL of the payment case
+              schema:
+                type: string
+            Idempotency-Replayed:
+              description: '`true` for the stored result of an earlier request'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentCaseAccepted'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - ACCOUNT_NOT_OWNED
+      - SAME_ACCOUNT
+      - PAYMENT_TYPE_INACTIVE
+  /process/v1/payments/{paymentId}:
+    get:
+      operationId: getPaymentCase
+      tags:
+      - payments
+      summary: Read a payment case
+      description: The status, the reason when rejected, and the decision of the limit rule set with the rule version it used.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentCase'
+              examples:
+                rejected:
+                  value:
+                    paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+                    status: REJECTED
+                    paymentType: INTERNAL_TRANSFER
+                    debtorAccountId: acc_01JZ0000000000000000000001
+                    creditorAccountId: acc_01JZ0000000000000000000002
+                    instructedAmount:
+                      currency: SGD
+                      amountMinor: 6000000
+                    reasonCode: LIMIT_EXCEEDED
+                    reasonMessage: This payment would take today's total above your daily limit.
+                    limitDecision:
+                      ruleSet: pay-limits
+                      ruleSetVersion: 1
+                      outcome: DECLINE
+                      ruleId: R2
+                    uetr: 7b8a1c52-3f4e-4f0e-9a64-2f6c7d1e9b10
+                    createdAt: '2026-11-27T09:14:02Z'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            payments:write: Create payments and drive their order and ledger steps
+            payments:read: Read payments and their status
+  parameters:
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      description: Payment id, type-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^pmt_[0-9A-Z]{26}$
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed
+        true.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Set by the edge, passed unchanged (AP-15).
+      schema:
+        type: string
+  responses:
+    Problem400:
+      description: Malformed request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found, or not yours.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: The first request with this Idempotency-Key is still running (IDEMPOTENCY_IN_FLIGHT, Retry-After 1), or the resource is in
+        a state that does not allow the transition.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or a business
+        rule refused the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: A downstream service is not available.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    PaymentType:
+      type: string
+      enum:
+      - INTERNAL_TRANSFER
+      description: Payment type code. PayNow and bill payment types arrive in the MVP as configuration.
+    PaymentState:
+      type: string
+      enum:
+      - PENDING
+      - COMPLETED
+      - REJECTED
+    PaymentCommand:
+      type: object
+      required:
+      - paymentType
+      - debtorAccountId
+      - creditorAccountId
+      - instructedAmount
+      properties:
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+        debtorAccountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+        creditorAccountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        remittanceInformation:
+          type: object
+          properties:
+            unstructured:
+              type: string
+              maxLength: 140
+        endToEndId:
+          type: string
+          maxLength: 35
+    PaymentCaseAccepted:
+      type: object
+      required:
+      - paymentId
+      - status
+      - uetr
+      properties:
+        paymentId:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentState'
+        uetr:
+          type: string
+          format: uuid
+    LimitDecision:
+      type: object
+      required:
+      - ruleSet
+      - ruleSetVersion
+      - outcome
+      properties:
+        ruleSet:
+          type: string
+          example: pay-limits
+        ruleSetVersion:
+          type: integer
+          format: int32
+        outcome:
+          type: string
+          enum:
+          - ALLOW
+          - DECLINE
+        ruleId:
+          type: string
+          example: R2
+    PaymentCase:
+      type: object
+      required:
+      - paymentId
+      - status
+      - paymentType
+      - instructedAmount
+      - createdAt
+      properties:
+        paymentId:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentState'
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+        debtorAccountId:
+          type: string
+        creditorAccountId:
+          type: string
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        remittanceInformation:
+          type: object
+          properties:
+            unstructured:
+              type: string
+        reasonCode:
+          type: string
+        reasonMessage:
+          type: string
+        limitDecision:
+          $ref: '#/components/schemas/LimitDecision'
+        uetr:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 20000 is SGD 200.00 (AP-12)
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

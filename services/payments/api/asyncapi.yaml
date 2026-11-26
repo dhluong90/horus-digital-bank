@@ -1,0 +1,299 @@
+asyncapi: 3.0.0
+info:
+  title: payments events
+  version: 0.1.0
+  description: Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
+    for the Home projection (MVP).
+defaultContentType: application/json
+channels:
+  payments_events_v1:
+    address: payments.events.v1
+    description: One topic per producer (D-031). Kafka key is tenantId:aggregateId (AP-20). Events are written to the outbox in the same transaction
+      as the state change and delivered at least once (AP-21).
+    messages:
+      OrderCreated:
+        $ref: '#/components/messages/OrderCreated'
+      OrderCompleted:
+        $ref: '#/components/messages/OrderCompleted'
+      OrderRejected:
+        $ref: '#/components/messages/OrderRejected'
+operations:
+  publishPaymentsEvents:
+    action: send
+    channel:
+      $ref: '#/channels/payments_events_v1'
+    summary: payments publishes its domain events
+components:
+  messages:
+    OrderCreated:
+      name: payments.order.created.v1
+      title: A payment order was created
+      summary: A payment order was created
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderCreated'
+      examples:
+      - name: example
+        payload:
+          specversion: '1.0'
+          id: 01JZ9K3Q7M8T3V5R4N6P2B1CFC
+          source: /horus/dbk/payments
+          type: payments.order.created.v1
+          subject: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+          time: '2026-11-27T09:12:45Z'
+          datacontenttype: application/json
+          tenantid: bank-a
+          correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+          data:
+            paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            partyId: C-1001
+            paymentType: INTERNAL_TRANSFER
+            status: CREATED
+            amount:
+              currency: SGD
+              amountMinor: 20000
+    OrderCompleted:
+      name: payments.order.completed.v1
+      title: Money moved and the order is complete
+      summary: Money moved and the order is complete
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderCompleted'
+      examples:
+      - name: example
+        payload:
+          specversion: '1.0'
+          id: 01JZ9K3Q7M8T3V5R4N6P2B1CFC
+          source: /horus/dbk/payments
+          type: payments.order.completed.v1
+          subject: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+          time: '2026-11-27T09:12:45Z'
+          datacontenttype: application/json
+          tenantid: bank-a
+          correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+          data:
+            paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            partyId: C-1001
+            paymentType: INTERNAL_TRANSFER
+            status: COMPLETED
+            amount:
+              currency: SGD
+              amountMinor: 20000
+    OrderRejected:
+      name: payments.order.rejected.v1
+      title: No money moved; the order is rejected with a reason
+      summary: No money moved; the order is rejected with a reason
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderRejected'
+      examples:
+      - name: example
+        payload:
+          specversion: '1.0'
+          id: 01JZ9K3Q7M8T3V5R4N6P2B1CFC
+          source: /horus/dbk/payments
+          type: payments.order.rejected.v1
+          subject: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+          time: '2026-11-27T09:12:45Z'
+          datacontenttype: application/json
+          tenantid: bank-a
+          correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+          data:
+            paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            partyId: C-1001
+            paymentType: INTERNAL_TRANSFER
+            status: REJECTED
+            amount:
+              currency: SGD
+              amountMinor: 20000
+  schemas:
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+    Order:
+      type: object
+      required:
+      - paymentId
+      - partyId
+      - paymentType
+      - amount
+      - status
+      properties:
+        paymentId:
+          type: string
+        partyId:
+          type: string
+          description: Customer id; lets a BFF route a push to its owner
+        paymentType:
+          type: string
+          enum:
+          - INTERNAL_TRANSFER
+        status:
+          type: string
+          enum:
+          - CREATED
+          - COMPLETED
+          - REJECTED
+        debtorAccountId:
+          type: string
+        creditorAccountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        remittanceInformation:
+          type: string
+        holdId:
+          type: string
+        journalId:
+          type: string
+        reasonCode:
+          type: string
+        reasonMessage:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+    EnvelopeOrderCreated:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.created.v1
+        subject:
+          type: string
+          description: Aggregate id
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/Order'
+    EnvelopeOrderCompleted:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.completed.v1
+        subject:
+          type: string
+          description: Aggregate id
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/Order'
+    EnvelopeOrderRejected:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.rejected.v1
+        subject:
+          type: string
+          description: Aggregate id
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/Order'
