@@ -25,6 +25,7 @@ public class HorusEventsAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "horus.events", name = "relay-enabled", havingValue = "true", matchIfMissing = true)
     org.apache.kafka.clients.admin.NewTopic eventsTopic(EventsProperties props) {
         return TopicBuilder.name(props.topic()).partitions(1).replicas(1).build();
     }

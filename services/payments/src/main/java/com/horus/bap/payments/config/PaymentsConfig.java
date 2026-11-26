@@ -1,0 +1,49 @@
+package com.horus.bap.payments.config;
+
+import com.horus.bap.commons.events.Outbox;
+import com.horus.bap.commons.web.Idempotency;
+import com.horus.bap.commons.web.IdempotentExecutor;
+import com.horus.bap.payments.adapter.out.outbox.OutboxEventPublisher;
+import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
+import com.horus.bap.payments.application.port.out.EventPublisher;
+import com.horus.bap.payments.application.port.out.OrderStore;
+import com.horus.bap.payments.application.service.OrderService;
+import java.time.Clock;
+import java.time.ZoneId;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+@Configuration
+@EnableConfigurationProperties(PaymentsProperties.class)
+class PaymentsConfig {
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    OrderStore orderStore(JdbcClient jdbc) {
+        return new JdbcOrderStore(jdbc);
+    }
+
+    @Bean
+    EventPublisher eventPublisher(Outbox outbox) {
+        return new OutboxEventPublisher(outbox);
+    }
+
+    @Bean
+    OrderService orderService(OrderStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
+        return new OrderService(store, events, clock, ZoneId.of(props.businessZone()));
+    }
+
+    @Bean
+    IdempotentExecutor idempotentExecutor(JdbcClient jdbc, PlatformTransactionManager tm, ObjectMapper json) {
+        return new IdempotentExecutor(new Idempotency(jdbc, "pay_idempotency"), new TransactionTemplate(tm), json);
+    }
+}
