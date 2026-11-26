@@ -6,7 +6,7 @@ target/
 hs_err_pid*
 .gradle/
 build/
-out/
+/out/
 
 # Node
 node_modules/
