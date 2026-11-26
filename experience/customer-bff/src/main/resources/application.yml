@@ -29,3 +29,20 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+
+horus:
+  session:
+    # The cookie the edge passes through and both BFFs read. Redis keys are <key-prefix><session id>.
+    cookie-name: ${SESSION_COOKIE_NAME:hb_session}
+    idle-timeout: 30m
+    # Set true behind https. The laptop demo runs over plain http on localhost.
+    cookie-secure: ${SESSION_COOKIE_SECURE:false}
+
+customer-bff:
+  keycloak:
+    token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8180/realms/horus-bank/protocol/openid-connect/token}
+    client-id: ${KEYCLOAK_CLIENT_ID:customer-bff}
+    # Required: the confidential client secret. Set KEYCLOAK_CLIENT_SECRET in the environment; there is no default.
+    client-secret: ${KEYCLOAK_CLIENT_SECRET}
+  ledger:
+    url: ${LEDGER_URL:http://localhost:8083}

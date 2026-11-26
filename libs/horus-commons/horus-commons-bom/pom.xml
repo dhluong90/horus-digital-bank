@@ -34,6 +34,11 @@
         <artifactId>common-events</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>com.horus.bap</groupId>
+        <artifactId>common-session</artifactId>
+        <version>${project.version}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
 </project>
