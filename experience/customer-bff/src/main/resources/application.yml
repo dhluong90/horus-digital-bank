@@ -19,6 +19,12 @@ logging:
 spring:
   application:
     name: customer-bff
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/horus-bank}
+          jwk-set-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/horus-bank/protocol/openid-connect/certs}
   data:
     redis:
       host: ${REDIS_HOST:localhost}

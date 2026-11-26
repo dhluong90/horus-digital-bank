@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scaffold a hexagonal service (ADR-0002, D-024).
 #   tools/new-service.sh <kind> <name> [--port N] [--ping-path /p] [--downstream <name>:<path> [--downstream-port N]]
-# kinds: domain (services/), process (process/), bff (experience/), edge (platform/). adapter is not scaffolded yet.
+# kinds: domain (services/), process (process/), bff (experience/), edge (platform/), adapter (adapters/).
 # The service is created with a ping endpoint, an optional downstream adapter, ArchUnit and unit tests.
 # After running it, add the module to the root pom.xml and the service to deploy/compose.yml.
 set -euo pipefail
@@ -29,7 +29,7 @@ case "$kind" in
   process) dir="process";    ping="/process/v1/ping";    defport=8081; pom="pom-process.xml"; store=jdbc ;;
   bff)     dir="experience"; ping="/v1/ping";            defport=8080; pom="pom-bff.xml";     store=redis ;;
   edge)    dir="platform";   ping="";                    defport=8080; pom="";                store=none ;;
-  adapter) echo "kind 'adapter' is not scaffolded yet (see the follow-up issue on the board)" >&2; exit 3 ;;
+  adapter) dir="adapters";   ping="/adapter/v1/ping";    defport=8090; pom="pom-adapter.xml"; store=none ;;
   *) echo "unknown kind: $kind (domain, process, bff, edge, adapter)" >&2; exit 2 ;;
 esac
 port="${port:-$defport}"
@@ -84,6 +84,7 @@ render "$tpl/$pom" "$target/pom.xml"
   else render "$tpl/java/$f" "$main/$f"; fi
 done
 [[ -z "$dsname" ]] || render "$tpl/downstream/HttpDownstreamPing.java" "$main/adapter/out/$dspkg/HttpDownstreamPing.java"
+if [[ "$kind" == bff ]]; then render "$tpl/bff-java/config/SecurityConfig.java" "$main/config/SecurityConfig.java"; fi
 render "$tpl/test/PingServiceTest.java" "$test/application/service/PingServiceTest.java"
 render "$tpl/test/ArchitectureTest.java" "$test/ArchitectureTest.java"
 
