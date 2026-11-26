@@ -449,7 +449,7 @@ flowchart LR
 
 ## 7. Repository layout
 
-This repository holds the digital bank. Each product folder has its own API, schema, image, chart and semver version.
+This repository holds the digital bank, including the Payments service and the `horus-commons` library (D-048). Each product folder has its own API, schema, image, chart and semver version.
 
 | Folder | Holds | Kind |
 |---|---|---|

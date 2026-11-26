@@ -1,6 +1,6 @@
 # Design directions: Harbour Bank digital banking MVP
 
-This folder has three visual directions for the customer app of the HORUS Digital Bank layer, a white-label progressive web app for a licensed Singapore bank. "Harbour Bank" stands in for the real bank. Each direction shows the same five screens at 390 by 844: log in, home, PayNow entry, review with step-up, and receipt. **Status: the design direction is pending the product owner's pick.** The recommendation is **B, Harbour Line**. The POC build starts after the pick (see the [roadmap](../../docs/roadmap.md)).
+This folder has three visual directions for the customer app of the HORUS Digital Bank layer, a white-label progressive web app for a licensed Singapore bank. "Harbour Bank" stands in for the real bank. Each direction shows the same five screens at 390 by 844: log in, home, PayNow entry, review with step-up, and receipt. **Status: superseded.** Direction B, Harbour Line, was the recommendation, but on 26 Nov 2026 the product owner's own two references replaced it (D-044). The approved prototypes are in [design/prototype](../prototype/). The directions are kept for the record.
 
 | Direction | Interactive board | Overview image |
 |---|---|---|
