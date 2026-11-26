@@ -1,0 +1,43 @@
+import type { ReactElement } from 'react';
+// One drawn icon family (from the approved prototype). Icons decorate a visible label; they are hidden from assistive tech.
+const PATHS = {
+  mark: ['M5 19c0-8.500 5.500-14 14-14 0 8.500-5.500 14-14 14z', 'M5 19l8-8'],
+  chev: ['M9 5l7 7-7 7'],
+  back: ['M15 5l-7 7 7 7'],
+  swap: ['M5 9h13l-3-3M19 15H6l3 3'],
+  updown: ['M8 4v15l-3-3M16 20V5l3 3'],
+  bill: ['M6 3h12v18l-3-2-3 2-3-2-3 2z', 'M9 8h6M9 12h6'],
+  people: ['M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5', 'M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.3c1.6.6 2.7 2.1 3 4.7'],
+  shield: ['M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z'],
+  home: ['M4 11l8-7 8 7v9h-5v-6H9v6H4z'],
+  send: ['M4 12h14M13 6l6 6-6 6'],
+  list: ['M8 7h12M8 12h12M8 17h12M4 7h.5M4 12h.5M4 17h.5'],
+  user: ['M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6'],
+  check: ['M6 12.5l4 4 8-9'],
+  x: ['M6 6l12 12M18 6L6 18'],
+  del: ['M9 6h11v12H9l-6-6z', 'M12 10l4 4M16 10l-4 4'],
+  plane: ['M20.5 3.5L10 14M20.5 3.5l-6.5 17-3.5-6.5L4 10.5z'],
+  info: ['M12 11v6M12 7.5v.5'],
+  clock: ['M12 7.5V12l3 2'],
+  out: ['M10 4H4v16h6M14 8l4 4-4 4M18 12H9'],
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+const EXTRA: Partial<Record<IconName, ReactElement>> = {
+  people: <circle cx="9" cy="8" r="3.2" />,
+  user: <circle cx="12" cy="8" r="3.6" />,
+  info: <circle cx="12" cy="12" r="9" />,
+  clock: <circle cx="12" cy="12" r="8.5" />,
+};
+
+export function Icon({ name }: { name: IconName }) {
+  return (
+    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {EXTRA[name]}
+      {PATHS[name].map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
