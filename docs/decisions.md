@@ -125,3 +125,5 @@ All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-0
 | Real core and partner bank | No date (D-009, D-013) |
 | Scheduled Payment as committed MVP scope | Product owner to confirm (D-008) |
 | Urgent scam block: apply at once and approve afterwards, or approve first (current prototype) | Product owner to decide before the MVP build |
+| Service catalogue: 5 services for the POC, 9 for the MVP, where Ledger, Customer and IAM are built | Proposed in [ADR-0005](adr/0005-service-catalogue.md); product owner to decide |
+| API design principles and contract testing (Spring Cloud Contract, URL versioning, money in minor units, schema registry) | Proposed in [ADR-0006](adr/0006-api-design-and-contract-testing.md); product owner to decide |
