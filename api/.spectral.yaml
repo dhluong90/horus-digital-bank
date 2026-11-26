@@ -1,0 +1,322 @@
+# HORUS Digital Bank API ruleset (OpenAPI 3.1).
+# Each rule id maps to a numbered principle in docs/architecture/api-design-principles.md.
+# Run from the repository root:
+#   npx -y @stoplight/spectral-cli@6.15.0 lint --ruleset api/.spectral.yaml --fail-severity=warn '<folder>/<service>/api/openapi.yaml'
+extends:
+  - [spectral:oas, recommended]
+
+rules:
+  # Built-in rules we keep at error level.
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-tags: error
+  path-keys-no-trailing-slash: error
+  no-$ref-siblings: off            # allowed in OpenAPI 3.1
+  oas3-api-servers: off            # servers are set per environment by Helm values, not in the contract
+  info-contact: off
+
+  # AP-01 Contract-first OpenAPI 3.1
+  horus-openapi-3-1:
+    description: Contracts are OpenAPI 3.1 (AP-01).
+    severity: error
+    given: $
+    then:
+      field: openapi
+      function: pattern
+      functionOptions:
+        match: "^3\\.1\\.[0-9]+$"
+
+  horus-info-semver:
+    description: info.version is the service's semantic version (AP-01, AP-05).
+    severity: error
+    given: $.info
+    then:
+      field: version
+      function: pattern
+      functionOptions:
+        match: "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+
+  # AP-02 Resource naming and URI style
+  horus-path-layer-and-major:
+    description: Every path starts with its layer prefix and major version, /v1 (BFF), /process/v1, /api/v1, /rail/v1 or /core/v1 (AP-02, AP-04).
+    severity: error
+    given: $.paths
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        match: "^/(process/|api/|rail/|core/)?v[1-9][0-9]*/"
+
+  horus-path-kebab-case:
+    description: Path segments are plural kebab-case nouns or {camelCase} parameters; a state transition is a ':verb' suffix on the last segment (AP-02, AP-06).
+    severity: error
+    given: $.paths
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        match: "^(/([a-z0-9]+(-[a-z0-9]+)*|\\{[a-z][a-zA-Z0-9]*\\}))+(:[a-z]+(-[a-z]+)*)?$"
+
+  horus-no-crud-verbs-in-path:
+    description: No CRUD verbs in paths; use the HTTP method, or a ':verb' suffix for a state transition (AP-02).
+    severity: error
+    given: $.paths
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        notMatch: "/\\/(get|create|update|delete|list|fetch|do)([A-Z/-]|$)/i"
+
+  horus-operation-id-camel:
+    description: operationId is lowerCamelCase (AP-02).
+    severity: error
+    given: $.paths[*][get,put,post,patch,delete]
+    then:
+      field: operationId
+      function: casing
+      functionOptions:
+        type: camel
+
+  horus-property-camel:
+    description: JSON property names are lowerCamelCase (AP-02).
+    severity: error
+    given: $..properties
+    then:
+      field: "@key"
+      function: casing
+      functionOptions:
+        type: camel
+
+  horus-enum-upper-snake:
+    description: Enum values are UPPER_SNAKE_CASE, for example COMPLETED or SG_PAYNOW_OUT (AP-02).
+    severity: error
+    given: $..[?(@.type === 'string' && @.enum)].enum[*]
+    then:
+      function: casing
+      functionOptions:
+        type: macro
+
+  # AP-05 Deprecation and sunset
+  horus-deprecated-has-sunset:
+    description: A deprecated operation names its sunset date in x-sunset (RFC 8594) (AP-05).
+    severity: error
+    given: $.paths[*][?(@.deprecated === true)]
+    then:
+      - field: x-sunset
+        function: truthy
+      - field: x-sunset
+        function: pattern
+        functionOptions:
+          match: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+
+  # AP-07 Asynchronous commands
+  horus-202-has-location:
+    description: A 202 Accepted response returns a Location header pointing at the status resource (AP-07).
+    severity: error
+    given: $.paths[*][*].responses['202']
+    then:
+      field: headers.Location
+      function: truthy
+
+  # AP-08 Idempotency
+  horus-post-idempotency-key:
+    description: Every POST carries the Idempotency-Key header, except a read-only POST marked x-horus-query true (AP-08).
+    severity: error
+    given: $.paths[*][?(@property === 'post' && @['x-horus-query'] !== true)]
+    then:
+      field: parameters
+      function: schema
+      functionOptions:
+        schema:
+          type: array
+          contains:
+            type: object
+            required: [name, in, required]
+            properties:
+              name: { const: Idempotency-Key }
+              in: { const: header }
+              required: { const: true }
+
+  # AP-09 Optimistic concurrency
+  horus-put-patch-if-match:
+    description: PUT and PATCH require If-Match with the resource ETag (AP-09).
+    severity: error
+    given: $.paths[*][put,patch]
+    then:
+      field: parameters
+      function: schema
+      functionOptions:
+        schema:
+          type: array
+          contains:
+            type: object
+            required: [name, in, required]
+            properties:
+              name: { const: If-Match }
+              in: { const: header }
+              required: { const: true }
+
+  # AP-10 Problem details
+  horus-errors-problem-json:
+    description: Every 4xx and 5xx response is application/problem+json (RFC 9457) (AP-10).
+    severity: error
+    given: $.paths[*][*].responses[?(@property.match(/^[45]/))]
+    then:
+      field: content
+      function: schema
+      functionOptions:
+        schema:
+          type: object
+          required: ["application/problem+json"]
+
+  horus-problem-has-code:
+    description: The Problem schema carries a stable machine-readable code and the correlation id (AP-10).
+    severity: error
+    given: $.components.schemas.Problem
+    then:
+      field: required
+      function: schema
+      functionOptions:
+        schema:
+          type: array
+          allOf:
+            - contains: { const: code }
+            - contains: { const: status }
+            - contains: { const: correlationId }
+
+  # AP-11 Pagination
+  horus-no-offset-pagination:
+    description: Lists use cursor pagination (cursor, limit); offset and page parameters are not allowed (AP-11).
+    severity: error
+    given: $.paths[*][*].parameters[?(@.in === 'query')].name
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: "^(offset|page|pageNumber|skip)$"
+
+  horus-limit-has-maximum:
+    description: The limit query parameter declares a maximum (AP-11).
+    severity: error
+    given: $.paths[*][*].parameters[?(@.in === 'query' && @.name === 'limit')].schema
+    then:
+      field: maximum
+      function: truthy
+
+  # AP-12 Money and numbers
+  horus-no-json-number:
+    description: No JSON number type anywhere; money is the Money schema with integer minor units, rates are decimal strings (AP-12).
+    severity: error
+    given: $..[?(@.type)]
+    then:
+      field: type
+      function: schema
+      functionOptions:
+        schema:
+          not:
+            anyOf:
+              - const: number
+              - type: array
+                contains: { const: number }
+
+  horus-integer-has-format:
+    description: Integers declare format int32 or int64 so generated clients pick the right type (AP-12).
+    severity: error
+    given: $..[?(@.type === 'integer')]
+    then:
+      - field: format
+        function: truthy
+      - field: format
+        function: enumeration
+        functionOptions:
+          values: [int32, int64]
+
+  # AP-13 Time
+  horus-timestamps-date-time:
+    description: Properties ending in At are RFC 3339 UTC timestamps, format date-time (AP-13).
+    severity: error
+    given: $..properties[?(@property.match(/At$/))]
+    then:
+      - field: format
+        function: truthy
+      - field: format
+        function: enumeration
+        functionOptions:
+          values: [date-time]
+
+  horus-dates-date:
+    description: Properties ending in Date are calendar dates, format date (AP-13).
+    severity: error
+    given: $..properties[?(@property.match(/Date$/))]
+    then:
+      - field: format
+        function: truthy
+      - field: format
+        function: enumeration
+        functionOptions:
+          values: [date]
+
+  # AP-14 Identifiers
+  horus-ids-are-strings:
+    description: Identifiers (id, *Id, uetr) are opaque strings (AP-14).
+    severity: error
+    given: $..properties[?(@property === 'id' || @property.match(/Id$/) || @property === 'uetr')]
+    then:
+      field: type
+      function: pattern
+      functionOptions:
+        match: "^string$"
+
+  # AP-16 Security
+  horus-security-schemes-defined:
+    description: The contract declares its security schemes (AP-16).
+    severity: error
+    given: $.components
+    then:
+      field: securitySchemes
+      function: truthy
+
+  horus-operation-security:
+    description: Every operation declares security with at least one scope (AP-16).
+    severity: error
+    given: $.paths[*][get,put,post,patch,delete]
+    then:
+      field: security
+      function: schema
+      functionOptions:
+        schema:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            minProperties: 1
+            additionalProperties:
+              type: array
+              minItems: 1
+
+  horus-no-tenant-parameter:
+    description: The tenant comes from the token only; no tenant parameter in path, query or header (AP-17).
+    severity: error
+    given: $.paths[*][*].parameters[*].name
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: "/^(x-)?tenant([-_]?id)?$/i"
+
+  horus-no-tenant-in-body:
+    description: Request bodies never carry tenantId (AP-17).
+    severity: error
+    given: $.paths[*][*].requestBody..properties
+    then:
+      field: "@key"
+      function: pattern
+      functionOptions:
+        notMatch: "^tenantId$"
+
+  horus-no-pii-in-url:
+    description: No personal data in path or query parameters; send it in the body of a POST marked x-horus-query (AP-16).
+    severity: error
+    given: $.paths[*][*].parameters[?(@.in === 'query' || @.in === 'path')].name
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: "/^(phone|phoneNumber|mobile|mobileNumber|msisdn|email|nric|fin|uen|proxy|proxyValue|name|fullName|address|accountNumber|iban|dateOfBirth)$/i"

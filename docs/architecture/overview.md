@@ -11,7 +11,7 @@ _Status: accepted for the points recorded in [decisions](../decisions.md) (produ
 | Layer | What it is | HORUS form | Owns state | Example paths |
 |---|---|---|---|---|
 | 1. Edge | Thin reactive gateway: correlation id, trace, route allow-list, rate limit, optional envelope decryption, idempotency pre-check, breaker, deterministic rollout. No business logic | `platform/edge-gateway` (D-019) | None (cache only) | `/v1/**` per channel host |
-| 2. Experience | One BFF per channel. Web and PWA first: `customer-bff` serves the PWA bundle and its API on one origin. Shapes data for one channel, keeps short-lived step state, no business rule, no database | `experience/<channel>-bff` | Key-value step state with a TTL | `POST /v1/transfers`, `GET /v1/home` |
+| 2. Experience | One shell BFF per channel plus one BFF per isolated journey (D-049). Web and PWA first: `customer-bff` serves the PWA bundle, the session, accounts, payees, activity and Home; `payments-bff` serves money movement under `/v1/payments/**`, on the same origin through the edge. Shapes data for one channel, keeps short-lived state, no business rule, no database, never calls another BFF | `experience/<channel>-bff`, `experience/<journey>-bff` | Key-value session, step state and projections with a TTL | `POST /v1/payments`, `GET /v1/home` |
 | 3. Process | Process services: every stateful or multi-step journey, payments first, as BPMN definitions on the Horus Process Engine, with Rule Engine decisions at every variation point, saga compensation (Process Engine compensation) and async wait states (Process Engine wait states). **This is where Horus BPM is proven in production** | `process/<area>-process`, e.g. `process/payment-process` | Process instances (`pre_*`), decisions (`rle_*`), case read model | `POST /process/v1/payments` |
 | 4. System | Domain services that own banking state (Payments, the Ledger as sub-ledger, Customer, IAM, Notification, Consent, Reconciliation) and adapters: core adapters (one anti-corruption layer per core family) and rail adapters | `services/*`, `adapters/*`, platform products | Own schema; system of record for its aggregates; the core stays the book of record for accounts and the GL | `POST /api/v1/holds`, `POST /api/v1/payment-orders` |
 
@@ -24,7 +24,7 @@ _Status: accepted for the points recorded in [decisions](../decisions.md) (produ
 | T-03 Auth | The edge validates the user token (cached JWKS). The BFF exchanges it per audience (RFC 8693, cached per subject and audience; D-021). Process forwards the end-user subject in the exchanged token and adds its own service identity. Every service validates again and authorises on its own resources; System never trusts filtering done above it. |
 | T-04 Tenant | Tenant from the token only, in every layer. `tenant_id` leads every key and index in every Process and System table. `X-Channel` and `X-Device-Id` are headers; no country or bank in any URL. |
 | T-05 Idempotency and ids | The app mints `Idempotency-Key` per user intent. The edge pre-checks it in cache only. The BFF requires and forwards it. Process uses it as the instance business key `(tenant, processKey, key)`, mints the end-to-end ids (section 3.4) in TX1, and calls System with the engine job id as key, so retries and compensations reuse keys. System is the source of truth: `(tenant_id, operation, key)` in its own transaction. |
-| T-06 Events | Process and System publish through a transactional outbox to topics they own: one topic per product or aggregate, owned by its producer, named `<product>.events.v1` (D-031). Envelope is CloudEvents. Schemas live in a schema registry with compatibility rules, and a new topic version is created only for a breaking change. Contracts are AsyncAPI documents beside the OpenAPI. The partition key is `tenantId:aggregateId`. Channel activity is a derived stream, not a source topic. Process consumes System events to correlate wait states. System does not consume Process events. BFFs consume events only to push status. Nobody reads another product's tables. |
+| T-06 Events | Process and System publish through a transactional outbox to topics they own: one topic per product or aggregate, owned by its producer, named `<product>.events.v1` (D-031). Envelope is CloudEvents. Schemas live in a schema registry with compatibility rules, and a new topic version is created only for a breaking change. Contracts are AsyncAPI documents beside the OpenAPI. The partition key is `tenantId:aggregateId`. Channel activity is a derived stream, not a source topic. Process consumes System events to correlate wait states. System does not consume Process events. BFFs consume events only to push status and to keep their own channel projections, for example recent payments on Home (D-049). Nobody reads another product's tables. |
 | T-07 Event-driven first (D-020) | Asynchronous and event-driven is the default for every state-changing command. A command returns `202 Accepted` with a status resource (`Location`) after it is durably recorded, and the outcome arrives as events and as a push (Web Push or server-sent events), with polling of the status resource as the fallback. This replaces the earlier rule that a command returned `201` if it finished within a sync budget. Synchronous calls are allowed only for queries (balances, beneficiaries, PayNow proxy lookup) and short interactive steps (login, step-up challenge). HTTP with timeouts on every sync hop. Rail execution and core calls are async wait states correlated by event, holding no thread or connection. No network call inside an open database transaction or row lock, in any layer. |
 | T-08 Retries | Exactly one owner retries each hop: the Process Engine for its step calls, a System service for its own adapter calls, the app for user intents. The edge and BFF never retry; they trip breakers on transport errors only. Three layers each retrying three times would send 27 calls. |
 | T-09 Errors | RFC 9457 problem details with stable error codes and `X-Correlation-Id` on every hop. A BFF passes a System or Process `code` through unchanged; it may rewrite `title` and `detail`. Zero PII in paths or query strings. |
@@ -41,7 +41,8 @@ flowchart TB
     GW["edge-gateway<br/>Spring Cloud Gateway"]
   end
   subgraph L2 ["2. Experience"]
-    CB["customer-bff<br/>serves PWA and web"]
+    CB["customer-bff<br/>serves PWA, session, Home"]
+    PB["payments-bff<br/>money movement"]
     BB["backoffice-bff"]
   end
   subgraph L3 ["3. Process"]
@@ -58,9 +59,11 @@ flowchart TB
     SDB[("PostgreSQL per service")]
   end
   K[("Kafka KRaft<br/>topic per product")]
-  GW -- "1. allow-listed routes" --> CB
-  CB -- "2. payment commands" --> PP
-  CB -- "3. queries, step-up" --> DOM
+  GW -- "1a. other /v1/**" --> CB
+  GW -- "1b. /v1/payments/**" --> PB
+  PB -- "2. payment commands" --> PP
+  CB -- "3a. queries" --> DOM
+  PB -- "3b. step-up" --> DOM
   BB -- "4. approvals, cases" --> PP
   PP -- "5. TX per step" --> PDB
   PP -- "6. step calls, key = job id" --> PAY & LED
@@ -75,7 +78,7 @@ flowchart TB
   classDef engine fill:#E0F2F1,stroke:#00796B,stroke-width:2px,color:#16231F
   classDef db fill:#FFF8E1,stroke:#F9A825,color:#16231F
   classDef external fill:#F3E5F5,stroke:#6A1B9A,color:#16231F
-  class GW,CB,BB client
+  class GW,CB,PB,BB client
   class PAY,LED,DOM,REC host
   class PP engine
   class RA,CA external
@@ -149,15 +152,15 @@ sequenceDiagram
   autonumber
   participant App as PWA
   participant GW as edge-gateway
-  participant BFF as customer-bff
+  participant BFF as payments-bff
   participant IAM as IAM
   participant PP as payment-process
   participant PAY as payments
   participant LED as Ledger sub-ledger
   participant RA as FAST rail adapter
   participant CA as core adapter
-  App->>GW: POST /v1/transfers, PayNow proxy, SGD 500.00, key k1
-  GW->>BFF: allow-listed route, token verified
+  App->>GW: POST /v1/payments, PayNow proxy, SGD 500.00, key k1
+  GW->>BFF: prefix /v1/payments/**, token verified
   BFF->>PP: POST /process/v1/payments, type SG_PAYNOW_OUT, key k1
   rect rgb(232,245,233)
     Note over PP: TX1: start payment-order (tenant, k1), mint UETR, rules pay-screening, pay-scam-signals, pay-limits, pay-cooling-off, pay-step-up: new payee, step-up required
@@ -166,7 +169,7 @@ sequenceDiagram
   BFF-->>App: 202, step-up challenge bound to amount and payee
   PP->>PAY: POST /payment-orders, pain.001 shape, decisions so far, key = job id, no TX open
   PAY-->>PP: 201 INITIATED, limit counters reserved
-  App->>BFF: POST /v1/step-ups/{id}, passkey assertion
+  App->>BFF: POST /v1/payments/{id}/step-up-challenges, passkey assertion
   BFF->>IAM: verify assertion (single-domain interactive step)
   IAM-->>BFF: step-up token
   BFF->>PP: POST /process/v1/payments/{id}:authorise, key k2
@@ -324,9 +327,9 @@ The payment order lifecycle (INITIATED to COMPLETED, with REJECTED, PENDING_REVI
 ### 3.4 ISO 20022 as the canonical shape, ids and events
 
 - **Canonical internal model.** The initiation command follows pain.001 semantics: debtor and account, creditor and account or proxy, instructed `Money`, requested execution date, purpose, remittance and end-to-end id. The execution command follows pacs.008 (settlement amount and date, charge bearer, UETR). Status follows pacs.002, status enquiry pacs.028, return pacs.004, and notification camt.054, with camt.053 for statements. Field names are ISO element meanings in readable camel case; there is no XML inside HORUS. Each rail adapter maps the model to its scheme's message profile.
-- **Public REST stays simple** (D-040). The BFF's `POST /v1/transfers` takes a payment type, a source account, a proxy or account, `Money` and a reference. Only the Process command is ISO-shaped.
+- **Public REST stays simple** (D-040). The `payments-bff` `POST /v1/payments` takes a payment type, a source account, a proxy or account, `Money` and a reference. Only the Process command is ISO-shaped.
 - **Ids.** `Idempotency-Key` per user intent (from the app). `paymentId` is a ULID, the instance business id, minted in TX1. `endToEndId` is the customer reference or minted, at most 35 characters. `uetr` is a UUIDv4 minted in TX1 and carried in every command, event, posting, core reference and rail message. `instructionId` is per execution attempt, and step keys are engine job ids. One query on `uetr` traces a payment in every layer and in the cockpit.
-- **Events.** Event names follow the stage table in `payments-singapore.md`: `payments.order.{initiated,validated,rejected,screened,screening-hold,blocked,authorised,funds-reserved,routed,sent,accepted,status-unknown,posted,core-synced,core-sync-failed,notified,returned,recall-requested,recall-answered,reconciled,compensated,compensation-failed}.v1`. `payments` publishes them because it owns the order aggregate. Each step call carries the decisions taken since the previous call, and `payments` emits the matching events in order in one outbox transaction, so no stage needs an extra call. Other publishers: `payment-process.instance.{started,incident-opened,migrated,ended}.v1`, `payments.payment-type.*.v1`, `ledger.hold.{placed,captured,released}.v1`, `ledger.journal.posted.v1`, `ledger.core-sync.{confirmed,failed}.v1`, `reconciliation.break.{opened,resolved}.v1`. All use the ADR-0004 envelope with `uetr` in every payment event.
+- **Events.** Event names follow the stage table in `payments-singapore.md`: `payments.order.{initiated,validated,rejected,screened,screening-hold,blocked,authorised,funds-reserved,routed,sent,accepted,status-unknown,posted,core-synced,core-sync-failed,notified,returned,recall-requested,recall-answered,reconciled,compensated,compensation-failed}.v1`. `payments` publishes them because it owns the order aggregate. Each step call carries the decisions taken since the previous call, and `payments` emits the matching events in order in one outbox transaction, so no stage needs an extra call. Other publishers: `payment-process.instance.{started,incident-opened,migrated,ended}.v1`, `payments.payment-type.*.v1`, `ledger.hold.{placed,captured,released}.v1`, `ledger.journal.posted.v1`, `ledger.core-sync.{confirmed,failed}.v1`, `reconciliation.break.{opened,resolved}.v1`. All use the ADR-0004 envelope with `uetr` in every payment event. The terminal events `payments.order.completed.v1` and `payments.order.failed.v1` carry the outcome that `payments-bff` pushes (ADR-0005).
 
 ## 4. Sub-ledger and core integration
 
@@ -400,10 +403,13 @@ One React and TypeScript codebase (`channels/customer-web`) builds the web app a
 
 ## 6. Service catalogue and stack choices
 
+_Decided 27 Nov 2026 (D-049 to D-055): [service-catalogue.md](service-catalogue.md) ([ADR-0005](../adr/0005-service-catalogue.md)) is the exact list per stage (POC 6, MVP 10) and takes precedence over the table below, which is kept as background. API and contract rules: [api-design-principles.md](api-design-principles.md) ([ADR-0006](../adr/0006-api-design-and-contract-testing.md))._
+
 | Service | Layer | Product folder | Status | Owns | Events |
 |---|---|---|---|---|---|
 | edge-gateway | Edge | `platform/edge-gateway` | new | none (rate-limit counters in a Redis-protocol store) | none |
-| customer-bff | Experience | `experience/customer-bff` | new, MVP | step state with TTL | none |
+| customer-bff | Experience | `experience/customer-bff` | new, POC | session and Home projection in Redis | none |
+| payments-bff | Experience | `experience/payments-bff` | new, POC (D-049) | payment step state in Redis | none |
 | backoffice-bff | Experience | `experience/backoffice-bff` | new | none | none |
 | payment-process | Process | `process/payment-process` | new, MVP | `payment-order` instances, decisions, payment-type read model | `payment-process.*.v1` |
 | onboarding, origination process | Process | `process/onboarding-process`, `process/origination-process` | after MVP | application instances | `*.v1` |
@@ -453,9 +459,9 @@ This repository holds the digital bank, including the Payments service and the `
 
 | Folder | Holds | Kind |
 |---|---|---|
-| `experience/` | `customer-bff`, `backoffice-bff` | `bff` |
+| `experience/` | `customer-bff`, `payments-bff`, `backoffice-bff` | `bff` |
 | `process/` | `payment-process` | `process` |
-| `services/` | Domain services of the digital bank: `payments`, `reconciliation` | `domain` |
+| `services/` | Domain services of the digital bank: `payments`, `ledger`, `customer`, `iam` (D-050), later `reconciliation` | `domain` |
 | `adapters/` | `core-mock` and later one per core family, `rail-fast` (FAST and PayNow directory), `biller` | `adapter` |
 | `channels/` | `customer-web` (the PWA) | frontend |
 | `libs/` | `horus-commons` (multi-module, BOM) and `adapter-sdk` (ports, contract test kit, simulators and the Node 22 mock servers) | library |
@@ -465,7 +471,7 @@ This repository holds the digital bank, including the Payments service and the `
 
 None of these folders exists yet; the first code arrives with the POC.
 
-**Consumed, not copied.** The Ledger, Customer, IAM and Notification products keep their own release line and repository. The digital bank consumes them as versioned container images and Helm charts, and their client packages as versioned artifacts, and runs contract tests against them (recommended; the product owner confirms). The Process Engine and Rule Engine arrive as published packages (`io.github.dhluong90.bpm`). `horus-commons` is published from `libs/` here. Nothing depends on another product by source path.
+**Consumed, not copied.** _Decided 27 Nov 2026 (D-050): `ledger`, `customer` and `iam` are built in this repository, because the platform products have no code yet; the text below applies to Notification and to any product that later moves out._ The Ledger, Customer, IAM and Notification products keep their own release line and repository. The digital bank consumes them as versioned container images and Helm charts, and their client packages as versioned artifacts, and runs contract tests against them (recommended; the product owner confirms). The Process Engine and Rule Engine arrive as published packages (`io.github.dhluong90.bpm`). `horus-commons` is published from `libs/` here. Nothing depends on another product by source path.
 
 ```mermaid
 flowchart LR
