@@ -32,10 +32,12 @@ The main schedule risk is lost time, not typing speed. The measured rate fell fr
 
 ## 3. POC plan: at most 2 working days
 
+**Status, 26 Nov 2026:** milestone 1 (UI prototype and design approval) is done. The POC starts now.
+
 **Day 0 must be true before the clock starts:**
 
 1. The repository exists and the team has access.
-2. The product owner has picked a design direction (see [design directions](../design/directions/README.md); the recommendation is B, Harbour Line).
+2. The product owner has approved the design (done 26 Nov 2026, D-044 and D-045; direction B was superseded by his references, see [design directions](../design/directions/README.md)).
 3. The product owner has approved the 8 POC features (the limited gate G1).
 4. Docker images (PostgreSQL, Kafka) and the local build cache are warm.
 

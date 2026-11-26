@@ -1,6 +1,6 @@
 # Decisions
 
-All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -109,6 +109,11 @@ All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-0
 | D-041 | Production-proof criteria for Horus BPM | Moved to post-MVP planning because the MVP is not about production (D-011) |
 | D-042 | Single-domain payment sagas | Interbank moves run in `payment-process`, not in domain services |
 | D-043 | Instance per instant payment | Yes, with history level `audit` for straight-through types (ADR-0003) |
+| D-044 | Visual direction | The product owner's two references replace direction B. Customer PWA: white and mint, forest-green accent #0F6B47, deep-green balance card, Plus Jakarta Sans, 5-tab bar Home, Pay, Activity, Payees, Profile. Back office: dashboard layout with a light sidebar, deep-green active item, KPI cards, notifications popover. Analytics, budget, goals and investments stay out of MVP scope |
+| D-045 | Design approved | The UI prototypes for the customer PWA and the back office are approved, 26 Nov 2026 (#9) |
+| D-046 | POC scope | The 8 features DBK-F-001 to DBK-F-008 are approved (#2) |
+| D-047 | Repository | `horus-digital-bank`, private, kept (#3) |
+| D-048 | Payments and commons location | The Payments service and the `horus-commons` library both live in this repository for now (#4) |
 
 ## Parked
 
@@ -119,3 +124,4 @@ All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-0
 | Production-proof criteria | Post-MVP planning (D-041) |
 | Real core and partner bank | No date (D-009, D-013) |
 | Scheduled Payment as committed MVP scope | Product owner to confirm (D-008) |
+| Urgent scam block: apply at once and approve afterwards, or approve first (current prototype) | Product owner to decide before the MVP build |

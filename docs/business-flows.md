@@ -235,12 +235,12 @@ Format: Id, Given / When / Then, example. Source: R regulation, M market practic
 | PAY-R-023 | Biller with regex / reference entered / mismatch rejects `BILL_REF_INVALID` | `12345` vs `^[0-9]{10}$` | A |
 | PAY-R-024 | Biller type / routed / FAST to collection account, reference in remittance info | `8540` to `9990-0123456789` | A [VERIFY] |
 | PAY-R-025 | Proxy absent in directory / validated / reject `PROXY_NOT_FOUND`, no hold | +65 9000 0000 | M |
-| PAY-R-026 | Core refuses hold (funds, restriction) / reserved / reject, Ledger runs no own balance check | Ravi `40000` vs available `30000` | M |
+| PAY-R-026 | Core refuses hold (funds, restriction) / reserved / reject, Ledger runs no own balance check | Rohan `40000` vs available `30000` | M |
 | PAY-R-027 | Core down at reserve, stand-in limit 0 / reserved / reject `CORE_UNAVAILABLE` | Mock core in COB mode, `50000` | M |
 | PAY-R-028 | Rail rejects after hold / executed / release hold, no posting, customer told | FAST RJCT on `50000` | M |
 | PAY-R-029 | Step-up pending 300 s / no answer / order EXPIRED, nothing reserved | Bill `150000`, silent 5 min | R, M |
 | PAY-R-030 | Per-transaction cap per type and channel / amount above / reject `LIMIT_EXCEEDED` | PayNow cap `500000`, `600000` rejected | M [VERIFY] |
-| PAY-R-031 | Type or customer blocked in Payment Control / initiated / reject `PAYMENT_BLOCKED` | PayNow blocked for Ravi | M |
+| PAY-R-031 | Type or customer blocked in Payment Control / initiated / reject `PAYMENT_BLOCKED` | PayNow blocked for Rohan | M |
 | PAY-R-032 | Limit change / maker submits / takes effect only after a different checker approves | PayNow daily `500000` to `300000` | R (four eyes) |
 | PAY-R-033 | New beneficiary added / saved / needs step-up; flagged new until first paid | Ben Lim added | M |
 | PAY-R-034 | Same Idempotency-Key repeated / initiated / return the first order, no second hold | Double tap on Confirm | M |
@@ -254,8 +254,8 @@ The other rules (PAY-R-002, 003, 005, 006 and 009 to 019: MEPS+, cross-border, c
 | Tenant | `sg-demo`, model E, mock core business date 2026-12-01 |
 | Customer 1 | C-1001 Alice Tan, mobile +65 8111 0001, tier Standard, passkey enrolled |
 | Alice accounts | Everyday `100-200001-1` `500000`; Savings `100-200002-9` `1000000` |
-| Customer 2 | C-1002 Ravi Nair, mobile +65 8111 0002, passkey enrolled |
-| Ravi accounts | Everyday `100-300001-5` `30000`; Savings `100-300002-3` `200000` |
+| Customer 2 | C-1002 Rohan Nair, mobile +65 8111 0002, passkey enrolled |
+| Rohan accounts | Everyday `100-300001-5` `30000`; Savings `100-300002-3` `200000` |
 | Beneficiary | Alice: Ben Lim, PayNow mobile +65 9123 4567, bank code `9990` account `0123456789`, added 2026-11-01 (not new) |
 | Directory | +65 9123 4567 = BEN LIM (shown BEN L**); +65 9000 0000 absent |
 | Biller 1 (seeded) | `BLR-0001` Sunrise Utilities Pte Ltd, Utilities, regex `^[0-9]{10}$`, collection `9990-0987654321`; Alice reference 1234567890 |
@@ -263,12 +263,12 @@ The other rules (PAY-R-002, 003, 005, 006 and 009 to 019: MEPS+, cross-border, c
 
 Limits (minor units):
 
-| Type | Bank per txn | Bank daily | Alice daily (own setting) | Ravi daily (own setting) | Step-up |
+| Type | Bank per txn | Bank daily | Alice daily (own setting) | Rohan daily (own setting) | Step-up |
 |---|---|---|---|---|---|
 | INTERNAL_TRANSFER | 5000000 | 5000000 | default | default | never (own accounts) |
 | PAYNOW_PROXY | 500000 | 500000 | 200000 | 100000 | new payee or at or above 100000 |
 | BILL_PAYMENT_SG | 1000000 | 1000000 | default | default | at or above 100000 |
 
-Scripted demo cases: Alice internal `20000` (OK); Ravi internal `40000` (insufficient funds); Alice PayNow `50000` to Ben (OK); Alice PayNow to +65 9000 0000 (proxy not found); mock FAST set to reject, `50000` (hold released); Alice bill `8540` (OK), `150000` (step-up), reference `12345` (invalid); Alice daily PayNow limit changed by maker-checker, then `30000` over `180000` rejected.
+Scripted demo cases: Alice internal `20000` (OK); Rohan internal `40000` (insufficient funds); Alice PayNow `50000` to Ben (OK); Alice PayNow to +65 9000 0000 (proxy not found); mock FAST set to reject, `50000` (hold released); Alice bill `8540` (OK), `150000` (step-up), reference `12345` (invalid); Alice daily PayNow limit changed by maker-checker, then `30000` over `180000` rejected.
 
 Honesty notes: the FAST limits, the SGD 1,000 step-up value, passkey as step-up factor and the settlement route for bills are bank-configurable assumptions to confirm with a partner bank.
