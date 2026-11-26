@@ -1,0 +1,32 @@
+name: contracts
+
+# Contract gate (docs/architecture/api-design-principles.md, CT-01, CT-02, CT-07).
+# Runs only when a contract or the ruleset changes, so the per-PR build stays slim.
+on:
+  pull_request:
+    paths:
+      - '**/api/**'
+      - 'api/**'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install oasdiff 1.41.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL https://github.com/oasdiff/oasdiff/releases/download/v1.41.0/oasdiff_1.41.0_linux_amd64.tar.gz \
+            | tar xz -C "$RUNNER_TEMP/bin" oasdiff
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Lint and breaking-change check against the base branch
+        run: api/check-contracts.sh "origin/${{ github.base_ref }}"

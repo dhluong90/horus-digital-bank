@@ -14,7 +14,7 @@ Every service sits in one of four layers. These are Edge (a thin gateway with no
 Named as the product owner's direction of 26 Nov 2026: the four layers with an explicit Process layer (D-001), journeys on the Process Engine, payments first, as the proof of Horus BPM (D-017), and web and PWA as the first channels (D-028).
 
 ### Decided points (product owner, 26 Nov 2026)
-- **One BFF per channel, REST (D-016).** The MVP has a customer web and PWA BFF and a back-office BFF. No GraphQL gateway.
+- **One BFF per channel, REST (D-016).** The MVP has a customer web and PWA BFF and a back-office BFF. No GraphQL gateway. Refined on 27 Nov 2026 by D-049 and [ADR-0005](0005-service-catalogue.md): a channel keeps one shell BFF and may split an isolated journey into its own BFF; payments run in `payments-bff`.
 - **One process service per business area (D-018).** For the MVP a single `payment-process` holds all payment families.
 - **Edge (D-019).** Spring Cloud Gateway as the HORUS product `platform/edge-gateway`, routes as Helm values.
 - **Event-driven first (D-020).** Every state-changing command is asynchronous: the response is `202 Accepted` with a status resource, and the outcome arrives as events and a push to the channel. Synchronous calls are limited to queries and short interactive steps (login, step-up challenge). This inverts the earlier rule that a command returned `201` within a sync budget. The retry rule (one owner per hop) and the rule that no network call runs inside an open transaction stay.
