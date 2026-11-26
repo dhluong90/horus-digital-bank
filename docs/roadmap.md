@@ -4,7 +4,7 @@ _Status: plan v2, 26 Nov 2026, for the product owner. The POC is the first stage
 
 ## 1. Outcome and scope
 
-Both stages prove one design: one standard payment process across payment types, rules configurable by bank staff, and a digital bank decoupled from its core. The core is a HORUS mock core (D-009). Channel: PWA, one BFF per channel (D-003).
+Both stages prove one design: one standard payment process across payment types, rules configurable by bank staff, and a digital bank decoupled from its core. The core is a HORUS mock core (D-009). Channel: PWA (D-003), served by a channel BFF with the payments journey in its own BFF (D-049). Services: 6 in the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 in the MVP (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); see the [service catalogue](architecture/service-catalogue.md).
 
 | | POC: one transfer through four layers | MVP: three payment types by configuration |
 |---|---|---|

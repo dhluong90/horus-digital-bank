@@ -1,14 +1,14 @@
 # ADR-0006: API design principles and contract testing
 
-- Status: Proposed
-- Date: 2026-11-26
+- Status: Accepted (product owner, 27 Nov 2026; D-052 to D-055, PR #43)
+- Date: 2026-11-26, accepted 2026-11-27
 - Deciders: product owner (decides), architecture (proposes)
 - Scope: every OpenAPI and AsyncAPI contract and every contract test of HORUS Digital Bank
 
 ## Context
-Nine services (ADR-0005) talk over HTTP across four layers and over Kafka. The layer rules T-01 to T-10, event-driven first (D-020), the event standard (D-031), the acceptance layer with Swagger Request Validator (D-032), the mock stack with WireMock (D-033) and the API style for payment initiation (D-040) are decided, but not the rules for a single contract or how a breaking change is caught. Fast mode keeps one slim Java leg per pull request. Detail: [api-design-principles.md](../architecture/api-design-principles.md).
+Ten services (ADR-0005) talk over HTTP across four layers and over Kafka. The layer rules T-01 to T-10, event-driven first (D-020), the event standard (D-031), the acceptance layer with Swagger Request Validator (D-032), the mock stack with WireMock (D-033) and the API style for payment initiation (D-040) are decided, but not the rules for a single contract or how a breaking change is caught. Fast mode keeps one slim Java leg per pull request. Detail: [api-design-principles.md](../architecture/api-design-principles.md).
 
-## Decision (proposed)
+## Decision
 Every contract follows principles AP-01 to AP-25, checked by the Spectral ruleset `api/.spectral.yaml`, ArchUnit and shared test kits. Breaking changes are caught per pull request by `api/check-contracts.sh` (Spectral, oasdiff, AsyncAPI validate and diff), in a CI job that runs only when a contract changes. Providers verify themselves against their OpenAPI with Swagger Request Validator. Consumer-driven HTTP and event contracts use Spring Cloud Contract. Money is `{ currency, amountMinor }`, the major version is in the URL, and event schemas are registered with `FULL_TRANSITIVE` compatibility from the MVP.
 
 ## Options considered
@@ -23,7 +23,6 @@ Every contract follows principles AP-01 to AP-25, checked by the Spectral rulese
 - Easier: a breaking change fails before merge; generated clients match the contract; one error shape and one money shape everywhere.
 - Harder: every service writes contracts and Spring Cloud Contract files for its consumers; the ruleset blocks JSON `number` everywhere, so rates are strings.
 - Obligations if accepted:
-  - Record the decision in `docs/decisions.md`.
   - Add the shared idempotency, problem-details, correlation and tolerant-reader defaults to `common-web` with their tests (AP-08, AP-10, AP-15, AP-05).
   - Write `libs/adapter-sdk/api/core-adapter.yaml` with the first mock-core operation, and `rail-adapter.yaml` at the start of the MVP.
   - Add Apicurio Registry to the compose stack at the start of the MVP.

@@ -1,6 +1,6 @@
 # Decisions
 
-All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-049 to D-055 on 27 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-055 are the service catalogue and API decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -114,6 +114,13 @@ All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-0
 | D-046 | POC scope | The 8 features DBK-F-001 to DBK-F-008 are approved (#2) |
 | D-047 | Repository | `horus-digital-bank`, private, kept (#3) |
 | D-048 | Payments and commons location | The Payments service and the `horus-commons` library both live in this repository for now (#4) |
+| D-049 | Service catalogue and journey BFFs | 6 services for the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 for the MVP (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); 7 later services named, not committed. The customer channel has a shell BFF and a `payments-bff` for money movement; future journey BFFs follow the split criteria of ADR-0005 (edge prefix per journey, one session with a single writer, no BFF-to-BFF calls, projections fed by events, own bulkheads, scopes and contract). Refines D-016 and amends T-06 so BFFs may also consume events for projections (#43, [ADR-0005](adr/0005-service-catalogue.md)) |
+| D-050 | Where Ledger, Customer and IAM are built | In this repository as `services/ledger`, `services/customer`, `services/iam`, movable to their own repository later; the platform products have no code yet (#43) |
+| D-051 | Notification and reconciliation | Both come after the MVP; the MVP alert is the payment-status push from `payments-bff` (#43) |
+| D-052 | Consumer-driven contracts | Spring Cloud Contract for HTTP and Kafka contracts; Pact is revisited when a consumer outside this repository appears (#43, [ADR-0006](adr/0006-api-design-and-contract-testing.md)) |
+| D-053 | Money in JSON | `{ "currency": "SGD", "amountMinor": 20000 }`: ISO 4217 code and integer minor units; no JSON number anywhere; ISO decimals only inside rail adapters (#43) |
+| D-054 | API versioning | Major version in the URL (`/v1`); additive changes only within a major; breaking changes need `/v2` and a sunset date for `/v1` (#43) |
+| D-055 | Event schema registry | Apicurio Registry, JSON Schema, `FULL_TRANSITIVE`, from the MVP; client code stays registry-neutral so a bank may run another compatible registry (#43) |
 
 ## Parked
 
@@ -125,5 +132,3 @@ All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-0
 | Real core and partner bank | No date (D-009, D-013) |
 | Scheduled Payment as committed MVP scope | Product owner to confirm (D-008) |
 | Urgent scam block: apply at once and approve afterwards, or approve first (current prototype) | Product owner to decide before the MVP build |
-| Service catalogue: 5 services for the POC, 9 for the MVP, where Ledger, Customer and IAM are built | Proposed in [ADR-0005](adr/0005-service-catalogue.md); product owner to decide |
-| API design principles and contract testing (Spring Cloud Contract, URL versioning, money in minor units, schema registry) | Proposed in [ADR-0006](adr/0006-api-design-and-contract-testing.md); product owner to decide |

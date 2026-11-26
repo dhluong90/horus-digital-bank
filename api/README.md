@@ -7,7 +7,8 @@ Every service owns its contracts inside its own folder, so the folder can become
 | Service | Layer | OpenAPI 3.1 | AsyncAPI 3.0 (topic) | Stage |
 |---|---|---|---|---|
 | `edge-gateway` | Edge | none: routes only, no API of its own | none | POC |
-| `customer-bff` | Experience | `experience/customer-bff/api/openapi.yaml` | none (consumes `payments.events.v1`) | POC |
+| `customer-bff` | Experience | `experience/customer-bff/api/openapi.yaml` | none (consumes `payments.events.v1` for the Home projection) | POC |
+| `payments-bff` | Experience | `experience/payments-bff/api/openapi.yaml` | none (consumes `payments.events.v1` for status push) | POC |
 | `backoffice-bff` | Experience | `experience/backoffice-bff/api/openapi.yaml` | none | MVP |
 | `payment-process` | Process | `process/payment-process/api/openapi.yaml` | `process/payment-process/api/asyncapi.yaml` (`payment-process.events.v1`) | POC |
 | `payments` | System | `services/payments/api/openapi.yaml` | `services/payments/api/asyncapi.yaml` (`payments.events.v1`) | POC |

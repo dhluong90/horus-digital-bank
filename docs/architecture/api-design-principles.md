@@ -1,6 +1,6 @@
 # API design principles and contract testing
 
-_Status: proposed, 26 Nov 2026, for the product owner's decision ([ADR-0006](../adr/0006-api-design-and-contract-testing.md)). Applies to every service in the [service catalogue](service-catalogue.md). Builds on the layer rules T-01 to T-10 in [overview.md](overview.md) section 1.1 and on D-020, D-031, D-032, D-033 and D-040._
+_Status: accepted by the product owner, 27 Nov 2026 (D-052 to D-055, [ADR-0006](../adr/0006-api-design-and-contract-testing.md)). Applies to every service in the [service catalogue](service-catalogue.md). Builds on the layer rules T-01 to T-10 in [overview.md](overview.md) section 1.1 and on D-020, D-031, D-032, D-033 and D-040._
 
 Each principle has an id (AP-nn), a rule, the reason, an example and how it is enforced automatically. A principle that a machine cannot check is marked "review" and is on the pull-request checklist. Spectral rule ids refer to [api/.spectral.yaml](../../api/.spectral.yaml).
 
@@ -22,10 +22,10 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 ### AP-03 One path prefix per layer, and the edge exposes BFF paths only
 
-- **Rule.** BFF paths start `/v1`, Process `/process/v1`, System domain services `/api/v1`, adapters `/rail/v1` or `/core/v1`. The edge routes `/v1/**` to BFFs and returns `404` for every other prefix (T-02). Who may call whom follows T-01; an adapter is called only by the one System service that owns its port (`rail-fast` by `payments`, the core adapter by `ledger`).
+- **Rule.** BFF paths start `/v1`, Process `/process/v1`, System domain services `/api/v1`, adapters `/rail/v1` or `/core/v1`. The edge routes `/v1/**` to BFFs by path prefix: a journey BFF owns `/v1/<journey>/**` (`payments-bff` owns `/v1/payments/**`) and the channel shell BFF owns the rest (`customer-bff`); every other prefix returns `404` (T-02). Two BFFs never own the same prefix. Who may call whom follows T-01; an adapter is called only by the one System service that owns its port (`rail-fast` by `payments`, the core adapter by `ledger`).
 - **Why.** The prefix shows the layer in every log line and lets the edge and the network policy enforce T-01 and T-02 with a pattern, not a list.
-- **Example.** `POST /v1/transfers` (BFF) maps to `POST /process/v1/payments` (Process).
-- **Enforced.** Spectral `horus-path-layer-and-major`; an edge route test asserts `404` for `/process/**`, `/api/**`, `/rail/**`, `/core/**`; Kubernetes network policies per layer from the Helm charts; ArchUnit rule that `adapter.out.<x>` packages exist only for allowed downstreams.
+- **Example.** `POST /v1/payments` (BFF) maps to `POST /process/v1/payments` (Process).
+- **Enforced.** Spectral `horus-path-layer-and-major`; an edge route test asserts `404` for `/process/**`, `/api/**`, `/rail/**`, `/core/**` and that each `/v1/<journey>/**` prefix reaches exactly one BFF; Kubernetes network policies per layer from the Helm charts; ArchUnit rule that `adapter.out.<x>` packages exist only for allowed downstreams.
 
 ### AP-04 Versioning: the major version is in the URL
 
@@ -61,7 +61,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 - **Rule.** Event-driven first (D-020, T-07). A command that starts a journey or calls a rail or the core returns `202 Accepted` after it is durably recorded, with `Location` pointing to a status resource and a body with the id and current status. The outcome arrives as events and as a push (server-sent events or Web Push); the client polls the status resource only as a fallback, honouring `Retry-After`. A System step that completes inside one local transaction (create order, capture hold) may answer `201` or `200` because it is not a journey. Queries and short interactive steps (login, step-up verify) are synchronous. Every synchronous hop has a timeout: 2 s BFF to Process or System, 5 s to an adapter [ASSUMPTION].
 - **Why.** No thread or connection waits on a rail or the core; one response shape per command.
-- **Example.** `POST /v1/transfers` returns `202`, `Location: /v1/transfers/pmt_01JD2X...`, body `{ "transferId": "pmt_01JD2X...", "status": "PENDING" }`.
+- **Example.** `POST /v1/payments` returns `202`, `Location: /v1/payments/pmt_01JD2X...`, body `{ "paymentId": "pmt_01JD2X...", "status": "PENDING" }`.
 - **Enforced.** Spectral `horus-202-has-location`; provider verification asserts `Location` on every `202` (CT-04); ArchUnit rule from `common-archrules` that no outbound client is called inside `@Transactional` (HEX rules, ADR-0002).
 
 ### AP-08 Idempotency key on every money-moving or state-changing POST
@@ -73,7 +73,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
   - Retention: at least 24 hours for channel keys, and for the life of the case plus 7 days for step keys [ASSUMPTION]; a purge job deletes older rows.
   - The edge's cache pre-check is an optimisation only; it never answers in place of the service.
 - **Why.** Every financial operation is idempotent (non-negotiable 4); mobile networks retry.
-- **Example.** Sending `POST /v1/transfers` twice with key `k1` returns the same `202` and one order (DBK-F-003).
+- **Example.** Sending `POST /v1/payments` twice with key `k1` returns the same `202` and one order (DBK-F-003).
 - **Enforced.** Spectral `horus-post-idempotency-key`; a shared idempotency test kit in `common-web` that every money service runs (same key twice, different body, concurrent duplicate) at level 2; Cucumber scenario PAY-R-021 at level 3.
 
 ### AP-09 Optimistic concurrency with ETag and If-Match
@@ -95,7 +95,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
     "status": 422,
     "code": "LIMIT_EXCEEDED",
     "detail": "This payment would take today's total above your daily limit.",
-    "instance": "/v1/transfers",
+    "instance": "/v1/payments",
     "correlationId": "01JD2X9KQ7M8T3V5R4N6P2B1CF"
   }
   ```
@@ -106,7 +106,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 - **Rule.** Lists take `cursor` (opaque, base64url) and `limit` (default 20, maximum 100) and return `{ "data": [], "nextCursor": "...", "hasNext": true }`. No `offset` or `page`. Filters are named query parameters on a whitelist per operation (`status`, `fromDate`, `toDate`); sorting is `sort=-createdAt` on a whitelist, with a stable tie-breaker on id. Personal data is never a filter in a query string.
 - **Why.** Offsets scan and skip rows; cursors stay fast on history tables and give stable pages while new payments arrive.
-- **Example.** `GET /v1/transfers?status=COMPLETED&limit=20&cursor=eyJjIjoiMjAyNi0xMS0yNlQwOToxMjo0NFoiLCJpIjoiMDFKRDJYIn0`.
+- **Example.** `GET /v1/activity?status=COMPLETED&limit=20&cursor=eyJjIjoiMjAyNi0xMS0yNlQwOToxMjo0NFoiLCJpIjoiMDFKRDJYIn0`.
 - **Enforced.** Spectral `horus-no-offset-pagination`, `horus-limit-has-maximum`; review for the filter whitelist.
 
 ### AP-12 Money: currency plus integer minor units
@@ -127,7 +127,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 - **Rule.** Public ids are strings: a short type prefix plus a ULID (`pmt_01JD2X9KQ7M8T3V5R4N6P2B1CF` payment, `hld_` hold, `jnl_` journal, `pye_` payee, `chl_` step-up challenge). Clients must not parse them. ISO identifiers keep their ISO form: `uetr` is a UUIDv4, `endToEndId` at most 35 characters. Sequential database keys are never exposed.
 - **Why.** A prefix makes a mixed-up id fail fast and readable in logs; ULIDs sort by time without leaking volumes, as sequences would.
-- **Example.** `GET /v1/transfers/pmt_01JD2X9KQ7M8T3V5R4N6P2B1CF`.
+- **Example.** `GET /v1/payments/pmt_01JD2X9KQ7M8T3V5R4N6P2B1CF`.
 - **Enforced.** Spectral `horus-ids-are-strings`; a `common-web` id type with a prefix check and its unit test; provider verification checks the `pattern` on each id.
 
 ### AP-15 Correlation and trace context on every hop
@@ -139,7 +139,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 ### AP-16 Security: OAuth 2.0 and OIDC through Keycloak, scopes per operation, mTLS inside, no personal data in URLs
 
-- **Rule.** The channel authenticates with OIDC authorization code and PKCE; the BFF keeps tokens server-side and gives the browser a secure, HTTP-only, same-site cookie. The edge validates the token against cached JWKS. The BFF exchanges it per audience (RFC 8693, D-021). Every service validates the token again and checks a scope per operation, declared in the contract (`payments:write`, `payments:read`, `payees:write`, `config:approve`). Maker-checker scopes are separate (`config:submit`, `config:approve`), and the service also checks that the checker is not the maker. Service to service inside the cluster uses mTLS. No personal data (phone number, NRIC or FIN, name, account number, e-mail) in a path or query string, because URLs end up in logs; such lookups are `POST` with an `x-horus-query` body. Step-up for a payment is a signed token bound to amount and payee, which `payment-process` verifies (D-026).
+- **Rule.** The channel authenticates with OIDC authorization code and PKCE; the BFF keeps tokens server-side and gives the browser a secure, HTTP-only, same-site cookie. The edge validates the token against cached JWKS. The BFF exchanges it per audience (RFC 8693, D-021). Every service validates the token again and checks a scope per operation, declared in the contract (`payments:write`, `payments:read`, `payees:write`, `config:approve`). Each BFF has its own audience and scope set and requests only those in the exchange: `customer-bff` holds `accounts:read`, `activity:read`, `payees:read`, `payees:write`; `payments-bff` holds `payments:read`, `payments:write`, `payment-controls:write`. No money scope reaches `customer-bff`. Maker-checker scopes are separate (`config:submit`, `config:approve`), and the service also checks that the checker is not the maker. Service to service inside the cluster uses mTLS. No personal data (phone number, NRIC or FIN, name, account number, e-mail) in a path or query string, because URLs end up in logs; such lookups are `POST` with an `x-horus-query` body. Step-up for a payment is a signed token bound to amount and payee, which `payment-process` verifies (D-026).
 - **Why.** Defence in depth: System never trusts filtering done above it (T-03). URLs are logged by proxies the bank does not control.
 - **Example.** `security: [{ oidc: [payments:write] }]` on `POST /process/v1/payments`.
 - **Enforced.** Spectral `horus-security-schemes-defined`, `horus-operation-security`, `horus-no-pii-in-url`; a level-2 test per operation that a token without the scope gets `403` (generated from the contract's `security` blocks); network policy and mesh mTLS in the charts.
@@ -153,17 +153,22 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 ### AP-18 Rate limits
 
-- **Rule.** The edge limits per user and per device on the channel routes (for example 10 payment commands a minute and 60 queries a minute per user [ASSUMPTION], set as Helm values) and answers `429` with `Retry-After` and `RateLimit-Policy` and `RateLimit` headers (IETF draft). PayNow proxy lookups have their own lower limit to stop directory harvesting. Internal services do not rate-limit each other; they rely on bulkheads and timeouts.
+- **Rule.** The edge limits per user and per device on each BFF route prefix separately, so a burst on `/v1/payments/**` cannot starve sign-in or Home (for example 10 payment commands a minute and 60 queries a minute per user [ASSUMPTION], set as Helm values) and answers `429` with `Retry-After` and `RateLimit-Policy` and `RateLimit` headers (IETF draft). PayNow proxy lookups have their own lower limit to stop directory harvesting. Internal services do not rate-limit each other; they rely on bulkheads and timeouts.
 - **Why.** Protects the core and the directory from scripted abuse; one owner of the limit avoids double counting.
 - **Example.** `429`, `Retry-After: 30`, `RateLimit-Policy: 10;w=60`.
 - **Enforced.** Edge route configuration test; `429` documented in every BFF contract (Spectral `horus-errors-problem-json` checks its body); a Cucumber scenario for the proxy-lookup limit.
 
-### AP-19 BFF rules
+### AP-19 BFF rules: one channel shell, one BFF per isolated journey
 
-- **Rule.** A BFF shapes data for one channel: it aggregates and trims (`GET /v1/home` combines accounts and recent payments), maps simple channel forms to the Process command (D-040), and holds short-lived step state in Redis with a TTL. It has no business rule, no database, no retry (T-08) and no direct call to another BFF or to an adapter. It passes downstream error codes through (AP-10). Its contract is owned by the frontend and backend together and is the only contract the PWA uses.
-- **Why.** Business rules in a BFF would differ per channel; a BFF with no database cannot exhaust a pool.
-- **Example.** `POST /v1/transfers { paymentType, sourceAccountId, payeeId | proxy, amount, reference }` becomes the ISO-shaped `POST /process/v1/payments`.
-- **Enforced.** ArchUnit: no `adapter.out.persistence` package and no `JdbcClient` in a BFF; `adapter.out` packages only for allowed downstreams; review for rules hidden in mappers.
+- **Rule.** A BFF shapes data for one channel: it aggregates and trims, maps simple channel forms to the Process command (D-040), and holds short-lived state in Redis with a TTL. It has no business rule, no database, no retry (T-08) and no call to an adapter. It passes downstream error codes through (AP-10). A channel has one shell BFF (`<channel>-bff`) and may have journey BFFs (`<journey>-bff`) split by the criteria in ADR-0005 (D-049):
+  1. **Routing.** A journey BFF owns `/v1/<journey>/**` at the edge; the shell owns the rest and serves the bundle.
+  2. **No BFF-to-BFF call.** Ever. Cross-journey data on a shell page comes from a projection the shell builds from System events (Home shows recent payments from `payments.events.v1`), or from a System query.
+  3. **One session.** The shell is the only writer of the session in Redis; journey BFFs read it through a read-only ACL and validate the token in it on every request. Journey step state (for example payment step-up) is written and read only by its journey BFF.
+  4. **Own bulkheads.** Own deployment and autoscaling, own edge route and rate limit, own client pools and circuit breakers per downstream, own Kafka consumer group.
+  5. **Own scopes and contract.** Each BFF has its own audience, scope set (AP-16) and `api/openapi.yaml`; the PWA generates one client per BFF.
+- **Why.** The money journey gets its own failure and security boundary: a payment peak or a bug in a payment screen cannot take down sign-in or Home, and no money scope reaches the shell. Projections instead of BFF calls keep BFFs independently deployable.
+- **Example.** `POST /v1/payments { paymentType, sourceAccountId, payeeId | proxy, amount, reference }` at `payments-bff` becomes the ISO-shaped `POST /process/v1/payments`; `GET /v1/home` at `customer-bff` combines `ledger` balances with its Redis projection of recent payments.
+- **Enforced.** ArchUnit: no `adapter.out.persistence` package and no `JdbcClient` in a BFF, and no `adapter.out` package that targets another BFF; edge route test (AP-03); Redis ACL users per BFF in the Helm values with a startup check that a journey BFF cannot write `sess:*`; review for rules hidden in mappers.
 
 ### AP-20 Events: CloudEvents envelope, names and keys
 
@@ -204,7 +209,7 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 - **Rule.** Each operation has a summary, a description, a request and a response example, every error code it can return (in `x-horus-error-codes`) and its scope. Examples use the seed data (Alice Tan, SGD amounts in minor units).
 - **Why.** The frontend builds from the contract alone, without asking the backend.
-- **Example.** The `POST /v1/transfers` example is Alice's SGD 200.00 transfer from Everyday to Savings.
+- **Example.** The `POST /v1/payments` example is Alice's SGD 200.00 transfer from Everyday to Savings.
 - **Enforced.** Spectral built-in `operation-description` and `operation-tags`; review for examples.
 
 ## Part B: Contract testing
@@ -217,13 +222,13 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 | CT-02 | Breaking-change check | No breaking change inside a major version (AP-05) | oasdiff `breaking --fail-on ERR` against the file on `main` | `api/check-contracts.sh` | Per pull request, with CT-01 |
 | CT-03 | Generated code | Server interfaces and clients compile from the contract | OpenAPI Generator (Maven plugin, `interfaceOnly`) | each service's `pom.xml` | Per pull request, in the normal Java build |
 | CT-04 | Provider verification | The running service answers exactly as its OpenAPI says, including errors and headers | Swagger Request Validator (Atlassian, Apache 2.0) with Rest Assured, filter on every call; MockMvc at level 2, the running stack at level 3 (D-032) | `src/test` of each service | Level 2 per pull request; level 3 Cucumber nightly and before a demo |
-| CT-05 | Consumer-driven HTTP contracts | What each consumer actually uses still works: BFF to Process, BFF to System, Process to System, System to adapter | Spring Cloud Contract: contracts written by the consumer team, stored in the provider at `src/test/resources/contracts/<consumer>/`; the provider build generates its verification tests and WireMock stubs; the consumer's tests run against those stubs with Stub Runner | provider and consumer `src/test` | Per pull request, in the Maven reactor build (all services are in one repository) |
+| CT-05 | Consumer-driven HTTP contracts | What each consumer actually uses still works: BFF to Process, BFF to System, Process to System, System to adapter (never BFF to BFF) | Spring Cloud Contract: contracts written by the consumer team, stored in the provider at `src/test/resources/contracts/<consumer>/`; the provider build generates its verification tests and WireMock stubs; the consumer's tests run against those stubs with Stub Runner | provider and consumer `src/test` | Per pull request, in the Maven reactor build (all services are in one repository) |
 | CT-06 | Consumer-driven event contracts | Each event consumer's expectation of a payload is met by the producer | Spring Cloud Contract messaging contracts (Kafka) | producer `src/test/resources/contracts/<consumer>/` | Per pull request |
 | CT-07 | Event schema compatibility | An event change is additive (AP-22) | `asyncapi diff` against `main`, classified by `api/event-compat.mjs` (the CLI leaves payload changes unclassified); schema registry compatibility check | `api/check-contracts.sh`; stack test | `diff` per pull request; registry check nightly (MVP) |
 | CT-08 | Adapter contracts | Each adapter and each mock server implements the core and rail APIs (AP-24) | Contract test kit in `libs/adapter-sdk` (JUnit 5, Rest Assured, Swagger Request Validator) run against the Node mock servers; WireMock for the real core's own API inside each real adapter | `libs/adapter-sdk` | Per pull request when the adapter or mock changes; nightly for all |
 | CT-09 | End-to-end acceptance | The business flow works across all services | Cucumber, Rest Assured, Swagger Request Validator, Serenity (D-032) | `tests/acceptance` | Nightly and before each demo; not per pull request |
 
-**Consumer-driven contracts: Spring Cloud Contract over Pact.** Every consumer and provider in this repository is Java and Spring Boot, all in one Maven reactor, and D-033 already chose WireMock for CI. Spring Cloud Contract generates provider tests and WireMock stubs from the same contract, needs no broker, and handles Kafka message contracts. Pact is the stronger choice for many languages and many repositories, with a broker and `can-i-deploy`. It comes back when a consumer outside this repository arrives (a partner, another HORUS product, a native app) or when services split into their own repositories. The PWA is a TypeScript consumer of `customer-bff` only; it is covered by the client generated from the BFF contract (CT-03) and by the BFF's provider verification (CT-04). The full comparison is in ADR-0006.
+**Consumer-driven contracts: Spring Cloud Contract over Pact.** Every consumer and provider in this repository is Java and Spring Boot, all in one Maven reactor, and D-033 already chose WireMock for CI. Spring Cloud Contract generates provider tests and WireMock stubs from the same contract, needs no broker, and handles Kafka message contracts. Pact is the stronger choice for many languages and many repositories, with a broker and `can-i-deploy`. It comes back when a consumer outside this repository arrives (a partner, another HORUS product, a native app) or when services split into their own repositories. The PWA is a TypeScript consumer of `customer-bff` and `payments-bff`; each is covered by the client generated from that BFF's contract (CT-03) and by the BFF's provider verification (CT-04). The full comparison is in ADR-0006.
 
 ### Definition of done for contracts
 
@@ -279,7 +284,7 @@ flowchart LR
 
 | Stage | Contract tests that apply |
 |---|---|
-| POC (2 days) | CT-01, CT-02, CT-03 and CT-04 level 2 for the five POC services; CT-05 for `customer-bff` to `payment-process` and `payment-process` to `ledger`; CT-08 for the mock core. No registry, no Cucumber |
+| POC (2 days) | CT-01, CT-02, CT-03 and CT-04 level 2 for the six POC services; CT-05 for `payments-bff` to `payment-process`, `customer-bff` to `ledger` and `payment-process` to `ledger`; CT-08 for the mock core. No registry, no Cucumber |
 | MVP | All of CT-01 to CT-09; the schema registry joins the compose stack |
 
 ### Tools and licences
@@ -293,5 +298,5 @@ flowchart LR
 | Swagger Request Validator | Apache 2.0 | CT-04, CT-08 |
 | Rest Assured | Apache 2.0 | CT-04, CT-08, CT-09 |
 | Spring Cloud Contract with WireMock | Apache 2.0 | CT-05, CT-06; its release train must match Spring Boot 4.1 [VERIFY on first use] |
-| Apicurio Registry | Apache 2.0 | CT-07 registry (infrastructure; decision 7 in the brief) |
+| Apicurio Registry | Apache 2.0 | CT-07 registry (infrastructure; D-055) |
 | Cucumber, Serenity | MIT, Apache 2.0 | CT-09 |
