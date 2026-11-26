@@ -18,7 +18,7 @@ function acct(accountId: string, name: string, maskedNumber: string, minor: numb
 }
 
 export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolean } = {}): MockBank & { reset: () => void } {
-  const limit = opts.dailyLimitMinor ?? 500000;
+  const limit = opts.dailyLimitMinor ?? 300000;
   let signedIn = false;
   let accounts: Acct[] = [];
   const byKey = new Map<string, { paymentId: string }>();

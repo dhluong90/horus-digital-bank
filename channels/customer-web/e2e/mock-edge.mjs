@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
-const DAILY_LIMIT = 500000;
+const DAILY_LIMIT = 300000;
 const EDGE = 'http://127.0.0.1';
 const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 

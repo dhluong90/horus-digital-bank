@@ -1,0 +1,109 @@
+package com.horus.bap.ledger.adapter.out.persistence;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.ledger.application.port.out.LedgerStore;
+import com.horus.bap.ledger.domain.model.Account;
+import com.horus.bap.ledger.domain.model.Direction;
+import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.HoldState;
+import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.JournalLine;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+public class JdbcLedgerStore implements LedgerStore {
+
+    private final JdbcClient jdbc;
+
+    public JdbcLedgerStore(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public List<Account> accountsOfParty(String tenantId, String partyId) {
+        return jdbc.sql("SELECT * FROM led_account WHERE tenant_id = ? AND party_id = ? ORDER BY account_id")
+                .params(tenantId, partyId).query(JdbcLedgerStore::account).list();
+    }
+
+    @Override
+    public Optional<Account> account(String tenantId, String accountId) {
+        return jdbc.sql("SELECT * FROM led_account WHERE tenant_id = ? AND account_id = ?")
+                .params(tenantId, accountId).query(JdbcLedgerStore::account).optional();
+    }
+
+    @Override
+    public void insertHold(Hold h) {
+        jdbc.sql("INSERT INTO led_hold (tenant_id, hold_id, payment_id, account_id, amount_minor, currency, status, core_hold_id, created_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(h.tenantId(), h.holdId(), h.paymentId(), h.accountId(), h.amount().minorUnits(),
+                        h.amount().currency().getCurrencyCode(), h.status().name(), h.coreHoldId(), Timestamp.from(h.createdAt()))
+                .update();
+    }
+
+    @Override
+    public Optional<Hold> hold(String tenantId, String holdId) {
+        return jdbc.sql("SELECT * FROM led_hold WHERE tenant_id = ? AND hold_id = ?").params(tenantId, holdId)
+                .query((rs, n) -> new Hold(rs.getString("tenant_id"), rs.getString("hold_id"), rs.getString("payment_id"),
+                        rs.getString("account_id"), Money.ofMinor(rs.getString("currency"), rs.getLong("amount_minor")),
+                        HoldState.valueOf(rs.getString("status")), rs.getString("core_hold_id"),
+                        rs.getTimestamp("created_at").toInstant())).optional();
+    }
+
+    @Override
+    public void updateHoldStatus(Hold h) {
+        jdbc.sql("UPDATE led_hold SET status = ?, updated_at = now() WHERE tenant_id = ? AND hold_id = ?")
+                .params(h.status().name(), h.tenantId(), h.holdId()).update();
+    }
+
+    @Override
+    public void insertJournal(Journal j) {
+        jdbc.sql("INSERT INTO led_journal (tenant_id, journal_id, payment_id, hold_id, status, core_sync) VALUES (?, ?, ?, ?, 'PENDING', 'PENDING')")
+                .params(j.tenantId(), j.journalId(), j.paymentId(), j.holdId()).update();
+        int no = 1;
+        for (JournalLine l : j.lines()) {
+            jdbc.sql("INSERT INTO led_journal_line (tenant_id, journal_id, line_no, account_id, direction, amount_minor, currency) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                    .params(j.tenantId(), j.journalId(), no++, l.accountId(), l.direction().name(), l.amount().minorUnits(),
+                            l.amount().currency().getCurrencyCode()).update();
+        }
+    }
+
+    @Override
+    public Optional<Journal> journal(String tenantId, String journalId) {
+        return jdbc.sql("SELECT * FROM led_journal WHERE tenant_id = ? AND journal_id = ?").params(tenantId, journalId)
+                .query((rs, n) -> journal(rs)).optional();
+    }
+
+    @Override
+    public Optional<Journal> journalOfHold(String tenantId, String holdId) {
+        return jdbc.sql("SELECT * FROM led_journal WHERE tenant_id = ? AND hold_id = ?").params(tenantId, holdId)
+                .query((rs, n) -> journal(rs)).optional();
+    }
+
+    @Override
+    public void markJournalPosted(Journal j) {
+        jdbc.sql("UPDATE led_journal SET status = 'POSTED', core_sync = 'SYNCED', core_reference = ?, posted_at = ? WHERE tenant_id = ? AND journal_id = ?")
+                .params(j.coreReference(), Timestamp.from(j.postedAt()), j.tenantId(), j.journalId()).update();
+    }
+
+    private Journal journal(ResultSet rs) throws SQLException {
+        String tenant = rs.getString("tenant_id");
+        String id = rs.getString("journal_id");
+        List<JournalLine> lines = jdbc.sql("SELECT * FROM led_journal_line WHERE tenant_id = ? AND journal_id = ? ORDER BY line_no")
+                .params(tenant, id).query((l, n) -> new JournalLine(l.getString("account_id"), Direction.valueOf(l.getString("direction")),
+                        Money.ofMinor(l.getString("currency"), l.getLong("amount_minor")))).list();
+        Timestamp posted = rs.getTimestamp("posted_at");
+        Instant at = posted == null ? null : posted.toInstant();
+        return new Journal(tenant, id, rs.getString("payment_id"), rs.getString("hold_id"),
+                Journal.Status.valueOf(rs.getString("status")), rs.getString("core_reference"), lines, at);
+    }
+
+    private static Account account(ResultSet rs, int n) throws SQLException {
+        return new Account(rs.getString("tenant_id"), rs.getString("account_id"), rs.getString("party_id"),
+                rs.getString("core_account_id"), rs.getString("name"), rs.getString("masked_number"), rs.getString("currency").trim());
+    }
+}

@@ -1,0 +1,123 @@
+package com.horus.bap.paymentsbff.adapter.out.paymentprocess;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.ObjectMapper;
+
+/** Calls payment-process with the caller's token. Its codes are mapped to the channel's codes; no retry (T-08). */
+public class RestPaymentProcess implements PaymentProcess {
+
+    private static final String PROCESS_TYPE = "INTERNAL_TRANSFER";
+    private static final String CHANNEL_TYPE = "OWN_TRANSFER";
+
+    private final RestClient client;
+    private final ObjectMapper json;
+
+    public RestPaymentProcess(RestClient client, ObjectMapper json) {
+        this.client = client;
+        this.json = json;
+    }
+
+    record MoneyDto(String currency, long amountMinor) {
+    }
+
+    record Remittance(String unstructured) {
+    }
+
+    record Command(String paymentType, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
+                   Remittance remittanceInformation, String endToEndId) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Accepted(String paymentId, String status) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Case(String paymentId, String status, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
+                Remittance remittanceInformation, String reasonCode, String reasonMessage, Instant createdAt, Instant completedAt) {
+    }
+
+    @Override
+    public Started start(String token, String idempotencyKey, Start c) {
+        if (!CHANNEL_TYPE.equals(c.type())) {
+            throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "Payment type " + c.type() + " is not supported.");
+        }
+        Command body = new Command(PROCESS_TYPE, c.fromAccountId(), c.toAccountId(),
+                new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
+                c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null);
+        try {
+            var response = client.post().uri("/process/v1/payments").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .header("Idempotency-Key", idempotencyKey).body(body).retrieve().toEntity(Accepted.class);
+            Accepted a = response.getBody();
+            boolean replay = "true".equals(response.getHeaders().getFirst("Idempotency-Replayed"));
+            return new Started(a.paymentId(), state(a.status()), replay);
+        } catch (RestClientResponseException e) {
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
+    }
+
+    @Override
+    public Optional<PaymentStatus> find(String token, String paymentId) {
+        try {
+            Case c = client.get().uri("/process/v1/payments/{id}", paymentId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .retrieve().body(Case.class);
+            return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), CHANNEL_TYPE, c.debtorAccountId(), c.creditorAccountId(),
+                    Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
+                    c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
+                    c.createdAt(), c.completedAt()));
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 404) {
+                return Optional.empty();
+            }
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
+    }
+
+    /** The case status CREATED or PENDING shows as PENDING; the channel has three states only. */
+    static State state(String s) {
+        return switch (s) {
+            case "COMPLETED" -> State.COMPLETED;
+            case "REJECTED" -> State.REJECTED;
+            default -> State.PENDING;
+        };
+    }
+
+    private RuntimeException refused(RestClientResponseException e) {
+        HttpStatusCode status = e.getStatusCode();
+        if (status.is5xxServerError()) {
+            return new Unavailable("payment-process answered " + status.value(), e);
+        }
+        String code = "SERVICE_UNAVAILABLE";
+        String detail = e.getMessage();
+        try {
+            Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
+            if (problem.get("code") != null) {
+                code = String.valueOf(problem.get("code"));
+            }
+            if (problem.get("detail") != null) {
+                detail = String.valueOf(problem.get("detail"));
+            }
+        } catch (RuntimeException ignored) {
+            // keep the defaults
+        }
+        if ("PAYMENT_TYPE_INACTIVE".equals(code)) {
+            code = "PAYMENT_TYPE_UNSUPPORTED";
+        }
+        return new Refused(status.value(), code, detail);
+    }
+}

@@ -1,0 +1,431 @@
+openapi: 3.1.0
+info:
+  title: core adapter API
+  version: 0.1.0
+  description: 'The HORUS core adapter API (ADR-0004 `CorePort` over HTTP, AP-24). Implemented by the mock core now and by a `core-<family>` adapter
+    later.
+
+    Called by `ledger` only, over the internal network. This version carries the POC subset of the twelve capabilities:
+
+    `getAccount`, `getAvailableBalance` (in the account), `placeHold`, `releaseHold`, `postTransfer` and `queryPosting`.
+
+    The core owns customer balances and holds (model E). Every POST is idempotent on `Idempotency-Key`.
+
+    '
+tags:
+- name: accounts
+  description: Core accounts and balances.
+- name: holds
+  description: Earmarks on available balance.
+- name: postings
+  description: Transfers between core accounts.
+paths:
+  /core/v1/accounts/{accountId}:
+    get:
+      operationId: getCoreAccount
+      tags:
+      - accounts
+      summary: Read a core account
+      description: Ledger balance, available balance (ledger balance less active holds) and the business date.
+      security:
+      - oidc:
+        - core:read
+      parameters:
+      - $ref: '#/components/parameters/CoreAccountId'
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreAccount'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CORE_ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+  /core/v1/holds:
+    post:
+      operationId: placeCoreHold
+      tags:
+      - holds
+      summary: Place a hold
+      description: Earmarks the amount against available balance. Insufficient available balance answers `422 CORE_INSUFFICIENT_FUNDS` and places
+        nothing.
+      security:
+      - oidc:
+        - core:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoreHoldRequest'
+      responses:
+        '201':
+          description: Hold placed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHold'
+        '200':
+          description: Replay of the same key; the stored hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CORE_INSUFFICIENT_FUNDS
+      - CORE_ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+  /core/v1/holds/{holdId}:release:
+    post:
+      operationId: releaseCoreHold
+      tags:
+      - holds
+      summary: Release a hold
+      description: Frees the earmark. Releasing a released hold is a no-op replay.
+      security:
+      - oidc:
+        - core:write
+      parameters:
+      - name: holdId
+        in: path
+        required: true
+        description: Core hold reference
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The released hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CORE_HOLD_NOT_FOUND
+      - CORE_HOLD_STATE_CONFLICT
+      - CORE_UNAVAILABLE
+  /core/v1/postings:
+    post:
+      operationId: postCoreTransfer
+      tags:
+      - postings
+      summary: Post a transfer
+      description: 'Debits one account and credits another in one posting. With `holdId` the hold is consumed by the posting. The key makes the
+        posting idempotent:
+
+        the same key returns the same posting and moves no money twice.
+
+        '
+      security:
+      - oidc:
+        - core:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CorePostingRequest'
+      responses:
+        '201':
+          description: Posted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CorePosting'
+        '200':
+          description: Replay of the same key; the stored posting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CorePosting'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CORE_INSUFFICIENT_FUNDS
+      - CORE_ACCOUNT_NOT_FOUND
+      - CORE_HOLD_NOT_FOUND
+      - CORE_UNAVAILABLE
+  /core/v1/postings/{key}:
+    get:
+      operationId: queryCorePosting
+      tags:
+      - postings
+      summary: Query a posting by its idempotency key
+      description: Lets the ledger find out whether a posting whose answer was lost reached the core.
+      security:
+      - oidc:
+        - core:read
+      parameters:
+      - name: key
+        in: path
+        required: true
+        description: The idempotency key of the posting
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The posting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CorePosting'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - CORE_POSTING_NOT_FOUND
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            core:read: core:read
+            core:write: core:write
+  parameters:
+    CoreAccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Core account number, for example 100-200001-1.
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed
+        true.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+  responses:
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found, or not yours.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: The first request with this Idempotency-Key is still running (IDEMPOTENCY_IN_FLIGHT, Retry-After 1), or the resource is in
+        a state that does not allow the transition.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or a business
+        rule refused the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: A downstream service is not available.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    CoreAccount:
+      type: object
+      required:
+      - accountId
+      - balance
+      - availableBalance
+      - businessDate
+      properties:
+        accountId:
+          type: string
+          example: 100-200001-1
+        name:
+          type: string
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+        businessDate:
+          type: string
+          format: date
+    CoreHoldRequest:
+      type: object
+      required:
+      - accountId
+      - amount
+      properties:
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        reference:
+          type: string
+          description: Caller's reference such as the payment id
+    CoreHold:
+      type: object
+      required:
+      - holdId
+      - accountId
+      - amount
+      - status
+      properties:
+        holdId:
+          type: string
+          example: HLD-000001
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - CONSUMED
+          - RELEASED
+    CorePostingRequest:
+      type: object
+      required:
+      - debitAccountId
+      - creditAccountId
+      - amount
+      properties:
+        debitAccountId:
+          type: string
+        creditAccountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        holdId:
+          type: string
+          description: A hold on the debit account that this posting consumes
+        reference:
+          type: string
+    CorePosting:
+      type: object
+      required:
+      - postingId
+      - debitAccountId
+      - creditAccountId
+      - amount
+      - businessDate
+      properties:
+        postingId:
+          type: string
+          example: PST-000001
+        debitAccountId:
+          type: string
+        creditAccountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        holdId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 20000 is SGD 200.00 (AP-12)
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

@@ -1,5 +1,5 @@
 # HORUS Digital Bank demo stack. Start with `make demo` from the repository root.
-# Only edge-gateway (8080) and Keycloak (8180, the browser sign-in page) publish ports. Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
+# Edge-gateway (8080), Keycloak (8180) and the engine cockpit (8081) are all bound to the laptop loopback only. Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
 name: horus-digital-bank
 
 x-service: &service
@@ -67,7 +67,8 @@ services:
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Alice-demo-1}
     volumes:
       - ./keycloak/horus-bank-realm.json:/opt/keycloak/data/import/horus-bank-realm.json:ro
-    ports: ["8180:8080"]
+    # The browser sign-in page; bound to the laptop loopback only.
+    ports: ["127.0.0.1:8180:8080"]
     healthcheck:
       # The image has no curl: open the readiness endpoint (management port 9000) with bash.
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *200* ]]"]
@@ -93,8 +94,15 @@ services:
       DB_USER: ledger
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       CORE_URL: http://core-mock:9090
+      KAFKA_BOOTSTRAP: kafka:9092
+      # Demo only: the seed (Alice Tan, C-1001) lives in db/seed and is not part of a production image config.
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     depends_on:
       postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
       core-mock: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8083/actuator/health/readiness"]
@@ -112,9 +120,14 @@ services:
       DB_USER: payments
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       LEDGER_URL: http://ledger:8083
+      KAFKA_BOOTSTRAP: kafka:9092
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     depends_on:
       postgres: { condition: service_healthy }
       ledger: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health/readiness"]
       <<: *health
@@ -131,11 +144,23 @@ services:
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       PAYMENTS_URL: http://payments:8082
+      LEDGER_URL: http://ledger:8083
+      SPRING_PROFILES_ACTIVE: dev
+      # The laptop demo is plain http; the cockpit session cookie must not be Secure there.
+      SESSION_COOKIE_SECURE: "false"
+      HORUS_DEMO_PASSWORD: ${HORUS_DEMO_PASSWORD:-ops-demo-1}
+      # Service-to-service calls (hold, post, order lifecycle) use the services client of the realm.
+      SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      SERVICES_CLIENT_ID: services
+      SERVICES_CLIENT_SECRET: ${SERVICES_CLIENT_SECRET:-horus-services-demo}
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
     depends_on:
       postgres: { condition: service_healthy }
       payments: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/actuator/health/readiness"]
       <<: *health
@@ -150,6 +175,7 @@ services:
     environment:
       REDIS_HOST: redis
       LEDGER_URL: http://ledger:8083
+      SESSION_COOKIE_SECURE: "false"
       # POC sign-in: the BFF exchanges username and password for tokens server-side and keeps them in the Redis session.
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       KEYCLOAK_CLIENT_ID: customer-bff
@@ -177,10 +203,12 @@ services:
     environment:
       REDIS_HOST: redis
       PAYMENT_PROCESS_URL: http://payment-process:8081
+      KAFKA_BOOTSTRAP: kafka:9092
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     depends_on:
       redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
       payment-process: { condition: service_healthy }
       keycloak: { condition: service_healthy }
     healthcheck:
@@ -199,7 +227,7 @@ services:
       PAYMENTS_BFF_URL: http://payments-bff:8085
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       customer-bff: { condition: service_healthy }
       payments-bff: { condition: service_healthy }

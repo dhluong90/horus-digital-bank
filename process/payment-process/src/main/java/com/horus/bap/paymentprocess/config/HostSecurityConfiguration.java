@@ -1,0 +1,123 @@
+package com.horus.bap.paymentprocess.config;
+
+import io.github.dhluong90.bpm.host.security.BpmProblemAccessDeniedHandler;
+import io.github.dhluong90.bpm.host.security.BpmProblemAuthenticationEntryPoint;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.provisioning.InMemoryUserDetailsManager;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+
+/**
+ * The host's own security, in one chain, as the engines expect. Payment calls use bearer tokens from Keycloak; the
+ * cockpit under {@code /bpm/cockpit} and the engine APIs under {@code /api/bpm/**} use a session sign-in. The tenant is the
+ * {@code tenant_id} claim of the token. The engines add no authentication of their own.
+ *
+ * <p>Operator sign-in exists on the {@code dev} profile only: user {@code ops}, with the password from
+ * {@code HORUS_DEMO_PASSWORD}. A real host signs operators in through its identity provider.
+ */
+@Configuration(proxyBeanMethods = false)
+class HostSecurityConfiguration {
+
+    static final String DEV_PROFILE = "dev";
+    /** The authority a payment-channel token gets: the engines map it to start a process and evaluate a rule set. */
+    static final String CHANNEL_ROLE = "ROLE_PAYMENT_CHANNEL";
+    static final String OPS_ROLE = "PAYMENT_OPS";
+
+    private static final Log LOG = LogFactory.getLog(HostSecurityConfiguration.class);
+
+    @Bean
+    SecurityFilterChain hostSecurity(HttpSecurity http, ObjectProvider<JwtDecoder> jwtDecoder, Environment environment,
+                                     BpmProblemAuthenticationEntryPoint problemEntryPoint,
+                                     BpmProblemAccessDeniedHandler problemAccessDenied) throws Exception {
+        boolean acceptsTokens = jwtDecoder.getIfAvailable() != null;
+        if (!acceptsTokens) {
+            throw new IllegalStateException("No JwtDecoder: set horus.security.jwks-uri (OIDC_JWKS_URI). The service fails closed.");
+        }
+        var api = PathPatternRequestMatcher.withDefaults().matcher("/api/bpm/**");
+        var processApi = PathPatternRequestMatcher.withDefaults().matcher("/process/**");
+        http.authorizeHttpRequests(requests -> requests
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                        .anyRequest().authenticated())
+                .formLogin(Customizer.withDefaults())
+                .logout(Customizer.withDefaults())
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(csrfCookies(environment))
+                        .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+                        .ignoringRequestMatchers(HostSecurityConfiguration::bearerRequest))
+                .exceptionHandling(e -> e
+                        .defaultAuthenticationEntryPointFor(problemEntryPoint, api)
+                        .defaultAuthenticationEntryPointFor(problemEntryPoint, processApi)
+                        .defaultAccessDeniedHandlerFor(problemAccessDenied, api)
+                        .defaultAccessDeniedHandlerFor(problemAccessDenied, processApi))
+                .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.jwtAuthenticationConverter(scopesAndChannelRole()))
+                        .authenticationEntryPoint(problemEntryPoint));
+        return http.build();
+    }
+
+    static CookieCsrfTokenRepository csrfCookies(Environment environment) {
+        boolean secure = environment.getProperty("server.servlet.session.cookie.secure", Boolean.class, true);
+        CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        repository.setCookieCustomizer(cookie -> cookie.secure(secure).sameSite("Lax"));
+        return repository;
+    }
+
+    /** A bearer request carries no cookie, so a forged cross-site request cannot use it. */
+    static boolean bearerRequest(HttpServletRequest request) {
+        String authorization = request.getHeader("Authorization");
+        return authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7);
+    }
+
+    /** The operator for the cockpit, on the dev profile only. Elsewhere the store is empty and nobody signs in with the form. */
+    @Bean
+    InMemoryUserDetailsManager hostUsers(Environment environment, @Value("${HORUS_DEMO_PASSWORD:}") String password) {
+        List<UserDetails> users = new ArrayList<>();
+        if (environment.matchesProfiles(DEV_PROFILE)) {
+            if (password.isBlank()) {
+                LOG.warn("HORUS_DEMO_PASSWORD is not set, so the demo operator cannot sign in to the cockpit.");
+            } else {
+                users.add(User.withUsername("ops").password(PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(password))
+                        .roles(OPS_ROLE).build());
+            }
+        }
+        return new InMemoryUserDetailsManager(users);
+    }
+
+    /**
+     * Scope claims become {@code SCOPE_*} authorities for the endpoint checks. A token that may write payments also gets
+     * the channel role, which {@code application.yml} maps to engine permissions.
+     */
+    static JwtAuthenticationConverter scopesAndChannelRole() {
+        JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();
+        JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            Collection<GrantedAuthority> authorities = new ArrayList<>(scopes.convert(jwt));
+            if (authorities.stream().anyMatch(a -> a.getAuthority().equals("SCOPE_payments:write"))) {
+                authorities.add(new SimpleGrantedAuthority(CHANNEL_ROLE));
+            }
+            return authorities;
+        });
+        return converter;
+    }
+}

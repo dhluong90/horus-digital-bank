@@ -1,0 +1,33 @@
+name: status_rejected_over_limit
+description: A transfer over the daily limit reads back as REJECTED with LIMIT_EXCEEDED and the reason text
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD00000000000000000000C2
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C2
+    status: REJECTED
+    paymentType: INTERNAL_TRANSFER
+    debtorAccountId: acc_01JD00000000000000000000A1
+    creditorAccountId: acc_01JD00000000000000000000A2
+    instructedAmount:
+      currency: SGD
+      amountMinor: 350000
+    reasonCode: LIMIT_EXCEEDED
+    reasonMessage: This payment would take your transfers for the day above the daily limit.
+    createdAt: "2026-11-26T09:05:00Z"
+    completedAt: "2026-11-26T09:05:01Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.createdAt
+        type: by_regex
+        value: "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*"
+      - path: $.completedAt
+        type: by_regex
+        value: "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*"

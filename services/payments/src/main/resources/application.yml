@@ -19,6 +19,8 @@ logging:
 spring:
   application:
     name: payments
+  jackson:
+    default-property-inclusion: non_null
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/payments}?currentSchema=payments
     username: ${DB_USER:payments}
@@ -27,3 +29,19 @@ spring:
     schemas: payments
     default-schema: payments
     create-schemas: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+
+horus:
+  security:
+    enabled: ${HORUS_SECURITY_ENABLED:true}
+    issuer: ${OIDC_ISSUER:}
+    jwks-uri: ${OIDC_JWKS_URI:}
+  events:
+    topic: payments.events.v1
+    source: payments
+    outbox-table: pay_outbox
+    relay-enabled: ${EVENTS_RELAY_ENABLED:true}
+
+payments:
+  business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}

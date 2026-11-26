@@ -42,10 +42,24 @@ const baseUrl = typeof location === 'undefined' ? 'http://localhost' : location.
 // fetch is looked up per call so test doubles installed after import are honoured.
 const common = { baseUrl, credentials: 'include' as const, fetch: (req: Request) => globalThis.fetch(req) };
 
+/** Fired when a call other than sign-in answers 401: the session is over, so the app goes back to sign-in. */
+export const sessionEvents = new EventTarget();
+export const SESSION_EXPIRED = 'session-expired';
+
+export const unauthorized: Middleware = {
+  onResponse({ request, response }) {
+    if (response.status === 401 && !new URL(request.url).pathname.startsWith('/v1/sessions')) {
+      sessionEvents.dispatchEvent(new Event(SESSION_EXPIRED));
+    }
+  },
+};
+
 export const customerApi = createClient<CustomerPaths>(common);
 export const paymentsApi = createClient<PaymentsPaths>(common);
 customerApi.use(traceparent);
 paymentsApi.use(traceparent);
+customerApi.use(unauthorized);
+paymentsApi.use(unauthorized);
 
 export function toApiError(error: unknown, status: number): ApiError {
   if (error && typeof error === 'object') {

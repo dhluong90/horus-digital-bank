@@ -23,6 +23,7 @@ export const en = {
   'signin.submit': 'Log in',
   'signin.working': 'Logging in',
   'signin.wrong': 'That username or password is not right. Please try again.',
+  'signin.expired': 'Your session has ended. Please log in again to continue.',
   'signin.unavailable': 'We cannot reach the bank right now. Please try again in a moment.',
   'home.accounts': 'Your accounts',
   'home.availableNow': 'Available now',

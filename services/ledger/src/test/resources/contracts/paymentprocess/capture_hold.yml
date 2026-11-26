@@ -1,0 +1,29 @@
+name: capture_hold
+description: Capturing the placed hold posts the balanced journal to Alice's Savings account and returns its id
+request:
+  method: POST
+  url: /api/v1/holds/hld_01JD0000000000000000000H01:capture
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-capture-1
+  body:
+    creditAccountId: acc_01JD00000000000000000000A2
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    journalId: jnl_01JD0000000000000000000J01
+    status: POSTED
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.journalId
+        type: by_regex
+        value: "jnl_[0-9A-Z]{26}"

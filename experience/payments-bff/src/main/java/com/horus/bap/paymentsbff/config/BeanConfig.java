@@ -1,17 +1,46 @@
 package com.horus.bap.paymentsbff.config;
 
-import com.horus.bap.paymentsbff.application.port.in.PingUseCase;
-import com.horus.bap.paymentsbff.application.port.out.DownstreamPingPort;
-import com.horus.bap.paymentsbff.application.service.PingService;
-import java.util.List;
+import com.horus.bap.paymentsbff.adapter.in.kafka.PaymentEventListener;
+import com.horus.bap.paymentsbff.adapter.out.paymentprocess.RestPaymentProcess;
+import com.horus.bap.paymentsbff.application.port.in.PaymentUpdates;
+import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.service.PaymentUpdateHub;
+import com.horus.bap.paymentsbff.application.service.PaymentsService;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.ObjectMapper;
 
 @Configuration
+@EnableScheduling
+@EnableConfigurationProperties(ProcessProperties.class)
 class BeanConfig {
 
     @Bean
-    PingUseCase pingUseCase(List<DownstreamPingPort> downstreams) {
-        return new PingService(downstreams);
+    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json) {
+        // HTTP/1.1 only: the JDK client otherwise offers an h2c upgrade on POST bodies, which some servers answer with RST_STREAM.
+        var factory = new JdkClientHttpRequestFactory(
+                java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build());
+        factory.setReadTimeout(props.readTimeout());
+        return new RestPaymentProcess(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json);
+    }
+
+    @Bean
+    PaymentsUseCase paymentsUseCase(PaymentProcess process) {
+        return new PaymentsService(process);
+    }
+
+    @Bean
+    PaymentUpdates paymentUpdates() {
+        return new PaymentUpdateHub();
+    }
+
+    @Bean
+    PaymentEventListener paymentEventListener(ObjectMapper json, PaymentUpdates updates) {
+        return new PaymentEventListener(json, updates);
     }
 }

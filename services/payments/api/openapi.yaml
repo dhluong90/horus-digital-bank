@@ -1,0 +1,453 @@
+openapi: 3.1.0
+info:
+  title: payments
+  version: 0.1.0
+  description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` only, with a service token
+
+    (client `services`). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
+
+    Every POST is idempotent on `(tenant, operation, key)` in this service''s database. Publishes `payments.events.v1` through its outbox.
+
+    `partyId` is a trusted field here because the caller is the Process layer; the tenant is never in a body (AP-17).
+
+    '
+tags:
+- name: payment-orders
+  description: Create an order and record its outcome.
+paths:
+  /api/v1/payment-orders:
+    post:
+      operationId: createPaymentOrder
+      tags:
+      - payment-orders
+      summary: Create a payment order
+      description: 'Creates the order in status `CREATED` and returns it with `projectedDailyTotal`: the sum of the party''s `INTERNAL_TRANSFER`
+        orders of the
+
+        business day that are `CREATED` or `COMPLETED`, plus this one. The limit rule set reads that figure. Emits `payments.order.created.v1`.
+
+        The same key and body returns the stored order with `200` and `Idempotency-Replayed: true`.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentOrderRequest'
+      responses:
+        '201':
+          description: Order created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '200':
+          description: Replay of an earlier request with the same key; the stored order.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-orders/{paymentId}:
+    get:
+      operationId: getPaymentOrder
+      tags:
+      - payment-orders
+      summary: Read a payment order
+      description: Returns the order of the caller's tenant. Another tenant's order answers `404`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+  /api/v1/payment-orders/{paymentId}:complete:
+    post:
+      operationId: completePaymentOrder
+      tags:
+      - payment-orders
+      summary: Record that the money moved
+      description: CREATED to COMPLETED, with the hold and the journal that moved the money. Emits `payments.order.completed.v1`. Completing a
+        COMPLETED order with the same key is a replay; completing a REJECTED order answers `409`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteOrder'
+      responses:
+        '200':
+          description: The completed order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-orders/{paymentId}:reject:
+    post:
+      operationId: rejectPaymentOrder
+      tags:
+      - payment-orders
+      summary: Record that no money moved
+      description: CREATED to REJECTED, with the reason. A rejected order no longer counts toward the daily total. Emits `payments.order.rejected.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectOrder'
+            examples:
+              overLimit:
+                value:
+                  reasonCode: LIMIT_EXCEEDED
+                  reasonMessage: This payment would take today's total above your daily limit.
+      responses:
+        '200':
+          description: The rejected order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            payments:write: Create payments and drive their order and ledger steps
+            payments:read: Read payments and their status
+  parameters:
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      description: Payment id, type-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^pmt_[0-9A-Z]{26}$
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed
+        true.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Set by the edge, passed unchanged (AP-15).
+      schema:
+        type: string
+  responses:
+    Problem400:
+      description: Malformed request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found, or not yours.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: The first request with this Idempotency-Key is still running (IDEMPOTENCY_IN_FLIGHT, Retry-After 1), or the resource is in
+        a state that does not allow the transition.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or a business
+        rule refused the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    PaymentType:
+      type: string
+      enum:
+      - INTERNAL_TRANSFER
+    OrderState:
+      type: string
+      enum:
+      - CREATED
+      - COMPLETED
+      - REJECTED
+    PaymentOrderRequest:
+      type: object
+      required:
+      - paymentId
+      - paymentType
+      - partyId
+      - debtorAccountId
+      - creditorAccountId
+      - instructedAmount
+      - uetr
+      properties:
+        paymentId:
+          type: string
+          pattern: ^pmt_[0-9A-Z]{26}$
+          description: Minted by the Process layer so a retry reuses it
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+        partyId:
+          type: string
+          example: C-1001
+        debtorAccountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+        creditorAccountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        remittanceInformation:
+          type: string
+          maxLength: 140
+        endToEndId:
+          type: string
+          maxLength: 35
+        uetr:
+          type: string
+          format: uuid
+    PaymentOrder:
+      type: object
+      required:
+      - paymentId
+      - status
+      - paymentType
+      - partyId
+      - instructedAmount
+      - projectedDailyTotal
+      - uetr
+      - createdAt
+      properties:
+        paymentId:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderState'
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+        partyId:
+          type: string
+        debtorAccountId:
+          type: string
+        creditorAccountId:
+          type: string
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        projectedDailyTotal:
+          $ref: '#/components/schemas/Money'
+        remittanceInformation:
+          type: string
+        holdId:
+          type: string
+          pattern: ^hld_[0-9A-Z]{26}$
+        journalId:
+          type: string
+          pattern: ^jnl_[0-9A-Z]{26}$
+        reasonCode:
+          type: string
+        reasonMessage:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+    CompleteOrder:
+      type: object
+      required:
+      - holdId
+      - journalId
+      properties:
+        holdId:
+          type: string
+          pattern: ^hld_[0-9A-Z]{26}$
+        journalId:
+          type: string
+          pattern: ^jnl_[0-9A-Z]{26}$
+    RejectOrder:
+      type: object
+      required:
+      - reasonCode
+      - reasonMessage
+      properties:
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          example: LIMIT_EXCEEDED
+        reasonMessage:
+          type: string
+          maxLength: 200
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 20000 is SGD 200.00 (AP-12)
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

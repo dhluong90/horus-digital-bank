@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ApiError } from './api/client';
+import { useEffect, useState } from 'react';
+import { ApiError, SESSION_EXPIRED, sessionEvents } from './api/client';
 import { useHome, useSignOut } from './api/queries';
 import { AppBar, TabBar, type Tab } from './components/Chrome';
 import { SignIn } from './features/auth/SignIn';
@@ -13,10 +13,16 @@ type Overlay = null | 'transfer' | 'paynow' | 'bills';
 
 export function App() {
   const home = useHome();
-  const signedOut = home.error instanceof ApiError && home.error.problem.status === 401;
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const on = () => setExpired(true);
+    sessionEvents.addEventListener(SESSION_EXPIRED, on);
+    return () => sessionEvents.removeEventListener(SESSION_EXPIRED, on);
+  }, []);
+  const signedOut = expired || (home.error instanceof ApiError && home.error.problem.status === 401);
   return (
     <div className="stage">
-      <div className="screen">{signedOut ? <SignIn /> : <Signed />}</div>
+      <div className="screen">{signedOut ? <SignIn expired={expired} onSignedIn={() => setExpired(false)} /> : <Signed />}</div>
     </div>
   );
 }

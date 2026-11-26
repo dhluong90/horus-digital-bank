@@ -1,6 +1,14 @@
 server:
   port: ${PORT:8081}
   shutdown: graceful
+  servlet:
+    session:
+      cookie:
+        # The session cookie and XSRF-TOKEN only over https in a shared environment. Browsers accept a secure cookie
+        # from http://localhost, so the default also works for the local demo.
+        secure: ${SESSION_COOKIE_SECURE:true}
+        same-site: lax
+
 
 management:
   endpoints:
@@ -28,11 +36,37 @@ spring:
     default-schema: payment_process
     create-schemas: true
 
-# The Horus engines are on the classpath but switched off in the skeleton. They need a host security chain (OIDC
-# resource server) and a tenant resolver, which arrive with the first payment feature. Switch both to true then.
 horus:
+  security:
+    # The Keycloak realm horus-bank. OIDC_JWKS_URI is the address this service reads the keys from; OIDC_ISSUER is the
+    # public address that appears in the token. With no jwks-uri the service refuses to start.
+    jwks-uri: ${OIDC_JWKS_URI:}
+    issuer: ${OIDC_ISSUER:}
   bpm:
+    host-id: payment-process
+    cockpit:
+      host-label: Payment process
+      environment: ${COCKPIT_ENVIRONMENT:demo}
     processes:
-      enabled: false
+      definitions:
+        locations:
+          - classpath:processes/payment-order.bpmn
+      security:
+        role-permissions:
+          # A payment-channel token (scope payments:write) may start a process and read it.
+          ROLE_PAYMENT_CHANNEL: [processes:start, processes:read]
+          ROLE_PAYMENT_OPS: [processes:read, processes:incident:manage]
     rules:
-      enabled: false
+      security:
+        role-permissions:
+          ROLE_PAYMENT_CHANNEL: [rules:evaluate, rules:log:read]
+          ROLE_PAYMENT_OPS: [rules:read, rules:log:read]
+
+payment-process:
+  downstream:
+    payments-url: ${PAYMENTS_URL:http://localhost:8082}
+    ledger-url: ${LEDGER_URL:http://localhost:8083}
+    # The client-credentials call of this service to payments and ledger. Blank turns service sign-in off.
+    token-uri: ${SERVICE_TOKEN_URI:}
+    client-id: ${SERVICES_CLIENT_ID:services}
+    client-secret: ${SERVICES_CLIENT_SECRET:}

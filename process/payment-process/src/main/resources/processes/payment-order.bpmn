@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- payment-order: the one payment process. Create the order, apply the daily limit rule set pay-limits, place a hold,
+     post and sync to the core, complete or reject. Remote steps call the payments and ledger services outside any
+     database transaction. A refusal (limit, funds, core down) is data and routes to the reject path; a technical failure
+     is retried and then becomes an incident the operator sees in the cockpit. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+                  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+                  xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_payment-order"
+                  targetNamespace="urn:horus-bank:payments"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:process id="payment-order" name="Payment order" isExecutable="true">
+    <bpmn:startEvent id="start" name="Payment requested"/>
+    <bpmn:serviceTask id="create-order" name="Create the payment order" horus:mode="remote" horus:handler="payments.createOrder" horus:resultVariable="order">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="paymentType" value="${instance.paymentType}"/>
+          <horus:input name="customerId" value="${instance.customerId}"/>
+          <horus:input name="debtorAccountId" value="${instance.debtorAccountId}"/>
+          <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+          <horus:input name="currency" value="${instance.currency}"/>
+          <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+          <horus:input name="remittance" value="${instance.remittance}"/>
+          <horus:input name="endToEndId" value="${instance.endToEndId}"/>
+          <horus:input name="uetr" value="${instance.uetr}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="check-limit" name="Check the daily limit" horus:ruleSet="pay-limits" horus:resultVariable="limit">
+        <bpmn:extensionElements>
+          <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
+        </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="record-limit" name="Record the limit decision" horus:handler="case.recordLimit">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="decisionId" value="${instance.limit.decisionId}"/>
+          <horus:input name="outcome" value="${instance.limit.outcome}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="limit-gw" name="Within the limit?" default="limit-declined"/>
+    <bpmn:serviceTask id="place-hold" name="Place a hold" horus:mode="remote" horus:handler="ledger.placeHold" horus:resultVariable="hold">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="debtorAccountId" value="${instance.debtorAccountId}"/>
+          <horus:input name="currency" value="${instance.currency}"/>
+          <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="hold-gw" name="Funds held?" default="hold-refused"/>
+    <bpmn:serviceTask id="capture" name="Post and sync to the core" horus:mode="remote" horus:handler="ledger.capture" horus:resultVariable="journal">
+        <bpmn:extensionElements>
+          <horus:input name="holdId" value="${instance.hold.holdId}"/>
+          <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="complete-order" name="Complete the order" horus:mode="remote" horus:handler="payments.completeOrder" horus:resultVariable="completed">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="holdId" value="${instance.hold.holdId}"/>
+          <horus:input name="journalId" value="${instance.journal.journalId}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="finish-completed" name="Record the result" horus:handler="case.finish">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="status" value="COMPLETED"/>
+          <horus:input name="holdId" value="${instance.hold.holdId}"/>
+          <horus:input name="journalId" value="${instance.journal.journalId}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-completed" name="Transfer completed"/>
+    <bpmn:serviceTask id="reject-limit" name="Reject the order (limit)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="reasonCode" value="${instance.limit.reasonCode}"/>
+          <horus:input name="reasonMessage" value="${instance.limit.reasonMessage}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-hold" name="Reject the order (hold)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="reasonCode" value="${instance.hold.reasonCode}"/>
+          <horus:input name="reasonMessage" value="${instance.hold.reasonMessage}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="finish-rejected" name="Record the rejection" horus:handler="case.finish">
+        <bpmn:extensionElements>
+          <horus:input name="paymentId" value="${instance.paymentId}"/>
+          <horus:input name="status" value="REJECTED"/>
+          <horus:input name="reasonCode" value="${instance.rejected.reasonCode}"/>
+          <horus:input name="reasonMessage" value="${instance.rejected.reasonMessage}"/>
+        </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-rejected" name="Transfer rejected"/>
+    <bpmn:sequenceFlow id="start__create-order" sourceRef="start" targetRef="create-order"/>
+    <bpmn:sequenceFlow id="create-order__check-limit" sourceRef="create-order" targetRef="check-limit"/>
+    <bpmn:sequenceFlow id="check-limit__record-limit" sourceRef="check-limit" targetRef="record-limit"/>
+    <bpmn:sequenceFlow id="record-limit__limit-gw" sourceRef="record-limit" targetRef="limit-gw"/>
+    <bpmn:sequenceFlow id="limit-gw__place-hold" sourceRef="limit-gw" targetRef="place-hold">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limit.outcome == 'ALLOW'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="limit-declined" name="no" sourceRef="limit-gw" targetRef="reject-limit"/>
+    <bpmn:sequenceFlow id="place-hold__hold-gw" sourceRef="place-hold" targetRef="hold-gw"/>
+    <bpmn:sequenceFlow id="hold-gw__capture" sourceRef="hold-gw" targetRef="capture">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">hold.outcome == 'HELD'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="hold-refused" name="no" sourceRef="hold-gw" targetRef="reject-hold"/>
+    <bpmn:sequenceFlow id="capture__complete-order" sourceRef="capture" targetRef="complete-order"/>
+    <bpmn:sequenceFlow id="complete-order__finish-completed" sourceRef="complete-order" targetRef="finish-completed"/>
+    <bpmn:sequenceFlow id="finish-completed__end-completed" sourceRef="finish-completed" targetRef="end-completed"/>
+    <bpmn:sequenceFlow id="reject-limit__finish-rejected" sourceRef="reject-limit" targetRef="finish-rejected"/>
+    <bpmn:sequenceFlow id="reject-hold__finish-rejected" sourceRef="reject-hold" targetRef="finish-rejected"/>
+    <bpmn:sequenceFlow id="finish-rejected__end-rejected" sourceRef="finish-rejected" targetRef="end-rejected"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_payment-order">
+    <bpmndi:BPMNPlane id="Plane_payment-order" bpmnElement="payment-order">
+      <bpmndi:BPMNShape id="start_di" bpmnElement="start"><dc:Bounds x="40" y="200" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="create-order_di" bpmnElement="create-order"><dc:Bounds x="130" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="check-limit_di" bpmnElement="check-limit"><dc:Bounds x="290" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="record-limit_di" bpmnElement="record-limit"><dc:Bounds x="450" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="limit-gw_di" bpmnElement="limit-gw" isMarkerVisible="true"><dc:Bounds x="610" y="193" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="place-hold_di" bpmnElement="place-hold"><dc:Bounds x="710" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="hold-gw_di" bpmnElement="hold-gw" isMarkerVisible="true"><dc:Bounds x="870" y="193" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="capture_di" bpmnElement="capture"><dc:Bounds x="970" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="complete-order_di" bpmnElement="complete-order"><dc:Bounds x="1130" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="finish-completed_di" bpmnElement="finish-completed"><dc:Bounds x="1290" y="178" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="end-completed_di" bpmnElement="end-completed"><dc:Bounds x="1450" y="200" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="reject-limit_di" bpmnElement="reject-limit"><dc:Bounds x="710" y="360" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="reject-hold_di" bpmnElement="reject-hold"><dc:Bounds x="970" y="360" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="finish-rejected_di" bpmnElement="finish-rejected"><dc:Bounds x="1290" y="360" width="130" height="80"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="end-rejected_di" bpmnElement="end-rejected"><dc:Bounds x="1450" y="382" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="start__create-order_di" bpmnElement="start__create-order"><di:waypoint x="76" y="218"/><di:waypoint x="130" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="create-order__check-limit_di" bpmnElement="create-order__check-limit"><di:waypoint x="260" y="218"/><di:waypoint x="290" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="check-limit__record-limit_di" bpmnElement="check-limit__record-limit"><di:waypoint x="420" y="218"/><di:waypoint x="450" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="record-limit__limit-gw_di" bpmnElement="record-limit__limit-gw"><di:waypoint x="580" y="218"/><di:waypoint x="610" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="limit-gw__place-hold_di" bpmnElement="limit-gw__place-hold"><di:waypoint x="660" y="218"/><di:waypoint x="710" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="limit-declined_di" bpmnElement="limit-declined"><di:waypoint x="635" y="243"/><di:waypoint x="635" y="400"/><di:waypoint x="710" y="400"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="place-hold__hold-gw_di" bpmnElement="place-hold__hold-gw"><di:waypoint x="840" y="218"/><di:waypoint x="870" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="hold-gw__capture_di" bpmnElement="hold-gw__capture"><di:waypoint x="920" y="218"/><di:waypoint x="970" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="hold-refused_di" bpmnElement="hold-refused"><di:waypoint x="895" y="243"/><di:waypoint x="895" y="400"/><di:waypoint x="970" y="400"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="capture__complete-order_di" bpmnElement="capture__complete-order"><di:waypoint x="1100" y="218"/><di:waypoint x="1130" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="complete-order__finish-completed_di" bpmnElement="complete-order__finish-completed"><di:waypoint x="1260" y="218"/><di:waypoint x="1290" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="finish-completed__end-completed_di" bpmnElement="finish-completed__end-completed"><di:waypoint x="1420" y="218"/><di:waypoint x="1450" y="218"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="reject-limit__finish-rejected_di" bpmnElement="reject-limit__finish-rejected"><di:waypoint x="840" y="400"/><di:waypoint x="1290" y="400"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="reject-hold__finish-rejected_di" bpmnElement="reject-hold__finish-rejected"><di:waypoint x="1100" y="400"/><di:waypoint x="1290" y="400"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="finish-rejected__end-rejected_di" bpmnElement="finish-rejected__end-rejected"><di:waypoint x="1420" y="400"/><di:waypoint x="1450" y="400"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -41,7 +41,7 @@ test('sign in, move SGD 100, see the pushed result and refreshed balances', asyn
 
 test('over the daily limit: the rule message in plain words, money not moved', async ({ page }) => {
   await signIn(page);
-  await transfer(page, '60000');
+  await transfer(page, '3500');
   await page.getByRole('button', { name: /^Move S\$/ }).click();
   await expect(page.getByText('Over your daily limit')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Your money was not moved.')).toBeVisible();

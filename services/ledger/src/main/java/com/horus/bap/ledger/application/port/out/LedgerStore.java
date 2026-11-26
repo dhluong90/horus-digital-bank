@@ -1,0 +1,31 @@
+package com.horus.bap.ledger.application.port.out;
+
+import com.horus.bap.ledger.domain.model.Account;
+import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.Journal;
+import java.util.List;
+import java.util.Optional;
+
+/** Persistence of accounts, holds and journals. Every method is scoped by tenant. */
+public interface LedgerStore {
+
+    List<Account> accountsOfParty(String tenantId, String partyId);
+
+    Optional<Account> account(String tenantId, String accountId);
+
+    void insertHold(Hold hold);
+
+    Optional<Hold> hold(String tenantId, String holdId);
+
+    void updateHoldStatus(Hold hold);
+
+    /** Inserts the journal and its lines. */
+    void insertJournal(Journal journal);
+
+    Optional<Journal> journal(String tenantId, String journalId);
+
+    Optional<Journal> journalOfHold(String tenantId, String holdId);
+
+    /** Marks the journal POSTED and SYNCED and records the sync. */
+    void markJournalPosted(Journal posted);
+}

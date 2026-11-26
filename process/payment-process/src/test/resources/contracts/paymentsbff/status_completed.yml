@@ -1,0 +1,33 @@
+name: status_completed
+description: A finished transfer reads back as COMPLETED with its amount and accounts
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD00000000000000000000C1
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C1
+    status: COMPLETED
+    paymentType: INTERNAL_TRANSFER
+    debtorAccountId: acc_01JD00000000000000000000A1
+    creditorAccountId: acc_01JD00000000000000000000A2
+    instructedAmount:
+      currency: SGD
+      amountMinor: 20000
+    remittanceInformation:
+      unstructured: Top up savings
+    createdAt: "2026-11-26T09:00:00Z"
+    completedAt: "2026-11-26T09:00:01Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.createdAt
+        type: by_regex
+        value: "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*"
+      - path: $.completedAt
+        type: by_regex
+        value: "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*"

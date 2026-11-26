@@ -1,0 +1,599 @@
+openapi: 3.1.0
+info:
+  title: ledger
+  version: 0.1.0
+  description: 'System domain service: the sub-ledger beside the bank core (ADR-0004, model E). The core owns customer balances and holds; the
+    ledger
+
+    keeps the double-entry journal for the digital layer and syncs every hold and posting to the core through the core adapter API
+
+    (`/core/v1`). Account and balance reads are for the signed-in customer (user token, claim `customer_id`). Holds and postings are
+
+    called by `payment-process` with a service token. Every POST is idempotent on `(tenant, operation, key)`; the key is also the idempotency
+    key at the core.
+
+    Publishes `ledger.events.v1` through its outbox.
+
+    '
+tags:
+- name: accounts
+  description: Accounts and balances.
+- name: holds
+  description: Reserve, capture and release funds.
+- name: journals
+  description: Double-entry journals.
+paths:
+  /api/v1/accounts:
+    get:
+      operationId: listAccounts
+      tags:
+      - accounts
+      summary: List the caller's accounts with balances
+      description: Accounts of the party in the token's `customer_id` claim, with balances read from the core on each call.
+      security:
+      - oidc:
+        - accounts:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from `nextCursor`.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: Page size (default 20)
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: One page of accounts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CORE_UNAVAILABLE
+  /api/v1/accounts/{accountId}/balance:
+    get:
+      operationId: getAccountBalance
+      tags:
+      - accounts
+      summary: Read one account's balance
+      description: Ledger and available balance from the core. An account of another party or tenant answers `404`.
+      security:
+      - oidc:
+        - accounts:read
+      parameters:
+      - $ref: '#/components/parameters/AccountId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The balance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+  /api/v1/holds:
+    post:
+      operationId: placeHold
+      tags:
+      - holds
+      summary: Place a hold on an account
+      description: 'Reserves the amount at the core (`placeHold`) and mirrors it in the ledger. Insufficient available funds answer `422 INSUFFICIENT_FUNDS`
+        and place nothing.
+
+        A core that is down answers `503 CORE_UNAVAILABLE` and places nothing (stand-in limit is zero, ADR-0004). Emits `ledger.hold.placed.v1`.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldRequest'
+      responses:
+        '201':
+          description: Hold placed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '200':
+          description: Replay of an earlier request with the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - INSUFFICIENT_FUNDS
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/holds/{holdId}:capture:
+    post:
+      operationId: captureHold
+      tags:
+      - holds
+      summary: Capture a hold into a posting
+      description: 'Posts one balanced journal (debit the held account, credit the creditor account), consumes the hold at the core in the same
+        posting,
+
+        and records the core reference. Emits `ledger.hold.captured.v1` and `ledger.journal.posted.v1`. If the core is down the call answers `503`
+
+        and may be retried with the same key: nothing is recorded and the core posting is idempotent on the key.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/HoldId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureRequest'
+      responses:
+        '200':
+          description: The posted journal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Journal'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HOLD_NOT_FOUND
+      - HOLD_STATE_CONFLICT
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/holds/{holdId}:release:
+    post:
+      operationId: releaseHold
+      tags:
+      - holds
+      summary: Release a hold
+      description: Frees the reserved amount at the core. Releasing a RELEASED hold is a replay; releasing a CAPTURED hold answers `409`. Emits
+        `ledger.hold.released.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/HoldId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The released hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HOLD_NOT_FOUND
+      - HOLD_STATE_CONFLICT
+      - CORE_UNAVAILABLE
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/journals/{journalId}:
+    get:
+      operationId: getJournal
+      tags:
+      - journals
+      summary: Read a journal
+      description: The balanced debit and credit lines of one posting and its core sync status.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: journalId
+        in: path
+        required: true
+        description: Journal id
+        schema:
+          type: string
+          pattern: ^jnl_[0-9A-Z]{26}$
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The journal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Journal'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - JOURNAL_NOT_FOUND
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            accounts:read: Read accounts and balances
+            payments:write: Create payments and drive their order and ledger steps
+            payments:read: Read payments and their status
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Account id, type-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^acc_[0-9A-Z]{26}$
+    HoldId:
+      name: holdId
+      in: path
+      required: true
+      description: Hold id, type-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^hld_[0-9A-Z]{26}$
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed
+        true.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Set by the edge, passed unchanged (AP-15).
+      schema:
+        type: string
+  responses:
+    Problem400:
+      description: Malformed request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found, or not yours.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: The first request with this Idempotency-Key is still running (IDEMPOTENCY_IN_FLIGHT, Retry-After 1), or the resource is in
+        a state that does not allow the transition.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or a business
+        rule refused the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: A downstream service is not available.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Account:
+      type: object
+      required:
+      - accountId
+      - name
+      - maskedNumber
+      - currency
+      - balance
+      - availableBalance
+      properties:
+        accountId:
+          type: string
+        name:
+          type: string
+        maskedNumber:
+          type: string
+          description: Last four digits
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+    AccountList:
+      type: object
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    Balance:
+      type: object
+      required:
+      - accountId
+      - balance
+      - availableBalance
+      - asOf
+      properties:
+        accountId:
+          type: string
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+        asOf:
+          type: string
+          format: date-time
+    HoldRequest:
+      type: object
+      required:
+      - paymentId
+      - accountId
+      - amount
+      properties:
+        paymentId:
+          type: string
+          pattern: ^pmt_[0-9A-Z]{26}$
+        accountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+        amount:
+          $ref: '#/components/schemas/Money'
+    HoldState:
+      type: string
+      enum:
+      - PLACED
+      - CAPTURED
+      - RELEASED
+    Hold:
+      type: object
+      required:
+      - holdId
+      - paymentId
+      - accountId
+      - amount
+      - status
+      - createdAt
+      properties:
+        holdId:
+          type: string
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          $ref: '#/components/schemas/HoldState'
+        createdAt:
+          type: string
+          format: date-time
+    CaptureRequest:
+      type: object
+      required:
+      - creditAccountId
+      properties:
+        creditAccountId:
+          type: string
+          pattern: ^acc_[0-9A-Z]{26}$
+    JournalLine:
+      type: object
+      required:
+      - accountId
+      - direction
+      - amount
+      properties:
+        accountId:
+          type: string
+        direction:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        amount:
+          $ref: '#/components/schemas/Money'
+    Journal:
+      type: object
+      required:
+      - journalId
+      - paymentId
+      - status
+      - coreSyncStatus
+      - lines
+      properties:
+        journalId:
+          type: string
+        paymentId:
+          type: string
+        holdId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+          - POSTED
+        coreSyncStatus:
+          type: string
+          enum:
+          - PENDING
+          - SYNCED
+        coreReference:
+          type: string
+          description: Posting reference at the core
+        lines:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/JournalLine'
+        postedAt:
+          type: string
+          format: date-time
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 20000 is SGD 200.00 (AP-12)
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

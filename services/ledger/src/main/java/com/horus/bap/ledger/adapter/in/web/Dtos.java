@@ -1,0 +1,62 @@
+package com.horus.bap.ledger.adapter.in.web;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.ledger.application.port.in.AccountQuery.AccountView;
+import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.Journal;
+import java.time.Instant;
+import java.util.List;
+
+/** Wire shapes of the ledger API (api/openapi.yaml). Money is {currency, amountMinor}. */
+final class Dtos {
+
+    private Dtos() {
+    }
+
+    record MoneyDto(String currency, long amountMinor) {
+        static MoneyDto of(Money m) {
+            return new MoneyDto(m.currency().getCurrencyCode(), m.minorUnits());
+        }
+
+        Money toMoney() {
+            return Money.ofMinor(currency, amountMinor);
+        }
+    }
+
+    record AccountDto(String accountId, String name, String maskedNumber, String currency, MoneyDto balance, MoneyDto availableBalance) {
+        static AccountDto of(AccountView v) {
+            return new AccountDto(v.account().accountId(), v.account().name(), v.account().maskedNumber(), v.account().currency(),
+                    MoneyDto.of(v.balance()), MoneyDto.of(v.availableBalance()));
+        }
+    }
+
+    record AccountList(List<AccountDto> data, String nextCursor, boolean hasNext) {
+    }
+
+    record BalanceDto(String accountId, MoneyDto balance, MoneyDto availableBalance, Instant asOf) {
+    }
+
+    record HoldRequest(String paymentId, String accountId, MoneyDto amount) {
+    }
+
+    record HoldDto(String holdId, String paymentId, String accountId, MoneyDto amount, String status, Instant createdAt) {
+        static HoldDto of(Hold h) {
+            return new HoldDto(h.holdId(), h.paymentId(), h.accountId(), MoneyDto.of(h.amount()), h.status().name(), h.createdAt());
+        }
+    }
+
+    record CaptureRequest(String creditAccountId) {
+    }
+
+    record LineDto(String accountId, String direction, MoneyDto amount) {
+    }
+
+    record JournalDto(String journalId, String paymentId, String holdId, String status, String coreSyncStatus, String coreReference,
+                      List<LineDto> lines, Instant postedAt) {
+        static JournalDto of(Journal j) {
+            return new JournalDto(j.journalId(), j.paymentId(), j.holdId(), j.status().name(), j.isPosted() ? "SYNCED" : "PENDING",
+                    j.coreReference(), j.lines().stream().map(l -> new LineDto(l.accountId(), l.direction().name(), MoneyDto.of(l.amount()))).toList(),
+                    j.postedAt());
+        }
+    }
+}

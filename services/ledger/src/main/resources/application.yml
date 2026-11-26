@@ -19,6 +19,8 @@ logging:
 spring:
   application:
     name: ledger
+  jackson:
+    default-property-inclusion: non_null
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/ledger}?currentSchema=ledger
     username: ${DB_USER:ledger}
@@ -27,3 +29,22 @@ spring:
     schemas: ledger
     default-schema: ledger
     create-schemas: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+
+horus:
+  security:
+    enabled: ${HORUS_SECURITY_ENABLED:true}
+    issuer: ${OIDC_ISSUER:}
+    jwks-uri: ${OIDC_JWKS_URI:}
+  events:
+    topic: ledger.events.v1
+    source: ledger
+    outbox-table: led_outbox
+    relay-enabled: ${EVENTS_RELAY_ENABLED:true}
+
+ledger:
+  core:
+    url: ${CORE_URL:http://localhost:9090}
+    connect-timeout: 2s
+    read-timeout: 5s

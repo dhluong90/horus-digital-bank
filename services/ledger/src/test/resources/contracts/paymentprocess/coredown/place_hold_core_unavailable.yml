@@ -1,0 +1,28 @@
+name: place_hold_core_unavailable
+description: When the bank core is down the ledger answers 503 CORE_UNAVAILABLE and places nothing
+request:
+  method: POST
+  url: /api/v1/holds
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-hold-core-down
+  body:
+    paymentId: pmt_01JD00000000000000000000P3
+    accountId: acc_01JD00000000000000000000A1
+    amount:
+      currency: SGD
+      amountMinor: 30000
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+response:
+  status: 503
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: CORE_UNAVAILABLE
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

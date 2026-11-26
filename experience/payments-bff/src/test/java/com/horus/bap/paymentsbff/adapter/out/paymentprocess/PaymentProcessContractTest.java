@@ -1,0 +1,72 @@
+package com.horus.bap.paymentsbff.adapter.out.paymentprocess;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.cloud.contract.stubrunner.spring.AutoConfigureStubRunner;
+import org.springframework.cloud.contract.stubrunner.spring.StubRunnerProperties.StubsMode;
+import org.springframework.cloud.contract.stubrunner.spring.StubRunnerPort;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Consumer side of the edge payments-bff to payment-process (D-052). The real {@link RestPaymentProcess} talks to WireMock
+ * stubs generated from the contracts payment-process verifies in its own build; no hand-written mock of the service is used.
+ */
+@SpringBootTest(classes = PaymentProcessContractTest.Empty.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@AutoConfigureStubRunner(ids = "com.horus.bap:payment-process:+:stubs", stubsMode = StubsMode.CLASSPATH)
+class PaymentProcessContractTest {
+
+    static final String EVERYDAY = "acc_01JD00000000000000000000A1";
+    static final String SAVINGS = "acc_01JD00000000000000000000A2";
+
+    @Configuration
+    static class Empty {
+    }
+
+    @StubRunnerPort("com.horus.bap:payment-process") int port;
+
+    private RestPaymentProcess adapter() {
+        var http = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build();
+        var factory = new org.springframework.http.client.JdkClientHttpRequestFactory(http);
+        return new RestPaymentProcess(RestClient.builder().baseUrl("http://localhost:" + port).requestFactory(factory).build(),
+                JsonMapper.builder().build());
+    }
+
+    @Test
+    void startingATransferIsAcceptedAndPending() {
+        var started = adapter().start("alice-token", "contract-start-200",
+                new Start("OWN_TRANSFER", EVERYDAY, SAVINGS, Money.ofMinor("SGD", 20000), "Top up savings"));
+        assertThat(started.paymentId()).startsWith("pmt_");
+        assertThat(started.status()).isEqualTo(State.PENDING);
+        assertThat(started.replay()).isFalse();
+    }
+
+    @Test
+    void aFinishedTransferReadsBackAsCompleted() {
+        var s = adapter().find("alice-token", "pmt_01JD00000000000000000000C1").orElseThrow();
+        assertThat(s.status()).isEqualTo(State.COMPLETED);
+        assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 20000));
+        assertThat(s.fromAccountId()).isEqualTo(EVERYDAY);
+        assertThat(s.reference()).isEqualTo("Top up savings");
+        assertThat(s.completedAt()).isNotNull();
+    }
+
+    @Test
+    void aTransferOverTheDailyLimitReadsBackAsRejectedWithTheLimitReason() {
+        var s = adapter().find("alice-token", "pmt_01JD00000000000000000000C2").orElseThrow();
+        assertThat(s.status()).isEqualTo(State.REJECTED);
+        assertThat(s.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 350000));
+    }
+
+    @Test
+    void anUnknownPaymentIsNotFound() {
+        assertThat(adapter().find("alice-token", "pmt_01JD00000000000000000000X9")).isEmpty();
+    }
+}
