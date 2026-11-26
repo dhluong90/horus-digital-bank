@@ -22,7 +22,7 @@ Flow of an internal transfer: record the case, evaluate `pay-limits` (over the d
 | `SESSION_COOKIE_SECURE` | true | set false for the plain-http laptop demo |
 | `COCKPIT_ENVIRONMENT` | demo | label shown in the cockpit |
 
-The daily limit (S$50,000.00 for an internal transfer) lives in `src/main/resources/rules/pay-limits.yaml`; change it through the rule engine, not in code.
+The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resources/rules/pay-limits.yaml`; change it through the rule engine, not in code.
 
 ## Sample
 

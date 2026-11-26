@@ -97,7 +97,7 @@ class PaymentsBffApiTest {
                 .andExpect(header().string("Retry-After", "1"));
         String other = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB";
         when(process.find(any(), eq(other))).thenReturn(Optional.of(new PaymentStatus(other, State.REJECTED, "OWN_TRANSFER", E, S,
-                Money.ofMinor("SGD", 6000000), null, "LIMIT_EXCEEDED", "This payment would take today's total above your daily limit.",
+                Money.ofMinor("SGD", 350000), null, "LIMIT_EXCEEDED", "This payment would take today's total above your daily limit.",
                 Instant.parse("2026-11-27T09:14:02Z"), null)));
         mvc.perform(get("/v1/payments/" + other).with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.reasonCode").value("LIMIT_EXCEEDED")).andExpect(header().doesNotExist("Retry-After"));
@@ -128,7 +128,7 @@ class PaymentsBffApiTest {
         assertThat(alice).hasSize(1);
         assertThat(alice.get(0).status()).isEqualTo(State.REJECTED);
         assertThat(alice.get(0).reasonCode()).isEqualTo("LIMIT_EXCEEDED");
-        assertThat(alice.get(0).amount()).isEqualTo(Money.ofMinor("SGD", 6000000));
+        assertThat(alice.get(0).amount()).isEqualTo(Money.ofMinor("SGD", 350000));
         assertThat(bob).isEmpty();
         assertThat(otherTenant).isEmpty();
     }
@@ -137,7 +137,7 @@ class PaymentsBffApiTest {
         return "{\"specversion\":\"1.0\",\"type\":\"payments.order." + status.toLowerCase() + ".v1\",\"tenantid\":\"bank-a\","
                 + "\"time\":\"2026-11-27T09:14:02Z\",\"data\":{\"paymentId\":\"" + PMT + "\",\"status\":\"" + status
                 + "\",\"paymentType\":\"INTERNAL_TRANSFER\",\"partyId\":\"C-1001\",\"debtorAccountId\":\"" + E + "\",\"creditorAccountId\":\"" + S
-                + "\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":6000000}"
+                + "\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":350000}"
                 + (reason == null ? "" : ",\"reasonCode\":\"" + reason + "\",\"reasonMessage\":\"Over the limit.\"") + "}}";
     }
 }

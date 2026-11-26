@@ -1,4 +1,4 @@
-# Daily limit for payments. Version 1: an own transfer may not take the party's day total above SGD 50,000.00.
+# Daily limit for payments. Version 1: an own transfer may not take the party's day total above SGD 3,000.00 (POC demo value).
 # Bank staff change the number by publishing a new version through maker-checker; no code changes.
 schemaVersion: 1
 ruleSet: pay-limits
@@ -15,7 +15,7 @@ outputs:
 
 rules:
   - id: LIM-INT-DAILY
-    when: { projectedDailyTotal: "> 50000 SGD" }
+    when: { projectedDailyTotal: "> 3000 SGD" }
     then:
       outcome: "'DECLINE'"
       reasonCode: "'LIMIT_EXCEEDED'"

@@ -37,24 +37,24 @@ wait_done() { # paymentId
   fail "payment $1 still pending"
 }
 
-# 2. S$100 transfer completes and the balances move.
+# 2. S$200 transfer completes and the balances move.
 key="smoke-$(date +%s)-ok"
-first="$(pay "$key" 10000)"; echo "$first" | jq -c .
+first="$(pay "$key" 20000)"; echo "$first" | jq -c .
 id="$(echo "$first" | jq -r .paymentId)"
 done_="$(wait_done "$id")"; echo "$done_" | jq -c .
 [[ "$(echo "$done_" | jq -r .status)" == COMPLETED ]] || fail "transfer did not complete"
 e1="$(balance Everyday)"; s1="$(balance Savings)"
-[[ "$e1" == $((e0 - 10000)) && "$s1" == $((s0 + 10000)) ]] || fail "balances did not move: $e1 / $s1"
+[[ "$e1" == $((e0 - 20000)) && "$s1" == $((s0 + 20000)) ]] || fail "balances did not move: $e1 / $s1"
 echo "OK: COMPLETED, Everyday $e0 -> $e1, Savings $s0 -> $s1"
 
 # 3. Same Idempotency-Key and body returns the same payment, once.
-replay="$(pay "$key" 10000)"
+replay="$(pay "$key" 20000)"
 [[ "$(echo "$replay" | jq -r .paymentId)" == "$id" ]] || fail "replay returned a different payment"
 [[ "$(balance Everyday)" == "$e1" ]] || fail "replay moved money again"
 echo "OK: replay returned $id and moved nothing"
 
-# 4. S$60,000 is over the daily limit: rejected by the rule, no hold placed.
-bad="$(pay "smoke-$(date +%s)-limit" 6000000)"
+# 4. S$3,500 is over the daily limit: rejected by the rule, no hold placed.
+bad="$(pay "smoke-$(date +%s)-limit" 350000)"
 badid="$(echo "$bad" | jq -r .paymentId)"
 rej="$(wait_done "$badid")"; echo "$rej" | jq -c .
 [[ "$(echo "$rej" | jq -r .status)/$(echo "$rej" | jq -r .reasonCode)" == REJECTED/LIMIT_EXCEEDED ]] || fail "over-limit transfer not rejected by the rule"

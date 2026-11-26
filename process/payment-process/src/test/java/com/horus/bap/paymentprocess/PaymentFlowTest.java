@@ -35,7 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * The payment-order process end to end: the real Process Engine and Rule Engine on a real PostgreSQL, with payments and
  * ledger stood in by {@link FakeDownstreams}. Amounts are Alice Tan's (C-1001) from the rule card: S$200.00 goes through,
- * S$60,000.00 is declined by the pay-limits rule set before any hold is placed.
+ * S$3,500.00 is declined by the pay-limits rule set before any hold is placed.
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms", "logging.level.io.github.dhluong90.bpm.process=DEBUG"})
@@ -136,7 +136,7 @@ class PaymentFlowTest {
 
     @Test
     void aTransferOverTheDailyLimitIsDeclinedBeforeAnyHold() throws Exception {
-        MvcResult accepted = start("k-60000", body(6_000_000, FakeDownstreams.SAVINGS));
+        MvcResult accepted = start("k-3500", body(350_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
 
         JsonNode done = awaitFinished(id);
@@ -149,7 +149,9 @@ class PaymentFlowTest {
 
     @Test
     void aRefusedHoldRejectsThePayment() throws Exception {
-        MvcResult accepted = start("k-6000", body(600_000, FakeDownstreams.SAVINGS));
+        // Within the S$3,000 daily limit but above what the account holds: a distinct reason from LIMIT_EXCEEDED.
+        downstream.everydayBalanceMinor = 100_000;
+        MvcResult accepted = start("k-2000", body(200_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
 
         JsonNode done = awaitFinished(id);

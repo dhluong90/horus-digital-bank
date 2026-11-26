@@ -128,7 +128,7 @@ paths:
                     creditorAccountId: acc_01JZ0000000000000000000002
                     instructedAmount:
                       currency: SGD
-                      amountMinor: 6000000
+                      amountMinor: 350000
                     reasonCode: LIMIT_EXCEEDED
                     reasonMessage: This payment would take today's total above your daily limit.
                     limitDecision:
