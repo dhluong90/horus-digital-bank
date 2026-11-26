@@ -1,0 +1,70 @@
+import type { Account } from '../../api/types';
+import { parseAmountInput, pressKey, type Money } from '../../money';
+
+export type Screen = 'accounts' | 'pick-from' | 'pick-to' | 'amount' | 'review' | 'sending' | 'receipt' | 'rejected';
+
+export interface FlowState {
+  screen: Screen;
+  fromId: string;
+  toId: string;
+  text: string;
+  /** One key per user intent. It survives a retry of the same intent and is dropped when the intent changes. */
+  intentKey: string | null;
+  paymentId: string | null;
+  rejection: { code: string | null; message: string | null } | null;
+}
+
+export type Action =
+  | { type: 'goto'; screen: Screen }
+  | { type: 'choose'; leg: 'from' | 'to'; accountId: string }
+  | { type: 'swap' }
+  | { type: 'key'; key: string; currency: string }
+  | { type: 'intent'; key: string }
+  | { type: 'accepted'; paymentId: string }
+  | { type: 'rejected'; code: string | null; message: string | null }
+  | { type: 'retry' };
+
+export function initialFlow(accounts: ReadonlyArray<Account>): FlowState {
+  return {
+    screen: 'accounts',
+    fromId: accounts[0]?.accountId ?? '',
+    toId: accounts[1]?.accountId ?? '',
+    text: '',
+    intentKey: null,
+    paymentId: null,
+    rejection: null,
+  };
+}
+
+export function flowReducer(state: FlowState, action: Action): FlowState {
+  switch (action.type) {
+    case 'goto':
+      return { ...state, screen: action.screen };
+    case 'choose': {
+      const next = action.leg === 'from' ? { fromId: action.accountId } : { toId: action.accountId };
+      const merged = { ...state, ...next, intentKey: null, screen: 'accounts' as const };
+      // Picking the account already used on the other leg swaps the two, so the pair is never the same account.
+      if (merged.fromId === merged.toId) {
+        return action.leg === 'from' ? { ...merged, toId: state.fromId } : { ...merged, fromId: state.toId };
+      }
+      return merged;
+    }
+    case 'swap':
+      return { ...state, fromId: state.toId, toId: state.fromId, intentKey: null };
+    case 'key':
+      return { ...state, text: pressKey(state.text, action.key, action.currency), intentKey: null };
+    case 'intent':
+      return { ...state, intentKey: state.intentKey ?? action.key };
+    case 'accepted':
+      return { ...state, paymentId: action.paymentId, screen: 'sending' };
+    case 'rejected':
+      return { ...state, rejection: { code: action.code, message: action.message }, screen: 'rejected' };
+    case 'retry':
+      return { ...state, screen: 'amount', paymentId: null, rejection: null, intentKey: null };
+  }
+}
+
+export function amountOf(state: FlowState, currency: string): Money | null {
+  const minor = parseAmountInput(state.text, currency);
+  return minor === null ? null : { currency, amountMinor: minor };
+}

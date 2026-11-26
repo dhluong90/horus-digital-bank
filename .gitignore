@@ -31,3 +31,7 @@ coverage/
 .DS_Store
 .AppleDouble
 ._*
+
+# customer-web
+channels/customer-web/test-results/
+channels/customer-web/playwright-report/
