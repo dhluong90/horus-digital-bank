@@ -69,6 +69,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentCaseAccepted'
+        '200':
+          description: Replay. The key was used before with the same body; the original answer is returned and no second payment starts.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentCaseAccepted'
         '400':
           $ref: '#/components/responses/Problem400'
         '401':

@@ -1,0 +1,128 @@
+package com.horus.bap.paymentprocess.config;
+
+import com.horus.bap.commons.web.Idempotency;
+import com.horus.bap.commons.web.IdempotentExecutor;
+import com.horus.bap.commons.web.Ulid;
+import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
+import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
+import com.horus.bap.paymentprocess.adapter.out.http.RestAccountDirectory;
+import com.horus.bap.paymentprocess.adapter.out.http.RestLedgerGateway;
+import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
+import com.horus.bap.paymentprocess.adapter.out.http.ServiceTokenProvider;
+import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
+import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
+import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
+import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
+import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
+import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
+import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.application.service.PaymentService;
+import io.github.dhluong90.bpm.process.api.ProcessEngine;
+import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
+import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
+import io.github.dhluong90.bpm.rules.api.DecisionLogService;
+import java.time.Clock;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.ObjectMapper;
+
+/** Wires the application to its adapters. The engines' own beans come from their starters. */
+@Configuration
+@EnableConfigurationProperties(DownstreamProperties.class)
+class PaymentProcessConfig {
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    CaseStore caseStore(JdbcClient jdbc) {
+        return new JdbcCaseStore(jdbc);
+    }
+
+    @Bean
+    ServiceTokenProvider serviceTokenProvider(DownstreamProperties props, Clock clock) {
+        return new ServiceTokenProvider(props, RestClient.builder(), clock);
+    }
+
+    @Bean
+    PaymentsGateway paymentsGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestPaymentsGateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    LedgerGateway ledgerGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestLedgerGateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    AccountDirectory accountDirectory(DownstreamProperties props) {
+        return new RestAccountDirectory(RestClient.builder(), props);
+    }
+
+    @Bean
+    ProcessLauncher processLauncher(@Lazy ProcessEngine engine) {
+        return new EngineProcessLauncher(engine);
+    }
+
+    @Bean
+    LimitDecisionLookup limitDecisionLookup(DecisionLogService log) {
+        return new EngineLimitDecisionLookup(log);
+    }
+
+    @Bean
+    PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, PaymentsGateway payments,
+                                  LedgerGateway ledger, LimitDecisionLookup decisions, Clock clock) {
+        return new PaymentService(cases, launcher, accounts, payments, ledger, decisions, () -> Ulid.prefixed("pmt"), clock);
+    }
+
+    @Bean
+    IdempotentExecutor idempotentExecutor(JdbcClient jdbc, PlatformTransactionManager tm, ObjectMapper json) {
+        return new IdempotentExecutor(new Idempotency(jdbc, "prc_idempotency"), new TransactionTemplate(tm), json);
+    }
+
+    @Bean
+    ServiceAdapter createOrderStep(PaymentSteps steps) {
+        return PaymentProcessSteps.createOrder(steps);
+    }
+
+    @Bean
+    ServiceAdapter placeHoldStep(PaymentSteps steps) {
+        return PaymentProcessSteps.placeHold(steps);
+    }
+
+    @Bean
+    ServiceAdapter captureStep(PaymentSteps steps) {
+        return PaymentProcessSteps.capture(steps);
+    }
+
+    @Bean
+    ServiceAdapter completeOrderStep(PaymentSteps steps) {
+        return PaymentProcessSteps.completeOrder(steps);
+    }
+
+    @Bean
+    ServiceAdapter rejectOrderStep(PaymentSteps steps) {
+        return PaymentProcessSteps.rejectOrder(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler recordLimitStep(PaymentSteps steps) {
+        return PaymentProcessSteps.recordLimit(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler finishStep(PaymentSteps steps) {
+        return PaymentProcessSteps.finish(steps);
+    }
+}

@@ -1,0 +1,70 @@
+package com.horus.bap.paymentprocess.adapter.out.persistence;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.domain.model.CaseStatus;
+import com.horus.bap.paymentprocess.domain.model.LimitDecision;
+import com.horus.bap.paymentprocess.domain.model.PaymentCase;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.Optional;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+public class JdbcCaseStore implements CaseStore {
+
+    private final JdbcClient jdbc;
+
+    public JdbcCaseStore(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public void insert(PaymentCase c) {
+        jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, "
+                        + "creditor_account_id, amount_minor, currency, remittance_info, end_to_end_id, uetr, status, created_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(c.tenantId(), c.paymentId(), c.customerId(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
+                        c.amount().minorUnits(), c.amount().currency().getCurrencyCode(), c.remittanceInformation(), c.endToEndId(),
+                        c.uetr(), c.status().name(), Timestamp.from(c.createdAt()))
+                .update();
+    }
+
+    @Override
+    public Optional<PaymentCase> find(String tenantId, String paymentId) {
+        return jdbc.sql("SELECT * FROM prc_payment_case WHERE tenant_id = ? AND payment_id = ?").params(tenantId, paymentId)
+                .query(JdbcCaseStore::map).optional();
+    }
+
+    @Override
+    public void update(PaymentCase c) {
+        LimitDecision d = c.limitDecision();
+        jdbc.sql("UPDATE prc_payment_case SET status = ?, reason_code = ?, reason_message = ?, limit_rule_set = ?, "
+                        + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, hold_id = ?, journal_id = ?, completed_at = ? "
+                        + "WHERE tenant_id = ? AND payment_id = ?")
+                .params(c.status().name(), c.reasonCode(), c.reasonMessage(), d == null ? null : d.ruleSet(),
+                        d == null ? null : d.ruleSetVersion(), d == null ? null : d.outcome(), d == null ? null : d.ruleId(),
+                        c.holdId(), c.journalId(), c.completedAt() == null ? null : Timestamp.from(c.completedAt()), c.tenantId(),
+                        c.paymentId())
+                .update();
+    }
+
+    @Override
+    public void setInstanceId(String tenantId, String paymentId, String instanceId) {
+        jdbc.sql("UPDATE prc_payment_case SET instance_id = ? WHERE tenant_id = ? AND payment_id = ?")
+                .params(instanceId, tenantId, paymentId).update();
+    }
+
+    private static PaymentCase map(ResultSet rs, int row) throws SQLException {
+        LimitDecision d = rs.getString("limit_outcome") == null ? null
+                : new LimitDecision(rs.getString("limit_rule_set"), rs.getInt("limit_rule_version"), rs.getString("limit_outcome"),
+                        rs.getString("limit_rule_id"));
+        Timestamp done = rs.getTimestamp("completed_at");
+        return new PaymentCase(rs.getString("tenant_id"), rs.getString("payment_id"), rs.getString("customer_id"),
+                rs.getString("payment_type"), rs.getString("debtor_account_id"), rs.getString("creditor_account_id"),
+                Money.ofMinor(rs.getString("currency"), rs.getLong("amount_minor")), rs.getString("remittance_info"),
+                rs.getString("end_to_end_id"), rs.getString("uetr"), CaseStatus.valueOf(rs.getString("status")),
+                rs.getString("reason_code"), rs.getString("reason_message"), d, rs.getString("instance_id"), rs.getString("hold_id"),
+                rs.getString("journal_id"), rs.getTimestamp("created_at").toInstant(), done == null ? null : done.toInstant());
+    }
+}

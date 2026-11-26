@@ -1,8 +1,10 @@
 package com.horus.bap.commons.web;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 /** The RFC 9457 body every 4xx and 5xx carries (AP-10). */
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record ProblemBody(String type, String title, int status, String code, String detail, String instance,
                           String correlationId, List<Violation> violations) {
 

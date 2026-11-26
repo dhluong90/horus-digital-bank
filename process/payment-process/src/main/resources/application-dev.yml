@@ -1,0 +1,11 @@
+# Local development and the demo stack. The cockpit operator and the rule set seeding exist on this profile only.
+horus:
+  bpm:
+    tenancy:
+      # Session sign-ins carry no tenant claim; the engines serve them for this tenant. Refused outside the dev profile.
+      dev-tenant: bank-a
+    processes:
+      definitions:
+        startup-tenants: [bank-a]
+        # Activates the process definition at start-up without a second approver.
+        auto-approve: true
