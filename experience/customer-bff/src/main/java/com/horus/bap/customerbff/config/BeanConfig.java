@@ -1,9 +1,11 @@
 package com.horus.bap.customerbff.config;
 
+import com.horus.bap.commons.session.SessionRefresher;
 import com.horus.bap.commons.session.SessionStore;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakIdentityProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakProperties;
 import com.horus.bap.customerbff.adapter.out.ledger.RestLedgerAccounts;
+import com.horus.bap.customerbff.adapter.out.session.KeycloakSessionRefresher;
 import com.horus.bap.customerbff.adapter.out.session.RedisSessionAdapter;
 import com.horus.bap.customerbff.application.port.in.AccountsUseCase;
 import com.horus.bap.customerbff.application.port.in.SessionUseCase;
@@ -33,6 +35,11 @@ class BeanConfig {
     @Bean
     IdentityProvider identityProvider(KeycloakProperties props, JwtDecoder decoder, Clock clock) {
         return new KeycloakIdentityProvider(RestClient.builder().build(), decoder, props, clock);
+    }
+
+    @Bean
+    SessionRefresher sessionRefresher(IdentityProvider identity, SessionStore store) {
+        return new KeycloakSessionRefresher(identity, store);
     }
 
     @Bean

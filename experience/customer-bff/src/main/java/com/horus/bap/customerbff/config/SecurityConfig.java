@@ -1,6 +1,7 @@
 package com.horus.bap.customerbff.config;
 
 import com.horus.bap.commons.session.SessionProperties;
+import com.horus.bap.commons.session.SessionRefresher;
 import com.horus.bap.commons.session.SessionStore;
 import com.horus.bap.commons.session.SessionTokenFilter;
 import com.horus.bap.commons.web.ProblemBody;
@@ -28,11 +29,12 @@ import tools.jackson.databind.ObjectMapper;
 class SecurityConfig {
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, SessionStore sessions, SessionProperties props, ObjectMapper json) throws Exception {
+    SecurityFilterChain security(HttpSecurity http, SessionStore sessions, SessionProperties props, SessionRefresher refresher,
+                                 ObjectMapper json) throws Exception {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .addFilterBefore(new SessionTokenFilter(sessions, props), BearerTokenAuthenticationFilter.class)
+                .addFilterBefore(new SessionTokenFilter(sessions, props, refresher, props.refreshMargin(), java.time.Clock.systemUTC()), BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(x -> x
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/", "/index.html", "/assets/**", "/icons/**", "/sw.js",
                                 "/manifest.webmanifest", "/favicon.ico", "/app/**").permitAll()

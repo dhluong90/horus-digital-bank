@@ -7,6 +7,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -25,10 +28,23 @@ public class SessionTokenFilter extends OncePerRequestFilter {
 
     private final SessionStore sessions;
     private final String cookieName;
+    private final SessionRefresher refresher;
+    private final Duration refreshMargin;
+    private final Clock clock;
 
+    /** A reader of sessions: a token that has expired is not passed on, and the request fails as unauthenticated. */
     public SessionTokenFilter(SessionStore sessions, SessionProperties props) {
+        this(sessions, props, null, Duration.ZERO, Clock.systemUTC());
+    }
+
+    /** The owner of sessions: a token that expires within {@code refreshMargin} is renewed before the request goes on. */
+    public SessionTokenFilter(SessionStore sessions, SessionProperties props, SessionRefresher refresher, Duration refreshMargin,
+                              Clock clock) {
         this.sessions = sessions;
         this.cookieName = props.cookieName();
+        this.refresher = refresher;
+        this.refreshMargin = refreshMargin;
+        this.clock = clock;
     }
 
     @Override
@@ -39,13 +55,29 @@ public class SessionTokenFilter extends OncePerRequestFilter {
             return;
         }
         Optional<String> id = cookie(request);
-        Optional<Session> session = id.flatMap(sessions::find);
+        Optional<Session> session = id.flatMap(sessions::find).flatMap(s -> usable(id.get(), s));
         if (session.isEmpty()) {
             chain.doFilter(request, response);
             return;
         }
         request.setAttribute(SESSION_ID_ATTRIBUTE, id.get());
         chain.doFilter(new BearerRequest(request, "Bearer " + session.get().accessToken()), response);
+    }
+
+    /** Renews a token near expiry when there is a refresher; a token that has really expired is never passed on. */
+    private Optional<Session> usable(String id, Session session) {
+        Instant now = clock.instant();
+        if (refresher != null && session.accessTokenExpiresWithin(refreshMargin, now)) {
+            Optional<Session> renewed = refresher.refresh(id, session);
+            if (renewed.isEmpty()) {
+                sessions.delete(id);
+            }
+            return renewed;
+        }
+        if (session.accessTokenExpiresWithin(Duration.ZERO, now)) {
+            return Optional.empty();
+        }
+        return Optional.of(session);
     }
 
     private Optional<String> cookie(HttpServletRequest request) {

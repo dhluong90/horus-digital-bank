@@ -9,7 +9,7 @@ Alice Tan moves S$200 from Everyday to Savings, watches the status, sees both ba
 | Tools | JDK 25, Maven 3.9, Node 22, Docker with Compose v2, `curl`, `jq` |
 | Start | `make demo` from a fresh clone. Takes about 5 minutes the first time (images, jars, PWA bundle) |
 | Ready when | `docker compose -f deploy/compose.yml ps` shows every container `healthy` and the last lines of `make demo` start with `OK:` |
-| PWA | http://localhost:8080 (one origin: PWA and API, through the edge) |
+| PWA | http://localhost:8080 (one origin: PWA and API, through the edge; published on 127.0.0.1 only, so only this laptop can reach it) |
 | Sign-in | user `alice`, password `Alice-demo-1` (demo only; override with `DEMO_USER_PASSWORD` in a git-ignored `.env`) |
 | Keycloak admin | http://localhost:8180, user `admin`, password `admin-demo` (`KEYCLOAK_ADMIN_PASSWORD`) |
 | Engine cockpit | http://127.0.0.1:8081/bpm/cockpit/ , operator `ops`, password `ops-demo-1` (`HORUS_DEMO_PASSWORD`, dev profile only). Published on the laptop loopback only; the edge never routes it |
@@ -27,6 +27,10 @@ Alice Tan moves S$200 from Everyday to Savings, watches the status, sees both ba
 | 5. Balances move | Go back to Home. | Everyday S$4,800.00, Savings S$10,200.00. |
 | 6. Control proof | Transfer S$3,500.00, which takes the day's total above the S$3,000.00 daily limit of the `pay-limits` rule. | The app shows "Over your daily limit" and "Your money was not moved". Balances unchanged. |
 | 7. Cockpit | Follow "Open an instance in the cockpit" below. | The payment-order diagram of that transfer with a tick on every step it passed. The S$3,500.00 transfer shows the tick on "Reject the order (limit)" and not on "Place a hold". |
+
+Do not stop the core mock (the ledger) between the hold and the capture of a transfer. In the POC nothing releases the hold if the capture then fails, so the funds stay held until an operator releases them. Compensation (release the hold, then reject) comes in the MVP.
+
+Sessions: the access token lasts 15 minutes. customer-bff renews it with the refresh token when it is within 2 minutes of expiry (`SESSION_REFRESH_MARGIN`), so a demo longer than 15 minutes keeps working. If the refresh is refused (the Keycloak session ended), the app returns to the log-in screen with "Your session has ended".
 
 Note on step 6: the limit check runs before the hold on funds, so the rejection reason is the limit, not the balance. The limit is S$3,000.00 per day (Alice holds S$4,800.00 after step 5, so her balance would cover S$3,500.00: only the limit stops it) (rule `LIM-INT-DAILY` in `process/payment-process/src/main/resources/rules/pay-limits.yaml`; a business owner changes it through the rule engine, not in code).
 

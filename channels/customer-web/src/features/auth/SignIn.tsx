@@ -4,7 +4,7 @@ import { Icon } from '../../components/Icon';
 import { useSignIn } from '../../api/queries';
 import { greetingKey, t } from '../../i18n';
 
-export function SignIn() {
+export function SignIn({ expired = false, onSignedIn }: { expired?: boolean; onSignedIn?: () => void }) {
   const signIn = useSignIn();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -12,11 +12,11 @@ export function SignIn() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (hasInput && !signIn.isPending) signIn.mutate({ username: username.trim(), password });
+    if (hasInput && !signIn.isPending) signIn.mutate({ username: username.trim(), password }, { onSuccess: () => onSignedIn?.() });
   };
 
   const failure = signIn.error;
-  const message = failure ? (failure.problem.status === 401 ? t('signin.wrong') : t('signin.unavailable')) : null;
+  const message = failure ? (failure.problem.status === 401 ? t('signin.wrong') : t('signin.unavailable')) : expired ? t('signin.expired') : null;
 
   return (
     <div className="view welcome">

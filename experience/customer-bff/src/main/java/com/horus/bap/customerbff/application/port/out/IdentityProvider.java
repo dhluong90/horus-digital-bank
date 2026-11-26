@@ -12,6 +12,9 @@ public interface IdentityProvider {
     /** @throws InvalidCredentialsException when the provider refuses the username or password */
     Tokens authenticate(String username, String password);
 
+    /** @return fresh tokens for the same customer; @throws InvalidCredentialsException when the refresh token is no longer accepted */
+    Tokens refresh(String refreshToken);
+
     class InvalidCredentialsException extends RuntimeException {
         public InvalidCredentialsException() {
             super("The username or password is not right.");

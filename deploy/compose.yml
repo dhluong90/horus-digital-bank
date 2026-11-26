@@ -1,5 +1,5 @@
 # HORUS Digital Bank demo stack. Start with `make demo` from the repository root.
-# Only edge-gateway (8080) publishes to the network. Keycloak (8180) and the engine cockpit (8081) are bound to the laptop loopback. Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
+# Edge-gateway (8080), Keycloak (8180) and the engine cockpit (8081) are all bound to the laptop loopback only. Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
 name: horus-digital-bank
 
 x-service: &service
@@ -227,7 +227,7 @@ services:
       PAYMENTS_BFF_URL: http://payments-bff:8085
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       customer-bff: { condition: service_healthy }
       payments-bff: { condition: service_healthy }

@@ -35,6 +35,8 @@ horus:
     # The cookie the edge passes through and both BFFs read. Redis keys are <key-prefix><session id>.
     cookie-name: ${SESSION_COOKIE_NAME:hb_session}
     idle-timeout: 30m
+    # Renew the access token with the refresh token when it expires within this long.
+    refresh-margin: ${SESSION_REFRESH_MARGIN:2m}
     # Set true behind https. The laptop demo runs over plain http on localhost.
     cookie-secure: ${SESSION_COOKIE_SECURE:false}
 

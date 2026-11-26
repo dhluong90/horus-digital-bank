@@ -36,13 +36,32 @@ public class KeycloakIdentityProvider implements IdentityProvider {
 
     @Override
     public Tokens authenticate(String username, String password) {
-        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        form.add("grant_type", "password");
-        form.add("client_id", props.clientId());
-        form.add("client_secret", props.clientSecret());
+        MultiValueMap<String, String> form = form("password");
         form.add("username", username);
         form.add("password", password);
         form.add("scope", "openid");
+        return exchange(form, username);
+    }
+
+    @Override
+    public Tokens refresh(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new InvalidCredentialsException();
+        }
+        MultiValueMap<String, String> form = form("refresh_token");
+        form.add("refresh_token", refreshToken);
+        return exchange(form, "customer");
+    }
+
+    private MultiValueMap<String, String> form(String grantType) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("grant_type", grantType);
+        form.add("client_id", props.clientId());
+        form.add("client_secret", props.clientSecret());
+        return form;
+    }
+
+    private Tokens exchange(MultiValueMap<String, String> form, String nameFallback) {
         TokenResponse r;
         try {
             r = client.post().uri(props.tokenUri()).contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form).retrieve()
@@ -63,7 +82,7 @@ public class KeycloakIdentityProvider implements IdentityProvider {
             throw new InvalidCredentialsException();
         }
         return new Tokens(r.access_token(), r.refresh_token(), Instant.now(clock).plusSeconds(r.expires_in()),
-                new SignedInCustomer(tenant, customer, displayName(jwt, username)));
+                new SignedInCustomer(tenant, customer, displayName(jwt, nameFallback)));
     }
 
     private static String displayName(Jwt jwt, String fallback) {
