@@ -6,10 +6,6 @@ spring:
   application:
     name: @NAME@
   cloud:
-    # Spring Cloud 2026.0 declares Boot 4.2 as its line; the baseline is 4.1.x (D-029). Verifier off until the
-    # baseline moves or a release train for 4.1 exists; the smoke test and the unit tests are the guard meanwhile.
-    compatibility-verifier:
-      enabled: false
     gateway:
       server:
         webflux:

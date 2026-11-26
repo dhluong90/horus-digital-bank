@@ -426,7 +426,7 @@ Libraries: `libs/adapter-sdk` (ports `RailPort` and `CorePort`, ISO-shaped canon
 
 | Topic | Decision |
 |---|---|
-| Runtime (D-029) | Java 25 runtime and toolchain for services, libraries stay at `release 21`, Spring Boot 4.1.x |
+| Runtime (D-029) | Java 25 runtime and toolchain for services, libraries stay at `release 21`, Spring Boot 4.2.x (D-056) |
 | Persistence (D-030) | `JdbcClient` plus Flyway for every service that moves money (Ledger, Payments, `payment-process`). CRUD services without money (Customer, back-office configuration, Notification content) may use JPA inside their persistence adapter. Flyway is mandatory everywhere. JPA is not deprecated; it is unsuited to money paths |
 | Key-value store (D-027) | HORUS is Redis-protocol compatible. The bank chooses Redis or Valkey. The demo and compose use Redis. Docs name Valkey (BSD-3) as an equivalent option |
 | Infrastructure principle | Use the widespread infrastructure: Kafka, Redis, PostgreSQL, so HORUS fits what banks already run. The permissive-licence rule governs code dependencies HORUS ships, not infrastructure the bank operates |
