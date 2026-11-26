@@ -25,10 +25,10 @@ Alice Tan moves S$200 from Everyday to Savings, watches the status, sees both ba
 | 3. Transfer | Tap Transfer. From Everyday, to Savings, amount 200.00, then Review and Confirm. | Review shows fee S$0.00. Confirm returns at once; the screen shows "Sending". |
 | 4. Status | Wait about a second. | The receipt appears, pushed from the server (no refresh). It carries the payment reference. |
 | 5. Balances move | Go back to Home. | Everyday S$4,800.00, Savings S$10,200.00. |
-| 6. Control proof | Transfer an amount above the per-transaction limit of the `pay-limits` rule, for example S$6,000.00. | The app shows "Over your limit" and "Your money was not moved". Balances unchanged. |
+| 6. Control proof | Transfer S$60,000.00, which takes the day's total above the S$50,000.00 daily limit of the `pay-limits` rule. | The app shows "Over your daily limit" and "Your money was not moved". Balances unchanged. |
 | 7. Cockpit | Open the engine cockpit, find the instance by the reference from step 4. | Instance ended, each step with its rule decision; the rejected payment from step 6 shows the `pay-limits` decision that stopped it. |
 
-Note on step 6: the limit check runs before the hold on funds, so the rejection reason is the limit, not the balance. The limit value and the exact wording come from the `pay-limits` rule set seeded in `payment-process` [CONFIRM with the money-path owner when the seed lands].
+Note on step 6: the limit check runs before the hold on funds, so the rejection reason is the limit, not the balance. The limit is S$50,000.00 per day (rule `LIM-INT-DAILY` in `process/payment-process/src/main/resources/rules/pay-limits.yaml`; a business owner changes it through the rule engine, not in code).
 
 ## Same journey with curl
 

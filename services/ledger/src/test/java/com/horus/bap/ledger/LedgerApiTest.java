@@ -42,7 +42,7 @@ class LedgerApiTest {
         r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=ledger");
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
-        r.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/demo-seed");
+        r.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/seed");
     }
 
     @TestConfiguration
@@ -102,7 +102,7 @@ class LedgerApiTest {
         mvc.perform(get("/api/v1/accounts").with(alice()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(2))
-                .andExpect(jsonPath("$.data[0].name").value("Alice Tan, Everyday"))
+                .andExpect(jsonPath("$.data[0].name").value("Everyday"))
                 .andExpect(jsonPath("$.data[0].balance.amountMinor").value(500000))
                 .andExpect(jsonPath("$.data[1].balance.amountMinor").value(1000000));
     }

@@ -29,7 +29,6 @@ spring:
     schemas: ledger
     default-schema: ledger
     create-schemas: true
-    locations: ${FLYWAY_LOCATIONS:classpath:db/migration}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
 
