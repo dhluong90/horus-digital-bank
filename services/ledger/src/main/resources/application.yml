@@ -1,0 +1,29 @@
+server:
+  port: ${PORT:8083}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+spring:
+  application:
+    name: ledger
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ledger}?currentSchema=ledger
+    username: ${DB_USER:ledger}
+    password: ${DB_PASSWORD:horus-demo}
+  flyway:
+    schemas: ledger
+    default-schema: ledger
+    create-schemas: true

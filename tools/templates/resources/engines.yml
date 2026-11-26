@@ -1,0 +1,9 @@
+
+# The Horus engines are on the classpath but switched off in the skeleton. They need a host security chain (OIDC
+# resource server) and a tenant resolver, which arrive with the first payment feature. Switch both to true then.
+horus:
+  bpm:
+    processes:
+      enabled: false
+    rules:
+      enabled: false

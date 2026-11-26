@@ -25,7 +25,50 @@ flowchart LR
 
 ## Status
 
-Planning. The POC is next: one own-account transfer through the four layers on a mock core, at most 2 working days from the moment the design direction is picked. The design direction is pending the product owner's pick; the recommendation is B, Harbour Line. There is no code yet, so there is nothing to build or run. Run instructions will appear here with the POC.
+Planning, with the POC skeleton in place: the build, CI and a local stack that starts with one command. Features arrive per the [roadmap](docs/roadmap.md).
+
+## Quick start
+
+Needs JDK 25, Maven 3.9, Docker with Compose v2, Node 22 (tests only), `curl` and `jq`.
+
+```bash
+git clone https://github.com/dhluong90/horus-digital-bank.git && cd horus-digital-bank
+make demo
+```
+
+`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), the mock core and four services, waits until every container is healthy, then makes one call through the four layers. Expected last line:
+
+```
+OK: customer-bff -> payment-process -> ledger -> core-mock
+```
+
+| Command | What it does |
+|---|---|
+| `make build` | Compiles and runs every unit test (`mvn verify`) |
+| `make test` | `make build` plus the mock core tests |
+| `make demo` | Builds, starts the stack, waits for healthy, runs the smoke call |
+| `make down` | Stops the stack (`docker compose -f deploy/compose.yml down -v` also drops the data) |
+
+Ports on localhost: customer-bff 8080, payment-process 8081, payments 8082, ledger 8083, mock core 9090. Each service answers `/actuator/health`.
+
+### Layout of the skeleton
+
+| Path | Holds |
+|---|---|
+| `libs/horus-commons` | BOM, `common-money`, `common-archrules` (one version, D-034) |
+| `experience/customer-bff`, `process/payment-process`, `services/payments`, `services/ledger` | Hexagonal services (ADR-0002), each with a health endpoint, its own schema and an empty Flyway baseline (the BFF keeps step state in Redis and has no database) |
+| `libs/adapter-sdk/mock-servers/core` | Mock bank core, Node 22, no dependencies, seeded with the demo accounts |
+| `deploy/` | `compose.yml`, `Dockerfile.service`, database init script |
+| `tools/new-service.sh` | `tools/new-service.sh <domain\|process\|bff> <name> [--downstream name:/path]` scaffolds a service; `edge` and `adapter` kinds are not scaffolded yet |
+| `tools/install-engines.sh` | Installs the engines into `~/.m2` |
+
+### The Horus engines
+
+The Process Engine and Rule Engine (`io.github.dhluong90.bpm` 1.0.0, project `dhluong90/horus-Agentic-BPM`) are published as jars and poms attached to the GitHub release `v1.0.0`, not to a Maven registry. `tools/install-engines.sh` downloads them into the local Maven repository; CI and `make` run it first. Only `payment-process` depends on them (`process-engine-spring-boot-starter`, `rule-engine-spring-boot-starter`).
+
+### Demo passwords
+
+Compose uses demo passwords for a laptop. Set `POSTGRES_PASSWORD` and `SERVICE_DB_PASSWORD` in a git-ignored `.env` file to change them. No secret is committed.
 
 ## Documents
 

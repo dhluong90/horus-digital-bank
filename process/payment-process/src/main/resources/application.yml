@@ -1,0 +1,38 @@
+server:
+  port: ${PORT:8081}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+spring:
+  application:
+    name: payment-process
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payment_process}?currentSchema=payment_process
+    username: ${DB_USER:payment_process}
+    password: ${DB_PASSWORD:horus-demo}
+  flyway:
+    schemas: payment_process
+    default-schema: payment_process
+    create-schemas: true
+
+# The Horus engines are on the classpath but switched off in the skeleton. They need a host security chain (OIDC
+# resource server) and a tenant resolver, which arrive with the first payment feature. Switch both to true then.
+horus:
+  bpm:
+    processes:
+      enabled: false
+    rules:
+      enabled: false

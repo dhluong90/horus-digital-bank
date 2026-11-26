@@ -1,0 +1,2 @@
+-- Empty baseline for schema ledger. Flyway is mandatory for every service (D-030).
+-- The first feature adds V2 with its tables; every key and index leads with tenant_id (T-04).
