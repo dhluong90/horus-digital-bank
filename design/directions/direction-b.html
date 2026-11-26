@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harbour Bank, Direction B: Harbour Line</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ground:#F6F4EF; --surface:#FFFFFF; --pale:#EAF2F6; --tint:#D5E6EE; --line-soft:#E4E1D8;
+    --ink:#072536; --ink-2:#38505E; --ink-3:#53666F;
+    --blue:#0B5E83; --blue-deep:#0A3D57;
+    --sun:#F2A900; --coral:#B42318;
+    --disp:'Archivo', system-ui, sans-serif; --sans:'Public Sans', system-ui, sans-serif;
+    --r:12px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:var(--sans);color:var(--ink);background:#ECE9E1;width:2330px;padding:56px 56px 64px}
+  .board-head{display:grid;grid-template-columns:1fr 760px;gap:64px;margin-bottom:48px;align-items:start}
+  .eyebrow{font-family:var(--disp);font-stretch:125%;font-size:14px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--blue)}
+  .board-head h1{font-family:var(--disp);font-stretch:118%;font-weight:800;font-size:60px;line-height:1.05;margin:10px 0 18px;letter-spacing:-.01em}
+  .board-head p{font-size:18px;line-height:1.6;color:var(--ink-2);max-width:900px}
+  .spec{background:var(--surface);border-radius:var(--r);padding:28px 30px;display:grid;gap:22px}
+  .spec h2{font-size:14px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+  .swatches{display:grid;grid-template-columns:6fr 3fr 1fr;height:88px;border-radius:8px;overflow:hidden}
+  .swatches div{padding:12px 14px;font-size:13px;font-weight:600;line-height:1.4;display:flex;flex-direction:column;justify-content:flex-end}
+  .chips{display:flex;gap:10px;flex-wrap:wrap}
+  .chip{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
+  .chip i{width:22px;height:22px;border-radius:5px;display:block;border:1px solid rgba(7,37,54,.12)}
+  .type-row{display:flex;gap:28px;align-items:baseline}
+  .type-row .t1{font-family:var(--disp);font-stretch:115%;font-size:40px;font-weight:800}
+  .type-row .t2{font-size:15px;color:var(--ink-2);line-height:1.5}
+  .row{display:flex;gap:40px}
+  .shot{width:410px}
+  .shot figcaption{margin-top:18px;font-size:16px;font-weight:700;color:var(--ink)}
+  .shot figcaption span{display:block;font-weight:500;color:var(--ink-3);font-size:14px;margin-top:4px}
+
+  .phone{width:410px;height:864px;border-radius:62px;background:#15222A;padding:10px;box-shadow:0 30px 60px -30px rgba(7,37,54,.45)}
+  .screen{position:relative;width:390px;height:844px;border-radius:52px;overflow:hidden;background:var(--ground)}
+  .status{height:50px;display:flex;align-items:center;justify-content:space-between;padding:6px 30px 0 36px;font-size:16px;font-weight:700;color:var(--ink)}
+  .island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:122px;height:35px;border-radius:20px;background:#000}
+  .hi{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:var(--ink);z-index:3}
+  .body{position:absolute;top:50px;left:0;right:0;bottom:0;padding:0 24px}
+  .ic{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter;flex:none}
+  .disp{font-family:var(--disp);font-stretch:112%;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  .caps{font-family:var(--disp);font-stretch:125%;font-weight:700;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
+
+  .btn{display:flex;align-items:center;justify-content:center;gap:10px;height:56px;border-radius:var(--r);font-size:17px;font-weight:700;width:100%}
+  .btn.primary{background:var(--blue);color:#fff}
+  .btn.quiet{color:var(--blue);height:48px;font-size:16px}
+  .btn.outline{border:2px solid var(--blue);color:var(--blue-deep);background:var(--surface)}
+  .dock{position:absolute;left:24px;right:24px;bottom:34px;display:grid;gap:6px}
+  .nav{display:flex;align-items:center;gap:8px;height:52px}
+  .nav .back{width:44px;height:44px;margin-left:-10px;display:grid;place-items:center;color:var(--ink)}
+  .nav h3{font-family:var(--disp);font-stretch:112%;font-size:18px;font-weight:800}
+
+  /* The line */
+  .rail{position:absolute;width:4px;background:var(--blue);border-radius:2px}
+  .rail.todo{background:repeating-linear-gradient(var(--tint) 0 8px,transparent 8px 14px)}
+  .stop{position:absolute;width:20px;height:20px;border-radius:50%;background:var(--surface);border:4px solid var(--blue)}
+  .stop.done{background:var(--blue)}
+  .stop.here{background:var(--sun);border-color:var(--ink);width:24px;height:24px}
+  .stop.todo{border-color:#5E8496}
+
+  /* Login */
+  .word{display:flex;align-items:center;gap:10px;margin-top:20px}
+  .word b{font-family:var(--disp);font-stretch:125%;font-weight:800;font-size:15px;letter-spacing:.14em}
+  .hello{position:absolute;left:66px;top:200px;right:24px}
+  .hello .h{font-size:44px;line-height:1.08}
+  .hello .s{font-size:16px;color:var(--ink-2);margin-top:12px;line-height:1.5}
+  .lastin{position:absolute;left:66px;top:470px;right:24px}
+  .lastin .t{font-size:16px;font-weight:600;margin-top:6px}
+
+  /* Home */
+  .top{display:flex;align-items:center;justify-content:space-between;height:56px}
+  .top .r{display:flex;gap:4px}
+  .iconbtn{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);border-radius:22px}
+  .avatar{width:44px;height:44px;border-radius:22px;background:var(--blue-deep);color:#fff;display:grid;place-items:center;font-weight:700;font-size:15px}
+  .bal{margin-top:16px}
+  .bal .n{font-size:50px;line-height:1.1;margin-top:6px}
+  .bal .n small{font-size:28px}
+  .sub{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:12px 0;border-top:2px solid var(--ink);min-height:52px}
+  .sub .l{font-size:15px;color:var(--ink-2)}
+  .sub .v{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+  .hline{position:relative;margin-top:22px;height:96px}
+  .hline .track{position:absolute;left:28px;right:28px;top:26px;height:4px;background:var(--blue)}
+  .hline .stations{position:relative;display:grid;grid-template-columns:repeat(4,1fr)}
+  .station{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:14px;font-weight:700;height:96px}
+  .station .c{width:56px;height:56px;border-radius:50%;background:var(--surface);border:4px solid var(--blue);display:grid;place-items:center;color:var(--blue-deep)}
+  .tt{margin-top:10px}
+  .tt .head{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:6px}
+  .tt .rowi{display:grid;grid-template-columns:64px 1fr auto;gap:10px;align-items:center;min-height:50px;border-top:1px solid var(--line-soft)}
+  .tt .time{font-family:var(--disp);font-stretch:100%;font-weight:600;font-size:14px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .tt .who{font-size:15px;font-weight:600}
+  .tt .who small{display:block;font-size:13px;font-weight:500;color:var(--ink-3);margin-top:1px}
+  .tt .amt{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+  .tabs{position:absolute;left:0;right:0;bottom:0;height:86px;background:var(--surface);border-top:2px solid var(--ink);display:grid;grid-template-columns:repeat(4,1fr);padding:8px 8px 0}
+  .tab{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-weight:700;color:var(--ink-3);height:52px;justify-content:center}
+  .tab.on{color:var(--blue)}
+
+  /* PayNow */
+  .leg{position:absolute;left:66px;right:24px}
+  .field{display:flex;align-items:center;justify-content:space-between;height:56px;border:2px solid var(--ink);border-radius:var(--r);padding:0 14px;background:var(--surface);margin-top:8px}
+  .field .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .match{display:flex;align-items:center;gap:10px;margin-top:10px}
+  .match .n{font-family:var(--disp);font-stretch:112%;font-size:19px;font-weight:800;letter-spacing:.02em}
+  .match .s{font-size:13px;color:var(--ink-2)}
+  .ok{width:24px;height:24px;border-radius:50%;background:var(--blue);display:grid;place-items:center;color:#fff;flex:none}
+  .amount{font-size:52px;line-height:1.1;margin-top:4px;border-bottom:4px solid var(--blue);padding-bottom:6px}
+  .amount small{font-size:30px;color:var(--ink-2)}
+  .caret{display:inline-block;width:3px;height:44px;background:var(--ink);vertical-align:-4px;margin-left:4px}
+  .hint{font-size:13px;color:var(--ink-3);margin-top:8px}
+  .acct{display:flex;align-items:center;justify-content:space-between;min-height:56px;margin-top:4px}
+  .acct .n{font-size:17px;font-weight:700}
+  .acct .s{font-size:13px;color:var(--ink-3);margin-top:2px}
+
+  /* Review */
+  .big{font-size:56px;line-height:1.05;margin-top:10px}
+  .big small{font-size:32px}
+  .route{position:relative;margin-top:20px;height:150px}
+  .route .p{position:absolute;left:42px;right:0}
+  .route .p .n{font-size:17px;font-weight:700}
+  .route .p .s{font-size:14px;color:var(--ink-3);margin-top:2px}
+  .note{display:flex;gap:16px;margin-top:4px;padding:12px 0;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);font-size:15px;color:var(--ink-2)}
+  .note b{color:var(--ink)}
+  .stepup{position:absolute;left:0;right:0;bottom:0;background:var(--pale);border-top:2px solid var(--ink);padding:20px 24px 34px}
+  .stepup .t{font-family:var(--disp);font-stretch:112%;font-size:20px;font-weight:800}
+  .stepup .s{font-size:14px;color:var(--ink-2);margin-top:4px;line-height:1.45}
+  .stepup .btns{display:grid;gap:2px;margin-top:16px}
+  .timer{font-size:13px;color:var(--ink-3);text-align:center}
+
+  /* Success */
+  .terminus{position:absolute;left:24px;top:150px;width:64px;height:64px;border-radius:50%;background:var(--blue);display:grid;place-items:center;color:#fff;border:6px solid var(--pale);box-sizing:content-box;margin-left:-6px}
+  .arr{position:absolute;left:112px;right:24px;top:150px}
+  .arr .n{font-size:52px;line-height:1.05;margin-top:6px}
+  .arr .n small{font-size:30px}
+  .arr .to{font-size:17px;margin-top:8px;color:var(--ink-2)}
+  .arr .to b{color:var(--ink);font-family:var(--disp);font-stretch:112%;font-weight:800;letter-spacing:.02em}
+  .times{position:absolute;left:24px;right:24px;top:360px}
+  .times .rowi{display:grid;grid-template-columns:84px 1fr;gap:12px;align-items:baseline;padding:12px 0;border-top:1px solid var(--line-soft);font-size:15px}
+  .times .rowi .k{font-family:var(--disp);font-stretch:100%;font-weight:600;color:var(--ink-3);font-size:14px}
+  .times .rowi .v{font-weight:600}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="mark" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5 14c2.3-2 4.7-2 7 0s4.7 2 7 0"/></symbol>
+    <symbol id="face" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16c1.5 1 3.5 1 5 0"/></symbol>
+    <symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5h4"/></symbol>
+    <symbol id="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="1.5"/><path d="M11 18h2"/></symbol>
+    <symbol id="swap" viewBox="0 0 24 24"><path d="M5 9h13l-3-3M19 15H6l3 3"/></symbol>
+    <symbol id="bill" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+    <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.3c1.6.6 2.7 2.1 3 4.7"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z"/></symbol>
+    <symbol id="home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M8 7h12M8 12h12M8 17h12M4 7h.5M4 12h.5M4 17h.5"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="sig" viewBox="0 0 64 13"><g fill="currentColor" stroke="none"><rect x="0" y="9" width="3" height="4" rx="1"/><rect x="5" y="6" width="3" height="7" rx="1"/><rect x="10" y="3" width="3" height="10" rx="1"/><rect x="15" y="0" width="3" height="13" rx="1"/><path d="M33 3.5c2.6-2.3 6.4-2.3 9 0l-1.3 1.4a4.8 4.8 0 0 0-6.4 0zM35.6 6.3a3 3 0 0 1 3.8 0L37.5 8.4z"/><rect x="46" y="1" width="15" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="48" y="3" width="10" height="7" rx="1.5"/><rect x="62" y="4.5" width="1.6" height="4" rx=".8"/></g></symbol>
+  </defs>
+</svg>
+
+<header class="board-head">
+  <div>
+    <div class="eyebrow">Harbour Bank · Direction B</div>
+    <h1>Harbour Line</h1>
+    <p>Confident and orderly, like a good MRT map. Every payment is a short trip drawn as a line: it starts at your account, stops at the payee, and ends at "Arrived". Singaporeans read line diagrams every day, so progress needs no stepper or explaining. Wide signage type, timetable rows and a deep harbour blue make it feel public, reliable and fast. The single marigold dot means "you are here" and nothing else, so the eye always knows the next step.</p>
+  </div>
+  <div class="spec">
+    <div>
+      <h2>60 · 30 · 10</h2>
+      <div class="swatches" style="margin-top:12px">
+        <div style="background:#F6F4EF;color:#38505E">60 · Paper #F6F4EF + white</div>
+        <div style="background:#0A3D57;color:#fff">30 · Harbour ink #072536, deep #0A3D57, pale #EAF2F6</div>
+        <div style="background:#0B5E83;color:#fff;position:relative">10 · #0B5E83<span style="position:absolute;right:10px;top:10px;width:16px;height:16px;border-radius:50%;background:#F2A900;border:3px solid #072536"></span></div>
+      </div>
+      <div class="chips" style="margin-top:12px">
+        <span class="chip"><i style="background:#072536"></i>Ink #072536</span>
+        <span class="chip"><i style="background:#53666F"></i>Muted #53666F</span>
+        <span class="chip"><i style="background:#F2A900"></i>You-are-here dot #F2A900</span>
+        <span class="chip"><i style="background:#B42318"></i>Error only #B42318</span>
+      </div>
+    </div>
+    <div>
+      <h2>Type</h2>
+      <div class="type-row" style="margin-top:8px"><span class="t1">S$1,200.00</span><span class="t2">Archivo Expanded, for amounts, names and signage<br>Public Sans, for labels, lists and buttons</span></div>
+    </div>
+  </div>
+</header>
+
+<div class="row">
+
+<!-- 1 Login -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>8:42</span><svg viewBox="0 0 64 13" width="64"><use href="#sig"/></svg></div>
+  <div class="body">
+    <div class="word"><svg class="ic" style="color:var(--blue)"><use href="#mark"/></svg><b>HARBOUR BANK</b></div>
+  </div>
+  <div class="rail" style="left:42px;top:226px;height:270px"></div>
+  <div class="rail todo" style="left:42px;top:496px;height:180px"></div>
+  <div class="stop done" style="left:34px;top:216px"></div>
+  <div class="stop here" style="left:32px;top:486px"></div>
+  <div class="hello"><div class="caps">Good evening</div><div class="h disp" style="margin-top:8px">Mei Ling</div><div class="s">Your accounts are one look away.</div></div>
+  <div class="lastin"><div class="caps">You are here</div><div class="t">Last in yesterday, 9:14 pm</div></div>
+  <div class="dock">
+    <div class="btn primary" data-tap><svg class="ic"><use href="#face"/></svg>Log in with Face ID</div>
+    <div class="btn quiet" data-tap>Use passcode</div>
+    <div class="btn quiet" data-tap style="color:var(--ink-3);font-size:14px;font-weight:600">Not Mei Ling? Switch user</div>
+  </div>
+  <div class="hi"></div>
+</div></div>
+<figcaption>1 · Log in<span>The line starts here; Face ID opens it.</span></figcaption>
+</figure>
+
+<!-- 2 Home -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>8:42</span><svg viewBox="0 0 64 13" width="64"><use href="#sig"/></svg></div>
+  <div class="body">
+    <div class="top">
+      <div class="word" style="margin-top:0"><svg class="ic" style="color:var(--blue)"><use href="#mark"/></svg><b>HARBOUR</b></div>
+      <div class="r"><div class="iconbtn" data-tap><svg class="ic"><use href="#bell"/></svg></div><div class="avatar" data-tap>ML</div></div>
+    </div>
+    <div class="bal" data-tap>
+      <div class="caps">Everyday Account ••• 4821</div>
+      <div class="n disp">S$4,286<small>.50</small></div>
+    </div>
+    <div class="sub" data-tap><span class="l">Savings Account ••• 0937</span><span class="v">S$18,240.00</span></div>
+    <div class="hline">
+      <div class="track"></div>
+      <div class="stations">
+        <div class="station" data-tap><div class="c"><svg class="ic"><use href="#phone"/></svg></div>PayNow</div>
+        <div class="station" data-tap><div class="c"><svg class="ic"><use href="#swap"/></svg></div>Transfer</div>
+        <div class="station" data-tap><div class="c"><svg class="ic"><use href="#bill"/></svg></div>Bills</div>
+        <div class="station" data-tap><div class="c"><svg class="ic"><use href="#people"/></svg></div>Payees</div>
+      </div>
+    </div>
+    <div class="tt">
+      <div class="head"><span class="caps">Today</span></div>
+      <div class="rowi"><span class="time">6:12 pm</span><span class="who">SP Group<small>Bill payment</small></span><span class="amt">−S$128.40</span></div>
+      <div class="rowi"><span class="time">1:05 pm</span><span class="who">Tan Wei Jie<small>PayNow in</small></span><span class="amt">+S$45.00</span></div>
+      <div class="rowi" data-tap style="grid-template-columns:24px 1fr auto"><svg class="ic" style="color:var(--blue)"><use href="#shield"/></svg><span class="who">Payment controls<small>Payments on · S$5,000 a day</small></span><svg class="ic" style="color:var(--ink-3)"><use href="#chev"/></svg></div>
+    </div>
+  </div>
+  <nav class="tabs">
+    <div class="tab on" data-tap><svg class="ic"><use href="#home"/></svg>Home</div>
+    <div class="tab" data-tap><svg class="ic"><use href="#send"/></svg>Pay</div>
+    <div class="tab" data-tap><svg class="ic"><use href="#list"/></svg>Activity</div>
+    <div class="tab" data-tap><svg class="ic"><use href="#user"/></svg>Profile</div>
+  </nav>
+  <div class="hi"></div>
+</div></div>
+<figcaption>2 · Home<span>Spending balance first; actions as stations.</span></figcaption>
+</figure>
+
+<!-- 3 PayNow -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>8:42</span><svg viewBox="0 0 64 13" width="64"><use href="#sig"/></svg></div>
+  <div class="body">
+    <div class="nav"><div class="back" data-tap><svg class="ic"><use href="#back"/></svg></div><h3>PayNow</h3></div>
+  </div>
+  <div class="rail" style="left:42px;top:132px;height:186px"></div>
+  <div class="rail todo" style="left:42px;top:318px;height:200px"></div>
+  <div class="stop done" style="left:34px;top:122px"></div>
+  <div class="stop here" style="left:32px;top:306px"></div>
+  <div class="stop todo" style="left:34px;top:490px"></div>
+  <div class="leg" style="top:118px">
+    <div class="caps">To</div>
+    <div class="field" data-tap><span class="v">+65 9123 4567</span><svg class="ic" style="color:var(--blue)"><use href="#people"/></svg></div>
+    <div class="match"><div class="ok"><svg class="ic" style="width:14px;height:14px;stroke-width:3"><use href="#check"/></svg></div><div><div class="n">WONG K** M**</div><div class="s">Name registered with PayNow</div></div></div>
+  </div>
+  <div class="leg" style="top:302px">
+    <div class="caps">Amount</div>
+    <div class="amount disp" data-tap><small>S$</small>1,200.00<span class="caret"></span></div>
+    <div class="hint">S$3,800.00 left of today's S$5,000 limit</div>
+  </div>
+  <div class="leg" style="top:486px">
+    <div class="caps">From</div>
+    <div class="acct" data-tap><div><div class="n">Everyday ••• 4821</div><div class="s">S$4,286.50 available</div></div><svg class="ic" style="color:var(--ink-3)"><use href="#chev"/></svg></div>
+  </div>
+  <div class="dock"><div class="btn primary" data-tap>Review<svg class="ic"><use href="#send"/></svg></div></div>
+  <div class="hi"></div>
+</div></div>
+<figcaption>3 · PayNow<span>Three stops: payee, amount, account.</span></figcaption>
+</figure>
+
+<!-- 4 Review -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>8:43</span><svg viewBox="0 0 64 13" width="64"><use href="#sig"/></svg></div>
+  <div class="body">
+    <div class="nav"><div class="back" data-tap><svg class="ic"><use href="#back"/></svg></div><h3>Review</h3></div>
+    <div class="big disp"><small>S$</small>1,200.00</div>
+    <div class="route">
+      <div class="rail" style="left:8px;top:14px;height:92px"></div>
+      <div class="stop done" style="left:0;top:4px"></div>
+      <div class="stop" style="left:0;top:96px"></div>
+      <div class="p" style="top:0"><div class="n">Everyday ••• 4821</div><div class="s">From your account</div></div>
+      <div class="p" style="top:92px"><div class="n" style="font-family:var(--disp);font-stretch:112%;font-weight:800;letter-spacing:.02em">WONG K** M**</div><div class="s">+65 9123 4567 · PayNow</div></div>
+    </div>
+    <div class="note"><span>Arrives <b>in seconds</b></span><span>Fee <b>none</b></span></div>
+  </div>
+  <div class="stepup">
+    <div style="display:flex;gap:12px;align-items:flex-start">
+      <div class="stop here" style="position:static;flex:none;margin-top:2px"></div>
+      <div><div class="t">Confirm it's you</div><div class="s">First payment to this payee, over S$1,000.</div></div>
+    </div>
+    <div class="btns">
+      <div class="btn primary" data-tap><svg class="ic"><use href="#face"/></svg>Confirm with Face ID</div>
+      <div class="btn quiet" data-tap>Send an SMS code instead</div>
+    </div>
+    <div class="timer">This request expires in 4:52</div>
+  </div>
+  <div class="hi"></div>
+</div></div>
+<figcaption>4 · Review and confirm<span>The route, then one last stop: you.</span></figcaption>
+</figure>
+
+<!-- 5 Success -->
+<figure class="shot">
+<div class="phone"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>8:43</span><svg viewBox="0 0 64 13" width="64"><use href="#sig"/></svg></div>
+  <div class="rail" style="left:52px;top:60px;height:96px"></div>
+  <div class="terminus"><svg class="ic" style="width:34px;height:34px;stroke-width:3"><use href="#check"/></svg></div>
+  <div class="arr">
+    <div class="caps" style="color:var(--blue)">Arrived</div>
+    <div class="n disp"><small>S$</small>1,200<small>.00</small></div>
+    <div class="to">reached <b>WONG K** M**</b></div>
+  </div>
+  <div class="times">
+    <div class="rowi"><span class="k">8:43 pm</span><span class="v">Left Everyday ••• 4821</span></div>
+    <div class="rowi"><span class="k">8:43 pm</span><span class="v">Arrived via PayNow</span></div>
+    <div class="rowi"><span class="k">Mobile</span><span class="v">+65 9123 4567</span></div>
+    <div class="rowi"><span class="k">Reference</span><span class="v">HB 2611 4821 7730</span></div>
+    <div class="rowi"><span class="k">Date</span><span class="v">Thursday, 26 Nov 2026</span></div>
+  </div>
+  <div class="dock">
+    <div class="two">
+      <div class="btn outline" data-tap style="font-size:15px"><svg class="ic"><use href="#plus"/></svg>Save payee</div>
+      <div class="btn outline" data-tap style="font-size:15px"><svg class="ic"><use href="#share"/></svg>Share</div>
+    </div>
+    <div class="btn primary" data-tap style="margin-top:6px">Done</div>
+  </div>
+  <div class="hi"></div>
+</div></div>
+<figcaption>5 · Receipt<span>End of the line: a timetable of the trip.</span></figcaption>
+</figure>
+
+</div>
+</body>
+</html>

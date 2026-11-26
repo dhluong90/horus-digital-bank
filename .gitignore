@@ -1,0 +1,33 @@
+# Java
+target/
+*.class
+*.jar
+*.war
+hs_err_pid*
+.gradle/
+build/
+out/
+
+# Node
+node_modules/
+dist/
+.npm/
+npm-debug.log*
+coverage/
+.vite/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# macOS
+.DS_Store
+.AppleDouble
+._*

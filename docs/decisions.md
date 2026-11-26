@@ -1,0 +1,121 @@
+# Decisions
+
+All decisions below were taken by the product owner on 26 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+
+## Product and scope
+
+### D-001: Four layers with an explicit Process layer
+
+- Decision: The layers are Edge, Experience, Process and System. The Process Engine and Rule Engine live in the Process layer. The login path stays out of the Process Engine (D-026).
+- Consequence: supersedes the earlier three-tier proposal. See [ADR-0001](adr/0001-four-layer-api-architecture.md).
+
+### D-002: HORUS is the digital layer only: sub-ledger beside the core, adapters per core
+
+- Decision: HORUS does not build core banking. It integrates with the bank's core. A sub-ledger sits beside the core GL and syncs to it. Different cores are supported through adapters.
+- Consequence: the Ledger is a sub-ledger with a sync and reconciliation path to the core; the core stays the GL and system of record. A core adapter contract is part of the System layer. See [ADR-0004](adr/0004-sub-ledger-and-core-adapter.md).
+
+### D-003: Web and progressive web app first
+
+- Decision: Web and PWA first. No native mobile app for now.
+- Consequence: the Experience layer ships a web and PWA reference channel.
+
+### D-004: The MVP is a few Singapore payment journeys
+
+- Decision: The MVP demonstrates a few payment journeys from the Singapore market. Login is a thin prerequisite, not the first journey.
+- Consequence: pay and transfer is the first journey family. Onboarding moves after the MVP. See [payments-singapore.md](architecture/payments-singapore.md).
+
+### D-005: Payments follow BIAN, with one command standard and a configurable process
+
+- Decision: Design the payment microservices to a common payment command standard following BIAN. Standardise one payment process for many payment types, process the variations in the Rule Engine, and make the payment process configurable.
+- Consequence: a new payment type is added by configuration (process definition, rules, adapter mapping) under maker-checker, with no code change. If that fails, the claim is narrowed. See [ADR-0003](adr/0003-configurable-payment-process.md).
+
+### D-006: The target is to prove the HORUS Process Engine and Rule Engine
+
+- Decision: The product uses the HORUS Process Engine and Rule Engine to show they can carry bank payments.
+- Amended the same day by D-011: the production proof is no longer part of the MVP.
+
+### D-007: Delivery in three stages: POC, MVP, production later
+
+- Decision: Stage 1 is a POC: a quick, demoable proof with no Cucumber. Stage 2 is the MVP: Cucumber and Rest Assured start here, and QA covers happy cases and customer demos only. Stage 3 is production, later. The whole effort proves the design and modern architecture, one standard process across payment types, configurable rules and decisions, and a digital bank that is independent, resilient and decoupled from the core.
+- Consequence: the acceptance test layer (D-032) applies from the MVP.
+
+### D-008: MVP payment use cases
+
+- Decision: In order: (1) Internal Funds Transfer, the POC, through all four layers on the mock core with no rail; (2) Proxy Payment through PayNow and FAST, MVP; (3) Bill Payment, MVP, added by configuration only. Minimal beneficiary management and payment control management (limits, block) ship in the MVP as supporting configuration. Scheduled Payment (a timer wait) is an MVP stretch item that the product owner has not yet confirmed. MEPS+ with two approvers, FAST failure paths beyond the basics, inbound sanctions journeys and cross-border come after the MVP.
+- Consequence: one `payment-order` definition covers all three (D-036).
+
+### D-009: Licensed bank with its own core, simulated by a HORUS mock core
+
+- Decision: The target is a licensed bank with its own core (operating model E). The POC and MVP run on a HORUS mock core with close-of-business mode and fault injection. A fintech on a sponsor bank (model F) stays a fallback. After the MVP, architecture and banking domain specialists shortlist cores with complete public APIs and pick the first real adapter. No partner bank exists yet and the search has no date.
+- Consequence: adapter contract tests make the later swap safe. Nothing about a real core is built before the MVP is done.
+
+### D-010: HORUS Digital Bank has its own repository
+
+- Decision: A separate product repository holds the digital bank: experience, process, domain services, adapters, channels, libraries, the edge gateway, deploy and docs. It carries product code, contracts, tests and product documentation only.
+- Consequence: Ledger, Customer, IAM and Notification keep their own release line and are consumed as versioned images and packages (recommended, not yet confirmed).
+
+### D-011: MVP acceptance covers UX, architecture, function and rule flexibility, not production
+
+- Decision: Acceptance focuses on (1) UI and UX design quality, (2) the architecture, (3) the functionality working end to end, and (4) flexible rule configuration. The working form is a five-step live demo (three use cases on the PWA; change a limit by maker-checker; add a payment type or biller by configuration; inject a fault and see compensation; trace by decision log and instance history) plus a Serenity happy-case report.
+- Consequence: production-proof criteria (D-041) move to post-MVP planning. The product owner reviews the UI and UX design before any implementation, from several design samples.
+
+### D-012: Infrastructure follows widespread choices: Kafka, Redis, PostgreSQL
+
+- Decision: Use Kafka, Redis and PostgreSQL so HORUS is compatible with what banks already run. HORUS is Redis-protocol compatible; the bank chooses Redis or Valkey, the demo uses Redis. The permissive-licence rule applies to code dependencies HORUS ships, not to infrastructure the bank operates.
+- Consequence: standards that go with it: `JdbcClient` plus Flyway for services that move money, JPA allowed for CRUD services without money, CloudEvents with a schema registry and AsyncAPI, one `horus-commons` multi-module project with a BOM, and event-driven first between layers (D-020, D-027, D-030, D-031, D-034).
+
+### D-013: Planning past the MVP is deferred
+
+- Decision: No roadmap, pricing or partner-bank commitment beyond the payments MVP. The product owner decides the next step after seeing how payments work. Pricing and licensing wait until the product is largely complete. The partner-bank search stays open with no date.
+
+### D-014: The current delivery team builds the MVP first, then people join
+
+- Decision: The delivery plan is written for the current team up to the MVP. Onboarding of more people is planned after it. There is no hiring lead time to plan for.
+
+### D-015: Estimates are in working days of the current team, and the POC takes at most 2 working days
+
+- Decision: Estimates rest on measured throughput of the same team on the HORUS engines (266 merged pull requests and 265 closed issues in 7 days; version 1.0.0 in 8 calendar days). Longer human-developer estimates are rejected. The POC takes at most 2 working days from the moment the design direction is picked and the repository exists.
+- Consequence: the [roadmap](roadmap.md) is planned in days: POC 2 days; MVP 11 team days after Day 0 (12 elapsed with a 1-day product owner review at G1). The product owner's review time is shown separately, outside the team estimate.
+
+## Architecture
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-016 | BFF per channel or one GraphQL gateway | BFF per channel, REST. MVP: customer web and PWA BFF, and back-office BFF |
+| D-017 | Journeys on the Process Engine | Every stateful or multi-step journey runs as BPMN on the Horus Process Engine with Rule Engine decisions, payments first; no hand-written orchestrators. This is the proof of Horus BPM; the production proof itself is deferred (D-041) |
+| D-018 | Process service packaging | One process service per business area; for the MVP a single `payment-process` holds all payment families |
+| D-019 | Edge gateway | Spring Cloud Gateway as the HORUS product `platform/edge-gateway`, routes as Helm values |
+| D-020 | Sync and async between layers | Event-driven first: every state-changing command is asynchronous (`202` plus a status resource, outcome by events and push); synchronous only for queries and short interactive steps. Inverts the earlier rule, now T-07; T-08 retries stays |
+| D-021 | Token propagation | RFC 8693 token exchange at the BFF, cached per user and audience |
+| D-022 | System-to-System and upward calls | Downward calls only; sideways through events or the Process layer; System never calls up |
+| D-023 | Shared starter or templates | Templates plus small libraries plus `common-archrules` |
+| D-024 | Scaffold script by kind | A scaffold script takes a kind argument: `domain`, `process`, `bff`, `edge`, `adapter` |
+| D-025 | Repository for the digital bank | A separate repository holds the digital-bank layers (architecture overview, section 7) |
+| D-026 | Login out of the Process Engine | Login and step-up in BFF step state (no money, under 15 minutes); the step-up decision is a Rule Engine rule inside IAM; no engine instance per login; a payment waits for step-up as a message |
+| D-027 | Key-value store | Redis-protocol compatible; the bank chooses Redis or Valkey; demo and compose use Redis; docs name Valkey as an equivalent. Principle: widespread infrastructure (Kafka, Redis, PostgreSQL) |
+| D-028 | Channels | Web and PWA first, one codebase served by `customer-bff`; React Native dropped from the horizon |
+| D-029 | Java and Spring Boot baseline | Java 25 runtime and toolchain for services, libraries at `release 21`, Spring Boot 4.1.x |
+| D-030 | Persistence API | `JdbcClient` plus Flyway for every service that moves money; JPA allowed in the persistence adapter of CRUD services without money; Flyway mandatory everywhere |
+| D-031 | Event topics | One topic per product or aggregate, owned by its producer; channel activity is a derived stream. CloudEvents, schema registry with compatibility rules, AsyncAPI beside OpenAPI, key `tenantId:aggregateId`, transactional outbox |
+| D-032 | Acceptance test layer | Cucumber, Rest Assured, Swagger Request Validator at level 3, tags from rule-card ids, Serenity, generated `TEST-PLAN.md`; JUnit for levels 1 and 2; fakes over mocks |
+| D-033 | Mock stack | WireMock in CI; one zero-dependency Node 22 mock server per external system in `libs/adapter-sdk`, with control API and seed |
+| D-034 | Shared libraries | One `horus-commons` multi-module project, one version, a BOM; separate small jars; no `common-utils`; `common-money` is the only non-JDK dependency in domain code |
+| D-035 | Payment microservice granularity | `payment-process`, `payments` (order and execution as modules), Ledger, reconciliation, one adapter per rail and per core family |
+| D-036 | Process definitions | One `payment-order` definition for the MVP, stages as reusable sub-processes; the family split is decided when batch, mandate or inbound types arrive |
+| D-037 | Payment-type configuration model | Versioned record in `payments` with maker-checker, pinning process version and naming rule sets (architecture overview, section 3.3) |
+| D-038 | Core sync pattern for the MVP | Model E: customer legs per transaction, GL legs micro-batch per FAST cycle, end-of-day control totals |
+| D-039 | Rail and core simulator ownership | Simulators are profiles in `libs/adapter-sdk` behind the adapter contracts, scenarios set by the banking domain specialists |
+| D-040 | API style for payment initiation | Simple REST at the BFF, ISO-shaped command at Process, ISO mapping inside rail adapters |
+| D-041 | Production-proof criteria for Horus BPM | Moved to post-MVP planning because the MVP is not about production (D-011) |
+| D-042 | Single-domain payment sagas | Interbank moves run in `payment-process`, not in domain services |
+| D-043 | Instance per instant payment | Yes, with history level `audit` for straight-through types (ADR-0003) |
+
+## Parked
+
+| Item | State |
+|---|---|
+| Pricing and licensing | Deferred until the product is largely complete (D-013). The repository is proprietary, all rights reserved |
+| Anything after the MVP, including the model bank | Deferred (D-013) |
+| Production-proof criteria | Post-MVP planning (D-041) |
+| Real core and partner bank | No date (D-009, D-013) |
+| Scheduled Payment as committed MVP scope | Product owner to confirm (D-008) |
