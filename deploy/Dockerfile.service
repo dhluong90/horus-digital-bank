@@ -1,0 +1,10 @@
+# Runtime image for any Spring Boot service of this repository.
+# The jar is built beforehand (`make build`) so the engines, resolved from the local Maven repository, stay out of
+# the image build. Non-root, JRE only, one image for every environment (configuration by environment variables).
+FROM eclipse-temurin:25-jre-alpine
+ARG MODULE_DIR
+RUN addgroup -S horus && adduser -S -G horus horus
+WORKDIR /app
+COPY ${MODULE_DIR}/target/*.jar /app/app.jar
+USER horus
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

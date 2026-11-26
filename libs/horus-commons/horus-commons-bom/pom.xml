@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!-- Standalone on purpose: services import it, so it must not inherit from the repository root. -->
+  <groupId>com.horus.bap</groupId>
+  <artifactId>horus-commons-bom</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>horus-commons-bom</name>
+  <description>Pins every horus-commons module to one version.</description>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.horus.bap</groupId>
+        <artifactId>common-money</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.horus.bap</groupId>
+        <artifactId>common-archrules</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

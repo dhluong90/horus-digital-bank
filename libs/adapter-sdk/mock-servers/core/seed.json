@@ -1,0 +1,11 @@
+{
+  "tenant": "sg-demo",
+  "businessDate": "2026-12-01",
+  "currency": "SGD",
+  "accounts": [
+    { "id": "100-200001-1", "customer": "C-1001", "name": "Alice Tan, Everyday", "balanceMinor": 500000 },
+    { "id": "100-200002-9", "customer": "C-1001", "name": "Alice Tan, Savings", "balanceMinor": 1000000 },
+    { "id": "100-300001-5", "customer": "C-1002", "name": "Rohan Nair, Everyday", "balanceMinor": 30000 },
+    { "id": "100-300002-3", "customer": "C-1002", "name": "Rohan Nair, Savings", "balanceMinor": 200000 }
+  ]
+}

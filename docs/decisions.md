@@ -94,7 +94,7 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-04
 | D-026 | Login out of the Process Engine | Login and step-up in BFF step state (no money, under 15 minutes); the step-up decision is a Rule Engine rule inside IAM; no engine instance per login; a payment waits for step-up as a message |
 | D-027 | Key-value store | Redis-protocol compatible; the bank chooses Redis or Valkey; demo and compose use Redis; docs name Valkey as an equivalent. Principle: widespread infrastructure (Kafka, Redis, PostgreSQL) |
 | D-028 | Channels | Web and PWA first, one codebase served by `customer-bff`; React Native dropped from the horizon |
-| D-029 | Java and Spring Boot baseline | Java 25 runtime and toolchain for services, libraries at `release 21`, Spring Boot 4.1.x |
+| D-029 | Java and Spring Boot baseline | Java 25 runtime and toolchain for services, libraries at `release 21`, Spring Boot 4.1.x (amended to 4.2.x by D-056) |
 | D-030 | Persistence API | `JdbcClient` plus Flyway for every service that moves money; JPA allowed in the persistence adapter of CRUD services without money; Flyway mandatory everywhere |
 | D-031 | Event topics | One topic per product or aggregate, owned by its producer; channel activity is a derived stream. CloudEvents, schema registry with compatibility rules, AsyncAPI beside OpenAPI, key `tenantId:aggregateId`, transactional outbox |
 | D-032 | Acceptance test layer | Cucumber, Rest Assured, Swagger Request Validator at level 3, tags from rule-card ids, Serenity, generated `TEST-PLAN.md`; JUnit for levels 1 and 2; fakes over mocks |
@@ -121,6 +121,7 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-04
 | D-053 | Money in JSON | `{ "currency": "SGD", "amountMinor": 20000 }`: ISO 4217 code and integer minor units; no JSON number anywhere; ISO decimals only inside rail adapters (#43) |
 | D-054 | API versioning | Major version in the URL (`/v1`); additive changes only within a major; breaking changes need `/v2` and a sunset date for `/v1` (#43) |
 | D-055 | Event schema registry | Apicurio Registry, JSON Schema, `FULL_TRANSITIVE`, from the MVP; client code stays registry-neutral so a bank may run another compatible registry (#43) |
+| D-056 | Spring Boot 4.2 baseline | The build moves from Spring Boot 4.1.3 to 4.2.0 (GA in Maven Central) because Spring Cloud 2026.0.0, which the edge needs, targets 4.2. The edge no longer overrides the compatibility verifier. D-029 is amended: Java 25 stays, Spring Boot is 4.2.x. `mvn clean verify` and `make demo` pass on 4.2.0 (#42) |
 
 ## Parked
 

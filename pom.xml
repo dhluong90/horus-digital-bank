@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.2.0</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.horus.bap</groupId>
+  <artifactId>horus-digital-bank</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>HORUS Digital Bank</name>
+
+  <modules>
+    <module>libs/horus-commons</module>
+    <module>services/ledger</module>
+    <module>services/payments</module>
+    <module>process/payment-process</module>
+    <module>experience/customer-bff</module>
+    <module>experience/payments-bff</module>
+    <module>platform/edge-gateway</module>
+  </modules>
+
+  <properties>
+    <!-- D-029: Java 25 toolchain and runtime for services; libraries override this to release 21. -->
+    <java.version>25</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <archunit.version>1.5.1</archunit.version>
+    <bpm.version>1.0.0</bpm.version>
+  </properties>
+</project>

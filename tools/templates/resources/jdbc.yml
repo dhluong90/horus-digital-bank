@@ -1,0 +1,8 @@
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/@SCHEMA@}?currentSchema=@SCHEMA@
+    username: ${DB_USER:@SCHEMA@}
+    password: ${DB_PASSWORD:horus-demo}
+  flyway:
+    schemas: @SCHEMA@
+    default-schema: @SCHEMA@
+    create-schemas: true

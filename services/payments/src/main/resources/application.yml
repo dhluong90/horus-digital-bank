@@ -1,0 +1,29 @@
+server:
+  port: ${PORT:8082}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+spring:
+  application:
+    name: payments
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payments}?currentSchema=payments
+    username: ${DB_USER:payments}
+    password: ${DB_PASSWORD:horus-demo}
+  flyway:
+    schemas: payments
+    default-schema: payments
+    create-schemas: true

@@ -16,7 +16,7 @@ Every service uses the reference layout under `com.horus.bap.<product>` (or `com
 - **Shared libraries (D-034).** One `horus-commons` multi-module project with a single version and a BOM. Small jars inside: `common-money`, `common-tenancy`, `common-security` (including the crypto envelope), `common-web`, `common-events`, `common-audit`, `common-archrules`; more are added as needed. No catch-all `common-utils`. `common-money` depends on the JDK only and is the sole non-JDK dependency allowed in domain code. The Rule Engine replaces the reference deck's policy engine. This replaces `libs/common-archrules` as a stand-alone library in the text above.
 - **Templates, not a shared starter (D-023).** Templates plus small libraries plus `common-archrules`; no `common-hexagon` base-class starter (option 4 rejected).
 - **Scaffold kinds (D-024).** The scaffold script takes a kind argument: `domain`, `process`, `bff`, `edge`, `adapter`.
-- **Baseline (D-029).** Java 25 runtime and toolchain for services, libraries at `release 21`, Spring Boot 4.1.x. .
+- **Baseline (D-029).** Java 25 runtime and toolchain for services, libraries at `release 21`, Spring Boot 4.2.x (D-056). .
 - **Acceptance tests (D-032, from the MVP).** Cucumber, Rest Assured and Swagger Request Validator at level 3 with scenarios tagged by rule-card id, Serenity report and generated `TEST-PLAN.md`. JUnit for levels 1 and 2, fakes over mocks for ports. The POC has no Cucumber.
 - **Mocks (D-033).** WireMock in CI; one zero-dependency Node 22 mock server per external system in `libs/adapter-sdk`, with a control API and seed.
 - **Location.** All of this lives in the new HORUS Digital Bank repository (D-025); the platform products adopt `horus-commons` by version, not by source path.
