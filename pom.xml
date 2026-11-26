@@ -19,10 +19,12 @@
 
   <modules>
     <module>libs/horus-commons</module>
-    <module>services/payments</module>
     <module>services/ledger</module>
+    <module>services/payments</module>
     <module>process/payment-process</module>
     <module>experience/customer-bff</module>
+    <module>experience/payments-bff</module>
+    <module>platform/edge-gateway</module>
   </modules>
 
   <properties>

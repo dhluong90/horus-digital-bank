@@ -1,5 +1,5 @@
 # HORUS Digital Bank demo stack. Start with `make demo` from the repository root.
-# Passwords below are demo defaults for a laptop; override them in a .env file (git-ignored) for anything else.
+# Only edge-gateway publishes a port (8080). Passwords below are demo defaults for a laptop; override them in a git-ignored .env file.
 name: horus-digital-bank
 
 x-service: &service
@@ -55,28 +55,10 @@ services:
   core-mock:
     build:
       context: ../libs/adapter-sdk/mock-servers/core
-    ports: ["9090:9090"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9090/health"]
       <<: *health
       start_period: 3s
-
-  payments:
-    <<: *service
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.service
-      args: { MODULE_DIR: services/payments }
-    environment:
-      DB_URL: jdbc:postgresql://postgres:5432/payments
-      DB_USER: payments
-      DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
-    ports: ["8082:8082"]
-    depends_on:
-      postgres: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health/readiness"]
-      <<: *health
 
   ledger:
     <<: *service
@@ -89,13 +71,32 @@ services:
       DB_USER: ledger
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       CORE_URL: http://core-mock:9090
-    ports: ["8083:8083"]
     depends_on:
       postgres: { condition: service_healthy }
       core-mock: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8083/actuator/health/readiness"]
       <<: *health
+      start_period: 20s
+
+  payments:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { MODULE_DIR: services/payments }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/payments
+      DB_USER: payments
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      LEDGER_URL: http://ledger:8083
+    depends_on:
+      postgres: { condition: service_healthy }
+      ledger: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health/readiness"]
+      <<: *health
+      start_period: 20s
 
   payment-process:
     <<: *service
@@ -107,11 +108,10 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/payment_process
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
-      LEDGER_URL: http://ledger:8083
-    ports: ["8081:8081"]
+      PAYMENTS_URL: http://payments:8082
     depends_on:
       postgres: { condition: service_healthy }
-      ledger: { condition: service_healthy }
+      payments: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/actuator/health/readiness"]
       <<: *health
@@ -125,14 +125,49 @@ services:
       args: { MODULE_DIR: experience/customer-bff }
     environment:
       REDIS_HOST: redis
+      LEDGER_URL: http://ledger:8083
+    depends_on:
+      redis: { condition: service_healthy }
+      ledger: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8084/actuator/health/readiness"]
+      <<: *health
+      start_period: 20s
+
+  payments-bff:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { MODULE_DIR: experience/payments-bff }
+    environment:
+      REDIS_HOST: redis
       PAYMENT_PROCESS_URL: http://payment-process:8081
-    ports: ["8080:8080"]
     depends_on:
       redis: { condition: service_healthy }
       payment-process: { condition: service_healthy }
     healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8085/actuator/health/readiness"]
+      <<: *health
+      start_period: 20s
+
+  edge-gateway:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { MODULE_DIR: platform/edge-gateway }
+    environment:
+      CUSTOMER_BFF_URL: http://customer-bff:8084
+      PAYMENTS_BFF_URL: http://payments-bff:8085
+    ports: ["8080:8080"]
+    depends_on:
+      customer-bff: { condition: service_healthy }
+      payments-bff: { condition: service_healthy }
+    healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/actuator/health/readiness"]
       <<: *health
+      start_period: 20s
 
 volumes:
   pgdata:

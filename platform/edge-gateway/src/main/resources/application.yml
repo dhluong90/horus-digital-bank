@@ -1,0 +1,48 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: edge-gateway
+  cloud:
+    # Spring Cloud 2026.0 declares Boot 4.2 as its line; the baseline is 4.1.x (D-029). Verifier off until the
+    # baseline moves or a release train for 4.1 exists; the smoke test and the unit tests are the guard meanwhile.
+    compatibility-verifier:
+      enabled: false
+    gateway:
+      server:
+        webflux:
+          # Only /v1 paths of the two BFFs are routed (T-02). Everything else is 404. The more specific route first.
+          routes:
+            - id: payments-bff
+              uri: ${PAYMENTS_BFF_URL:http://localhost:8085}
+              predicates:
+                - Path=/v1/payments/**
+            - id: customer-bff
+              uri: ${CUSTOMER_BFF_URL:http://localhost:8084}
+              predicates:
+                - Path=/v1/**
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+edge:
+  rate-limit:
+    commands-per-minute: ${EDGE_COMMANDS_PER_MINUTE:10}
+    queries-per-minute: ${EDGE_QUERIES_PER_MINUTE:60}
