@@ -45,7 +45,9 @@ const body = (req) => new Promise((ok) => { let d = ''; req.on('data', (c) => (d
 const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? '') && sessions.has(RegExp.$2);
 
 function push(p) {
-  for (const s of streams) s.write(`event: payment.status\ndata: ${JSON.stringify(p)}\n\n`);
+  // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
+  const { limit: _limit, ...pushed } = p;
+  for (const s of streams) s.write(`event: payment.status\ndata: ${JSON.stringify(pushed)}\n\n`);
 }
 
 createServer(async (req, res) => {

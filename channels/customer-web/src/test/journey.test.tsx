@@ -161,6 +161,23 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     expect(screen.getByRole('button', { name: 'Move S$3,000.00' })).toBeInTheDocument();
   });
 
+  it('over the limit: the push has no limit, so the screen reads it from the payment', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await openTransfer(user);
+    await enterAmount(user, '6000');
+    await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
+    await screen.findByText('Moving S$6,000.00');
+    bank.release(PMT1);
+    const { limit: _omitted, ...pushed } = bank.finalOf(PMT1) ?? {};
+    expect(_omitted).toBeDefined();
+    act(() => FakeEventSource.instances[0]?.emit(pushed));
+    expect(await screen.findByRole('button', { name: 'Send S$3,000 now' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('You can still send S$3,000 to Savings today.');
+  });
+
   it('over the limit without the limit details: plain words and a way back, no invented numbers', async () => {
     const plain = createMockBank({ manual: true, withLimit: false });
     server.use(...plain.handlers);

@@ -4,7 +4,7 @@ import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { t } from '../../i18n';
 import { exponentOf, formatMoney, type Money } from '../../money';
-import { useCreatePayment, useRefreshBalances } from '../../api/queries';
+import { fetchPayment, useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
 import { dailyLimitOf, type Account, type PaymentStatus } from '../../api/types';
 import { RejectedStep } from './Rejected';
@@ -302,7 +302,18 @@ function SendingStep(props: { paymentId: string; from: Account; to: Account; amo
 
   useEffect(() => {
     if (state === 'REJECTED') {
-      dispatch({ type: 'rejected', code: status?.reasonCode ?? null, message: status?.reasonMessage ?? null, limit: dailyLimitOf(status) });
+      const code = status?.reasonCode ?? null;
+      const message = status?.reasonMessage ?? null;
+      const pushed = dailyLimitOf(status);
+      if (code === 'LIMIT_EXCEEDED' && !pushed) {
+        // The push carries status and reason only; the limit position is on the payment resource.
+        void fetchPayment(paymentId).then(
+          ({ payment }) => dispatch({ type: 'rejected', code, message, limit: dailyLimitOf(payment) }),
+          () => dispatch({ type: 'rejected', code, message, limit: null }),
+        );
+      } else {
+        dispatch({ type: 'rejected', code, message, limit: pushed });
+      }
     } else if (state === 'COMPLETED') {
       void refresh().then(() => setFresh(true));
     }

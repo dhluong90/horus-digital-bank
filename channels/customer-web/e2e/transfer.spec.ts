@@ -45,6 +45,8 @@ test('over the daily limit: what is left, when it refills, and send the rest in 
   await page.getByRole('button', { name: /^Move S\$/ }).click();
   await expect(page.getByRole('heading', { name: 'S$3,500 is more than today allows' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Nothing was sent')).toBeVisible();
+  // The pushed update has no limit; the screen reads it from the payment.
+  await expect(page.getByText('You can still send')).toContainText(/S\$[\d,]+/);
   await expect(page.getByText(/^Your limit refills at midnight, in \d+ h( \d+ min)?\.$|^Your limit refills at midnight, in \d+ min\.$/)).toBeVisible();
   await expect(page.getByText(/Split/)).toHaveCount(0);
   const sendRest = page.getByRole('button', { name: /^Send S\$[\d,]+(\.\d{2})? now$/ });
