@@ -1,4 +1,4 @@
-# Edge payments-bff -> payment-process (D-052). Consumer: RestPaymentProcess.start. Alice Tan moves S$200.00 to Savings.
+# Edge payments-bff -> payment-process (D-052). Consumer: RestPaymentProcess.start. Satish Kumar moves S$200.00 to Savings.
 name: start_transfer
 description: Starting an own-account transfer is accepted at once with the payment id and a Location to poll
 request:

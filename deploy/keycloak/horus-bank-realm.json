@@ -257,12 +257,11 @@
   ],
   "users": [
     {
-      "username": "alice",
+      "username": "satish",
       "enabled": true,
       "emailVerified": true,
-      "firstName": "Alice",
-      "lastName": "Tan",
-      "email": "alice.tan@example.com",
+      "firstName": "Satish",
+      "email": "satish@example.com",
       "attributes": {
         "tenant_id": [
           "bank-a"
@@ -274,7 +273,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "${DEMO_USER_PASSWORD:Alice-demo-1}",
+          "value": "${DEMO_USER_PASSWORD:Satish-demo-1}",
           "temporary": false
         }
       ]

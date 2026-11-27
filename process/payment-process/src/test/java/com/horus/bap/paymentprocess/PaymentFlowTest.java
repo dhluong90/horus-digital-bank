@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * The payment-order process end to end: the real Process Engine and Rule Engine on a real PostgreSQL, with payments and
- * ledger stood in by {@link FakeDownstreams}. Amounts are Alice Tan's (C-1001) from the rule card: S$200.00 goes through,
+ * ledger stood in by {@link FakeDownstreams}. Amounts are Satish Kumar's (C-1001) from the rule card: S$200.00 goes through,
  * S$3,500.00 is declined by the pay-limits rule set before any hold is placed.
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
@@ -83,7 +83,7 @@ class PaymentFlowTest {
         downstream.reset();
     }
 
-    static RequestPostProcessor alice() {
+    static RequestPostProcessor satish() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
                 new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"),
                 new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
@@ -101,14 +101,14 @@ class PaymentFlowTest {
     }
 
     private MvcResult start(String key, String body) throws Exception {
-        return mvc.perform(post("/process/v1/payments").with(alice()).header("Idempotency-Key", key)
+        return mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
     }
 
     private JsonNode awaitFinished(String paymentId) throws Exception {
         long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
         while (System.nanoTime() < end) {
-            JsonNode c = json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(alice())).andReturn().getResponse()
+            JsonNode c = json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish())).andReturn().getResponse()
                     .getContentAsString());
             if (!"PENDING".equals(c.path("status").asString())) {
                 return c;
@@ -131,7 +131,7 @@ class PaymentFlowTest {
         assertThat(done.at("/limitDecision/ruleSet").asString()).isEqualTo("pay-limits");
         assertThat(done.at("/limitDecision/ruleSetVersion").asInt()).isEqualTo(1);
         assertThat(downstream.calls).containsExactly("createOrder", "placeHold", "capture", "completeOrder");
-        mvc.perform(get("/process/v1/payments/" + id).with(alice())).andExpect(openApi().isValid(SPEC));
+        mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
     }
 
     @Test
@@ -145,6 +145,15 @@ class PaymentFlowTest {
         assertThat(done.at("/limitDecision/outcome").asString()).isEqualTo("DECLINE");
         assertThat(done.at("/limitDecision/ruleId").asString()).isEqualTo("LIM-INT-DAILY");
         assertThat(downstream.calls).containsExactly("createOrder", "rejectOrder");
+        // The S$3,500 order is the day's only one: S$0 used, the whole S$3,000 left, reset at the next Singapore midnight.
+        assertThat(done.at("/limit/daily/currency").asString()).isEqualTo("SGD");
+        assertThat(done.at("/limit/daily/amountMinor").asLong()).isEqualTo(300_000);
+        assertThat(done.at("/limit/usedToday/amountMinor").asLong()).isEqualTo(0);
+        assertThat(done.at("/limit/remaining/amountMinor").asLong()).isEqualTo(300_000);
+        java.time.ZonedDateTime resets = java.time.Instant.parse(done.at("/limit/resetsAt").asString()).atZone(java.time.ZoneId.of("Asia/Singapore"));
+        assertThat(resets.toLocalTime()).isEqualTo(java.time.LocalTime.MIDNIGHT);
+        assertThat(resets.toInstant()).isAfter(java.time.Instant.now());
+        assertThat(resets.toInstant()).isBefore(java.time.Instant.now().plus(java.time.Duration.ofHours(24).plusSeconds(1)));
     }
 
     @Test
@@ -184,7 +193,7 @@ class PaymentFlowTest {
 
     @Test
     void anAccountThatIsNotTheCallersIsRefused() throws Exception {
-        mvc.perform(post("/process/v1/payments").with(alice()).header("Idempotency-Key", "k-other")
+        mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-other")
                         .contentType(MediaType.APPLICATION_JSON).content(body(10_000, "acc_01JD00000000000000000000R1")))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_OWNED"))
                 .andExpect(openApi().isValid(SPEC));

@@ -1,6 +1,6 @@
 -- Demo seed (tenant bank-a). Repeatable and idempotent. Loaded only when spring.flyway.locations includes classpath:db/seed
 -- (SPRING_FLYWAY_LOCATIONS in the demo stack); a production deployment leaves it out.
--- Balances live at the bank core: Alice Everyday S$5,000.00 and Savings S$10,000.00 in the core mock seed.
+-- Balances live at the bank core: Satish Everyday S$5,000.00 and Savings S$10,000.00 in the core mock seed.
 -- Core account ids match libs/adapter-sdk/mock-servers/core/seed.json.
 
 INSERT INTO led_account (tenant_id, account_id, party_id, core_account_id, name, masked_number, currency) VALUES

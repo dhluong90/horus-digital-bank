@@ -25,7 +25,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /**
  * Base of the generated producer tests for the edge payments-bff to payment-process (D-052). The real service runs with the
  * real engines on a real PostgreSQL, payments and ledger stood in by {@link FakeDownstreams}, and calls carry the token
- * of Alice Tan (C-1001) as the BFF forwards it.
+ * of Satish Kumar (C-1001) as the BFF forwards it.
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms"})
@@ -68,11 +68,11 @@ public abstract class ContractBase {
     @BeforeEach
     void givenState() {
         downstream.reset();
-        var alice = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
+        var satish = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
                 new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"),
                 new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
         RestAssuredMockMvc.mockMvc(MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
-                .defaultRequest(post("/").with(alice)).build());
+                .defaultRequest(post("/").with(satish)).build());
 
         jdbc.sql("DELETE FROM prc_idempotency").update();
         jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('pmt_01JD00000000000000000000C1', 'pmt_01JD00000000000000000000C2')").update();
@@ -81,6 +81,11 @@ public abstract class ContractBase {
         // status_rejected_over_limit: S$3,500.00, stopped by the daily limit rule.
         finished("pmt_01JD00000000000000000000C2", 350000, "REJECTED", "LIMIT_EXCEEDED",
                 "This payment would take your transfers for the day above the daily limit.", "2026-11-26T09:05:00Z", "2026-11-26T09:05:01Z");
+        // The limit stood at S$3,000 with S$1,200 used before the S$3,500 payment; the day resets at the next Singapore midnight.
+        jdbc.sql("UPDATE prc_payment_case SET limit_rule_set = 'pay-limits', limit_rule_version = 1, limit_outcome = 'DECLINE', "
+                + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, "
+                + "limit_resets_at = ? WHERE payment_id = 'pmt_01JD00000000000000000000C2'")
+                .param(java.sql.Timestamp.from(Instant.parse("2026-11-26T16:00:00Z"))).update();
     }
 
     private void finished(String id, long minor, String status, String code, String message, String created, String completed) {

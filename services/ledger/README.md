@@ -16,7 +16,7 @@ Accounts, balances, holds and double-entry journals. Posts to the bank core thro
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; tokens are validated on every call |
 | `HORUS_SECURITY_ENABLED` | true | turn off only in tests |
-| `SPRING_FLYWAY_LOCATIONS` | `classpath:db/migration` | add `classpath:db/seed` to load the demo seed (Alice Tan, C-1001: Everyday 0001 S$5,000, Savings 0002 S$10,000); the compose file does this |
+| `SPRING_FLYWAY_LOCATIONS` | `classpath:db/migration` | add `classpath:db/seed` to load the demo seed (Satish Kumar, C-1001: Everyday 0001 S$5,000, Savings 0002 S$10,000); the compose file does this |
 
 ## Sample
 

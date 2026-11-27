@@ -8,20 +8,20 @@ jar="$(mktemp)"; trap 'rm -f "$jar" "$jar.session"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 api() { curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
 
-# 1. Sign in as Alice; the browser holds only the opaque cookie.
+# 1. Sign in as Satish; the browser holds only the opaque cookie.
 code="$(curl -sS -c "$jar" -o "$jar.session" -w '%{http_code}' -H 'Content-Type: application/json' \
-  -d "{\"username\":\"alice\",\"password\":\"${DEMO_USER_PASSWORD:-Alice-demo-1}\"}" "$edge/v1/sessions")"
+  -d "{\"username\":\"satish\",\"password\":\"${DEMO_USER_PASSWORD:-Satish-demo-1}\"}" "$edge/v1/sessions")"
 [[ "$code" == 201 ]] || fail "sign in answered $code"
 grep -q hb_session "$jar" || fail "no session cookie"
 echo "OK: signed in as $(jq -r .displayName "$jar.session") (cookie set, HttpOnly)"
-[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"username":"alice","password":"wrong"}' "$edge/v1/sessions")" == 401 ]] && echo "OK: wrong password is 401"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"username":"satish","password":"wrong"}' "$edge/v1/sessions")" == 401 ]] && echo "OK: wrong password is 401"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$edge/v1/accounts")" == 401 ]] && echo "OK: accounts without a token or cookie is 401"
 
 accounts() { api "$edge/v1/accounts"; }
 balance() { accounts | jq -r --arg n "$1" '.data[] | select(.name==$n) | .availableBalance.amountMinor'; }
 from="$(accounts | jq -r '.data[] | select(.name=="Everyday") | .accountId')"
 to="$(accounts | jq -r '.data[] | select(.name=="Savings") | .accountId')"
-[[ -n "$from" && -n "$to" ]] || fail "Alice's accounts not found"
+[[ -n "$from" && -n "$to" ]] || fail "Satish's accounts not found"
 e0="$(balance Everyday)"; s0="$(balance Savings)"
 echo "Balances before: Everyday $e0, Savings $s0 (minor units)"
 

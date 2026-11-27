@@ -57,11 +57,11 @@ flowchart LR
 
 ## Acceptance criteria
 
-Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are in [business-flows.md](business-flows.md), section 4. Seed customers are Alice Tan and Rohan Nair.
+Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are in [business-flows.md](business-flows.md), section 4. Seed customers are Satish Kumar and Rohan Nair.
 
 | Id | Acceptance criterion (one line) |
 |---|---|
-| DBK-F-001 | Alice signs in with the seeded password and passkey and reaches Home; a wrong password shows an error and no session |
+| DBK-F-001 | Satish signs in with the seeded password and passkey and reaches Home; a wrong password shows an error and no session |
 | DBK-F-002 | Home shows Everyday SGD 5,000.00 and Savings SGD 10,000.00 from the mock core, and refreshes after a payment |
 | DBK-F-003 | Everyday to Savings `20000` returns `202` with a status link, ends `COMPLETED` with one core journal; a repeated Idempotency-Key returns the first order (PAY-R-021, 022, 034) |
 | DBK-F-004 | The PWA receives the outcome by push within 2 seconds of completion and falls back to polling the status resource |
@@ -77,8 +77,8 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-014 | A maker adds biller Island Telco; it takes effect only after a different checker approves, with no deploy, and then appears in the PWA list at once (PAY-R-032) |
 | DBK-F-015 | A maker lowers the PayNow daily limit from `500000` to `300000`; the change is active only after a different checker approves and applies to the next payment (PAY-R-032) |
 | DBK-F-016 | `ops.maker` and `ops.checker` sign in to the back office; a maker cannot approve their own change |
-| DBK-F-017 | Alice saves Ben Lim as a payee; a newly added payee is flagged new until first paid and needs step-up (PAY-R-033) |
-| DBK-F-018 | Alice sets her own daily PayNow limit at or below the bank maximum and can pause her payments; the next payment obeys it |
+| DBK-F-017 | Satish saves Ben Lim as a payee; a newly added payee is flagged new until first paid and needs step-up (PAY-R-033) |
+| DBK-F-018 | Satish sets his own daily PayNow limit at or below the bank maximum and can pause his payments; the next payment obeys it |
 | DBK-F-019 | The operator blocks PayNow for Rohan; his next PayNow is rejected `PAYMENT_BLOCKED`; unblocking restores it (PAY-R-031) |
 | DBK-F-020 | A completed third-party payment sends an alert and shows a receipt with reference and time; an own-account move sends no alert (PAY-R-008) |
 | DBK-F-021 | One search on the payment's `uetr` shows every step and every decision with its rule set version across all layers |

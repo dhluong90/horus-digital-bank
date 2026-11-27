@@ -55,7 +55,7 @@ class PaymentsBffApiTest {
     @MockitoBean SessionStore store;
     @MockitoBean JwtDecoder decoder;
 
-    static RequestPostProcessor alice() {
+    static RequestPostProcessor satish() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
                 .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
     }
@@ -63,7 +63,7 @@ class PaymentsBffApiTest {
     @Test
     void aTransferIsAcceptedWith202AndTheCallersKeyReachesTheProcess() throws Exception {
         when(process.start(any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.PENDING, false));
-        mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(header().string("Location", "/v1/payments/" + PMT));
     }
@@ -71,42 +71,49 @@ class PaymentsBffApiTest {
     @Test
     void aReplayIsAnswered202WithTheReplayHeader() throws Exception {
         when(process.start(any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.COMPLETED, true));
-        mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isAccepted()).andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.paymentId").value(PMT));
     }
 
     @Test
     void aSecondAccountThatIsTheFirstIsRefusedBeforeAnyCall() throws Exception {
         String same = BODY.replace(S, E);
-        mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-2").contentType(MediaType.APPLICATION_JSON).content(same))
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-2").contentType(MediaType.APPLICATION_JSON).content(same))
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("SAME_ACCOUNT"));
     }
 
     @Test
     void theProcessCodesPassThrough() throws Exception {
         when(process.start(any(), eq("key-3"), any())).thenThrow(new Refused(422, "ACCOUNT_NOT_OWNED", "Not your account."));
-        mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-3").contentType(MediaType.APPLICATION_JSON).content(BODY))
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-3").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_OWNED"));
     }
 
     @Test
     void aPendingPaymentAsksThePollerToWaitAndARejectedOneCarriesItsReason() throws Exception {
         when(process.find(any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING, "OWN_TRANSFER", E, S,
-                Money.ofMinor("SGD", 20000), null, null, null, Instant.parse("2026-11-27T09:12:44Z"), null)));
-        mvc.perform(get("/v1/payments/" + PMT).with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                Money.ofMinor("SGD", 20000), null, null, null, null, Instant.parse("2026-11-27T09:12:44Z"), null)));
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(header().string("Retry-After", "1"));
         String other = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB";
         when(process.find(any(), eq(other))).thenReturn(Optional.of(new PaymentStatus(other, State.REJECTED, "OWN_TRANSFER", E, S,
                 Money.ofMinor("SGD", 350000), null, "LIMIT_EXCEEDED", "This payment would take today's total above your daily limit.",
+                new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 300000), Money.ofMinor("SGD", 120000), Money.ofMinor("SGD", 180000),
+                        Instant.parse("2026-11-27T16:00:00Z")),
                 Instant.parse("2026-11-27T09:14:02Z"), null)));
-        mvc.perform(get("/v1/payments/" + other).with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.reasonCode").value("LIMIT_EXCEEDED")).andExpect(header().doesNotExist("Retry-After"));
+        mvc.perform(get("/v1/payments/" + other).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reasonCode").value("LIMIT_EXCEEDED")).andExpect(header().doesNotExist("Retry-After"))
+                .andExpect(jsonPath("$.limit.daily.amountMinor").value(300000))
+                .andExpect(jsonPath("$.limit.usedToday.amountMinor").value(120000))
+                .andExpect(jsonPath("$.limit.remaining.currency").value("SGD"))
+                .andExpect(jsonPath("$.limit.remaining.amountMinor").value(180000))
+                .andExpect(jsonPath("$.limit.resetsAt").value("2026-11-27T16:00:00Z"));
     }
 
     @Test
     void anUnknownPaymentIs404() throws Exception {
         when(process.find(any(), eq(PMT))).thenReturn(Optional.empty());
-        mvc.perform(get("/v1/payments/" + PMT).with(alice())).andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
 
@@ -117,18 +124,18 @@ class PaymentsBffApiTest {
 
     @Test
     void aFinishedPaymentIsPushedOnlyToItsOwnerAndACreatedEventIsNot() {
-        List<PaymentStatus> alice = new ArrayList<>();
+        List<PaymentStatus> satish = new ArrayList<>();
         List<PaymentStatus> bob = new ArrayList<>();
         List<PaymentStatus> otherTenant = new ArrayList<>();
-        updates.subscribe("bank-a", "C-1001", alice::add);
+        updates.subscribe("bank-a", "C-1001", satish::add);
         updates.subscribe("bank-a", "C-2002", bob::add);
         updates.subscribe("bank-b", "C-1001", otherTenant::add);
         listener.onEvent(event("CREATED", null));
         listener.onEvent(event("REJECTED", "LIMIT_EXCEEDED"));
-        assertThat(alice).hasSize(1);
-        assertThat(alice.get(0).status()).isEqualTo(State.REJECTED);
-        assertThat(alice.get(0).reasonCode()).isEqualTo("LIMIT_EXCEEDED");
-        assertThat(alice.get(0).amount()).isEqualTo(Money.ofMinor("SGD", 350000));
+        assertThat(satish).hasSize(1);
+        assertThat(satish.get(0).status()).isEqualTo(State.REJECTED);
+        assertThat(satish.get(0).reasonCode()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(satish.get(0).amount()).isEqualTo(Money.ofMinor("SGD", 350000));
         assertThat(bob).isEmpty();
         assertThat(otherTenant).isEmpty();
     }

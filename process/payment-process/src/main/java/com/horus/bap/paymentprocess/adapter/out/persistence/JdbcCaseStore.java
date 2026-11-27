@@ -40,10 +40,13 @@ public class JdbcCaseStore implements CaseStore {
     public void update(PaymentCase c) {
         LimitDecision d = c.limitDecision();
         jdbc.sql("UPDATE prc_payment_case SET status = ?, reason_code = ?, reason_message = ?, limit_rule_set = ?, "
-                        + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, hold_id = ?, journal_id = ?, completed_at = ? "
+                        + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, limit_daily_minor = ?, limit_used_minor = ?, limit_resets_at = ?, hold_id = ?, journal_id = ?, completed_at = ? "
                         + "WHERE tenant_id = ? AND payment_id = ?")
                 .params(c.status().name(), c.reasonCode(), c.reasonMessage(), d == null ? null : d.ruleSet(),
                         d == null ? null : d.ruleSetVersion(), d == null ? null : d.outcome(), d == null ? null : d.ruleId(),
+                        d == null || d.detail() == null ? null : d.detail().daily().minorUnits(),
+                        d == null || d.detail() == null ? null : d.detail().usedToday().minorUnits(),
+                        d == null || d.detail() == null ? null : Timestamp.from(d.detail().resetsAt()),
                         c.holdId(), c.journalId(), c.completedAt() == null ? null : Timestamp.from(c.completedAt()), c.tenantId(),
                         c.paymentId())
                 .update();
@@ -55,10 +58,20 @@ public class JdbcCaseStore implements CaseStore {
                 .params(instanceId, tenantId, paymentId).update();
     }
 
+    private static LimitDecision.Detail detail(ResultSet rs) throws SQLException {
+        long daily = rs.getLong("limit_daily_minor");
+        if (rs.wasNull()) {
+            return null;
+        }
+        String currency = rs.getString("currency");
+        return new LimitDecision.Detail(Money.ofMinor(currency, daily), Money.ofMinor(currency, rs.getLong("limit_used_minor")),
+                rs.getTimestamp("limit_resets_at").toInstant());
+    }
+
     private static PaymentCase map(ResultSet rs, int row) throws SQLException {
         LimitDecision d = rs.getString("limit_outcome") == null ? null
                 : new LimitDecision(rs.getString("limit_rule_set"), rs.getInt("limit_rule_version"), rs.getString("limit_outcome"),
-                        rs.getString("limit_rule_id"));
+                        rs.getString("limit_rule_id"), detail(rs));
         Timestamp done = rs.getTimestamp("completed_at");
         return new PaymentCase(rs.getString("tenant_id"), rs.getString("payment_id"), rs.getString("customer_id"),
                 rs.getString("payment_type"), rs.getString("debtor_account_id"), rs.getString("creditor_account_id"),
