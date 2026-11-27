@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ApiError, SESSION_EXPIRED, sessionEvents } from './api/client';
-import { useHome, useSignOut } from './api/queries';
+import { useQueryClient } from '@tanstack/react-query';
+import { keys, useHome, useSignOut } from './api/queries';
 import { AppBar, TabBar, type Tab } from './components/Chrome';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
@@ -8,20 +9,29 @@ import { PayHub } from './features/pay/PayHub';
 import { ComingSoon } from './features/placeholders/ComingSoon';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import { HarbourScene } from './components/Harbour';
+import { now, timeOfDay } from './clock';
 
 type Overlay = null | 'transfer' | 'paynow' | 'bills';
 
 export function App() {
   const home = useHome();
+  const qc = useQueryClient();
   const [expired, setExpired] = useState(false);
   useEffect(() => {
-    const on = () => setExpired(true);
+    // Only a session that was open can end: a first visit's 401 is not an expiry.
+    const on = () => {
+      if (qc.getQueryData(keys.home) !== undefined) setExpired(true);
+    };
     sessionEvents.addEventListener(SESSION_EXPIRED, on);
     return () => sessionEvents.removeEventListener(SESSION_EXPIRED, on);
-  }, []);
+  }, [qc]);
   const signedOut = expired || (home.error instanceof ApiError && home.error.problem.status === 401);
   return (
-    <div className="stage">
+    <div className={`stage t-${timeOfDay(now())}`}>
+      <div className="backdrop" aria-hidden="true">
+        <HarbourScene viewBox="0 0 390 420" />
+      </div>
       <div className="screen">{signedOut ? <SignIn expired={expired} onSignedIn={() => setExpired(false)} /> : <Signed />}</div>
     </div>
   );

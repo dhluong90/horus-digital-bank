@@ -12,6 +12,15 @@
   --c-mint: #E4F3EA;
   --c-mint-2: #CDE8D9;
   --c-control: #7D9A8B;
+  /* Harbour hours: warm paper for the sheets that sit on the painted scene */
+  --c-paper: #FFFDF8;
+  --c-sand-ground: #F7F5EE;
+  --c-line: #E7E3D6;
+  --c-arch: #EEF3EA;
+  --c-arch-line: #DCE6DC;
+  --c-tag: #F2EEE3;
+  --c-note: #F3F1E8;
+  --c-opt-line: #C9D3CC;
   /* 30: structure */
   --c-ink: #0D2A1E;
   --c-ink-2: #355043;
@@ -26,6 +35,9 @@
   --c-on-accent-2: #D5EBDF;
   --g-hero: linear-gradient(135deg, #137A4F 0%, #0F6B47 48%, #0A4A32 100%);
   --g-welcome: linear-gradient(180deg, #CBE8EF 0%, #DCF1E8 46%, #F6FAF7 100%);
+  /* amber: a payment held back by a limit (calm, not an error) */
+  --c-amber: #8F4A0E;
+  --c-amber-tint: #FBEBD9;
   /* error: errors and rejections only */
   --c-error: #B42318;
   --c-error-soft: #FDECEA;

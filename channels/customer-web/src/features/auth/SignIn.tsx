@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { ErrorBanner } from '../../components/Chrome';
+import { HarbourScene } from '../../components/Harbour';
 import { Icon } from '../../components/Icon';
 import { useSignIn } from '../../api/queries';
 import { greetingKey, t } from '../../i18n';
+import { now, wallClock } from '../../clock';
 
 export function SignIn({ expired = false, onSignedIn }: { expired?: boolean; onSignedIn?: () => void }) {
   const signIn = useSignIn();
@@ -19,50 +21,47 @@ export function SignIn({ expired = false, onSignedIn }: { expired?: boolean; onS
   const message = failure ? (failure.problem.status === 401 ? t('signin.wrong') : t('signin.unavailable')) : expired ? t('signin.expired') : null;
 
   return (
-    <div className="view welcome">
-      <div className="topbar">
-        <span className="word">
-          <Icon name="mark" />
-          <b>{t('app.name')}</b>
-        </span>
+    <div className="view signin">
+      <HarbourScene className="scene" viewBox="0 -150 390 560" />
+      <div className="brand">
+        <Icon name="mark" />
+        {t('app.name')}
       </div>
-      <main>
-        <div className="art" aria-hidden="true">
-          <div className="stack">
-            <div className="c1" />
-            <div className="c2">
-              <b>
-                <Icon name="mark" />
-                {t('app.name')}
-              </b>
-              <span>•••• •••• 0011</span>
-            </div>
-            <div className="badge">
-              <Icon name="shield" />
-            </div>
-          </div>
-        </div>
-        <h1>{t(greetingKey(new Date().getHours()))}</h1>
-        <p className="sub">{t('signin.sub')}</p>
-        <form onSubmit={submit} noValidate>
-          <label className="flabel" htmlFor="username">
-            {t('signin.username')}
-          </label>
-          <div className={failure ? 'field error' : 'field'}>
-            <input id="username" name="username" autoComplete="username" autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} />
-          </div>
-          <label className="flabel" htmlFor="password">
-            {t('signin.password')}
-          </label>
-          <div className={failure ? 'field error' : 'field'}>
-            <input id="password" name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-          {message ? <ErrorBanner>{message}</ErrorBanner> : null}
-          <button type="submit" className="btn primary" disabled={!hasInput || signIn.isPending}>
-            {signIn.isPending ? t('signin.working') : t('signin.submit')}
-          </button>
-        </form>
-      </main>
+      <h1 className="hello">
+        <span className="k">{t('signin.greeting', { greeting: t(greetingKey(wallClock(now()).hour)) })}</span>
+        <span className="n">{t('signin.hello')}</span>
+      </h1>
+      <form className="signsheet" onSubmit={submit} noValidate>
+        <label className="flabel" htmlFor="username">
+          {t('signin.username')}
+        </label>
+        <input
+          id="username"
+          name="username"
+          className={failure ? 'input error' : 'input'}
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <label className="flabel" htmlFor="password">
+          {t('signin.password')}
+        </label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          className={failure ? 'input secret error' : 'input secret'}
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        {message ? <ErrorBanner>{message}</ErrorBanner> : null}
+        <button type="submit" className="btn primary" disabled={!hasInput || signIn.isPending}>
+          {signIn.isPending ? t('signin.working') : t('signin.submit')}
+        </button>
+      </form>
     </div>
   );
 }

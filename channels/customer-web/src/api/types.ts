@@ -3,10 +3,38 @@ import type { components as P } from './generated/payments-bff';
 
 export type Account = C['schemas']['Account'];
 export type Home = C['schemas']['Home'];
+export type Money = P['schemas']['Money'];
 export type PaymentRequest = P['schemas']['PaymentRequest'];
-export type PaymentStatus = P['schemas']['PaymentStatus'];
 export type PaymentState = P['schemas']['PaymentState'];
+
+/**
+ * Where today's daily limit stands, sent with a LIMIT_EXCEEDED rejection (agreed with payments-bff, D-053 money).
+ * Optional: older servers do not send it, and the screen then explains the rejection without numbers.
+ */
+export interface DailyLimit {
+  daily: Money;
+  usedToday: Money;
+  remaining: Money;
+  /** RFC 3339: the next midnight in Singapore. */
+  resetsAt: string;
+}
+
+type GeneratedStatus = P['schemas']['PaymentStatus'];
+/** Local extension until the `limit` field is in the generated contract; a no-op once it is. */
+export type PaymentStatus = GeneratedStatus & ('limit' extends keyof GeneratedStatus ? unknown : { limit?: DailyLimit });
 
 export function isTerminal(state: PaymentState): boolean {
   return state === 'COMPLETED' || state === 'REJECTED';
+}
+
+/** Reads the limit object defensively: it arrives over a push channel as untyped JSON. */
+export function dailyLimitOf(status: PaymentStatus | null | undefined): DailyLimit | null {
+  const raw: unknown = status && 'limit' in status ? status.limit : undefined;
+  if (!raw || typeof raw !== 'object') return null;
+  const l = raw as Partial<Record<keyof DailyLimit, unknown>>;
+  const isMoney = (m: unknown): m is Money =>
+    !!m && typeof m === 'object' && typeof (m as Money).currency === 'string' && Number.isSafeInteger((m as Money).amountMinor);
+  if (!isMoney(l.daily) || !isMoney(l.usedToday) || !isMoney(l.remaining) || typeof l.resetsAt !== 'string') return null;
+  if (Number.isNaN(Date.parse(l.resetsAt))) return null;
+  return { daily: l.daily, usedToday: l.usedToday, remaining: l.remaining, resetsAt: l.resetsAt };
 }

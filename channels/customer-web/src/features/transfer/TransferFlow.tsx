@@ -6,7 +6,9 @@ import { t } from '../../i18n';
 import { exponentOf, formatMoney, type Money } from '../../money';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
-import type { Account, PaymentStatus } from '../../api/types';
+import { dailyLimitOf, type Account, type PaymentStatus } from '../../api/types';
+import { ComingSoon } from '../placeholders/ComingSoon';
+import { RejectedStep } from './Rejected';
 import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
 
 interface Props {
@@ -61,7 +63,24 @@ export function TransferFlow({ accounts, onExit }: Props) {
     case 'receipt':
       return null;
     case 'rejected':
-      return <RejectedStep rejection={state.rejection} amount={amount} onChange={() => dispatch({ type: 'retry' })} onExit={onExit} />;
+      return (
+        <RejectedStep
+          rejection={state.rejection}
+          amount={amount}
+          toName={to.name}
+          onSend={(text) => dispatch({ type: 'prefill', text })}
+          onChange={() => dispatch({ type: 'retry' })}
+          onRaiseLimit={() => dispatch({ type: 'goto', screen: 'raise-limit' })}
+          onExit={onExit}
+        />
+      );
+    case 'raise-limit':
+      return (
+        <div className="view">
+          <AppBar title={t('limit.raise')} onBack={() => dispatch({ type: 'goto', screen: 'rejected' })} />
+          <ComingSoon icon="shield" line="soon.limit" />
+        </div>
+      );
   }
 }
 
@@ -292,7 +311,7 @@ function SendingStep(props: { paymentId: string; from: Account; to: Account; amo
 
   useEffect(() => {
     if (state === 'REJECTED') {
-      dispatch({ type: 'rejected', code: status?.reasonCode ?? null, message: status?.reasonMessage ?? null });
+      dispatch({ type: 'rejected', code: status?.reasonCode ?? null, message: status?.reasonMessage ?? null, limit: dailyLimitOf(status) });
     } else if (state === 'COMPLETED') {
       void refresh().then(() => setFresh(true));
     }
@@ -369,46 +388,6 @@ function Row({ k, v }: { k: string; v: string }) {
     <div className="kv">
       <dt>{k}</dt>
       <dd>{v}</dd>
-    </div>
-  );
-}
-
-const KNOWN_REJECTIONS = ['LIMIT_EXCEEDED', 'INSUFFICIENT_FUNDS', 'PAYMENT_BLOCKED'] as const;
-type KnownRejection = (typeof KNOWN_REJECTIONS)[number];
-const isKnown = (code: string | null): code is KnownRejection => KNOWN_REJECTIONS.some((c) => c === code);
-
-function RejectedStep(props: { rejection: FlowState['rejection']; amount: Money | null; onChange: () => void; onExit: () => void }) {
-  const code = props.rejection?.code ?? null;
-  const serverMessage = props.rejection?.message ?? null;
-  const known = isKnown(code) ? code : null;
-  const title = t(known ? (`reject.${known}.title` as const) : 'reject.default.title');
-  const fallback = t(known ? (`reject.${known}.body` as const) : 'reject.default.body');
-  return (
-    <div className="view">
-      <div className="content">
-        <div className="oc" role="alert">
-          <div className="terminus err">
-            <Icon name="x" />
-          </div>
-          <div className="caps error">{t('reject.kicker')}</div>
-          <h2>{title}</h2>
-          <p>{serverMessage ?? fallback}</p>
-          {serverMessage ? <p>{t('reject.safe')}</p> : null}
-        </div>
-        {props.amount ? (
-          <dl className="panelcard oc-body">
-            <Row k={t('transfer.amount')} v={formatMoney(props.amount)} />
-          </dl>
-        ) : null}
-      </div>
-      <Dock>
-        <button type="button" className="btn primary" onClick={props.onChange}>
-          {t('reject.change')}
-        </button>
-        <button type="button" className="btn quiet" onClick={props.onExit}>
-          {t('reject.close')}
-        </button>
-      </Dock>
     </div>
   );
 }
