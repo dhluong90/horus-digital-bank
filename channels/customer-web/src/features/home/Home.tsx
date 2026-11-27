@@ -37,7 +37,7 @@ export function HomeScreen({ home, error, onAction, onProfile }: Props) {
   return (
     <div className="home">
       <div className="hero">
-        <HarbourScene className="scene" viewBox="0 0 390 560" align="xMidYMin slice" />
+        <HarbourScene className="scene" viewBox="0 0 390 360" />
         <header className="top">
           <div>
             <h1 className="g">{home ? t('home.greeting', { greeting, name: home.displayName }) : greeting}</h1>

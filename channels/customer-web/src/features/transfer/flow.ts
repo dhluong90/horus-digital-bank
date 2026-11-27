@@ -1,7 +1,7 @@
 import type { Account, DailyLimit } from '../../api/types';
 import { parseAmountInput, pressKey, type Money } from '../../money';
 
-export type Screen = 'accounts' | 'pick-from' | 'pick-to' | 'amount' | 'review' | 'sending' | 'receipt' | 'rejected' | 'raise-limit';
+export type Screen = 'accounts' | 'pick-from' | 'pick-to' | 'amount' | 'review' | 'sending' | 'receipt' | 'rejected';
 
 export interface FlowState {
   screen: Screen;

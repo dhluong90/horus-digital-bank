@@ -17,7 +17,6 @@ interface Props {
   toName: string;
   onSend: (amountText: string) => void;
   onChange: () => void;
-  onRaiseLimit: () => void;
   onExit: () => void;
 }
 
@@ -78,7 +77,7 @@ function Refused({ code, rejection, onChange, onExit }: Props & { code: string |
   );
 }
 
-function OverLimit({ rejection, amount, toName, onSend, onChange, onRaiseLimit, onExit }: Props) {
+function OverLimit({ rejection, amount, toName, onSend, onChange, onExit }: Props) {
   const limit = rejection?.limit ?? null;
   const asked = amount ? formatMoneyShort(amount) : null;
   const remaining = limit && limit.remaining.amountMinor > 0 ? limit.remaining : null;
@@ -94,21 +93,13 @@ function OverLimit({ rejection, amount, toName, onSend, onChange, onRaiseLimit, 
         <Icon name="clock" />
         <span>{limit ? resetLine(limit) : t('limit.reset')}</span>
       </p>
-      <div className="opts">
-        {remaining ? (
+      {remaining ? (
+        <div className="opts">
           <button type="button" className="btn primary" onClick={() => onSend(toAmountInput(remaining))}>
             {t('limit.sendNow', { amount: formatMoneyShort(remaining) })}
           </button>
-        ) : null}
-        <button type="button" className="opt" onClick={onRaiseLimit}>
-          <Icon name="shield" />
-          <span className="m">
-            <span className="t">{t('limit.raise')}</span>
-            <span className="s">{t('soon.chip')}</span>
-          </span>
-          <Icon name="chev" />
-        </button>
-      </div>
+        </div>
+      ) : null}
       <Footer onChange={onChange} onExit={onExit} />
     </>
   );

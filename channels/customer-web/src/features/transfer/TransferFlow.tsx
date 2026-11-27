@@ -7,7 +7,6 @@ import { exponentOf, formatMoney, type Money } from '../../money';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
 import { dailyLimitOf, type Account, type PaymentStatus } from '../../api/types';
-import { ComingSoon } from '../placeholders/ComingSoon';
 import { RejectedStep } from './Rejected';
 import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
 
@@ -70,16 +69,8 @@ export function TransferFlow({ accounts, onExit }: Props) {
           toName={to.name}
           onSend={(text) => dispatch({ type: 'prefill', text })}
           onChange={() => dispatch({ type: 'retry' })}
-          onRaiseLimit={() => dispatch({ type: 'goto', screen: 'raise-limit' })}
           onExit={onExit}
         />
-      );
-    case 'raise-limit':
-      return (
-        <div className="view">
-          <AppBar title={t('limit.raise')} onBack={() => dispatch({ type: 'goto', screen: 'rejected' })} />
-          <ComingSoon icon="shield" line="soon.limit" />
-        </div>
       );
   }
 }

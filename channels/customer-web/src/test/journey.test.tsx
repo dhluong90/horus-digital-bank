@@ -161,24 +161,6 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     expect(screen.getByRole('button', { name: 'Move S$3,000.00' })).toBeInTheDocument();
   });
 
-  it('over the limit: "Raise my daily limit" explains it is coming, and back returns to the choices', async () => {
-    vi.stubGlobal('EventSource', FakeEventSource);
-    const user = userEvent.setup();
-    renderApp();
-    await signIn(user);
-    await openTransfer(user);
-    await enterAmount(user, '3500');
-    await user.click(screen.getByRole('button', { name: 'Move S$3,500.00' }));
-    await screen.findByText('Moving S$3,500.00');
-    bank.release(PMT1);
-    act(() => FakeEventSource.instances[0]?.emit(bank.finalOf(PMT1)));
-    await user.click(await screen.findByRole('button', { name: /Raise my daily limit/ }));
-    expect(screen.getByText('Coming in the next release')).toBeInTheDocument();
-    expect(screen.getByText(/Raising your daily limit in the app is on its way/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(await screen.findByRole('heading', { name: 'S$3,500 is more than today allows' })).toBeInTheDocument();
-  });
-
   it('over the limit without the limit details: plain words and a way back, no invented numbers', async () => {
     const plain = createMockBank({ manual: true, withLimit: false });
     server.use(...plain.handlers);

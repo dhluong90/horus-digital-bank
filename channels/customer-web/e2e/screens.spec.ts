@@ -61,9 +61,6 @@ for (const s of sizes) {
     await page.getByRole('button', { name: /^Move S\$/ }).click();
     await expect(page.getByRole('heading', { name: /is more than today allows/ })).toBeVisible({ timeout: 15_000 });
     await shot(page, s.name, '13-over-limit');
-    await page.getByRole('button', { name: /Raise my daily limit/ }).click();
-    await shot(page, s.name, '13b-raise-limit-coming-soon');
-    await page.getByRole('button', { name: 'Back' }).click();
     await page.getByRole('button', { name: 'Back to home' }).click();
     await page.getByRole('button', { name: 'Pay', exact: true }).click();
     await shot(page, s.name, '05-pay');

@@ -47,7 +47,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;height:56px;border-radius:var(--r-round);font-size:16px;font-weight:700;width:100%;text-align:center;transition:background .12s}
 .btn.primary{background:var(--c-accent);color:var(--c-on-accent);box-shadow:var(--e3)}
 .btn.primary:active{background:var(--c-accent-deep)}
-.btn.primary:disabled{background:var(--c-mint-2);color:var(--c-ink-3);box-shadow:none;cursor:default}
+.btn.primary:disabled{background:var(--c-mint-2);color:var(--c-ink-2);box-shadow:none;cursor:default}
 .btn.quiet{height:48px;color:var(--c-accent);font-size:15px}
 .btn.outline{border:1.5px solid var(--c-accent);color:var(--c-accent);background:var(--c-surface)}
 .swapbtn{height:44px;padding:0 14px;border-radius:22px;display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;color:var(--c-accent);background:var(--c-mint)}
@@ -188,20 +188,20 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 
 /* ---------- Harbour hours: home ---------- */
 .home{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--c-paper)}
-.home .hero{position:relative;flex:1 0 auto;min-height:332px}
-/* The painting fills whatever the sheet leaves, plus the strip under the sheet's rounded corners; extra height becomes river. */
-.home .scene{height:calc(100% + 28px)}
+/* The sheet top is pinned to the scene, as in the prototype: about 30 px of river shows above it. */
+.home .hero{position:relative;flex:none;height:332px}
+.home .scene{height:360px}
 .home .top{position:relative;z-index:2;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:22px 22px 0;color:var(--on-sky)}
 .home .top .g{font-size:15px;font-weight:600;line-height:1.4}
 .home .top .d{font-size:13px;line-height:1.4;color:var(--on-sky-2);font-weight:500}
-.avatar{flex:none;width:44px;height:44px;border-radius:50%;background:rgba(255,253,248,.85);color:var(--c-ink);display:grid;place-items:center;font-weight:800;font-size:14px;box-shadow:0 4px 14px -6px rgba(13,42,30,.4)}
+.avatar{flex:none;width:44px;height:44px;border-radius:50%;background:var(--avatar);color:var(--avatar-ink);border:1px solid var(--avatar-line);display:grid;place-items:center;font-weight:800;font-size:14px;box-shadow:0 4px 14px -6px rgba(13,42,30,.4)}
 .hbal{position:relative;z-index:2;padding:26px 22px 0;color:var(--on-sky)}
 .hbal .l{font-size:13px;font-weight:600;line-height:1.4;color:var(--on-sky-2)}
 .hbal .a{display:block;font-size:46px;line-height:1.1;letter-spacing:-.035em;margin-top:2px;white-space:nowrap}
 .hbal .a small{font-size:22px;font-weight:700;letter-spacing:0;margin-right:3px;vertical-align:.55em}
 .hbal .a small:last-child{font-size:24px;vertical-align:0;margin:0;letter-spacing:-.01em}
 .hbal-wait{width:200px;height:56px;margin-top:20px;border-radius:16px;background:var(--pill)}
-.home .sheet{position:relative;z-index:3;flex:0 1 auto;min-height:0;overflow-y:auto;background:var(--c-paper);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:20px 20px 24px;box-shadow:0 -10px 30px -20px rgba(13,42,30,.35);scrollbar-width:none}
+.home .sheet{position:relative;z-index:3;flex:1;min-height:0;overflow-y:auto;background:var(--c-paper);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:20px 20px 24px;box-shadow:0 -10px 30px -20px rgba(13,42,30,.35);scrollbar-width:none}
 .home .sheet .banner{margin:0 0 16px}
 .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .act{display:flex;flex-direction:column;align-items:center;gap:7px;font-size:13px;font-weight:600;line-height:1.35;color:var(--c-ink);text-align:center}
@@ -237,18 +237,13 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .gover{position:absolute;left:100%;top:-5px;width:20%;height:24px;border:2px dashed var(--c-amber);border-left:0;border-radius:0 9px 9px 0}
 .gask{position:absolute;right:-21%;top:-28px;font-size:12px;font-weight:700;line-height:1.4;color:var(--c-amber);white-space:nowrap;font-variant-numeric:tabular-nums}
 .gtick{position:absolute;left:100%;top:-8px;width:2px;height:30px;background:var(--c-ink);border-radius:1px}
-.glabels{display:flex;justify-content:space-between;gap:8px;margin-top:10px;font-size:13px;line-height:1.4;color:var(--c-ink-3)}
+.glabels{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px;font-size:13px;line-height:1.4;color:var(--c-ink-3)}
 .glabels dd{font-size:15px;color:var(--c-ink);font-weight:700;font-variant-numeric:tabular-nums}
+.glabels div:nth-child(2){text-align:center}
 .glabels .r{text-align:right}
 .lsheet .reset{display:flex;align-items:center;gap:8px;margin-top:16px;font-size:14px;color:var(--c-ink-2);padding:12px 14px;border-radius:16px;background:var(--c-note)}
 .reset .ic{width:18px;height:18px;color:var(--c-accent)}
 .opts{margin-top:20px;display:flex;flex-direction:column;gap:10px}
 .opts .btn.primary{border-radius:18px}
-.opt{display:flex;align-items:center;gap:12px;text-align:left;padding:14px 14px 14px 16px;border-radius:18px;border:1.5px solid var(--c-opt-line);background:var(--c-surface);width:100%}
-.opt .m{flex:1}
-.opt .t{display:block;font-size:16px;font-weight:700;line-height:1.4}
-.opt .s{display:block;font-size:13px;line-height:1.4;color:var(--c-ink-3)}
-.opt .ic{width:20px;height:20px;color:var(--c-ink-3)}
-.opt .ic:first-child{color:var(--c-accent)}
 .foot{display:flex;justify-content:space-between;margin-top:8px}
 .link{color:var(--c-accent);font-weight:700;font-size:14px;line-height:1.4;padding:12px 4px;min-height:44px}
