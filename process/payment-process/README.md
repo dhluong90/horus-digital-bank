@@ -6,7 +6,7 @@ Flow of an internal transfer: record the case, evaluate `pay-limits` (over the d
 
 ## Run locally
 
-`make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, user `ops`, password from `HORUS_DEMO_PASSWORD` (dev profile only).
+`make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
 
 ## Environment
 

@@ -12,7 +12,7 @@ Satish Kumar moves S$200 from Everyday to Savings, watches the status, sees both
 | PWA | http://localhost:8080 (one origin: PWA and API, through the edge; published on 127.0.0.1 only, so only this laptop can reach it) |
 | Sign-in | user `satish`, password `Satish-demo-1` (demo only; override with `DEMO_USER_PASSWORD` in a git-ignored `.env`) |
 | Keycloak admin | http://localhost:8180, user `admin`, password `admin-demo` (`KEYCLOAK_ADMIN_PASSWORD`) |
-| Engine cockpit | http://127.0.0.1:8081/bpm/cockpit/ , operator `ops`, password `ops-demo-1` (`HORUS_DEMO_PASSWORD`, dev profile only). Published on the laptop loopback only; the edge never routes it |
+| Engine cockpit | http://127.0.0.1:8081/bpm/cockpit/ , operator `ops` (read-only), or `maker` and `checker` to change a rule, password `ops-demo-1` for all three (`HORUS_DEMO_PASSWORD`, dev profile only). Published on the laptop loopback only; the edge never routes it |
 | Seed | Satish Kumar (C-1001): Everyday ...0001 S$5,000.00, Savings ...0002 S$10,000.00 |
 | Reset | After changing the limit or any seeded rule set run `make demo-reset`: the rule set is published once per database, so a reused volume keeps the old version. `make demo-reset` drops every volume and starts again from the seed (about 2 minutes with images cached) |
 
@@ -27,12 +27,25 @@ Satish Kumar moves S$200 from Everyday to Savings, watches the status, sees both
 | 5. Balances move | Go back to Home. | Everyday S$4,800.00, Savings S$10,200.00. |
 | 6. Control proof | Transfer S$3,500.00, which takes the day's total above the S$3,000.00 daily limit of the `pay-limits` rule. | The app shows "Over your daily limit", how much is left today, when the limit resets, and "Your money was not moved". Balances unchanged. |
 | 7. Cockpit | Follow "Open an instance in the cockpit" below. | The payment-order diagram of that transfer with a tick on every step it passed. The S$3,500.00 transfer shows the tick on "Reject the order (limit)" and not on "Place a hold". |
+| 8. Change the limit live | Follow "Change the limit live" below, then send S$3,500.00 again. | The transfer completes: the new version 2 of `pay-limits` applies to the next payment with no deploy and no restart. The cockpit decision log shows version 2 for it. |
 
 Do not stop the core mock (the ledger) between the hold and the capture of a transfer. In the POC nothing releases the hold if the capture then fails, so the funds stay held until an operator releases them. Compensation (release the hold, then reject) comes in the MVP.
 
 Sessions: the access token lasts 15 minutes. customer-bff renews it with the refresh token when it is within 2 minutes of expiry (`SESSION_REFRESH_MARGIN`), so a demo longer than 15 minutes keeps working. If the refresh is refused (the Keycloak session ended), the app returns to the log-in screen with "Your session has ended".
 
 Note on step 6: the limit check runs before the hold on funds, so the rejection reason is the limit, not the balance. The limit is S$3,000.00 per day (Satish holds S$4,800.00 after step 5, so his balance would cover S$3,500.00: only the limit stops it) (rule `LIM-INT-DAILY` in `process/payment-process/src/main/resources/rules/pay-limits.yaml`; a business owner changes it through the rule engine, not in code).
+
+## Change the limit live
+
+The daily limit is the rule set `pay-limits` in the Rule Engine, so changing it is a rule change with maker-checker, not a deploy. Two cockpit users exist on the dev profile only, both with the `HORUS_DEMO_PASSWORD` (default `ops-demo-1`): `maker` may draft and ask to publish, `checker` may approve. Nobody approves their own change, so one user cannot do it alone. `ops` stays read-only.
+
+1. Sign in at http://127.0.0.1:8081/login as `maker`, open `http://127.0.0.1:8081/bpm/cockpit/#/rules` and the rule set `pay-limits`.
+2. Create a new draft from version 1. In the draft, change the condition of rule `LIM-INT-DAILY` to `> 5000 SGD` and its output `dailyLimit` to `5000 SGD` (also on `LIM-DEFAULT`), so the over-limit screen quotes the same number. Save, then request publication.
+3. Sign out. Sign in as `checker`, open the pending approval of `pay-limits` version 2, read the diff and approve it. Version 2 is in force at once and version 1 is retired.
+4. Send S$3,500.00 from Everyday to Savings again. It completes; Everyday is now S$1,300.00.
+5. As `ops` or `checker`, open `#/decisions`: the decision of that payment names `pay-limits` version 2, and the payment case keeps `limitDecision.ruleSetVersion: 2`.
+
+To start again from version 1 run `make demo-reset`. A host that does not turn on `authoring.cockpit-drafts` has no drafting in the cockpit; the demo host sets it in `application-dev.yml`.
 
 ## Open an instance in the cockpit
 

@@ -4,7 +4,20 @@ horus:
     tenancy:
       # Session sign-ins carry no tenant claim; the engines serve them for this tenant. Refused outside the dev profile.
       dev-tenant: bank-a
+    rules:
+      authoring:
+        # The cockpit may create and edit rule set drafts, so the demo can change the daily limit live.
+        cockpit-drafts: true
+      security:
+        role-permissions:
+          # A maker drafts, simulates and requests publication; a different checker approves. Self-approval is refused.
+          ROLE_PAYMENT_RULE_MAKER: [rules:read, rules:author, rules:simulate, rules:log:read]
+          ROLE_PAYMENT_RULE_CHECKER: [rules:read, rules:approve, rules:log:read]
     processes:
+      security:
+        role-permissions:
+          ROLE_PAYMENT_RULE_MAKER: [processes:read]
+          ROLE_PAYMENT_RULE_CHECKER: [processes:read]
       definitions:
         startup-tenants: [bank-a]
         # Activates the process definition at start-up without a second approver.
