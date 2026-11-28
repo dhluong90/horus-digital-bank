@@ -137,12 +137,30 @@ components:
           type: string
           enum:
           - INTERNAL_TRANSFER
+          - OWN_TRANSFER
+          - SG_INTERNAL_OWN
+          - SG_INTERNAL_THIRD_PARTY
+          - SG_P2P
+          - SG_FAST
+          - SG_BILL
+          - BILL_PAYMENT
         status:
           type: string
           enum:
           - CREATED
+          - INITIATED
+          - PENDING_REVIEW
+          - BLOCKED
+          - PENDING_AUTH
+          - EXPIRED
+          - RESERVED
+          - SCHEDULED
+          - SENT
+          - UNKNOWN
           - COMPLETED
           - REJECTED
+          - FAILED
+          - RETURNED
         debtorAccountId:
           type: string
         creditorAccountId:

@@ -43,10 +43,12 @@ public class OrderService implements OrderUseCase {
         if (order.status() == OrderStatus.COMPLETED) {
             return view(order);
         }
-        if (order.status() == OrderStatus.REJECTED) {
-            throw new OrderStateConflict("Payment order " + paymentId + " is REJECTED");
+        PaymentOrder done;
+        try {
+            done = order.completed(holdId, journalId, clock.instant());
+        } catch (IllegalStateException e) {
+            throw new OrderStateConflict(e.getMessage());
         }
-        PaymentOrder done = order.completed(holdId, journalId, clock.instant());
         store.update(done);
         events.orderChanged("payments.order.completed.v1", done, correlationId);
         return view(done);
@@ -58,10 +60,12 @@ public class OrderService implements OrderUseCase {
         if (order.status() == OrderStatus.REJECTED) {
             return view(order);
         }
-        if (order.status() == OrderStatus.COMPLETED) {
-            throw new OrderStateConflict("Payment order " + paymentId + " is COMPLETED");
+        PaymentOrder done;
+        try {
+            done = order.rejected(reasonCode, reasonMessage, clock.instant());
+        } catch (IllegalStateException e) {
+            throw new OrderStateConflict(e.getMessage());
         }
-        PaymentOrder done = order.rejected(reasonCode, reasonMessage, clock.instant());
         store.update(done);
         events.orderChanged("payments.order.rejected.v1", done, correlationId);
         return view(done);

@@ -54,7 +54,8 @@ public class JdbcOrderStore implements OrderStore {
     @Override
     public Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency) {
         long minor = jdbc.sql("SELECT COALESCE(SUM(amount_minor), 0) FROM pay_order WHERE tenant_id = ? AND party_id = ? "
-                        + "AND payment_type = ? AND business_date = ? AND currency = ? AND status IN ('CREATED', 'COMPLETED')")
+                        + "AND payment_type = ? AND business_date = ? AND currency = ? "
+                        + "AND status IN ('CREATED', 'INITIATED', 'PENDING_REVIEW', 'PENDING_AUTH', 'RESERVED', 'SCHEDULED', 'SENT', 'UNKNOWN', 'COMPLETED')")
                 .params(tenantId, partyId, paymentType, java.sql.Date.valueOf(businessDate), currency).query(Long.class).single();
         return Money.ofMinor(currency, minor);
     }
