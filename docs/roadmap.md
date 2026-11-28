@@ -1,16 +1,16 @@
 # Roadmap: POC and MVP
 
-_Status: plan v3, 28 Nov 2026 (POC accepted, MVP scope approved, D-057 to D-069). Plan v2 was 26 Nov 2026. The POC is the first stage, the MVP the second. Nothing is planned after the MVP (D-013). Inputs: [decisions](decisions.md), [features](features.md), [business flows](business-flows.md), [architecture overview](architecture/overview.md). All durations are working days of the delivery team (basis in section 2). The product owner's review time is shown separately and is never inside the team estimate._
+_Status: plan v4, 28 Nov 2026 (POC accepted, MVP + Singapore production and plug-and-play Slice 6 approved, D-057 to D-075). Plan v3 was 28 Nov 2026. The POC is the first stage, the MVP + Singapore production baseline the second. Nothing is planned past the Singapore production baseline (D-013). Inputs: [decisions](decisions.md), [features](features.md), [business flows](business-flows.md), [architecture overview](architecture/overview.md). All durations are working days of the delivery team (basis in section 2). The product owner's review time is shown separately and is never inside the team estimate._
 
 ## 1. Outcome and scope
 
-Both stages prove one design: one standard payment process across payment types, rules configurable by bank staff, and a digital bank decoupled from its core. The core is a HORUS mock core (D-009). Channel: PWA (D-003), served by a channel BFF with the payments journey in its own BFF (D-049). Services: 6 in the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 in the MVP (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); see the [service catalogue](architecture/service-catalogue.md).
+Both stages prove one design: one standard payment process across payment types, rules and stage toggles configurable by bank staff, and a digital bank decoupled from its core. The core is a HORUS mock core (D-009). Channel: PWA (D-003), served by a channel BFF with the payments journey in its own BFF (D-049). Services: 6 in the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 in the MVP and Singapore production baseline (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); see the [service catalogue](architecture/service-catalogue.md).
 
-| | POC: one transfer through four layers | MVP: three payment types by configuration |
+| | POC: one transfer through four layers | MVP + Singapore production: plug-and-play payments across types |
 |---|---|---|
-| Outcome | A bank architect watches one own-account transfer go from the PWA through Edge, Experience, Process and System to a mock core | A payments product owner adds a biller and changes a limit with maker-checker and no release, while customers use three payment types |
-| In scope | The 8 POC features (DBK-F-001 to 008) | POC plus 35 committed features: same-bank payees, PayNow and FAST, bill payment, inbound credits, eligibility and account checks, anti-scam duties, ops floor, maker-checker back office, reusable subprocesses, Cucumber happy cases. Stretch: Scheduled Payment |
-| Checked by | Three-step demo: P1 sign in and send SGD 100; P2 balance and push; P3 cockpit shows the instance, the limit decision and the rule version, and the sub-ledger entry synced to the core | Five-step live demo D1 to D5 (D-011) and a Serenity report |
+| Outcome | A bank architect watches one own-account transfer go from the PWA through Edge, Experience, Process and System to a mock core | A payments product owner adds a biller, toggles stages or changes a limit with maker-checker and no release, while customers use instant, scheduled and protected Singapore payment types |
+| In scope | The 8 POC features (DBK-F-001 to 008) | POC plus 47 committed post-POC features: same-bank payees, PayNow and FAST, bill payment, inbound credits, eligibility and account checks, anti-scam duties, duplicate warning, scam/mule scoring, Money Lock, 24x7 COB Stand-In, AML monitoring feed, 24x7 dispute/scam report, inbound returns and outbound recalls, `camt.053` recon, ops floor, maker-checker back office, scheduled payment (`DBK-F-022`), stage toggles (`DBK-F-055`), child history/partitioning, reusable subprocesses, Cucumber happy cases |
+| Checked by | Three-step demo: P1 sign in and send SGD 100; P2 balance and push; P3 cockpit shows the instance, the limit decision and the rule version, and the sub-ledger entry synced to the core | Five-step live demo D1 to D5 (D-011) plus Singapore production checks and a Serenity report |
 
 The five MVP demo steps:
 
@@ -48,11 +48,11 @@ The main schedule risk is lost time, not typing speed. The measured rate fell fr
 
 **Cut or simplified to fit 2 days.** No full feature and flow stage and no full design stage before the POC; the existing screens are adapted, not redesigned. No separate walking-skeleton stage. Sign-in is a seeded local login behind the Edge interface (Keycloak joins in the MVP). Idempotency in PostgreSQL only (Redis joins in the MVP). Plain JSON events with the envelope, no schema registry yet. No Cucumber, no back office, no step-up, no rail, one language, one phone viewport, no security review. Design craft critique is one pass at the end of Day 2.
 
-## 4. MVP plan: 16 team working days (replaces the 11-day plan)
+## 4. MVP and Singapore production plan: 20 team working days (replaces the 16-day plan)
 
-_Updated 28 Nov 2026 after the POC was accepted and the product owner approved the wider MVP (D-057 to D-069). The features-and-flows stage and gate G1 are done._
+_Updated 28 Nov 2026 after the POC was accepted and the product owner approved the wider MVP plus Slice 6 Singapore production controls and plug-and-play stage toggles (D-057 to D-075). The features-and-flows stage and gate G1 are done._
 
-**Basis.** The engines did 266 pull requests in 7 days. This repository's POC took about 1 day for 9 pull requests. The MVP has 35 committed features against the 16 of the earlier plan. The plan takes 2.5 to 3.5 features a day (about 3 on average), because the POC foundation exists and the subprocesses and rule sets are reused, but each feature crosses four layers, needs a Cucumber case and the UI needs design fidelity. [ASSUMPTION: 3 features a day. Test: count features merged at the end of milestone 1 (10 in 3 days) and rescale the rest.]
+**Basis.** The engines did 266 pull requests in 7 days. This repository's POC took about 1 day for 9 pull requests. The full release has 47 committed post-POC features (35 MVP + 12 Slice 6 Singapore production and stage-toggle features, including Scheduled Payment `F-022`). The plan takes 2.5 to 3.5 features a day (about 3 on average), because the POC foundation exists and the subprocesses and rule sets are reused, but each feature crosses four layers, needs a Cucumber case and the UI needs design fidelity. [ASSUMPTION: 3 features a day. Test: count features merged at the end of milestone 1 (10 in 3 days) and rescale the rest.]
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,8 @@ flowchart LR
   M1 --> M2["Milestone 2: Three payment types customers trust<br/>4 days, 10 features"]:::host
   M2 --> M3["Milestone 3: Anti-scam and controls<br/>4 days, 9 features"]:::client
   M3 --> M4["Milestone 4: Ops floor and proof<br/>3 days, 6 features"]:::obs
-  M4 --> H["Hardening and rehearsal<br/>1 day"]:::host --> A["Acceptance demo<br/>1 day"]:::host
+  M4 --> M5["Milestone 5: Singapore production & plug-and-play proof<br/>4 days, 12 features"]:::engine
+  M5 --> H["Hardening and rehearsal<br/>1 day"]:::host --> A["Acceptance demo<br/>1 day"]:::host
   D["Full design incl. Home A, ops screens<br/>2 days, parallel with M1"]:::client --> G2{{"G2 product owner accepts design"}}:::gate --> M3
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
@@ -75,14 +76,15 @@ flowchart LR
 | 2. Payments: Three Payment Types Customers Trust. Satish pays own, same-bank, PayNow and bill payees, sees names confirmed and gets alerts, and a failure recovers | 4 (days 4 to 7) | F-009, 028, 010, 011, 012, 013, 017, 020, 034, 023 | D1 and D4 rehearse green; a silent rail ends `UNKNOWN` then resolves |
 | 3. Protect: Anti-Scam Duties and Bank Controls. Satish can freeze his payments; operators change limits and billers with maker-checker and no release | 4 (days 8 to 11) | F-035, 036, 037, 038, 018, 019, 016, 015, 014 | D2 and D3 green; kill switch rejects in the same second; no code for a new biller |
 | 4. Operate: Ops Floor and Proof. Operations works stuck payments with four eyes and sees the ledger agree with core and rail | 3 (days 12 to 14) | F-040, 041, 042, 024, 021, 025 | D5 green; every MVP feature green in the Cucumber report |
-| Hardening and rehearsal | 1 (day 15) | none | D1 to D5 rehearsed |
-| Acceptance demo | 1 (day 16) | none | Product owner accepts per feature |
+| 5. Singapore Production & Plug-and-Play Proof. Bank runs 24x7 COB Stand-In, Money Lock, enriched scam/mule scoring, duplicate warning, AML feed, returns/recalls, `camt.053` recon, 24x7 disputes, scheduled payment, partitioning, and profile stage toggles | 4 (days 15 to 18) | F-045 to F-055, F-022 | All 47 post-POC features green; stage toggle test proves `SKIPPED` works and mandatory stages cannot be disabled; COB Stand-In and `camt.053` match pass |
+| Hardening and rehearsal | 1 (day 19) | none | D1 to D5 and Singapore production scenarios rehearsed |
+| Acceptance demo | 1 (day 20) | none | Product owner accepts per feature |
 
-**Team days: 16.** Stretch, Scheduled Payment (F-022): add 1 day only if milestone 4 ends early; not committed.
+**Team days: 20.** Scheduled Payment (F-022) is committed inside Milestone 5 (D-072).
 
-**Product owner review time, shown separately (not team time):** G2 full design, 1 day, overlapping milestones 1 and 2 so it adds no elapsed time if answered by the end of day 7; acceptance review after the demo, 1 to 2 days. Elapsed: 17 to 18 days.
+**Product owner review time, shown separately (not team time):** G2 full design, 1 day, overlapping milestones 1 and 2 so it adds no elapsed time if answered by the end of day 7; acceptance review after the demo, 1 to 2 days. Elapsed: 21 to 22 days.
 
-**Kill and replan criteria.** If milestone 1 yields fewer than 7 features in 3 days, rescale and cut the five should-do items first, then F-034 and F-038 to a stub. If swapping the core adapter needs a process code change, stop and fix the coupling before milestone 2 (D-068). Product owner decisions on dates and release stay with Luong.
+**Kill and replan criteria.** If milestone 1 yields fewer than 7 features in 3 days, rescale and cut F-052/F-053/F-022 or move F-034 and F-038 to a stub. If swapping the core adapter or toggling an optional stage needs a process code change, stop and fix the coupling before milestone 2 (D-068, D-073). Product owner decisions on dates and release stay with Luong.
 
 ## 5. Gates
 
@@ -107,4 +109,4 @@ The team never accepts its own work.
 
 ## 7. Parked
 
-Pricing and licensing, anything after the MVP, production proofs, a real core and partner bank, and Scheduled Payment as committed MVP scope (decided: stretch, D-066). See [decisions](decisions.md).
+Pricing and licensing, anything after the Singapore production baseline, production infrastructure hardening, and a real core and partner bank (Scheduled Payment `DBK-F-022` moved into Slice 6 by D-072). See [decisions](decisions.md).

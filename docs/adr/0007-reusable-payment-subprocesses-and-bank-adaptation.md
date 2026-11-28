@@ -57,7 +57,7 @@ A payment is described on three independent axes:
 A rail or a method is a plug-in made of three parts: an adapter that implements the HORUS rail adapter API, one rail subprocess, and an entry in the bank profile. A bank is onboarded with a **bank profile**, a versioned configuration pack per tenant. The profile is applied through the owning services' APIs with maker-checker, and it changes no code in the parent process.
 
 ### D1. Composition
-- **Families.** The MVP has two parents: `payment-order` (single outbound credit transfer) and `payment-inbound-credit`. `payment-order-batch` and `payment-order-mandate` stay deferred (ADR-0003).
+- **Families.** The release has two main outbound/inbound parents plus return handling: `payment-order` (single outbound credit transfer, including scheduled execution), `payment-inbound-credit`, and `payment-inbound-return` (handling inbound `pacs.004` returns and `camt.056`/`camt.029` recall settlements). `payment-order-batch` and `payment-order-mandate` stay deferred (ADR-0003).
 - **Sixteen subprocesses**, keyed `pay-<name>-v<major>`:
   - `pay-eligibility-v1`
   - `pay-account-validation-v1`
@@ -88,6 +88,7 @@ A rail or a method is a plug-in made of three parts: an adapter that implements 
 6. **Waiting.** A message catch is armed on a branch forked in the same transaction as the send, so an immediate answer is never lost. A timer ends in an authoritative read (status enquiry, order, sync status), never in failure. The engine keeps no message that finds no waiting catch (spike W79), so the catch is never placed after the send in sequence; the poll loop on the authoritative read is a verified second line (design document section 3.4).
 7. **Ownership.** `payments` owns and serves the order state. The process keeps `stage`, `attempts` and `reservations`, and reads the order status through from `payments`.
 8. **Overrides.** An override shares the base key, so a base upgrade retires it (EG-3). A base release is never deployed alone into a tenant that has an override of that key: the rebased override is deployed instead, and CI fails a release while an override has a stale `baseVersion`.
+9. **Stage and feature toggles (`SKIPPED` contract).** Every call activity passes `stageEnabled` (resolved from `stages.<subprocess>.enabled`, `paymentTypes.<type>.disabledStages`, or `pay-stage-plan` in the tenant profile). Every toggleable stage subprocess begins with an entry gateway on `stageEnabled`: when `false`, it returns `result = { outcome: "SKIPPED", reasonCode: "STAGE_DISABLED", decisions: [], facts: {} }` immediately with zero downstream HTTP calls. Parent gateways after toggleable stages accept `SKIPPED` on the forward path (`ELIGIBLE | SKIPPED`, `VALID | SKIPPED`, `ALLOWED | SKIPPED`, `WITHIN_LIMIT | SKIPPED`, `CLEAR | SKIPPED`, `NOT_REQUIRED | SKIPPED`, `CONFIRMED | SKIPPED`, `SENT | SKIPPED`). `tools/apply-profile.sh --check` refuses disabling mandatory money-safety stages (`pay-funds-reservation-v1`, `pay-route-and-execute-v1`, `pay-posting-v1`) in non-test profiles while allowing any bank to disable or adapt optional stages (`pay-eligibility-v1`, `pay-anti-scam-v1`, `pay-limit-check-v1`, `pay-screening-v1`, `pay-authentication-v1`, `pay-core-sync-v1`, `pay-notify-v1`) and sub-features (`duplicateCheck`, `coolingOff`, `scamSignals`, `moneyLock`, `standInCob`, `amlMonitoringFeed`, `inboundReturns`, `recalls`).
 
 ### D3. Three axes and the plug-in contract
 - **Type** (internal, P2P, bill, inbound) is a payment-type record in `payments` (ADR-0003). It names its family parent, its allowed methods and its rule rows.
@@ -121,7 +122,7 @@ Code changes are allowed only in adapters. Each bank-specific item goes in one o
   | `RailPort` | `payments` | one HTTP client per rail adapter service |
   | `ProxyDirectoryPort` | `payments` | through the rail adapters |
   | `ScreeningPort` (sanctions) | `payment-process` | HORUS screening adapter API `/screening/v1`, mock first |
-  | `FraudPort` | `payment-process` | Rule Engine `pay-scam-signals` only by default, a provider later |
+  | `FraudPort` | `payment-process` | HORUS fraud adapter API `/fraud/v1` (mock mule-list first) plus Rule Engine `pay-scam-signals` |
   | `NotificationPort` | `customer` (alerts module) | Web Push stays in `payments-bff`; SMS and email through `/notify/v1`, mock first |
   | `PartySourcePort` | `customer` | local party data or the core customer file |
   | `BillerDirectoryPort` | `payments` | local records with maker-checker, or an aggregator later |
@@ -130,9 +131,11 @@ Code changes are allowed only in adapters. Each bank-specific item goes in one o
 - **Bank profile.** `profiles/<tenant>/profile.yaml` plus rule-row and BPMN-override folders, versioned in git and applied by `tools/apply-profile.sh` through the owning services' APIs with maker-checker. It is a source bundle, not a runtime store: each fact keeps one owner at run time. It holds:
   - market, currency, timezone and calendar;
   - enabled payment types, methods and rails, with rail capabilities;
+  - stage enablement toggles (`stages.<subprocess>.enabled`, per-type `disabledStages`) and feature switches (`features`: `duplicateCheck`, `coolingOff`, `scamSignals`, `moneyLock`, `standInCob`, `amlMonitoringFeed`, `inboundReturns`, `recalls`);
+  - child-instance history level (`audit` vs `full`) and retention settings;
   - rule rows for the payment rule sets (design document section 6.3);
   - limits and caps;
-  - cut-offs and the core close-of-business policy (reject by default);
+  - cut-offs and the core close-of-business policy (`REJECT` or `STAND_IN` with `standInLimit`);
   - hold expiry;
   - rail timeouts and status enquiry retries;
   - the repair SLA;
@@ -146,9 +149,9 @@ Code changes are allowed only in adapters. Each bank-specific item goes in one o
 
 ## Options considered
 1. **Parent of call activities, outcomes as data, rail and method plug-ins, bank profile applied through APIs (chosen).**
-   - Pros: each stage is written and tested once. A second bank is a profile and no code. A new rail is one adapter, one subprocess and one profile entry. Every child is visible in the cockpit as its own instance.
+   - Pros: each stage is written and tested once. A second bank is a profile and no code. A new rail is one adapter, one subprocess and one profile entry. Every child is visible in the cockpit as its own instance. Optional stages and features toggle via `stageEnabled` / `SKIPPED` with zero parent BPMN changes.
    - Cons: about 13 instances per payment instead of 1; a job hop per call; contract discipline is needed, enforced by lint rules and contract tests; the dispatcher must be generated.
-   - Cost: it fits inside the MVP plan; the 117 build items, in six slices that start with a walking skeleton, are in design document section 11.
+   - Cost: it fits inside the roadmap plan (slices 0 to 6, detailed in design document section 11).
 2. **Embedded subprocesses inside one `payment-order` definition.**
    - Pros: one instance, no job hop per stage, and BPMN errors propagate natively inside one instance.
    - Cons: a stage cannot be reused by `payment-inbound-credit` or by a later batch family without copying it, and a bank cannot replace one stage without replacing the whole definition.
