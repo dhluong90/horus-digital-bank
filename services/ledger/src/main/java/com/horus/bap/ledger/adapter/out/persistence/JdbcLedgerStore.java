@@ -27,15 +27,21 @@ public class JdbcLedgerStore implements LedgerStore {
         this.jdbc = jdbc;
     }
 
+    private static final String ACCOUNT_SELECT = """
+            SELECT a.*, l.daily_limit_minor, l.per_tx_limit_minor, l.currency AS limit_currency
+            FROM led_account a
+            LEFT JOIN led_account_limit l ON a.tenant_id = l.tenant_id AND a.account_id = l.account_id
+            """;
+
     @Override
     public List<Account> accountsOfParty(String tenantId, String partyId) {
-        return jdbc.sql("SELECT * FROM led_account WHERE tenant_id = ? AND party_id = ? ORDER BY account_id")
+        return jdbc.sql(ACCOUNT_SELECT + " WHERE a.tenant_id = ? AND a.party_id = ? ORDER BY a.account_id")
                 .params(tenantId, partyId).query(JdbcLedgerStore::account).list();
     }
 
     @Override
     public Optional<Account> account(String tenantId, String accountId) {
-        return jdbc.sql("SELECT * FROM led_account WHERE tenant_id = ? AND account_id = ?")
+        return jdbc.sql(ACCOUNT_SELECT + " WHERE a.tenant_id = ? AND a.account_id = ?")
                 .params(tenantId, accountId).query(JdbcLedgerStore::account).optional();
     }
 
@@ -199,8 +205,14 @@ public class JdbcLedgerStore implements LedgerStore {
                         .map(String::trim)
                         .filter(s -> !s.isEmpty())
                         .toList();
+        long dailyMinor = rs.getLong("daily_limit_minor");
+        long perTxMinor = rs.getLong("per_tx_limit_minor");
+        String limitCurr = rs.getString("limit_currency");
+        Money dailyLimit = limitCurr == null ? null : Money.ofMinor(limitCurr.trim(), dailyMinor);
+        Money perTxLimit = limitCurr == null ? null : Money.ofMinor(limitCurr.trim(), perTxMinor);
         return new Account(rs.getString("tenant_id"), rs.getString("account_id"), rs.getString("party_id"),
                 rs.getString("core_account_id"), rs.getString("name"), rs.getString("masked_number"),
-                rs.getString("currency").trim(), rs.getString("status"), rs.getString("product_code"), restrictions);
+                rs.getString("currency").trim(), rs.getString("status"), rs.getString("product_code"),
+                restrictions, dailyLimit, perTxLimit);
     }
 }
