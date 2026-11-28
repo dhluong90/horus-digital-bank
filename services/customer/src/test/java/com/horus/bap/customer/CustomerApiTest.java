@@ -1,11 +1,13 @@
 package com.horus.bap.customer;
 
 import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,7 +15,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -38,6 +42,7 @@ class CustomerApiTest {
         r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=customer");
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
+        r.add("spring.flyway.locations", () -> "classpath:db/migration,classpath:db/seed");
     }
 
     @TestConfiguration
@@ -54,10 +59,11 @@ class CustomerApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired DataSource dataSource;
 
     @BeforeEach
     void reset() {
-        jdbc.sql("TRUNCATE cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
+        jdbc.sql("TRUNCATE cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel)
                 VALUES
@@ -145,5 +151,46 @@ class CustomerApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.linked").value(false))
                 .andExpect(jsonPath("$.canDebit").value(false));
+    }
+
+    @Test
+    void demoSeedIsIdempotentAndReadableThroughApi() throws Exception {
+        jdbc.sql("TRUNCATE cus_payee, cus_account_relationship, cus_party").update();
+        var populator = new ResourceDatabasePopulator(new ClassPathResource("db/seed/R__demo_seed.sql"));
+        populator.execute(dataSource);
+        populator.execute(dataSource);
+
+        assertThat(jdbc.sql("SELECT count(*) FROM cus_party WHERE tenant_id = 'bank-a'").query(Integer.class).single())
+                .isEqualTo(4);
+        assertThat(jdbc.sql("SELECT count(*) FROM cus_account_relationship WHERE tenant_id = 'bank-a'").query(Integer.class).single())
+                .isEqualTo(4);
+        assertThat(jdbc.sql("SELECT count(*) FROM cus_payee WHERE tenant_id = 'bank-a'").query(Integer.class).single())
+                .isEqualTo(4);
+
+        mvc.perform(get("/api/v1/parties/C-1001/payment-facts").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.fullName").value("Satish Kumar"))
+                .andExpect(jsonPath("$.segment").value("PRESTIGE"));
+
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.linked").value(true))
+                .andExpect(jsonPath("$.mandateType").value("SINGLE"))
+                .andExpect(jsonPath("$.canDebit").value(true));
+
+        mvc.perform(get("/api/v1/parties/C-1001/payees").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(3))
+                .andExpect(jsonPath("$.data[0].payeeId").value("pye_01JD0000000000000000000001"))
+                .andExpect(jsonPath("$.data[0].name").value("Rohan Nair (Everyday)"));
+
+        mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000000003/facts").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.proxyType").value("PAYNOW_MOBILE"))
+                .andExpect(jsonPath("$.thirdParty").value(true));
+
+        mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000999999/facts").with(reader("bank-a")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PAYEE_NOT_FOUND"));
     }
 }

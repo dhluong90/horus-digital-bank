@@ -6,6 +6,8 @@ info:
 tags:
 - name: parties
   description: Customer parties and payment eligibility facts.
+- name: payees
+  description: Saved beneficiary payees and cooling-off facts.
 paths:
   /api/v1/parties/{partyId}/payment-facts:
     get:
@@ -75,6 +77,68 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+  /api/v1/parties/{partyId}/payees:
+    get:
+      operationId: listPartyPayees
+      tags:
+      - payees
+      summary: List saved payees for a party
+      description: Returns saved beneficiary payees owned by the party in the caller tenant.
+      security:
+      - oidc:
+        - svc:customer.read
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: List of saved payees.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayeeList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+  /api/v1/payees/{payeeId}/facts:
+    get:
+      operationId: getPayeeFacts
+      tags:
+      - payees
+      summary: Read payee cooling-off and third-party facts
+      description: Returns payee ownership, bank code, proxy details, third-party flag, and addedAt timestamp.
+      security:
+      - oidc:
+        - svc:customer.read
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        description: Payee id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Payee facts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYEE_NOT_FOUND
 components:
   securitySchemes:
     oidc:
@@ -208,6 +272,43 @@ components:
           $ref: '#/components/schemas/MandateType'
         canDebit:
           type: boolean
+    Payee:
+      type: object
+      required:
+      - payeeId
+      - partyId
+      - name
+      - thirdParty
+      - addedAt
+      properties:
+        payeeId:
+          type: string
+        partyId:
+          type: string
+        name:
+          type: string
+        accountId:
+          type: string
+        bankCode:
+          type: string
+        proxyType:
+          type: string
+        proxyValue:
+          type: string
+        thirdParty:
+          type: boolean
+        addedAt:
+          type: string
+          format: date-time
+    PayeeList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payee'
     Problem:
       type: object
       required:
