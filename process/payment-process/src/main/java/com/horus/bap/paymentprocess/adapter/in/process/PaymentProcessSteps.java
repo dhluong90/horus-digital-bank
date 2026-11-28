@@ -58,7 +58,7 @@ public final class PaymentProcessSteps {
         return new Remote("payments.createOrder", call -> {
             Map<String, Object> in = call.inputs();
             Money amount = Money.ofMinor(text(in, "currency"), number(in, "amountMinor"));
-            Order o = steps.createOrder(stepKey(call, "create", text(in, "paymentId")), new NewOrder(text(in, "paymentId"),
+            Order o = steps.createOrder(tenantId(call), stepKey(call, "create", text(in, "paymentId")), new NewOrder(text(in, "paymentId"),
                     text(in, "paymentType"), text(in, "customerId"), text(in, "debtorAccountId"), text(in, "creditorAccountId"),
                     amount, text(in, "remittance"), text(in, "endToEndId"), text(in, "uetr")));
             // The rule set reads money as the engine's own money value, in minor units.
@@ -71,7 +71,7 @@ public final class PaymentProcessSteps {
     public static ServiceAdapter placeHold(PaymentSteps steps) {
         return new Remote("ledger.placeHold", call -> {
             Map<String, Object> in = call.inputs();
-            HoldResult r = steps.placeHold(stepKey(call, "place-hold", text(in, "paymentId")), text(in, "paymentId"),
+            HoldResult r = steps.placeHold(tenantId(call), stepKey(call, "place-hold", text(in, "paymentId")), text(in, "paymentId"),
                     text(in, "debtorAccountId"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")));
             return switch (r) {
                 case HoldResult.Held h -> AdapterResult.completed(Map.of("outcome", "HELD", "holdId", h.holdId()));
@@ -86,14 +86,14 @@ public final class PaymentProcessSteps {
             Map<String, Object> in = call.inputs();
             String holdId = text(in, "holdId");
             return AdapterResult.completed(Map.of("journalId",
-                    steps.capture(stepKey(call, "capture", holdId), holdId, text(in, "creditorAccountId"))));
+                    steps.capture(tenantId(call), stepKey(call, "capture", holdId), holdId, text(in, "creditorAccountId"))));
         });
     }
 
     public static ServiceAdapter completeOrder(PaymentSteps steps) {
         return new Remote("payments.completeOrder", call -> {
             Map<String, Object> in = call.inputs();
-            Order o = steps.completeOrder(stepKey(call, "complete", text(in, "paymentId")), text(in, "paymentId"),
+            Order o = steps.completeOrder(tenantId(call), stepKey(call, "complete", text(in, "paymentId")), text(in, "paymentId"),
                     text(in, "holdId"), text(in, "journalId"));
             return AdapterResult.completed(Map.of("status", o.status()));
         });
@@ -104,14 +104,19 @@ public final class PaymentProcessSteps {
             Map<String, Object> in = call.inputs();
             String code = text(in, "reasonCode");
             String message = text(in, "reasonMessage");
-            Order o = steps.rejectOrder(stepKey(call, "reject", text(in, "paymentId")), text(in, "paymentId"), code, message);
+            Order o = steps.rejectOrder(tenantId(call), stepKey(call, "reject", text(in, "paymentId")), text(in, "paymentId"), code, message);
             return AdapterResult.completed(Map.of("status", o.status(), "reasonCode", code, "reasonMessage", message));
         });
     }
 
+    private static String tenantId(AdapterCall call) {
+        String explicit = text(call.inputs(), "tenantId");
+        return explicit != null ? explicit : call.tenantId();
+    }
+
     public static ServiceTaskHandler recordLimit(PaymentSteps steps) {
         return new Local("case.recordLimit", call -> {
-            steps.recordLimit(call.tenantId(), text(call.inputs(), "paymentId"), text(call.inputs(), "decisionId"),
+            steps.recordLimit(serviceTenantId(call), text(call.inputs(), "paymentId"), text(call.inputs(), "decisionId"),
                     text(call.inputs(), "outcome"), money(call.inputs(), "dailyLimit"), money(call.inputs(), "projectedDailyTotal"));
             return HandlerResult.completed(Map.of());
         });
@@ -120,10 +125,15 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler finish(PaymentSteps steps) {
         return new Local("case.finish", call -> {
             Map<String, Object> in = call.inputs();
-            steps.finish(call.tenantId(), text(in, "paymentId"), text(in, "status"), text(in, "reasonCode"), text(in, "reasonMessage"),
+            steps.finish(serviceTenantId(call), text(in, "paymentId"), text(in, "status"), text(in, "reasonCode"), text(in, "reasonMessage"),
                     text(in, "holdId"), text(in, "journalId"));
             return HandlerResult.completed(Map.of());
         });
+    }
+
+    private static String serviceTenantId(ServiceCall call) {
+        String explicit = text(call.inputs(), "tenantId");
+        return explicit != null ? explicit : call.tenantId();
     }
 
     private static String stepKey(AdapterCall call, String defaultStep, String fallbackId) {

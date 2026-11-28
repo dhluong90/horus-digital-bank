@@ -36,7 +36,7 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
 
     @Override
     @SuppressWarnings("unchecked")
-    public synchronized Order createOrder(String key, NewOrder o) {
+    public synchronized Order createOrder(String tenantId, String key, NewOrder o) {
         if (byKey.containsKey(key)) {
             return (Order) byKey.get(key);
         }
@@ -52,7 +52,7 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     }
 
     @Override
-    public synchronized HoldResult placeHold(String key, String paymentId, String accountId, Money amount) {
+    public synchronized HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
         if (byKey.containsKey(key)) {
             return (HoldResult) byKey.get(key);
         }
@@ -66,20 +66,20 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     }
 
     @Override
-    public synchronized String capture(String key, String holdId, String creditAccountId) {
+    public synchronized String capture(String tenantId, String key, String holdId, String creditAccountId) {
         calls.add("capture");
         everydayBalanceMinor -= 1;
         return "jnl_" + holdId;
     }
 
     @Override
-    public synchronized Order completeOrder(String key, String paymentId, String holdId, String journalId) {
+    public synchronized Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
         calls.add("completeOrder");
         return new Order(paymentId, "COMPLETED", null);
     }
 
     @Override
-    public synchronized Order rejectOrder(String key, String paymentId, String reasonCode, String reasonMessage) {
+    public synchronized Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
         calls.add("rejectOrder");
         orderAmount.remove(paymentId);
         return new Order(paymentId, "REJECTED", null);

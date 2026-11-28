@@ -41,27 +41,27 @@ class LedgerContractTest {
 
     @Test
     void aHoldOfTwoHundredDollarsIsPlacedAndTheHoldIdIsRead() {
-        HoldResult r = gateway().placeHold("contract-hold-200", "pmt_01JD00000000000000000000P1", SATISH_EVERYDAY, Money.ofMinor("SGD", 20000));
+        HoldResult r = gateway().placeHold("bank-a", "contract-hold-200", "pmt_01JD00000000000000000000P1", SATISH_EVERYDAY, Money.ofMinor("SGD", 20000));
         assertThat(r).isInstanceOfSatisfying(HoldResult.Held.class, h -> assertThat(h.holdId()).startsWith("hld_"));
     }
 
     @Test
     void aHoldAboveTheBalanceIsRefusedWithInsufficientFunds() {
-        HoldResult r = gateway().placeHold("contract-hold-too-much", "pmt_01JD00000000000000000000P2", SATISH_EVERYDAY,
+        HoldResult r = gateway().placeHold("bank-a", "contract-hold-too-much", "pmt_01JD00000000000000000000P2", SATISH_EVERYDAY,
                 Money.ofMinor("SGD", 500001));
         assertThat(r).isInstanceOfSatisfying(HoldResult.Refused.class, f -> assertThat(f.reasonCode()).isEqualTo("INSUFFICIENT_FUNDS"));
     }
 
     @Test
     void aCoreThatIsDownIsReportedAsCoreUnavailable() {
-        HoldResult r = gateway().placeHold("contract-hold-core-down", "pmt_01JD00000000000000000000P3", SATISH_EVERYDAY,
+        HoldResult r = gateway().placeHold("bank-a", "contract-hold-core-down", "pmt_01JD00000000000000000000P3", SATISH_EVERYDAY,
                 Money.ofMinor("SGD", 30000));
         assertThat(r).isInstanceOfSatisfying(HoldResult.Refused.class, f -> assertThat(f.reasonCode()).isEqualTo("CORE_UNAVAILABLE"));
     }
 
     @Test
     void capturingTheHoldReturnsTheJournalId() {
-        String journal = gateway().capture("contract-capture-1", "hld_01JD0000000000000000000H01", SATISH_SAVINGS);
+        String journal = gateway().capture("bank-a", "contract-capture-1", "hld_01JD0000000000000000000H01", SATISH_SAVINGS);
         assertThat(journal).startsWith("jnl_");
     }
 }

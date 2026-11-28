@@ -14,8 +14,8 @@ public interface LedgerGateway {
         }
     }
 
-    HoldResult placeHold(String key, String paymentId, String accountId, Money amount);
+    HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount);
 
     /** @return the journal id */
-    String capture(String key, String holdId, String creditAccountId);
+    String capture(String tenantId, String key, String holdId, String creditAccountId);
 }

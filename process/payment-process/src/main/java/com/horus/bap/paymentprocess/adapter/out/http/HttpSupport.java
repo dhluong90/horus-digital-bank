@@ -2,8 +2,10 @@ package com.horus.bap.paymentprocess.adapter.out.http;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.Correlation;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import java.util.function.Supplier;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -59,5 +61,14 @@ final class HttpSupport {
 
     static String correlation() {
         return Correlation.current();
+    }
+
+    static void headers(HttpHeaders headers, ServiceTokenProvider tokens, String tenantId, String customerId,
+                        String idempotencyKey) {
+        if (idempotencyKey != null) {
+            headers.set("Idempotency-Key", idempotencyKey);
+        }
+        headers.set(Correlation.HEADER, correlation());
+        tokens.apply(headers, tenantId, customerId);
     }
 }

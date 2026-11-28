@@ -43,30 +43,30 @@ class StepKeyTest {
         var fake = new FakeDownstreams();
         PaymentSteps recordingSteps = new PaymentSteps() {
             @Override
-            public Order createOrder(String key, NewOrder order) {
+            public Order createOrder(String tenantId, String key, NewOrder order) {
                 keysSeen.add(key);
-                return fake.createOrder(key, order);
+                return fake.createOrder(tenantId, key, order);
             }
 
             @Override
-            public HoldResult placeHold(String key, String paymentId, String accountId, Money amount) {
+            public HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
                 keysSeen.add(key);
-                return fake.placeHold(key, paymentId, accountId, amount);
+                return fake.placeHold(tenantId, key, paymentId, accountId, amount);
             }
 
             @Override
-            public String capture(String key, String holdId, String creditAccountId) {
-                return fake.capture(key, holdId, creditAccountId);
+            public String capture(String tenantId, String key, String holdId, String creditAccountId) {
+                return fake.capture(tenantId, key, holdId, creditAccountId);
             }
 
             @Override
-            public Order completeOrder(String key, String paymentId, String holdId, String journalId) {
-                return fake.completeOrder(key, paymentId, holdId, journalId);
+            public Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
+                return fake.completeOrder(tenantId, key, paymentId, holdId, journalId);
             }
 
             @Override
-            public Order rejectOrder(String key, String paymentId, String reasonCode, String reasonMessage) {
-                return fake.rejectOrder(key, paymentId, reasonCode, reasonMessage);
+            public Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+                return fake.rejectOrder(tenantId, key, paymentId, reasonCode, reasonMessage);
             }
 
             @Override
