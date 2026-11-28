@@ -1,5 +1,5 @@
 name: capture_hold
-description: Capturing the placed hold posts the balanced journal to Alice's Savings account and returns its id
+description: Capturing the placed hold posts the balanced journal to Satish's Savings account and returns its id
 request:
   method: POST
   url: /api/v1/holds/hld_01JD0000000000000000000H01:capture

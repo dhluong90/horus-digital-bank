@@ -34,8 +34,9 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
  * cockpit under {@code /bpm/cockpit} and the engine APIs under {@code /api/bpm/**} use a session sign-in. The tenant is the
  * {@code tenant_id} claim of the token. The engines add no authentication of their own.
  *
- * <p>Operator sign-in exists on the {@code dev} profile only: user {@code ops}, with the password from
- * {@code HORUS_DEMO_PASSWORD}. A real host signs operators in through its identity provider.
+ * <p>Operator sign-in exists on the {@code dev} profile only: users {@code ops} (reads), {@code maker} (drafts a rule
+ * change and asks to publish) and {@code checker} (approves it; nobody approves their own change), all with the password
+ * from {@code HORUS_DEMO_PASSWORD}. A real host signs operators in through its identity provider.
  */
 @Configuration(proxyBeanMethods = false)
 class HostSecurityConfiguration {
@@ -44,6 +45,9 @@ class HostSecurityConfiguration {
     /** The authority a payment-channel token gets: the engines map it to start a process and evaluate a rule set. */
     static final String CHANNEL_ROLE = "ROLE_PAYMENT_CHANNEL";
     static final String OPS_ROLE = "PAYMENT_OPS";
+    /** Demo roles for changing a rule live: the maker drafts and asks to publish, a different checker approves. */
+    static final String RULE_MAKER_ROLE = "PAYMENT_RULE_MAKER";
+    static final String RULE_CHECKER_ROLE = "PAYMENT_RULE_CHECKER";
 
     private static final Log LOG = LogFactory.getLog(HostSecurityConfiguration.class);
 
@@ -97,8 +101,10 @@ class HostSecurityConfiguration {
             if (password.isBlank()) {
                 LOG.warn("HORUS_DEMO_PASSWORD is not set, so the demo operator cannot sign in to the cockpit.");
             } else {
-                users.add(User.withUsername("ops").password(PasswordEncoderFactories.createDelegatingPasswordEncoder().encode(password))
-                        .roles(OPS_ROLE).build());
+                var encoder = PasswordEncoderFactories.createDelegatingPasswordEncoder();
+                users.add(User.withUsername("ops").password(encoder.encode(password)).roles(OPS_ROLE).build());
+                users.add(User.withUsername("maker").password(encoder.encode(password)).roles(RULE_MAKER_ROLE).build());
+                users.add(User.withUsername("checker").password(encoder.encode(password)).roles(RULE_CHECKER_ROLE).build());
             }
         }
         return new InMemoryUserDetailsManager(users);

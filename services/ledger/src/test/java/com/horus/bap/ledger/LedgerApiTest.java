@@ -61,8 +61,8 @@ class LedgerApiTest {
         }
     }
 
-    static final String ALICE_EVERYDAY = "acc_01JD00000000000000000000A1";
-    static final String ALICE_SAVINGS = "acc_01JD00000000000000000000A2";
+    static final String SATISH_EVERYDAY = "acc_01JD00000000000000000000A1";
+    static final String SATISH_SAVINGS = "acc_01JD00000000000000000000A2";
     static final String ROHAN_EVERYDAY = "acc_01JD00000000000000000000R1";
     static final String SPEC = "api/openapi.yaml";
 
@@ -82,7 +82,7 @@ class LedgerApiTest {
                 new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
     }
 
-    static RequestPostProcessor alice() {
+    static RequestPostProcessor satish() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
                 new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
     }
@@ -98,8 +98,8 @@ class LedgerApiTest {
     }
 
     @Test
-    void aliceSeesBothAccountsWithBalancesFromTheCore() throws Exception {
-        mvc.perform(get("/api/v1/accounts").with(alice()))
+    void satishSeesBothAccountsWithBalancesFromTheCore() throws Exception {
+        mvc.perform(get("/api/v1/accounts").with(satish()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].name").value("Everyday"))
@@ -124,20 +124,20 @@ class LedgerApiTest {
 
     @Test
     void anotherPartysAccountIsNotFound() throws Exception {
-        mvc.perform(get("/api/v1/accounts/" + ROHAN_EVERYDAY + "/balance").with(alice()))
+        mvc.perform(get("/api/v1/accounts/" + ROHAN_EVERYDAY + "/balance").with(satish()))
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
     }
 
     @Test
     void holdReducesAvailableBalanceAndReplayReturnsTheSameHold() throws Exception {
-        String holdId = hold("k-1", ALICE_EVERYDAY, 20000);
-        mvc.perform(get("/api/v1/accounts/" + ALICE_EVERYDAY + "/balance").with(alice()))
+        String holdId = hold("k-1", SATISH_EVERYDAY, 20000);
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/balance").with(satish()))
                 .andExpect(jsonPath("$.balance.amountMinor").value(500000))
                 .andExpect(jsonPath("$.availableBalance.amountMinor").value(480000));
         var replay = mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + SATISH_EVERYDAY
                                 + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":20000}}"))
                 .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
                 .andExpect(jsonPath("$.holdId").value(holdId)).andExpect(openApi().isValid(SPEC));
@@ -146,9 +146,9 @@ class LedgerApiTest {
 
     @Test
     void sameKeyWithADifferentAmountIsRefused() throws Exception {
-        hold("k-2", ALICE_EVERYDAY, 20000);
+        hold("k-2", SATISH_EVERYDAY, 20000);
         mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-2").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + SATISH_EVERYDAY
                                 + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":30000}}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
@@ -157,7 +157,7 @@ class LedgerApiTest {
     @Test
     void holdAboveTheAvailableBalanceIsRefusedAndNothingIsStored() throws Exception {
         mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-3").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + SATISH_EVERYDAY
                                 + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":500001}}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));
@@ -166,7 +166,7 @@ class LedgerApiTest {
 
     @Test
     void captureMovesMoneyOnceAndPostsABalancedJournal() throws Exception {
-        String holdId = hold("k-4", ALICE_EVERYDAY, 20000);
+        String holdId = hold("k-4", SATISH_EVERYDAY, 20000);
         var body = "{\"creditAccountId\":\"" + ROHAN_EVERYDAY + "\"}";
         var first = mvc.perform(post("/api/v1/holds/" + holdId + ":capture").with(service()).header("Idempotency-Key", "k-5")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
@@ -187,10 +187,10 @@ class LedgerApiTest {
 
     @Test
     void releaseFreesTheAmountAndACapturedHoldCannotBeReleased() throws Exception {
-        String holdId = hold("k-6", ALICE_EVERYDAY, 20000);
+        String holdId = hold("k-6", SATISH_EVERYDAY, 20000);
         mvc.perform(post("/api/v1/holds/" + holdId + ":release").with(service()).header("Idempotency-Key", "k-7"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("RELEASED"));
-        mvc.perform(get("/api/v1/accounts/" + ALICE_EVERYDAY + "/balance").with(alice()))
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/balance").with(satish()))
                 .andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
         mvc.perform(post("/api/v1/holds/" + holdId + ":capture").with(service()).header("Idempotency-Key", "k-8")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"creditAccountId\":\"" + ROHAN_EVERYDAY + "\"}"))
@@ -201,7 +201,7 @@ class LedgerApiTest {
     @Test
     void coreDownPlacesNothingAndTheSameKeyCanBeRetried() throws Exception {
         core.down = true;
-        var body = "{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + ALICE_EVERYDAY
+        var body = "{\"paymentId\":\"pmt_01JD00000000000000000000P1\",\"accountId\":\"" + SATISH_EVERYDAY
                 + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":20000}}";
         mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "k-9").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC))
@@ -214,7 +214,7 @@ class LedgerApiTest {
 
     @Test
     void aCustomerTokenCannotPlaceHolds() throws Exception {
-        mvc.perform(post("/api/v1/holds").with(alice()).header("Idempotency-Key", "k-10").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/v1/holds").with(satish()).header("Idempotency-Key", "k-10").contentType(MediaType.APPLICATION_JSON)
                         .content("{}")).andExpect(status().isForbidden());
     }
 

@@ -1,0 +1,64 @@
+/* =========================================================
+   HARBOUR HOURS: the painted scene and the sky that follows the clock.
+   Direction A, approved by the product owner on 27 Nov 2026.
+   The time-of-day class (t-morning, t-day, t-dusk, t-night) sits on .stage;
+   text that sits on the sky uses --on-sky and --on-sky-2, checked for 4.5:1 on every sky.
+   ========================================================= */
+.t-morning{--sky-top:#BFDFD6;--sky-mid:#F2E7D2;--sky-low:#F9D6AE;--sun:#F5B26B;--sun-halo:#FBD9A8;--far:#D3E2D6;--far-2:#C4D8CB;--tree:#5F9A83;--tree-2:#477D69;--water:#9CCBBE;--water-2:#7FB4A8;--ripple:#E5F2EC;--shade:0;--window:#2F5A48;--glow:0;--on-sky:#0D2A1E;--on-sky-2:#2E4A3D;--leaf:#4C8466;--branch:#6B5444;--pill:rgba(255,253,248,.62);--stage-sky:#F2E7D2;--avatar:rgba(255,253,248,.85);--avatar-ink:#0D2A1E;--avatar-line:transparent}
+.t-day{--sky-top:#A6D6CF;--sky-mid:#DCEFE8;--sky-low:#F1F3E2;--sun:#FFE9B8;--sun-halo:#FFF5DA;--far:#CFE3DA;--far-2:#BCD7CB;--tree:#5A9880;--tree-2:#3F7763;--water:#8FC8BC;--water-2:#6DAE9F;--ripple:#E9F6F1;--shade:0;--window:#2F5A48;--glow:0;--on-sky:#0D2A1E;--on-sky-2:#2E4A3D;--leaf:#457D60;--branch:#6B5444;--pill:rgba(255,253,248,.62);--stage-sky:#DCEFE8;--avatar:rgba(255,253,248,.85);--avatar-ink:#0D2A1E;--avatar-line:transparent}
+.t-dusk{--sky-top:#6E86A8;--sky-mid:#D9A28E;--sky-low:#F4C08E;--sun:#EE8752;--sun-halo:#F6B98E;--far:#B49BA5;--far-2:#9D8796;--tree:#5E7C78;--tree-2:#465F5E;--water:#9AA9B6;--water-2:#7A8C9E;--ripple:#F2D3BE;--shade:.18;--window:#F3C77A;--glow:.7;--on-sky:#1A1F2E;--on-sky-2:#2B3042;--leaf:#3F5F55;--branch:#4E3D36;--pill:rgba(255,253,248,.6);--stage-sky:#D9A28E;--avatar:rgba(255,253,248,.85);--avatar-ink:#0D2A1E;--avatar-line:transparent}
+.t-night{--sky-top:#0F2536;--sky-mid:#1C3D4F;--sky-low:#2C5361;--sun:#F1E9CF;--sun-halo:#3E6170;--far:#284755;--far-2:#20404C;--tree:#2A4D4A;--tree-2:#1D3B3A;--water:#173445;--water-2:#102838;--ripple:#3E6475;--shade:.55;--window:#F4C95D;--glow:1;--on-sky:#F4F1E6;--on-sky-2:#D3DED9;--leaf:#2C4A42;--branch:#3A2F2B;--pill:rgba(255,255,255,.14);--stage-sky:#1C3D4F;--avatar:rgba(169,211,189,.22);--avatar-ink:#F4F1E6;--avatar-line:rgba(244,241,230,.28)}
+
+.harbour{display:block}
+.hb-sky-top{stop-color:var(--sky-top)}
+.hb-sky-mid{stop-color:var(--sky-mid)}
+.hb-sky-low{stop-color:var(--sky-low)}
+.hb-water-top{stop-color:var(--water)}
+.hb-water-low{stop-color:var(--water-2)}
+.hb-halo-in{stop-color:var(--sun-halo);stop-opacity:.9}
+.hb-halo-out{stop-color:var(--sun-halo);stop-opacity:0}
+.hb-sun{fill:var(--sun)}
+.hb-stars{fill:#F4EED8;opacity:calc(var(--glow) * var(--glow) * var(--glow))}
+.hb-far{fill:var(--far)}
+.hb-far-line{stroke:var(--far-2)}
+.hb-trunk{fill:var(--tree-2)}
+.hb-trunk-line{stroke:var(--tree-2)}
+.hb-canopy{fill:var(--tree)}
+.hb-roof-a{fill:#B95F42}
+.hb-roof-b{fill:#C46B4A}
+.hb-wall-cream{fill:#F3DFC4}.hb-cornice-cream{fill:#E5C9A6}
+.hb-wall-mint{fill:#CFE6D7}.hb-cornice-mint{fill:#B3D3C0}
+.hb-wall-butter{fill:#F6E9C9}.hb-cornice-butter{fill:#E8D6A8}
+.hb-wall-rose{fill:#E9CFC0}
+.hb-sill{fill:#2F7A5B}
+.hb-door{fill:#7A5A48}
+.hb-door-2{fill:#6E5446}
+.hb-window{fill:var(--window)}
+.hb-shade{fill:#14273A;opacity:var(--shade)}
+.hb-glow{fill:#F7CF78;opacity:var(--glow)}
+.hb-lamp{fill:#F2B866;opacity:calc(var(--glow) * .8)}
+.hb-quay{fill:var(--tree-2);opacity:.85}
+.hb-reflect{fill:var(--water-2);opacity:.35}
+.hb-reflect-glow{fill:#F7CF78;opacity:calc(var(--glow) * .55)}
+.hb-ripple{stroke:var(--ripple);opacity:.9}
+.hb-hull{fill:#8A3F2C}
+.hb-hull-trim{stroke:#E7C27A}
+.hb-canopy-boat{fill:#E9DCC0}
+.hb-post{stroke:#5A3A2C}
+.hb-birds{stroke:var(--on-sky-2);opacity:.6}
+.hb-grain{opacity:.22;mix-blend-mode:multiply}
+.hb-branch{stroke:var(--branch)}
+.hb-leaf{fill:var(--leaf)}
+.hb-petal{fill:#FFF8EC}
+.hb-pistil{fill:#F2C14E}
+
+/* Scenes inside the phone column */
+.scene{position:absolute;left:0;top:0;width:100%;pointer-events:none}
+
+/* Laptop: the harbour keeps going past the phone, as in the 1440 prototype */
+.backdrop{display:none}
+@media (min-width:700px){
+  .stage{background:var(--stage-sky)}
+  .backdrop{display:block;position:fixed;inset:0;z-index:0}
+  .backdrop .harbour{width:100%;height:100%}
+}

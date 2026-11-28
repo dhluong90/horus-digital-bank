@@ -1,15 +1,18 @@
 import { ErrorBanner } from '../../components/Chrome';
+import { HarbourScene } from '../../components/Harbour';
 import { Icon, type IconName } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { greetingKey, t, type MessageKey } from '../../i18n';
 import { formatMoney } from '../../money';
+import { BANK_TIME_ZONE, now, wallClock } from '../../clock';
 import type { Home as HomeData } from '../../api/types';
 import type { ApiError } from '../../api/client';
 
 export type QuickAction = 'paynow' | 'transfer' | 'bills' | 'payees';
-const ACTIONS: ReadonlyArray<{ id: QuickAction; icon: IconName }> = [
+/** The one action that works end to end today carries the accent. */
+const ACTIONS: ReadonlyArray<{ id: QuickAction; icon: IconName; primary?: true }> = [
   { id: 'paynow', icon: 'plane' },
-  { id: 'transfer', icon: 'swap' },
+  { id: 'transfer', icon: 'swap', primary: true },
   { id: 'bills', icon: 'bill' },
   { id: 'payees', icon: 'people' },
 ];
@@ -17,6 +20,8 @@ const ACTIONS: ReadonlyArray<{ id: QuickAction; icon: IconName }> = [
 function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join('');
 }
+
+const dateLine = (d: Date) => new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long' }).format(d);
 
 interface Props {
   home: HomeData | undefined;
@@ -26,70 +31,73 @@ interface Props {
 }
 
 export function HomeScreen({ home, error, onAction, onProfile }: Props) {
+  const today = now();
+  const greeting = t(greetingKey(wallClock(today).hour));
   const primary = home?.accounts[0];
-  const others = home?.accounts.slice(1) ?? [];
   return (
-    <>
-      <div className="topbar">
-        <div className="greet">
-          <small>{t(greetingKey(new Date().getHours()))}</small>
-          <b>{home?.displayName ?? ' '}</b>
-        </div>
-        <button type="button" className="avatar" onClick={onProfile} aria-label={t('profile.open')}>
-          {home ? initials(home.displayName) : ''}
-        </button>
+    <div className="home">
+      <div className="hero">
+        <HarbourScene className="scene" viewBox="0 0 390 360" />
+        <header className="top">
+          <div>
+            <h1 className="g">{home ? t('home.greeting', { greeting, name: home.displayName }) : greeting}</h1>
+            <p className="d">{dateLine(today)}</p>
+          </div>
+          <button type="button" className="avatar" onClick={onProfile} aria-label={t('profile.open')}>
+            {home ? initials(home.displayName) : ''}
+          </button>
+        </header>
+        <section className="hbal" aria-label={t('home.balance')}>
+          {primary ? (
+            <>
+              <p className="l">
+                {primary.name} ••• {primary.maskedNumber}
+              </p>
+              <MoneyDisplay money={primary.balance} className="a disp" />
+            </>
+          ) : null}
+          {!home && !error ? <div className="hbal-wait" role="status" aria-label={t('common.loading')} /> : null}
+        </section>
       </div>
-      <div className="content">
+      <div className="sheet">
         {error ? <ErrorBanner>{t('home.error')}</ErrorBanner> : null}
-        {!home && !error ? <div className="skeleton" style={{ height: 180 }} role="status" aria-label={t('common.loading')} /> : null}
-        {home && !primary ? <p className="emptyst">{t('home.noAccounts')}</p> : null}
-        {primary ? (
-          <section className="bal" aria-label={t('home.accounts')}>
-            <div className="art" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="lbl">
-              {primary.name} ••• {primary.maskedNumber}
-            </div>
-            <div className="hero disp">
-              <MoneyDisplay money={primary.balance} />
-            </div>
-            {others.length > 0 ? (
-              <ul aria-label={t('home.accounts')}>
-                {others.map((a) => (
-                  <li key={a.accountId} className="sav">
-                    <span>
-                      {a.name} ••• {a.maskedNumber}
-                    </span>
-                    <b>{formatMoney(a.balance)}</b>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </section>
-        ) : null}
-        <div className="qas">
-          {ACTIONS.map(({ id, icon }) => (
-            <button key={id} type="button" className="qa" onClick={() => onAction(id)}>
-              <span className="c">
+        <div className="acts">
+          {ACTIONS.map(({ id, icon, primary: pri }) => (
+            <button key={id} type="button" className={pri ? 'act pri' : 'act'} onClick={() => onAction(id)}>
+              <span className="arch">
                 <Icon name={icon} />
               </span>
               {t(`home.qa.${id}` as MessageKey)}
             </button>
           ))}
         </div>
-        <div className="tip" role="note">
-          <span className="tile">
-            <Icon name="shield" />
-          </span>
-          <span className="who">
-            {t('home.pending.title')}
-            <small>{t('home.pending.sub')}</small>
-          </span>
-        </div>
+        {home ? <AccountList home={home} /> : null}
       </div>
-    </>
+    </div>
+  );
+}
+
+function AccountList({ home }: { home: HomeData }) {
+  if (home.accounts.length === 0) return <p className="emptyst">{t('home.noAccounts')}</p>;
+  return (
+    <section aria-labelledby="accounts-h">
+      <h2 id="accounts-h" className="sec-h">
+        {t('home.accounts')}
+      </h2>
+      <ul className="rows" aria-label={t('home.accounts')}>
+        {home.accounts.map((a) => (
+          <li key={a.accountId} className="row">
+            <span className="ic-arch">
+              <Icon name="wallet" />
+            </span>
+            <span className="m">
+              <span className="t">{a.name}</span>
+              <span className="s">••• {a.maskedNumber}</span>
+            </span>
+            <span className="v">{formatMoney(a.balance)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

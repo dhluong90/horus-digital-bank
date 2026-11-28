@@ -34,7 +34,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
-/** Sign-in with the session cookie, and Alice's accounts, against the OpenAPI contract. Keycloak, Redis and the ledger are faked. */
+/** Sign-in with the session cookie, and Satish's accounts, against the OpenAPI contract. Keycloak, Redis and the ledger are faked. */
 @SpringBootTest(properties = {"customer-bff.keycloak.client-secret=test"})
 @AutoConfigureMockMvc
 class CustomerBffApiTest {
@@ -48,8 +48,8 @@ class CustomerBffApiTest {
     @MockitoBean SessionStore store;
     @MockitoBean JwtDecoder decoder;
 
-    static RequestPostProcessor alice() {
-        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001").claim("name", "Alice Tan"))
+    static RequestPostProcessor satish() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001").claim("name", "Satish Kumar"))
                 .authorities(new SimpleGrantedAuthority("SCOPE_accounts:read"));
     }
 
@@ -60,37 +60,37 @@ class CustomerBffApiTest {
 
     @Test
     void signingInSetsAnHttpOnlySessionCookieAndAnswers201() throws Exception {
-        when(identity.authenticate("alice", "Alice-demo-1")).thenReturn(new Tokens("access", "refresh", Instant.now().plusSeconds(900),
-                new SignedInCustomer("bank-a", "C-1001", "Alice Tan")));
+        when(identity.authenticate("satish", "Satish-demo-1")).thenReturn(new Tokens("access", "refresh", Instant.now().plusSeconds(900),
+                new SignedInCustomer("bank-a", "C-1001", "Satish Kumar")));
         when(sessions.open(any())).thenReturn("sid-123");
-        mvc.perform(post("/v1/sessions").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"alice\",\"password\":\"Alice-demo-1\"}"))
-                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.displayName").value("Alice Tan"))
+        mvc.perform(post("/v1/sessions").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"satish\",\"password\":\"Satish-demo-1\"}"))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.displayName").value("Satish Kumar"))
                 .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.allOf(org.hamcrest.Matchers.containsString("hb_session=sid-123"),
                         org.hamcrest.Matchers.containsString("HttpOnly"), org.hamcrest.Matchers.containsString("SameSite=Lax"))));
     }
 
     @Test
     void aWrongPasswordIs401WithNoCookie() throws Exception {
-        when(identity.authenticate("alice", "wrong")).thenThrow(new InvalidCredentialsException());
-        mvc.perform(post("/v1/sessions").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"alice\",\"password\":\"wrong\"}"))
+        when(identity.authenticate("satish", "wrong")).thenThrow(new InvalidCredentialsException());
+        mvc.perform(post("/v1/sessions").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"satish\",\"password\":\"wrong\"}"))
                 .andExpect(status().isUnauthorized()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
                 .andExpect(header().doesNotExist("Set-Cookie"));
     }
 
     @Test
     void signingOutExpiresTheCookie() throws Exception {
-        mvc.perform(delete("/v1/sessions/current").cookie(new jakarta.servlet.http.Cookie("hb_session", "sid-123")).with(alice()))
+        mvc.perform(delete("/v1/sessions/current").cookie(new jakarta.servlet.http.Cookie("hb_session", "sid-123")).with(satish()))
                 .andExpect(status().isNoContent()).andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("Max-Age=0")));
     }
 
     @Test
-    void aliceSeesHerAccountsAndHome() throws Exception {
+    void satishSeesHisAccountsAndHome() throws Exception {
         when(ledger.accountsOf(any(), any())).thenReturn(List.of(everyday()));
-        mvc.perform(get("/v1/accounts").with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/v1/accounts").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].name").value("Everyday")).andExpect(jsonPath("$.data[0].maskedNumber").value("0001"))
                 .andExpect(jsonPath("$.data[0].balance.amountMinor").value(500000));
-        mvc.perform(get("/v1/home").with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.displayName").value("Alice Tan"));
+        mvc.perform(get("/v1/home").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.displayName").value("Satish Kumar"));
     }
 
     @Test
@@ -102,7 +102,7 @@ class CustomerBffApiTest {
     @Test
     void aLedgerOutageIs503CoreUnavailable() throws Exception {
         when(ledger.accountsOf(any(), any())).thenThrow(new LedgerUnavailableException("down", new RuntimeException()));
-        mvc.perform(get("/v1/accounts").with(alice())).andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC))
+        mvc.perform(get("/v1/accounts").with(satish())).andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("CORE_UNAVAILABLE"));
     }
 }

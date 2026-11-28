@@ -48,7 +48,18 @@ public class RestPaymentProcess implements PaymentProcess {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String status, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
-                Remittance remittanceInformation, String reasonCode, String reasonMessage, Instant createdAt, Instant completedAt) {
+                Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record LimitDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt) {
+        PaymentStatus.LimitDetail toDomain() {
+            return new PaymentStatus.LimitDetail(money(daily), money(usedToday), money(remaining), resetsAt);
+        }
+
+        private static Money money(MoneyDto m) {
+            return Money.ofMinor(m.currency(), m.amountMinor());
+        }
     }
 
     @Override
@@ -80,7 +91,7 @@ public class RestPaymentProcess implements PaymentProcess {
             return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), CHANNEL_TYPE, c.debtorAccountId(), c.creditorAccountId(),
                     Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
-                    c.createdAt(), c.completedAt()));
+                    c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

@@ -64,6 +64,10 @@ class PaymentProcessContractTest {
         assertThat(s.status()).isEqualTo(State.REJECTED);
         assertThat(s.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
         assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 350000));
+        assertThat(s.limit().daily()).isEqualTo(Money.ofMinor("SGD", 300000));
+        assertThat(s.limit().usedToday()).isEqualTo(Money.ofMinor("SGD", 120000));
+        assertThat(s.limit().remaining()).isEqualTo(Money.ofMinor("SGD", 180000));
+        assertThat(s.limit().resetsAt()).isEqualTo(java.time.Instant.parse("2026-11-26T16:00:00Z"));
     }
 
     @Test

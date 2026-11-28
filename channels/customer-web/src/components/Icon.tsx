@@ -20,6 +20,8 @@ const PATHS = {
   info: ['M12 11v6M12 7.5v.5'],
   clock: ['M12 7.5V12l3 2'],
   out: ['M10 4H4v16h6M14 8l4 4-4 4M18 12H9'],
+  pause: ['M10 9v6M14 9v6'],
+  wallet: ['M4 7.5h14.5a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18z', 'M4 7.5 15 4.5v3', 'M16 13.5h.01'],
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -29,6 +31,7 @@ const EXTRA: Partial<Record<IconName, ReactElement>> = {
   user: <circle cx="12" cy="8" r="3.6" />,
   info: <circle cx="12" cy="12" r="9" />,
   clock: <circle cx="12" cy="12" r="8.5" />,
+  pause: <circle cx="12" cy="12" r="8.5" />,
 };
 
 export function Icon({ name }: { name: IconName }) {

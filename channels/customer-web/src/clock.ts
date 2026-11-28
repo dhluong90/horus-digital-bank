@@ -1,0 +1,61 @@
+// The app's sense of time. Everything that depends on the hour (the painted sky, the greeting,
+// "resets in 9 h") reads it here, so tests and screenshots can pin it.
+// Override: `?hour=8` in the URL (whole hour, Singapore time, today), or setClock() in unit tests.
+
+export const BANK_TIME_ZONE = 'Asia/Singapore';
+
+export type TimeOfDay = 'morning' | 'day' | 'dusk' | 'night';
+
+let override: (() => Date) | null = null;
+
+/** Pins the clock for tests. Pass null to return to the real time. */
+export function setClock(fn: (() => Date) | null): void {
+  override = fn;
+}
+
+/** Hour and minute on the bank's wall clock. */
+export function wallClock(date: Date): { hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: BANK_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+  const pick = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? '0');
+  return { hour: pick('hour'), minute: pick('minute') };
+}
+
+/** The given whole hour, today, in Singapore. */
+export function atHourToday(hour: number, real: Date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: BANK_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(real);
+  const pick = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? '0');
+  // Singapore has no daylight saving: UTC+8 all year.
+  return new Date(Date.UTC(pick('year'), pick('month') - 1, pick('day'), hour - 8, 0, 0));
+}
+
+function hourFromUrl(): number | null {
+  if (typeof location === 'undefined') return null;
+  const raw = new URLSearchParams(location.search).get('hour');
+  if (raw === null || !/^\d{1,2}$/.test(raw)) return null;
+  const hour = Number(raw);
+  return hour <= 23 ? hour : null;
+}
+
+export function now(): Date {
+  if (override) return override();
+  const hour = hourFromUrl();
+  return hour === null ? new Date() : atHourToday(hour);
+}
+
+/** Which sky to paint. Boundaries follow the approved prototype. */
+export function timeOfDay(date: Date): TimeOfDay {
+  const { hour, minute } = wallClock(date);
+  const h = hour * 60 + minute;
+  if (h < 5 * 60) return 'night';
+  if (h < 10 * 60) return 'morning';
+  if (h < 17 * 60) return 'day';
+  if (h < 19 * 60 + 30) return 'dusk';
+  return 'night';
+}
+
+/** Whole hours and minutes until `later`, never negative. */
+export function untilParts(later: Date, from: Date): { hours: number; minutes: number } {
+  const ms = Math.max(0, later.getTime() - from.getTime());
+  const total = Math.ceil(ms / 60_000);
+  return { hours: Math.floor(total / 60), minutes: total % 60 };
+}

@@ -38,6 +38,8 @@
           <horus:input name="paymentId" value="${instance.paymentId}"/>
           <horus:input name="decisionId" value="${instance.limit.decisionId}"/>
           <horus:input name="outcome" value="${instance.limit.outcome}"/>
+          <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
+          <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
         </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="limit-gw" name="Within the limit?" default="limit-declined"/>

@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { App } from '../App';
 import { createMockBank } from './mockBank';
+import { setClock } from '../clock';
 import { FakeEventSource } from './fakeEventSource';
 
 const PMT1 = `pmt_${'1'.padStart(26, '0')}`;
@@ -14,12 +15,17 @@ const server = setupServer(...bank.handlers);
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
-beforeEach(() => bank.reset());
+beforeEach(() => {
+  bank.reset();
+  // 2:19 pm in Singapore: the afternoon sky, and 9 h 41 min until the limit refills at midnight.
+  setClock(() => new Date('2026-11-27T14:19:00+08:00'));
+});
 afterEach(() => {
   cleanup();
   server.resetHandlers();
   FakeEventSource.reset();
   vi.unstubAllGlobals();
+  setClock(null);
 });
 
 function renderApp() {
@@ -31,8 +37,8 @@ function renderApp() {
   );
 }
 
-async function signIn(user: ReturnType<typeof userEvent.setup>, password = 'Alice-demo-1') {
-  await user.type(await screen.findByLabelText('Username'), 'alice');
+async function signIn(user: ReturnType<typeof userEvent.setup>, password = 'Satish-demo-1') {
+  await user.type(await screen.findByLabelText('Username'), 'satish');
   await user.type(screen.getByLabelText('Password'), password);
   await user.click(screen.getByRole('button', { name: 'Log in' }));
 }
@@ -60,9 +66,11 @@ describe('sign in (#10)', () => {
     const user = userEvent.setup();
     renderApp();
     await signIn(user);
-    expect(await screen.findByText('Alice Tan')).toBeInTheDocument();
-    expect(screen.getByText('S$5,000.00')).toBeInTheDocument();
-    expect(screen.getByText('S$10,000.00')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Good afternoon, Satish' })).toBeInTheDocument();
+    const accounts = await screen.findByRole('list', { name: 'Your accounts' });
+    expect(within(accounts).getByText('S$5,000.00')).toBeInTheDocument();
+    expect(within(accounts).getByText('S$10,000.00')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Balance' })).getByText('S$5,000.00')).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument();
   });
 
@@ -111,7 +119,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     expect(within(receipt).getByText('Top up savings')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Done' }));
-    expect(await screen.findByText('S$4,900.00')).toBeInTheDocument();
+    expect(await within(await screen.findByRole('list', { name: 'Your accounts' })).findByText('S$4,900.00')).toBeInTheDocument();
   });
 
   it('falls back to polling when push is unavailable', async () => {
@@ -126,7 +134,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     expect(await screen.findByText('Moved', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 
-  it('shows the rule message in plain words when the limit is exceeded', async () => {
+  it('over the limit: shows what is left today and when it refills, and sends the rest in one tap', async () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     const user = userEvent.setup();
     renderApp();
@@ -137,10 +145,57 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     await screen.findByText('Moving S$6,000.00');
     bank.release(PMT1);
     act(() => FakeEventSource.instances[0]?.emit(bank.finalOf(PMT1)));
-    expect(await screen.findByText('Over your daily limit')).toBeInTheDocument();
-    expect(screen.getByText("This payment would take today's total above your daily limit.")).toBeInTheDocument();
-    expect(screen.getByText('Your money was not moved.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Change amount' })).toBeInTheDocument());
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Nothing was sent')).toBeInTheDocument();
+    expect(within(alert).getByRole('heading', { name: 'S$6,000 is more than today allows' })).toBeInTheDocument();
+    expect(alert).toHaveTextContent('You can still send S$3,000 to Savings today.');
+    expect(screen.getByText('Daily limit').nextElementSibling).toHaveTextContent('S$3,000');
+    expect(screen.getByText('Sent today').nextElementSibling).toHaveTextContent('S$0');
+    expect(screen.getByText(/Your limit refills at midnight/)).toHaveTextContent('Your limit refills at midnight, in 9 h 41 min.');
+    expect(screen.queryByText(/Split/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Send S$3,000 now' }));
+    expect(screen.getByRole('status', { name: 'Amount 3000' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(screen.getByRole('button', { name: 'Move S$3,000.00' })).toBeInTheDocument();
+  });
+
+  it('over the limit: the push has no limit, so the screen reads it from the payment', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await openTransfer(user);
+    await enterAmount(user, '6000');
+    await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
+    await screen.findByText('Moving S$6,000.00');
+    bank.release(PMT1);
+    const { limit: _omitted, ...pushed } = bank.finalOf(PMT1) ?? {};
+    expect(_omitted).toBeDefined();
+    act(() => FakeEventSource.instances[0]?.emit(pushed));
+    expect(await screen.findByRole('button', { name: 'Send S$3,000 now' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('You can still send S$3,000 to Savings today.');
+  });
+
+  it('over the limit without the limit details: plain words and a way back, no invented numbers', async () => {
+    const plain = createMockBank({ manual: true, withLimit: false });
+    server.use(...plain.handlers);
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const user = userEvent.setup();
+    renderApp();
+    await signIn(user);
+    await openTransfer(user);
+    await enterAmount(user, '6000');
+    await user.click(screen.getByRole('button', { name: 'Move S$6,000.00' }));
+    await screen.findByText('Moving S$6,000.00');
+    plain.release(PMT1);
+    act(() => FakeEventSource.instances[0]?.emit(plain.finalOf(PMT1)));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("This payment would take today's total above your daily limit.");
+    expect(screen.getByText('Your limit refills at midnight.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Send S\$/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change amount' })).toBeInTheDocument();
   });
 
   it('a retry after a failed send reuses the idempotency key, so nothing posts twice', async () => {
@@ -167,7 +222,7 @@ describe('internal transfer (#12) with pushed status (#13)', () => {
     const user = userEvent.setup();
     renderApp();
     await signIn(user);
-    await screen.findByText('Alice Tan');
+    await screen.findByRole('heading', { name: /Satish/ });
     expect(bank.seen.traceparents.every((h) => /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/.test(h))).toBe(true);
   });
 });

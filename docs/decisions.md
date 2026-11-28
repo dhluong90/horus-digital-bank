@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-049 to D-055 on 27 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-055 are the service catalogue and API decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, and D-057 to D-075 on 28 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -122,14 +122,48 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-04
 | D-054 | API versioning | Major version in the URL (`/v1`); additive changes only within a major; breaking changes need `/v2` and a sunset date for `/v1` (#43) |
 | D-055 | Event schema registry | Apicurio Registry, JSON Schema, `FULL_TRANSITIVE`, from the MVP; client code stays registry-neutral so a bank may run another compatible registry (#43) |
 | D-056 | Spring Boot 4.2 baseline | The build moves from Spring Boot 4.1.3 to 4.2.0 (GA in Maven Central) because Spring Cloud 2026.0.0, which the edge needs, targets 4.2. The edge no longer overrides the compatibility verifier. D-029 is amended: Java 25 stays, Spring Boot is 4.2.x. `mvn clean verify` and `make demo` pass on 4.2.0 (#42) |
+| D-057 | Home redesign direction | A, Harbour hours, tentatively approved on 27 Nov 2026 (#55). The over-limit screen shows the amount left today, when the limit resets, "Send S$X now" and "Raise my daily limit". "Split it" waits for #5. The rejected payment carries a `limit` object (`daily`, `usedToday`, `remaining`, `resetsAt`) for it |
+| D-058 | Demo customer | The demo customer is Satish (C-1001), replacing the first demo customer (#55). User `satish`, display name "Satish", legal name "Satish Kumar" in the seed (surname assumed, product owner to confirm). Account numbers and balances are unchanged |
+
+## MVP scope (28 Nov 2026)
+
+All decided by the product owner on 28 Nov 2026 after the POC demo and the [payment process review](features.md#5-coverage-of-the-payment-process-review). Plan: [roadmap](roadmap.md); features: [features](features.md).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-057 | POC accepted | The POC is accepted. The MVP starts now; the full feature list gate (G1) is passed by D-058 to D-069 (#2, #18) |
+| D-058 | Internal transfer scope | Internal transfer includes third-party payees in the same bank, not only own accounts (F-026) |
+| D-059 | Anti-scam duties in the MVP | Cooling-off after a new device, a customer kill switch, real-time alerts, alerts on high-risk changes and PayNow name confirmation are in the MVP (F-028, F-035, F-036, F-037) |
+| D-060 | Ops floor | An `UNKNOWN` state, hold expiry and release, a four-eyes repair queue and minimal reconciliation are in the MVP, built as modules of `payments` and `ledger`, not new services (F-030, F-040 to F-042; service catalogue unchanged at 10) |
+| D-061 | Core close-of-business | A payment during core close-of-business is rejected; the policy is configurable per tenant (F-031) |
+| D-062 | Bill settlement | Bill payment settles over both FAST and on-us (F-013) |
+| D-063 | Inbound credits | Inbound PayNow and FAST credits are in the MVP, kept thin: credit at once, unmatched to suspense and returned (F-034) |
+| D-064 | MVP-must gaps and POC defects | All 23 MVP-must gaps of the review are in scope, plus the two POC defects: a limit per payment type (F-032) and an atomic daily total (F-033). The five should-do gaps (duplicate warning, scam scoring, monitoring feed, scheme returns, report-a-scam) stay out unless time remains |
+| D-065 | Urgent scam block | The customer's kill switch applies at once. An operator block is applied at once and approved by a second person afterwards; an unapproved block lapses after a configurable period and is reviewed. Moved out of Parked (F-019, F-035) |
+| D-066 | Scheduled payment | Stays a stretch (confirms D-008). "Split it" on the over-limit screen is hidden until Scheduled Payment ships (#5, #55); promoted into Slice 6 by D-072 |
+| D-067 | Home design and demo customer | Home direction A "Harbour hours" is approved (27 Nov; "tentatively approved" by the product owner), and the demo customer Alice Tan is renamed Satish (27 Nov) (#55) |
+| D-068 | Technical direction: reusable subprocesses, loose coupling | The standard payment process is composed of reusable BPMN subprocesses (call activities) for eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair. Components are loosely coupled so a new bank is adapted by configuration and adapters, not by code changes. Refines D-017 and D-036. See [ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md) (F-044, #127) |
+| D-069 | MVP estimate | The wider scope moves the MVP plan from 11 to 16 team days; the product owner's review time is shown separately ([roadmap](roadmap.md)) |
+
+## Singapore production and plug-and-play scope (28 Nov 2026)
+
+Decided by the product owner on 28 Nov 2026 to make the Singapore release production-ready and ensure every stage and banking feature is plug-and-play per bank tenant and payment type.
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-070 | Remaining domain review gaps | Promote the five remaining domain review gaps (`G06` duplicate warning, `G12` rule-based scam and velocity scoring, `G14` AML transaction monitoring event feed, `G22` inbound `pacs.004` scheme returns, `G28` 24x7 in-app scam and dispute reporting) into Slice 6 (`DBK-F-045` to `DBK-F-049`; amends D-064) |
+| D-071 | Singapore production banking controls | Add Singapore production controls in Slice 6: Money Lock balance earmarking (`G09b`, `DBK-F-050`), 24x7 Stand-In mode with catch-up core sync during Core Close-of-Business (`G16b`, `DBK-F-051`; refines D-061), outbound payment recall `camt.056`/`camt.029` (`G18b`, `DBK-F-052`), and the third reconciliation match against `camt.053` settlement statements (`G25b`, `DBK-F-053`) |
+| D-072 | Scheduled payment promoted | Promote Scheduled Payment (`DBK-F-022`) into Slice 6 so future-dated transfers and "Split it" on the over-limit screen ship as part of the complete Singapore release (supersedes D-066; refines D-008) |
+| D-073 | Plug-and-play stage and feature toggles | Every optional stage subprocess and sub-feature can be enabled, disabled (`SKIPPED` outcome at entry with zero downstream calls), or overridden per bank tenant and per payment type in `profiles/<tenant>/profile.yaml` without changing `payment-order.bpmn` or service code (`DBK-F-055`). Mandatory money-safety stages (`pay-funds-reservation-v1`, `pay-route-and-execute-v1`, `pay-posting-v1`) are guarded by `apply-profile.sh --check` ([ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)) |
+| D-074 | Child history level and table retention | Straight-through subprocess instances use configurable history level (`audit` vs `full`) per bank profile, backed by daily PostgreSQL partitioning and a 30-day hot archive for instance and history tables (resolves `Q1`, `DBK-F-054`) |
+| D-075 | Singapore production roadmap | Add Milestone 5 ("Singapore Production & Plug-and-Play Proof", 4 team days) for Slice 6, moving the total team estimate from 16 to 20 team days ([roadmap](roadmap.md)) |
 
 ## Parked
 
 | Item | State |
 |---|---|
 | Pricing and licensing | Deferred until the product is largely complete (D-013). The repository is proprietary, all rights reserved |
-| Anything after the MVP, including the model bank | Deferred (D-013) |
+| Anything after the MVP, including the model bank | Deferred (D-013); Singapore production features in D-070 to D-074 are part of Slice 6 |
 | Production-proof criteria | Post-MVP planning (D-041) |
 | Real core and partner bank | No date (D-009, D-013) |
-| Scheduled Payment as committed MVP scope | Product owner to confirm (D-008) |
-| Urgent scam block: apply at once and approve afterwards, or approve first (current prototype) | Product owner to decide before the MVP build |
+| Scheduled Payment as committed MVP scope | Promoted into Slice 6 by D-072 (supersedes D-066) |

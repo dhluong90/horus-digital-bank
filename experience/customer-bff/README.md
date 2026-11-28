@@ -22,6 +22,6 @@ Sign-in: `POST /v1/sessions` exchanges username and password for tokens at Keycl
 ## Sample
 
 ```bash
-curl -s -c jar -H 'Content-Type: application/json' -d '{"username":"alice","password":"Alice-demo-1"}' localhost:8080/v1/sessions
+curl -s -c jar -H 'Content-Type: application/json' -d '{"username":"satish","password":"Satish-demo-1"}' localhost:8080/v1/sessions
 curl -s -b jar localhost:8080/v1/accounts
 ```

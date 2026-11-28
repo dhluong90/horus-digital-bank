@@ -207,9 +207,9 @@ Each principle has an id (AP-nn), a rule, the reason, an example and how it is e
 
 ### AP-25 Every operation is documented for its consumer
 
-- **Rule.** Each operation has a summary, a description, a request and a response example, every error code it can return (in `x-horus-error-codes`) and its scope. Examples use the seed data (Alice Tan, SGD amounts in minor units).
+- **Rule.** Each operation has a summary, a description, a request and a response example, every error code it can return (in `x-horus-error-codes`) and its scope. Examples use the seed data (Satish Kumar, SGD amounts in minor units).
 - **Why.** The frontend builds from the contract alone, without asking the backend.
-- **Example.** The `POST /v1/payments` example is Alice's SGD 200.00 transfer from Everyday to Savings.
+- **Example.** The `POST /v1/payments` example is Satish's SGD 200.00 transfer from Everyday to Savings.
 - **Enforced.** Spectral built-in `operation-description` and `operation-tags`; review for examples.
 
 ## Part B: Contract testing

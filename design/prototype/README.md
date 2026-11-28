@@ -29,7 +29,7 @@ Open [customer-pwa.html](customer-pwa.html) in a browser. It is one file with no
 
 ## Journeys and screens
 
-Demo customer Alice Tan; Everyday S$5,000.00 and Savings S$10,000.00. Her own daily limits: PayNow S$2,000.00, bills S$10,000.00, between her accounts S$5,000.00. Saved payee Ben Lim (+65 9123 4567, shown as BEN L**) and saved biller Sunrise Utilities (account 1234567890).
+Demo customer Satish Kumar; Everyday S$5,000.00 and Savings S$10,000.00. His own daily limits: PayNow S$2,000.00, bills S$10,000.00, between his accounts S$5,000.00. Saved payee Ben Lim (+65 9123 4567, shown as BEN L**) and saved biller Sunrise Utilities (account 1234567890).
 
 ```mermaid
 flowchart LR

@@ -105,7 +105,7 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler recordLimit(PaymentSteps steps) {
         return new Local("case.recordLimit", call -> {
             steps.recordLimit(call.tenantId(), text(call.inputs(), "paymentId"), text(call.inputs(), "decisionId"),
-                    text(call.inputs(), "outcome"));
+                    text(call.inputs(), "outcome"), money(call.inputs(), "dailyLimit"), money(call.inputs(), "projectedDailyTotal"));
             return HandlerResult.completed(Map.of());
         });
     }
@@ -123,6 +123,18 @@ public final class PaymentProcessSteps {
         Object v = in.get(name);
         // An optional value reaches the process as an empty string, because the engine treats a null variable as missing.
         return v == null || v.toString().isEmpty() ? null : v.toString();
+    }
+
+    /** An optional money value: the engine's money, or its JSON form after the process state was stored; null when absent. */
+    private static Money money(Map<String, Object> in, String name) {
+        Object v = in.get(name);
+        if (v instanceof io.github.dhluong90.bpm.expr.api.Money m) {
+            return Money.ofMinor(m.currency(), m.minorUnits());
+        }
+        if (v instanceof Map<?, ?> m && m.get("currency") != null && m.get("minorUnits") instanceof Number n) {
+            return Money.ofMinor(m.get("currency").toString(), n.longValue());
+        }
+        return null;
     }
 
     private static long number(Map<String, Object> in, String name) {
