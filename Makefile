@@ -4,7 +4,7 @@ COMPOSE := docker compose -f deploy/compose.yml
 WEB := channels/customer-web
 export PWA_DIST := $(if $(wildcard $(WEB)/package.json),$(WEB)/dist,deploy/static-empty)
 
-.PHONY: build web jars demo demo-reset down smoke e2e test engines
+.PHONY: build web jars demo demo-reset down smoke e2e test engines ci
 
 engines:           ## install the Process Engine and Rule Engine into ~/.m2 (public release, no credentials)
 	tools/install-engines.sh
@@ -38,3 +38,6 @@ e2e:               ## Playwright suite of the PWA against the running stack
 
 down:              ## stop the stack; add -v to the compose call to drop every volume
 	$(COMPOSE) down
+
+ci:                ## run the CI checks locally (same jobs as .github/workflows, no GitHub Actions minutes)
+	tools/ci-local.sh
