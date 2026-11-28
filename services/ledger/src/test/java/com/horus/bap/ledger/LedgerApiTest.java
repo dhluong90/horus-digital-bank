@@ -236,4 +236,58 @@ class LedgerApiTest {
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
     }
+
+    @Test
+    void holdExpiryExtendSweepAndIdempotentReleaseByKeyWorkEndToEnd() throws Exception {
+        String extBody = "{\"paymentId\":\"pmt_01JD00000000000000000000E1\",\"accountId\":\"" + SATISH_EVERYDAY
+                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":25000},\"expiresAt\":\"2099-01-01T00:00:00Z\"}";
+        var placed = mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "hold-ext-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(extBody))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.expiresAt").value("2099-01-01T00:00:00Z")).andReturn();
+        String holdId = com.jayway.jsonpath.JsonPath.read(placed.getResponse().getContentAsString(), "$.holdId");
+
+        // Extend active hold
+        mvc.perform(post("/api/v1/holds/" + holdId + ":extend").with(service()).header("Idempotency-Key", "ext-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expiresAt\":\"2099-02-01T00:00:00Z\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.expiresAt").value("2099-02-01T00:00:00Z"));
+
+        // Release by key safely frees the balance and repeating with a new Idempotency-Key is a no-op
+        mvc.perform(post("/api/v1/holds:release-by-key").with(service()).header("Idempotency-Key", "relkey-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"holdKey\":\"hold-ext-1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.holdId").value(holdId));
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/balance").with(satish()))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
+        mvc.perform(post("/api/v1/holds:release-by-key").with(service()).header("Idempotency-Key", "relkey-2")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"holdKey\":\"hold-ext-1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"));
+        mvc.perform(post("/api/v1/holds:release-by-key").with(service()).header("Idempotency-Key", "relkey-3")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"holdKey\":\"never-placed\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("NOOP"));
+
+        // Place another hold, expire it, and sweep it
+        String expBody = "{\"paymentId\":\"pmt_01JD00000000000000000000E2\",\"accountId\":\"" + SATISH_EVERYDAY
+                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":30000}}";
+        var expPlaced = mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "hold-sweep-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(expBody))
+                .andExpect(status().isCreated()).andReturn();
+        String expHoldId = com.jayway.jsonpath.JsonPath.read(expPlaced.getResponse().getContentAsString(), "$.holdId");
+        jdbc.sql("UPDATE led_hold SET expires_at = now() - interval '5 minutes' WHERE hold_id = ?").params(expHoldId).update();
+
+        mvc.perform(post("/api/v1/holds:sweep-expired").with(service()).header("Idempotency-Key", "sweep-1"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.sweptCount").value(1))
+                .andExpect(jsonPath("$.holdIds[0]").value(expHoldId));
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/balance").with(satish()))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
+        assertThat(jdbc.sql("SELECT status FROM led_hold WHERE hold_id = ?").params(expHoldId).query(String.class).single())
+                .isEqualTo("EXPIRED");
+        assertThat(jdbc.sql("SELECT count(*) FROM led_outbox WHERE event_type = 'ledger.hold.expired.v1'").query(Integer.class).single())
+                .isEqualTo(1);
+    }
 }
