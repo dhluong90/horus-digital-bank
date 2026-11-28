@@ -1,0 +1,56 @@
+package com.horus.bap.paymentprocess;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.github.dhluong90.bpm.rules.api.DecisionResult;
+import io.github.dhluong90.bpm.rules.test.RuleSetTest;
+import io.github.dhluong90.bpm.rules.test.RuleSetUnderTest;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+@RuleSetTest("rules/pay-account-validation.yaml")
+class PayAccountValidationRuleSetTest {
+
+    private static Map<String, Object> with(String key, Object value) {
+        var inputs = new LinkedHashMap<String, Object>(Map.of(
+                "productCode", "SAVINGS",
+                "mandateType", "SINGLE",
+                "paymentType", "SG_P2P",
+                "accountCurrency", "SGD"));
+        inputs.put(key, value);
+        return inputs;
+    }
+
+    @Test
+    void rejectsIneligibleProduct(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(with("productCode", "FIXED_DEPOSIT"));
+        assertThat(r.matchedRuleIds()).containsExactly("AV-PRODUCT-INELIGIBLE");
+        assertThat(r.output("outcome", String.class)).isEqualTo("REJECTED");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("ACCOUNT_NOT_ELIGIBLE");
+    }
+
+    @Test
+    void rejectsInsufficientMandate(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(with("mandateType", "JOINT_ALL"));
+        assertThat(r.matchedRuleIds()).containsExactly("AV-MANDATE-INSUFFICIENT");
+        assertThat(r.output("outcome", String.class)).isEqualTo("REJECTED");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("MANDATE_INSUFFICIENT");
+    }
+
+    @Test
+    void rejectsNonSgdAccountForSchemePayments(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(with("accountCurrency", "USD"));
+        assertThat(r.matchedRuleIds()).containsExactly("AV-CURRENCY-UNSUPPORTED");
+        assertThat(r.output("outcome", String.class)).isEqualTo("REJECTED");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CURRENCY_MISMATCH");
+    }
+
+    @Test
+    void acceptsValidProductMandateAndCurrency(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(with("mandateType", "JOINT_EITHER"));
+        assertThat(r.matchedRuleIds()).containsExactly("AV-DEFAULT-VALID");
+        assertThat(r.output("outcome", String.class)).isEqualTo("VALID");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
+    }
+}
