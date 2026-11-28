@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_spike-fork-wait" targetNamespace="urn:horus-bank:spike"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:message id="m-ans" name="spike-answer"/>
+  <bpmn:process id="spike-fork-wait" isExecutable="true">
+    <bpmn:startEvent id="start"/>
+    <bpmn:parallelGateway id="fork"/>
+    <bpmn:serviceTask id="send" horus:mode="remote" horus:handler="spike.send" horus:resultVariable="sent">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="mode" value="${instance.mode}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-send"/>
+    <bpmn:eventBasedGateway id="race"/>
+    <bpmn:intermediateCatchEvent id="answered" horus:correlationKey="paymentId">
+      <bpmn:extensionElements><horus:output name="answer" from="status"/></bpmn:extensionElements>
+      <bpmn:messageEventDefinition messageRef="m-ans"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:endEvent id="end-answered"/>
+    <bpmn:intermediateCatchEvent id="timeout">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT2S</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="read" horus:handler="spike.read" horus:resultVariable="read">
+      <bpmn:extensionElements><horus:input name="paymentId" value="${instance.paymentId}"/></bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-timeout"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="fork"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="fork" targetRef="send"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="send" targetRef="end-send"/>
+    <bpmn:sequenceFlow id="f4" sourceRef="fork" targetRef="race"/>
+    <bpmn:sequenceFlow id="f5" sourceRef="race" targetRef="answered"/>
+    <bpmn:sequenceFlow id="f6" sourceRef="answered" targetRef="end-answered"/>
+    <bpmn:sequenceFlow id="f7" sourceRef="race" targetRef="timeout"/>
+    <bpmn:sequenceFlow id="f8" sourceRef="timeout" targetRef="read"/>
+    <bpmn:sequenceFlow id="f9" sourceRef="read" targetRef="end-timeout"/>
+  </bpmn:process>
+</bpmn:definitions>
