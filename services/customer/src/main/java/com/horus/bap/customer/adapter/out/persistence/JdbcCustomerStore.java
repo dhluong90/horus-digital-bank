@@ -1,7 +1,9 @@
 package com.horus.bap.customer.adapter.out.persistence;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.customer.application.port.out.CustomerStore;
 import com.horus.bap.customer.domain.model.AccountRelationship;
+import com.horus.bap.customer.domain.model.Alert;
 import com.horus.bap.customer.domain.model.Party;
 import com.horus.bap.customer.domain.model.Payee;
 import java.sql.ResultSet;
@@ -51,6 +53,30 @@ public class JdbcCustomerStore implements CustomerStore {
                 .optional();
     }
 
+    @Override
+    public void insertAlert(Alert a) {
+        jdbc.sql("""
+                        INSERT INTO cus_alert (tenant_id, alert_id, party_id, channel, event, template, message,
+                                               amount_minor, currency, payee_name_masked, reference, status,
+                                               provider_notification_id, sent_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """)
+                .params(a.tenantId(), a.alertId(), a.partyId(), a.channel(), a.event(), a.template(), a.message(),
+                        a.amount() == null ? null : a.amount().minorUnits(),
+                        a.amount() == null ? null : a.amount().currency().getCurrencyCode(),
+                        a.payeeNameMasked(), a.reference(), a.status().name(), a.providerNotificationId(),
+                        a.sentAt() == null ? null : Timestamp.from(a.sentAt()))
+                .update();
+    }
+
+    @Override
+    public List<Alert> alertsOfParty(String tenantId, String partyId) {
+        return jdbc.sql("SELECT * FROM cus_alert WHERE tenant_id = ? AND party_id = ? ORDER BY created_at")
+                .params(tenantId, partyId)
+                .query(JdbcCustomerStore::mapAlert)
+                .list();
+    }
+
     private static Party mapParty(ResultSet rs, int n) throws SQLException {
         return new Party(rs.getString("tenant_id"), rs.getString("party_id"), rs.getString("full_name"),
                 rs.getString("status"), rs.getString("kyc_state"), rs.getString("segment"),
@@ -69,5 +95,17 @@ public class JdbcCustomerStore implements CustomerStore {
                 rs.getString("name"), rs.getString("account_id"), rs.getString("bank_code"),
                 rs.getString("proxy_type"), rs.getString("proxy_value"), rs.getBoolean("third_party"),
                 added == null ? null : added.toInstant());
+    }
+
+    private static Alert mapAlert(ResultSet rs, int n) throws SQLException {
+        long amountMinor = rs.getLong("amount_minor");
+        String currency = rs.getString("currency");
+        Money amount = (rs.wasNull() || currency == null) ? null : Money.ofMinor(currency.trim(), amountMinor);
+        Timestamp sent = rs.getTimestamp("sent_at");
+        return new Alert(rs.getString("tenant_id"), rs.getString("alert_id"), rs.getString("party_id"),
+                rs.getString("channel"), rs.getString("event"), rs.getString("template"),
+                rs.getString("message"), amount, rs.getString("payee_name_masked"),
+                rs.getString("reference"), Alert.Status.valueOf(rs.getString("status")),
+                rs.getString("provider_notification_id"), sent == null ? null : sent.toInstant());
     }
 }

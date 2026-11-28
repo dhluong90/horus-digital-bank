@@ -8,6 +8,8 @@ tags:
   description: Customer parties and payment eligibility facts.
 - name: payees
   description: Saved beneficiary payees and cooling-off facts.
+- name: alerts
+  description: Real-time customer alerts and payment receipts.
 paths:
   /api/v1/parties/{partyId}/payment-facts:
     get:
@@ -139,6 +141,59 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PAYEE_NOT_FOUND
+  /api/v1/alerts:
+    post:
+      operationId: sendAlert
+      tags:
+      - alerts
+      summary: Send a real-time alert or payment receipt
+      description: Dispatches an alert to the notification adapter with the caller's `Idempotency-Key`, records it, and emits `customer.alert.sent.v1`.
+      security:
+      - oidc:
+        - svc:customer.write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertRequest'
+      responses:
+        '201':
+          description: Alert delivered and recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
+        '200':
+          description: Replay of an earlier request with the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - NOTIFY_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
 components:
   securitySchemes:
     oidc:
@@ -152,6 +207,15 @@ components:
             svc:customer.read: Read party, mandate and payee facts
             svc:customer.write: Manage payees, alerts and dispute reports
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
     CorrelationId:
       name: X-Correlation-Id
       in: header
@@ -160,6 +224,12 @@ components:
       schema:
         type: string
   responses:
+    Problem400:
+      description: Malformed request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Problem401:
       description: No token, or a bad one.
       content:
@@ -178,7 +248,113 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: Idempotency conflict or in-flight request.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation failed or business refusal.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: Notification gateway unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
   schemas:
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+    NotificationChannel:
+      type: string
+      enum:
+      - PUSH
+      - EMAIL
+      - SMS
+      - PUSH_AND_EMAIL
+    AlertStatus:
+      type: string
+      enum:
+      - SENT
+      - FAILED
+    AlertRequest:
+      type: object
+      required:
+      - partyId
+      - channel
+      - message
+      properties:
+        partyId:
+          type: string
+        channel:
+          $ref: '#/components/schemas/NotificationChannel'
+        event:
+          type: string
+        template:
+          type: string
+        message:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        payeeNameMasked:
+          type: string
+        reference:
+          type: string
+    Alert:
+      type: object
+      required:
+      - alertId
+      - partyId
+      - channel
+      - message
+      - status
+      properties:
+        alertId:
+          type: string
+        partyId:
+          type: string
+        channel:
+          $ref: '#/components/schemas/NotificationChannel'
+        event:
+          type: string
+        template:
+          type: string
+        message:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        payeeNameMasked:
+          type: string
+        reference:
+          type: string
+        status:
+          $ref: '#/components/schemas/AlertStatus'
+        providerNotificationId:
+          type: string
+        sentAt:
+          type: string
+          format: date-time
     PartyStatus:
       type: string
       enum:

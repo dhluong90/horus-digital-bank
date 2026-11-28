@@ -1,6 +1,8 @@
 package com.horus.bap.customer.adapter.in.web;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.customer.domain.model.AccountRelationship;
+import com.horus.bap.customer.domain.model.Alert;
 import com.horus.bap.customer.domain.model.Party;
 import com.horus.bap.customer.domain.model.Payee;
 import java.time.Instant;
@@ -9,6 +11,16 @@ import java.util.List;
 final class Dtos {
 
     private Dtos() {
+    }
+
+    record MoneyDto(String currency, long amountMinor) {
+        static MoneyDto of(Money m) {
+            return m == null ? null : new MoneyDto(m.currency().getCurrencyCode(), m.minorUnits());
+        }
+
+        Money toMoney() {
+            return Money.ofMinor(currency, amountMinor);
+        }
     }
 
     record PartyPaymentFactsDto(String partyId, String fullName, String status, String kycState, String segment,
@@ -36,5 +48,19 @@ final class Dtos {
     }
 
     record PayeeList(List<PayeeDto> data) {
+    }
+
+    record AlertRequest(String partyId, String channel, String event, String template, String message,
+                        MoneyDto amount, String payeeNameMasked, String reference) {
+    }
+
+    record AlertDto(String alertId, String partyId, String channel, String event, String template, String message,
+                    MoneyDto amount, String payeeNameMasked, String reference, String status,
+                    String providerNotificationId, Instant sentAt) {
+        static AlertDto of(Alert a) {
+            return new AlertDto(a.alertId(), a.partyId(), a.channel(), a.event(), a.template(), a.message(),
+                    MoneyDto.of(a.amount()), a.payeeNameMasked(), a.reference(), a.status().name(),
+                    a.providerNotificationId(), a.sentAt());
+        }
     }
 }

@@ -44,3 +44,9 @@ horus:
     source: customer
     outbox-table: cus_outbox
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
+
+customer:
+  notify:
+    url: ${NOTIFY_URL:http://localhost:9091}
+    connect-timeout: 2s
+    read-timeout: 5s
