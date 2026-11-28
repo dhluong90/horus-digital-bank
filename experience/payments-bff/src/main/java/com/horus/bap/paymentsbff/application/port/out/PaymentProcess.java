@@ -4,12 +4,12 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import java.util.Optional;
 
-/** The payment-process service one layer below. The caller's own token is forwarded, never a service identity. */
+/** The payment-process service one layer below. It is called with this service's own token and the customer named in a verified header; the customer's token is never forwarded (#48). */
 public interface PaymentProcess {
 
-    Started start(String token, String idempotencyKey, Start command);
+    Started start(String tenantId, String customerId, String idempotencyKey, Start command);
 
-    Optional<PaymentStatus> find(String token, String paymentId);
+    Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId);
 
     record Start(String type, String fromAccountId, String toAccountId, Money amount, String reference) {
     }

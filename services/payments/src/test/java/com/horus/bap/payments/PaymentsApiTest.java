@@ -67,8 +67,8 @@ class PaymentsApiTest {
     }
 
     static RequestPostProcessor service(String tenant) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_payments:write"),
-                new SimpleGrantedAuthority("SCOPE_payments:read"));
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
+                new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
     }
 
     static String order(String paymentId, long minor) {

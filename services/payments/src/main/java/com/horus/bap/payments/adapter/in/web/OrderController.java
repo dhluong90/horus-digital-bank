@@ -35,7 +35,7 @@ class OrderController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
     ResponseEntity<OrderDto> create(@RequestHeader("Idempotency-Key") String key, @RequestBody OrderRequest b) {
         if (b == null || b.paymentId() == null || b.paymentType() == null || b.partyId() == null || b.debtorAccountId() == null
                 || b.creditorAccountId() == null || b.instructedAmount() == null || b.uetr() == null) {
@@ -58,13 +58,13 @@ class OrderController {
     }
 
     @GetMapping("/{paymentId}")
-    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
     OrderDto get(@PathVariable String paymentId) {
         return OrderDto.of(orders.get(Caller.current().tenantId(), paymentId));
     }
 
     @PostMapping("/{paymentId}:complete")
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
     ResponseEntity<OrderDto> complete(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                       @RequestBody CompleteOrder b) {
         if (b == null || b.holdId() == null || b.journalId() == null) {
@@ -77,7 +77,7 @@ class OrderController {
     }
 
     @PostMapping("/{paymentId}:reject")
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
     ResponseEntity<OrderDto> reject(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                     @RequestBody RejectOrder b) {
         if (b == null || b.reasonCode() == null || b.reasonMessage() == null) {

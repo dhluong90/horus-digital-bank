@@ -18,13 +18,13 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
-    public Started send(String token, String idempotencyKey, String type, String fromAccountId, String toAccountId, Money amount,
+    public Started send(String tenantId, String customerId, String idempotencyKey, String type, String fromAccountId, String toAccountId, Money amount,
                         String reference) {
-        return process.start(token, idempotencyKey, new Start(type, fromAccountId, toAccountId, amount, reference));
+        return process.start(tenantId, customerId, idempotencyKey, new Start(type, fromAccountId, toAccountId, amount, reference));
     }
 
     @Override
-    public Optional<PaymentStatus> status(String token, String paymentId) {
-        return process.find(token, paymentId);
+    public Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId) {
+        return process.find(tenantId, customerId, paymentId);
     }
 }

@@ -1,5 +1,6 @@
 package com.horus.bap.edgegateway.security;
 
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -8,6 +9,14 @@ import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import reactor.core.publisher.Mono;
 
@@ -24,6 +33,29 @@ import reactor.core.publisher.Mono;
 @Configuration
 @EnableWebFluxSecurity
 class SecurityConfig {
+
+    /**
+     * Signature, expiry, issuer, then the audience of the BFFs and the customer sign-in clients (azp). A service token
+     * (client-credentials, audience of a downstream service) is refused at the edge (#48).
+     */
+    @Bean
+    ReactiveJwtDecoder edgeJwtDecoder(@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
+                                      @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
+                                      @Value("${edge.audience:customer-bff}") String audience,
+                                      @Value("${edge.allowed-clients:customer-pwa,customer-bff}") List<String> clients) {
+        NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwkSetUri).build();
+        decoder.setJwtValidator(tokenValidator(issuer, audience, clients));
+        return decoder;
+    }
+
+    static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, List<String> clients) {
+        OAuth2Error error = new OAuth2Error("invalid_token", "The token is not meant for this service.", null);
+        OAuth2TokenValidator<Jwt> aud = jwt -> jwt.getAudience() != null && jwt.getAudience().contains(audience)
+                ? OAuth2TokenValidatorResult.success() : OAuth2TokenValidatorResult.failure(error);
+        OAuth2TokenValidator<Jwt> azp = jwt -> clients.contains(jwt.getClaimAsString("azp"))
+                ? OAuth2TokenValidatorResult.success() : OAuth2TokenValidatorResult.failure(error);
+        return new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer), aud, azp);
+    }
 
     @Bean
     SecurityWebFilterChain edgeSecurity(ServerHttpSecurity http, @Value("${edge.session-cookie:hb_session}") String cookie) {

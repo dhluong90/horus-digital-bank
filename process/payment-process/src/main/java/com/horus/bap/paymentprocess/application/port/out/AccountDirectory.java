@@ -8,6 +8,6 @@ public interface AccountDirectory {
     record OwnedAccount(String accountId, String currency) {
     }
 
-    /** Reads with the customer's own token, so the ledger applies its ownership rule. Throws {@link DownstreamUnavailableException}. */
-    List<OwnedAccount> accountsOf(String customerToken);
+    /** Reads with the service token, naming the customer, so the ledger applies its ownership rule. Throws {@link DownstreamUnavailableException}. */
+    List<OwnedAccount> accountsOf(String tenantId, String customerId);
 }

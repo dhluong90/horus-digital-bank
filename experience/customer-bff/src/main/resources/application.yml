@@ -19,18 +19,18 @@ logging:
 spring:
   application:
     name: customer-bff
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          issuer-uri: ${OIDC_ISSUER:http://localhost:8180/realms/horus-bank}
-          jwk-set-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/horus-bank/protocol/openid-connect/certs}
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
 
 horus:
+  security:
+    issuer: ${OIDC_ISSUER:http://localhost:8180/realms/horus-bank}
+    jwks-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/horus-bank/protocol/openid-connect/certs}
+    # Customer tokens only: the audience and client of the customer sign-in. A service token is refused here (#48).
+    audience: ${OIDC_AUDIENCE:customer-bff}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff}
   session:
     # The cookie the edge passes through and both BFFs read. Redis keys are <key-prefix><session id>.
     cookie-name: ${SESSION_COOKIE_NAME:hb_session}
@@ -48,3 +48,7 @@ customer-bff:
     client-secret: ${KEYCLOAK_CLIENT_SECRET}
   ledger:
     url: ${LEDGER_URL:http://localhost:8083}
+    # The call to the ledger is made with this service's own token, never the customer's.
+    token-uri: ${SERVICE_TOKEN_URI:}
+    client-id: ${SERVICES_CLIENT_ID:customer-bff-svc}
+    client-secret: ${SERVICES_CLIENT_SECRET:}

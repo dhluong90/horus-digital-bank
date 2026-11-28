@@ -14,6 +14,8 @@ Sign-in: `POST /v1/sessions` exchanges username and password for tokens at Keycl
 | `KEYCLOAK_TOKEN_URI` | realm `horus-bank` token endpoint | sign-in |
 | `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` | `customer-bff`, required | confidential client; no default for the secret |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | local Keycloak | token validation |
+| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `customer-bff`, `customer-pwa,customer-bff` | customer tokens only; a service token is refused |
+| `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `customer-bff-svc`, empty | client-credentials sign-in for the call to the ledger, which names the customer in `X-Customer-Id` |
 | `SESSION_REFRESH_MARGIN` | 2m | the access token is renewed with the refresh token when it expires within this long |
 | `SESSION_COOKIE_NAME`, `SESSION_COOKIE_SECURE` | hb_session, false | cookie name; set `SESSION_COOKIE_SECURE=true` behind https |
 

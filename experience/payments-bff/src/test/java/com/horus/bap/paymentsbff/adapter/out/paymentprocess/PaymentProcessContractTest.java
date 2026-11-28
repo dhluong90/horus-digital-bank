@@ -35,12 +35,13 @@ class PaymentProcessContractTest {
         var http = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build();
         var factory = new org.springframework.http.client.JdkClientHttpRequestFactory(http);
         return new RestPaymentProcess(RestClient.builder().baseUrl("http://localhost:" + port).requestFactory(factory).build(),
-                JsonMapper.builder().build());
+                JsonMapper.builder().build(),
+                new com.horus.bap.commons.web.ServiceTokenProvider(null, "payments-bff-svc", null, RestClient.builder(), java.time.Clock.systemUTC()));
     }
 
     @Test
     void startingATransferIsAcceptedAndPending() {
-        var started = adapter().start("satish-token", "contract-start-200",
+        var started = adapter().start("bank-a", "C-1001", "contract-start-200",
                 new Start("OWN_TRANSFER", EVERYDAY, SAVINGS, Money.ofMinor("SGD", 20000), "Top up savings"));
         assertThat(started.paymentId()).startsWith("pmt_");
         assertThat(started.status()).isEqualTo(State.PENDING);
@@ -49,7 +50,7 @@ class PaymentProcessContractTest {
 
     @Test
     void aFinishedTransferReadsBackAsCompleted() {
-        var s = adapter().find("satish-token", "pmt_01JD00000000000000000000C1").orElseThrow();
+        var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C1").orElseThrow();
         assertThat(s.status()).isEqualTo(State.COMPLETED);
         assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 20000));
         assertThat(s.fromAccountId()).isEqualTo(EVERYDAY);
@@ -59,7 +60,7 @@ class PaymentProcessContractTest {
 
     @Test
     void aTransferOverTheDailyLimitReadsBackAsRejectedWithTheLimitReason() {
-        var s = adapter().find("satish-token", "pmt_01JD00000000000000000000C2").orElseThrow();
+        var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C2").orElseThrow();
         assertThat(s.status()).isEqualTo(State.REJECTED);
         assertThat(s.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
         assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 350000));
@@ -71,6 +72,6 @@ class PaymentProcessContractTest {
 
     @Test
     void anUnknownPaymentIsNotFound() {
-        assertThat(adapter().find("satish-token", "pmt_01JD00000000000000000000X9")).isEmpty();
+        assertThat(adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000X9")).isEmpty();
     }
 }

@@ -15,11 +15,7 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
-import org.springframework.security.oauth2.core.OAuth2TokenValidator;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -47,10 +43,7 @@ public class HorusWebAutoConfiguration {
     @ConditionalOnProperty(prefix = "horus.security", name = "jwks-uri")
     JwtDecoder horusJwtDecoder(HorusSecurityProperties props) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(props.jwksUri()).build();
-        OAuth2TokenValidator<Jwt> validator = props.issuer() == null || props.issuer().isBlank()
-                ? JwtValidators.createDefault()
-                : JwtValidators.createDefaultWithIssuer(props.issuer());
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(validator));
+        decoder.setJwtValidator(TokenValidators.of(props.issuer(), props.audience(), props.allowedClients()));
         return decoder;
     }
 

@@ -17,4 +17,4 @@ Payment order lifecycle (created, completed, rejected) with its audit trail and 
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
 
-The service is called with the service-client token of `payment-process` (scope `payments:write`). See `api/openapi.yaml`.
+The service is called with the service-client token of `payment-process` (scopes `svc:payments.read` and `svc:payments.write`, audience `payments`, client `payment-process-svc`; env `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS`). See `api/openapi.yaml`.

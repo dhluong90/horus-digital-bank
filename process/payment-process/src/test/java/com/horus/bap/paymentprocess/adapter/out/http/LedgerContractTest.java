@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.out.http;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.HoldResult;
 import java.time.Clock;
 import java.time.Duration;
@@ -35,7 +36,7 @@ class LedgerContractTest {
         DownstreamProperties props = new DownstreamProperties("http://unused", "http://localhost:" + ledgerPort, null, "services", null,
                 Duration.ofSeconds(2), Duration.ofSeconds(5));
         return new RestLedgerGateway(RestClient.builder(), props,
-                new ServiceTokenProvider(props, RestClient.builder(), Clock.systemUTC()));
+                new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC()));
     }
 
     @Test

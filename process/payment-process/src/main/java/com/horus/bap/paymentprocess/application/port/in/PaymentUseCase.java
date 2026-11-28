@@ -5,7 +5,7 @@ import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 
 public interface PaymentUseCase {
 
-    record StartPayment(String tenantId, String customerId, String customerToken, String paymentType, String debtorAccountId,
+    record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, Money amount, String remittanceInformation, String endToEndId) {
     }
 

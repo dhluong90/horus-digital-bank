@@ -151,6 +151,141 @@
           }
         }
       ]
+    },
+    {
+      "name": "svc:ledger.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-ledger",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "ledger",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:ledger.write",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-ledger",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "ledger",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payments.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payments.write",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payment.start",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-process",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-process",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payment.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-process",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-process",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:on-behalf",
+      "protocol": "openid-connect",
+      "description": "A service may name the customer it acts for in X-Customer-Id and X-Tenant-Id (#48). Carries no audience.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
     }
   ],
   "defaultDefaultClientScopes": [
@@ -221,8 +356,73 @@
       "secret": "${CUSTOMER_BFF_CLIENT_SECRET:horus-customer-bff-demo}"
     },
     {
-      "clientId": "services",
-      "name": "Service-to-service",
+      "clientId": "customer-bff-svc",
+      "name": "customer-bff to ledger (service token)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${CUSTOMER_BFF_SVC_SECRET:horus-customer-bff-svc-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "svc:ledger.read",
+        "svc:on-behalf"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "payments-bff-svc",
+      "name": "payments-bff to payment-process (service token)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${PAYMENTS_BFF_SVC_SECRET:horus-payments-bff-svc-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "svc:payment.start",
+        "svc:payment.read",
+        "svc:on-behalf"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "payment-process-svc",
+      "name": "payment-process to payments and ledger (service token)",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -247,10 +447,11 @@
       "defaultClientScopes": [
         "profile",
         "roles",
-        "bff-audience",
-        "payments:read",
-        "payments:write",
-        "accounts:read"
+        "svc:payments.read",
+        "svc:payments.write",
+        "svc:ledger.read",
+        "svc:ledger.write",
+        "svc:on-behalf"
       ],
       "optionalClientScopes": []
     }

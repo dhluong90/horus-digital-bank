@@ -64,6 +64,8 @@ services:
       KC_HEALTH_ENABLED: "true"
       SERVICES_CLIENT_SECRET: ${SERVICES_CLIENT_SECRET:-horus-services-demo}
       CUSTOMER_BFF_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
+      CUSTOMER_BFF_SVC_SECRET: ${CUSTOMER_BFF_SVC_SECRET:-horus-customer-bff-svc-demo}
+      PAYMENTS_BFF_SVC_SECRET: ${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Satish-demo-1}
     volumes:
       - ./keycloak/horus-bank-realm.json:/opt/keycloak/data/import/horus-bank-realm.json:ro
@@ -149,9 +151,9 @@ services:
       # The laptop demo is plain http; the cockpit session cookie must not be Secure there.
       SESSION_COOKIE_SECURE: "false"
       HORUS_DEMO_PASSWORD: ${HORUS_DEMO_PASSWORD:-ops-demo-1}
-      # Service-to-service calls (hold, post, order lifecycle) use the services client of the realm.
+      # Service-to-service calls (hold, post, order lifecycle) use this service's own client of the realm (#48).
       SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
-      SERVICES_CLIENT_ID: services
+      SERVICES_CLIENT_ID: payment-process-svc
       SERVICES_CLIENT_SECRET: ${SERVICES_CLIENT_SECRET:-horus-services-demo}
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
@@ -180,6 +182,10 @@ services:
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       KEYCLOAK_CLIENT_ID: customer-bff
       KEYCLOAK_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
+      # The call to the ledger is made with the service client of customer-bff, never with the customer's token (#48).
+      SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      SERVICES_CLIENT_ID: customer-bff-svc
+      SERVICES_CLIENT_SECRET: ${CUSTOMER_BFF_SVC_SECRET:-horus-customer-bff-svc-demo}
       # The PWA bundle is copied to /app/static at image build and served on the edge origin.
       SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/app/static/
       SESSION_COOKIE_NAME: hb_session
@@ -203,6 +209,10 @@ services:
     environment:
       REDIS_HOST: redis
       PAYMENT_PROCESS_URL: http://payment-process:8081
+      # The call to payment-process is made with the service client of payments-bff, never with the customer's token (#48).
+      SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      SERVICES_CLIENT_ID: payments-bff-svc
+      SERVICES_CLIENT_SECRET: ${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}
       KAFKA_BOOTSTRAP: kafka:9092
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs

@@ -28,7 +28,7 @@ class AccountController {
 
     /** A customer has a handful of accounts, so one page holds all of them; the cursor fields keep the contract stable. */
     @GetMapping
-    @PreAuthorize("hasAuthority('SCOPE_accounts:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.read')")
     AccountList list() {
         Caller caller = Caller.current();
         var data = accounts.accountsOf(caller.tenantId(), caller.requireCustomer()).stream().map(AccountDto::of).toList();
@@ -36,7 +36,7 @@ class AccountController {
     }
 
     @GetMapping("/{accountId}/balance")
-    @PreAuthorize("hasAuthority('SCOPE_accounts:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.read')")
     BalanceDto balance(@PathVariable String accountId) {
         Caller caller = Caller.current();
         AccountView v = accounts.balanceOf(caller.tenantId(), caller.requireCustomer(), accountId);

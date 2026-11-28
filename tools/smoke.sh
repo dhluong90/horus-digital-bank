@@ -64,4 +64,14 @@ echo "OK: REJECTED LIMIT_EXCEEDED, balances unchanged, no hold"
 
 # 5. Process and System paths are not routed at the edge (T-02).
 [[ "$(api -o /dev/null -w '%{http_code}' "$edge/process/v1/payments/$id")" == 404 ]] && echo "OK: /process/v1 is 404 at the edge"
+
+# 6. A customer token is not a service token (#48): payment-process refuses it, on the payment API and on the engine API.
+process="${PROCESS_URL:-http://localhost:8081}"; keycloak="${KEYCLOAK_URL:-http://localhost:8180}"
+ctoken="$(curl -sS -d grant_type=password -d client_id=customer-bff -d "client_secret=${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}" \
+  -d username=alice -d "password=${DEMO_USER_PASSWORD:-Alice-demo-1}" "$keycloak/realms/horus-bank/protocol/openid-connect/token" | jq -r .access_token)"
+[[ -n "$ctoken" && "$ctoken" != null ]] || fail "no customer token for the separation check"
+for path in /process/v1/payments/$id /api/bpm/processes/v1/instances; do
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ctoken" "$process$path")" == 401 ]] || fail "customer token accepted at payment-process $path"
+done
+echo "OK: a customer token is 401 at payment-process (payment API and engine API)"
 echo "SMOKE PASSED"

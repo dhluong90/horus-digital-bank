@@ -53,7 +53,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
 
     @Override
     public PaymentCase start(StartPayment c) {
-        List<OwnedAccount> owned = accounts.accountsOf(c.customerToken());
+        List<OwnedAccount> owned = accounts.accountsOf(c.tenantId(), c.customerId());
         OwnedAccount debtor = owned.stream().filter(a -> a.accountId().equals(c.debtorAccountId())).findFirst()
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
         if (owned.stream().noneMatch(a -> a.accountId().equals(c.creditorAccountId()))) {

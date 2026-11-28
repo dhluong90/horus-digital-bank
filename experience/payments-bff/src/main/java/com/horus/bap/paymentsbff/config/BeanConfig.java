@@ -7,6 +7,7 @@ import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.service.PaymentUpdateHub;
 import com.horus.bap.paymentsbff.application.service.PaymentsService;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,12 +22,22 @@ import tools.jackson.databind.ObjectMapper;
 class BeanConfig {
 
     @Bean
-    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json) {
+    ServiceTokenProvider serviceTokens(ProcessProperties props, java.time.Clock clock) {
+        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
+    }
+
+    @Bean
+    java.time.Clock clock() {
+        return java.time.Clock.systemUTC();
+    }
+
+    @Bean
+    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
         // HTTP/1.1 only: the JDK client otherwise offers an h2c upgrade on POST bodies, which some servers answer with RST_STREAM.
         var factory = new JdkClientHttpRequestFactory(
                 java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build());
         factory.setReadTimeout(props.readTimeout());
-        return new RestPaymentProcess(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json);
+        return new RestPaymentProcess(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json, tokens);
     }
 
     @Bean

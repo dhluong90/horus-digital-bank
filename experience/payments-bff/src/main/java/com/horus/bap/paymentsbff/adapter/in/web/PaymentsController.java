@@ -44,7 +44,8 @@ class PaymentsController {
         if (b.fromAccountId().equals(b.toAccountId())) {
             throw new ProblemException(422, "SAME_ACCOUNT", "Unprocessable", "Choose two different accounts.");
         }
-        Started s = payments.send(Caller.current().token(), key, b.type(), b.fromAccountId(), b.toAccountId(),
+        Caller caller = Caller.current();
+        Started s = payments.send(caller.tenantId(), caller.requireCustomer(), key, b.type(), b.fromAccountId(), b.toAccountId(),
                 Money.ofMinor(b.amount().currency(), b.amount().amountMinor()), b.reference());
         ResponseEntity.BodyBuilder out = ResponseEntity.accepted().header("Location", "/v1/payments/" + s.paymentId());
         if (s.replay()) {
@@ -56,7 +57,8 @@ class PaymentsController {
     @GetMapping("/{paymentId}")
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<Status> get(@PathVariable String paymentId) {
-        PaymentStatus s = payments.status(Caller.current().token(), paymentId)
+        Caller caller = Caller.current();
+        PaymentStatus s = payments.status(caller.tenantId(), caller.requireCustomer(), paymentId)
                 .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "No payment " + paymentId + " for you."));
         ResponseEntity.BodyBuilder out = ResponseEntity.ok();
         if (!s.terminal()) {

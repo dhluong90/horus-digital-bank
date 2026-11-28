@@ -42,6 +42,10 @@ horus:
     # public address that appears in the token. With no jwks-uri the service refuses to start.
     jwks-uri: ${OIDC_JWKS_URI:}
     issuer: ${OIDC_ISSUER:}
+    # Only a service token for this audience, from an allowed client, is accepted (#48). A customer token carries the BFF
+    # audiences and is refused here, on /process/** and on /api/bpm/**.
+    audience: ${OIDC_AUDIENCE:payment-process}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-bff-svc}
   bpm:
     host-id: payment-process
     cockpit:
@@ -53,7 +57,7 @@ horus:
           - classpath:processes/payment-order.bpmn
       security:
         role-permissions:
-          # A payment-channel token (scope payments:write) may start a process and read it.
+          # A service token with svc:payment.start (payments-bff-svc only) may start a process and read it.
           ROLE_PAYMENT_CHANNEL: [processes:start, processes:read]
           ROLE_PAYMENT_OPS: [processes:read, processes:incident:manage]
     rules:
@@ -71,5 +75,5 @@ payment-process:
     ledger-url: ${LEDGER_URL:http://localhost:8083}
     # The client-credentials call of this service to payments and ledger. Blank turns service sign-in off.
     token-uri: ${SERVICE_TOKEN_URI:}
-    client-id: ${SERVICES_CLIENT_ID:services}
+    client-id: ${SERVICES_CLIENT_ID:payment-process-svc}
     client-secret: ${SERVICES_CLIENT_SECRET:}

@@ -37,7 +37,7 @@ class AccountsController {
     }
 
     private List<Account> list() {
-        return accounts.accounts(Caller.current().token()).stream().map(Account::of).toList();
+        return accounts.accounts(Caller.current().tenantId(), Caller.current().requireCustomer()).stream().map(Account::of).toList();
     }
 
     private static String displayName(Jwt jwt) {

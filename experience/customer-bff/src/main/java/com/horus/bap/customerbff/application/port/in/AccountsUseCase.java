@@ -5,5 +5,5 @@ import java.util.List;
 
 public interface AccountsUseCase {
 
-    List<AccountView> accounts(String customerToken);
+    List<AccountView> accounts(String tenantId, String customerId);
 }

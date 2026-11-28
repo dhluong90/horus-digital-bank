@@ -2,6 +2,7 @@ package com.horus.bap.paymentsbff.adapter.out.paymentprocess;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
@@ -15,7 +16,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.ObjectMapper;
 
-/** Calls payment-process with the caller's token. Its codes are mapped to the channel's codes; no retry (T-08). */
+/** Calls payment-process with this service's token and the customer in a verified header. Its codes are mapped to the channel's codes; no retry (T-08). */
 public class RestPaymentProcess implements PaymentProcess {
 
     private static final String PROCESS_TYPE = "INTERNAL_TRANSFER";
@@ -23,10 +24,12 @@ public class RestPaymentProcess implements PaymentProcess {
 
     private final RestClient client;
     private final ObjectMapper json;
+    private final ServiceTokenProvider tokens;
 
-    public RestPaymentProcess(RestClient client, ObjectMapper json) {
+    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens) {
         this.client = client;
         this.json = json;
+        this.tokens = tokens;
     }
 
     record MoneyDto(String currency, long amountMinor) {
@@ -60,7 +63,7 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @Override
-    public Started start(String token, String idempotencyKey, Start c) {
+    public Started start(String tenantId, String customerId, String idempotencyKey, Start c) {
         if (!CHANNEL_TYPE.equals(c.type())) {
             throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "Payment type " + c.type() + " is not supported.");
         }
@@ -68,7 +71,7 @@ public class RestPaymentProcess implements PaymentProcess {
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null);
         try {
-            var response = client.post().uri("/process/v1/payments").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+            var response = client.post().uri("/process/v1/payments").headers(h -> tokens.apply(h, tenantId, customerId))
                     .header("Idempotency-Key", idempotencyKey).body(body).retrieve().toEntity(Accepted.class);
             Accepted a = response.getBody();
             boolean replay = "true".equals(response.getHeaders().getFirst("Idempotency-Replayed"));
@@ -81,9 +84,9 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @Override
-    public Optional<PaymentStatus> find(String token, String paymentId) {
+    public Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId) {
         try {
-            Case c = client.get().uri("/process/v1/payments/{id}", paymentId).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+            Case c = client.get().uri("/process/v1/payments/{id}", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
                     .retrieve().body(Case.class);
             return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), CHANNEL_TYPE, c.debtorAccountId(), c.creditorAccountId(),
                     Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
