@@ -683,19 +683,19 @@ Each id is one issue, sized for about one day of one engineer. "Needs" lists the
 | 4 | Inbound | The inbound parent and its subprocesses |
 | 5 | Proof | Bank profile, second bank, reconciliation, full acceptance and the scripted demo |
 
-The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a and W81b are spikes: each ends in a written result in section 3.4 or ADR-0007, and the work that needs it waits for that result.
+The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a and W81b are spikes: each ends in a written result in section 3.4 or ADR-0007, and the work that needs it waits for that result. W79 and W80 are done (engine 1.0.0, results in `spikes/`); W81a and W81b are open.
 
 ### 11.1 Foundation (`payment-process`, `payments`, `libs`)
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
 | W01 | Subprocess contract kit and BPMN lint rules (incl. the override rule of section 7) | payment-process | none | 0 |
 | W02 | Deterministic step keys `paymentId:subprocess:step:occurrence`, and replay test | payment-process | none | 0 |
-| W03a | Case model in the process: stage, `attempts`, `reservations` | payment-process | none | 0 |
+| W03a | Case model in the process: stage, `attempts`, the stage results `limit`, `reserve`, `screen` started as empty maps by the launcher | payment-process | none | 0 |
 | W03b | Order state machine, 13 statuses, in the order module | payments | none | 0 |
 | W04 | Job poll interval 50 ms, with a measured gate: p99 of a 12-child payment under 2 s on the CI profile, reported | payment-process | none | 0 |
 | W05 | Canonical PaymentInstruction in rail-adapter.yaml | libs/adapter-sdk | none | 2 |
-| W79 | Spike S-1: message arming. Parallel fork with an event-based gateway, answer before arm, answer after arm. Writes section 3.4 | payment-process | W01 | 0 |
-| W80 | Spike S-2: `reservations` input mapping over stage variables, with the fallback step | payment-process | W01, W03a | 0 |
+| W79 | Spike S-1 (done): message arming. Result: no buffering, so fork-then-arm is required and the consumer retries (section 3.4) | payment-process | W01 | 0 |
+| W80 | Spike S-2 (done): `reservations` input mapping. Result: object expressions arrive as text, so a local `build-reservations` step builds the map (section 4) | payment-process | W01, W03a | 0 |
 | W81a | Spike S-3, rail side: the inbound Kafka event and the outbox write that publishes it, with a latency probe | rail-fast | W04 | 4 |
 | W81b | Spike S-3, process side: from the outbox event to a started parent and its answer. Writes the measured inbound latency | payment-process | W04, W81a | 4 |
 | W82 | Step handlers `create-order`, `reject-order`, `complete-order` (the parent's own service tasks) | payments | W03b | 0 |
@@ -753,7 +753,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
 | W30 | Rule set pay-step-up with type and payee triggers | payment-process | none | 1 |
-| W31 | Subprocess pay-authentication-v1, 300 s timer, wait pattern of section 3.4 | payment-process | W01, W03a, W30, W79, W83 | 1 |
+| W31 | Subprocess pay-authentication-v1, 300 s timer, wait pattern of section 3.4 | payment-process | W01, W03a, W30, W79, W83, W98 | 1 |
 
 ### 11.8 Funds reservation
 | Id | Item | Service | Needs | Slice |
@@ -779,7 +779,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W41c | FAST simulator modes: immediate answer, delayed answer, no answer, reject | rail-fast | W41a | 2 |
 | W42 | rail-fast: SGQR decode and PayNow CAS lookup | rail-fast | W40 | 2 |
 | W43 | Execute command and rail outcome events | payments | W36, W41b | 2 |
-| W44 | Subprocess pay-rail-fast-v1 with rail timer, wait pattern of section 3.4 | payment-process | W01, W43, W79 | 2 |
+| W44 | Subprocess pay-rail-fast-v1 with rail timer, wait pattern of section 3.4 | payment-process | W01, W43, W79, W98 | 2 |
 
 ### 11.10 Posting and core sync
 | Id | Item | Service | Needs | Slice |
@@ -790,7 +790,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W48a | Subprocess pay-posting-v1: POSTED path, ONUS_TRANSFER and ONUS_BILL | payment-process | W01, W45 | 0 |
 | W48b | pay-posting-v1: FAST_OUT and SYNC_PENDING | payment-process | W48a, W47 | 2 |
 | W48c | pay-posting-v1: SUSPENSE path | payment-process | W48a, W46 | 3 |
-| W49 | Subprocess pay-core-sync-v1: read first, then message or poll timer | payment-process | W01, W47, W79 | 2 |
+| W49 | Subprocess pay-core-sync-v1: read first, then message or poll timer | payment-process | W01, W47, W79, W99 | 2 |
 
 ### 11.11 Notify and alerts
 | Id | Item | Service | Needs | Slice |
@@ -805,7 +805,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
 | W55 | Release limit counter by reservation id or by key | payments | W22 |1 |
-| W56 | Subprocess pay-compensation-v1, reverse order, ids from `reservations` or keys derived for each stage that may have started | payment-process | W01, W32, W55 |1 |
+| W56 | Subprocess pay-compensation-v1, reverse order, ids from the `reservations` map or keys derived for each stage that may have started | payment-process | W01, W32, W55 |1 |
 | W57 | rail-fast: pacs.028 status enquiry | rail-fast | W41a | 3 |
 | W58 | Status enquiry command and UNKNOWN state | payments | W43, W57 | 3 |
 | W59 | Subprocess pay-unknown-outcome-v1 | payment-process | W01, W32, W58 | 3 |
@@ -820,7 +820,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 ### 11.13 Parent `payment-order`
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
-| W06a | Parent skeleton: create-order, eligibility, validation, reservation, a fixed dispatcher with the on-us rail only, posting, notify, complete or reject. Default flows go to a repair stub | payment-process | W01, W02, W03a, W82, W09, W16a, W34, W39, W48a, W54, W84a, W84b | 0 |
+| W06a | Parent skeleton: create-order, eligibility, validation, reservation, a fixed dispatcher with the on-us rail only, posting, notify, complete or reject. Default flows go to a repair stub | payment-process | W01, W02, W03a, W82, W09, W16a, W34, W39, W48a, W54, W84a, W84b, W97 | 0 |
 | W06b | Parent: add anti-scam, limits and screening, and the compensation call on refusal | payment-process | W06a, W21, W24, W29, W56 | 1 |
 | W06c | Parent: add authentication and the re-validation (`occurrence` 2) | payment-process | W06a, W16c, W31 | 1 |
 | W06d | Parent: add unknown outcome, core sync, the retry gateway and the real repair call | payment-process | W06a, W49, W59, W61b | 3 |
@@ -862,6 +862,9 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W92 | Scripted payment demo: on-us, FAST, unknown and repair, second bank | demo | W93b | 5 |
 | W93a | Skeleton acceptance: on-us transfer end to end, replay and refusal | tests | W06a, W91a, W91c | 0 |
 | W93b | Full acceptance pack across the six paths of section 5, on both tenants | tests | W06e, W67c, W74b, W91b, W91d | 5 |
+| W97 | Parent step `build-reservations`: local, no network, returns the map of the ids that exist; the compensation and repair calls pass `${instance.reservations}` (section 4) | payment-process | W03a, W80 | 0 |
+| W98 | Consumer of `payments.order.*` correlates to the waiting catch, retrying 3 times over 5 s before it logs and drops (section 3.4) | payment-process | W01, W79 | 1 |
+| W99 | Consumer of `ledger.core-sync.*` correlates to the waiting catch with the same retry (section 3.4) | payment-process | W01, W79, W47 | 2 |
 | W96 | Raise EG-1 to EG-7 as issues on the engine project | engine project | none | 0 |
 
 ### 11.17 Contract tests
