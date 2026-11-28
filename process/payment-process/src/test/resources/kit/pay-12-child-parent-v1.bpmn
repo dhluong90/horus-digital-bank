@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_pay-12-child-parent-v1"
+                  targetNamespace="urn:horus-bank:payments"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:process id="pay-12-child-parent-v1" name="Latency gate 12-child parent" isExecutable="true">
+    <bpmn:startEvent id="start"/>
+    <bpmn:callActivity id="c01" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c02" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c03" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c04" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c05" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c06" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c07" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c08" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c09" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c10" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c11" calledElement="pay-12-child-step-v1"/>
+    <bpmn:callActivity id="c12" calledElement="pay-12-child-step-v1"/>
+    <bpmn:endEvent id="end"/>
+    <bpmn:sequenceFlow id="f00" sourceRef="start" targetRef="c01"/>
+    <bpmn:sequenceFlow id="f01" sourceRef="c01" targetRef="c02"/>
+    <bpmn:sequenceFlow id="f02" sourceRef="c02" targetRef="c03"/>
+    <bpmn:sequenceFlow id="f03" sourceRef="c03" targetRef="c04"/>
+    <bpmn:sequenceFlow id="f04" sourceRef="c04" targetRef="c05"/>
+    <bpmn:sequenceFlow id="f05" sourceRef="c05" targetRef="c06"/>
+    <bpmn:sequenceFlow id="f06" sourceRef="c06" targetRef="c07"/>
+    <bpmn:sequenceFlow id="f07" sourceRef="c07" targetRef="c08"/>
+    <bpmn:sequenceFlow id="f08" sourceRef="c08" targetRef="c09"/>
+    <bpmn:sequenceFlow id="f09" sourceRef="c09" targetRef="c10"/>
+    <bpmn:sequenceFlow id="f10" sourceRef="c10" targetRef="c11"/>
+    <bpmn:sequenceFlow id="f11" sourceRef="c11" targetRef="c12"/>
+    <bpmn:sequenceFlow id="f12" sourceRef="c12" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>

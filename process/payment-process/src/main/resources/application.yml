@@ -52,6 +52,8 @@ horus:
       host-label: Payment process
       environment: ${COCKPIT_ENVIRONMENT:demo}
     processes:
+      jobs:
+        poll-interval: 50ms
       definitions:
         locations:
           - classpath:processes/payment-order.bpmn
