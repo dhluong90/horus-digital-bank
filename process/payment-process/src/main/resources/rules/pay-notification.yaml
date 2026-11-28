@@ -1,0 +1,59 @@
+schemaVersion: 1
+ruleSet: pay-notification
+description: Outgoing and inbound payment notification routing and message templates (W53)
+hitPolicy: first
+
+inputs:
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, BILL_PAYMENT or INBOUND_CREDIT" }
+  - { name: event, type: string, description: "COMPLETED, REJECTED, FAILED, EXPIRED, INBOUND_CREDITED or RETURNED" }
+  - { name: aboveThreshold, type: boolean, description: "Whether transaction meets customer notification threshold" }
+
+outputs:
+  - { name: notify, type: boolean }
+  - { name: channel, type: string }
+  - { name: template, type: string }
+  - { name: message, type: string }
+
+rules:
+  - id: NTF-OWN-TRANSFER-SKIP
+    when: { paymentType: "== 'OWN_TRANSFER'", event: "== 'COMPLETED'" }
+    then:
+      notify: false
+      channel: "'NONE'"
+      template: "'NONE'"
+      message: "'Own-account transfer sends no external alert.'"
+  - id: NTF-BELOW-THRESHOLD-SKIP
+    when: { event: "== 'COMPLETED'", aboveThreshold: "== false" }
+    then:
+      notify: false
+      channel: "'NONE'"
+      template: "'NONE'"
+      message: "'Below customer notification threshold.'"
+  - id: NTF-COMPLETED
+    when: { event: "== 'COMPLETED'" }
+    then:
+      notify: true
+      channel: "'PUSH_AND_EMAIL'"
+      template: "'PAYMENT_COMPLETED'"
+      message: "'Your payment has been sent. If you did not authorise this, report it immediately.'"
+  - id: NTF-INBOUND-CREDITED
+    when: { event: "== 'INBOUND_CREDITED'" }
+    then:
+      notify: true
+      channel: "'PUSH'"
+      template: "'PAYMENT_RECEIVED'"
+      message: "'You have received a payment into your account.'"
+  - id: NTF-RETURNED
+    when: { event: "== 'RETURNED'" }
+    then:
+      notify: true
+      channel: "'PUSH_AND_EMAIL'"
+      template: "'PAYMENT_RETURNED'"
+      message: "'An outgoing payment was returned and credited back to your account.'"
+  - id: NTF-FAILURE-DEFAULT
+    when: {}
+    then:
+      notify: true
+      channel: "'PUSH'"
+      template: "'PAYMENT_NOT_COMPLETED'"
+      message: "'Your payment was not completed and no funds were deducted.'"
