@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const user = process.env['E2E_USER'] ?? 'alice';
-const pass = process.env['E2E_PASSWORD'] ?? 'Alice-demo-1';
+const user = process.env['E2E_USER'] ?? 'satish';
+const pass = process.env['E2E_PASSWORD'] ?? 'Satish-demo-1';
 
 async function signIn(page: Page, password = pass) {
   await page.goto('/');
@@ -25,7 +25,7 @@ test('a wrong password shows an error and no session', async ({ page }) => {
 
 test('sign in, move SGD 100, see the pushed result and refreshed balances', async ({ page }) => {
   await signIn(page);
-  await expect(page.getByText('Alice Tan').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: /, Satish$/ })).toBeVisible();
   const before = await page.getByLabel('Your accounts').first().innerText();
   expect(before).toMatch(/S\$[\d,]+\.\d{2}/);
 
@@ -39,12 +39,22 @@ test('sign in, move SGD 100, see the pushed result and refreshed balances', asyn
   await expect(page.getByRole('button', { name: 'Transfer' })).toBeVisible();
 });
 
-test('over the daily limit: the rule message in plain words, money not moved', async ({ page }) => {
+test('over the daily limit: what is left, when it refills, and send the rest in one tap', async ({ page }) => {
   await signIn(page);
   await transfer(page, '3500');
   await page.getByRole('button', { name: /^Move S\$/ }).click();
-  await expect(page.getByText('Over your daily limit')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Your money was not moved.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'S$3,500 is more than today allows' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Nothing was sent')).toBeVisible();
+  // The pushed update has no limit; the screen reads it from the payment.
+  await expect(page.getByText('You can still send')).toContainText(/S\$[\d,]+/);
+  await expect(page.getByText(/^Your limit refills at midnight, in \d+ h( \d+ min)?\.$|^Your limit refills at midnight, in \d+ min\.$/)).toBeVisible();
+  await expect(page.getByText(/Split/)).toHaveCount(0);
+  const sendRest = page.getByRole('button', { name: /^Send S\$[\d,]+(\.\d{2})? now$/ });
+  await expect(sendRest).toBeInViewport();
+  const label = (await sendRest.innerText()).replace(/^Send (S\$[\d,]+(?:\.\d{2})?) now$/, '$1');
+  await sendRest.click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await expect(page.getByRole('button', { name: new RegExp(`^Move ${label.replace('$', '\\$')}(\\.00)?$`) })).toBeVisible();
 });
 
 test('the shell is installable: manifest and service worker, and API data is never cached', async ({ page }) => {

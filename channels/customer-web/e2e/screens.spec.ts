@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // On demand: npm run shots. Writes the images used to compare the build with the approved prototype.
+// The hour is pinned (?hour=, Singapore time) so the painted sky is the same on every run.
 test.skip(!process.env['SHOTS'], 'set SHOTS=1 to capture screenshots');
 const out = resolve(process.env['SHOTS_DIR'] ?? '../../design/pwa-build');
 const sizes = [
@@ -18,16 +19,21 @@ async function shot(page: Page, size: string, name: string) {
 
 for (const s of sizes) {
   test(`capture ${s.name}`, async ({ page }) => {
+    // Each size starts from the seeded demo data, so both sets show the same numbers.
+    if (!process.env['E2E_BASE_URL']) await page.request.post('http://127.0.0.1:8099/__reset');
     await page.setViewportSize({ width: s.width, height: s.height });
-    await page.goto('/');
+    await page.goto('/?hour=18');
+    await page.getByLabel('Username').waitFor();
+    await shot(page, s.name, '01c-sign-in-dusk');
+    await page.goto('/?hour=8');
     await page.getByLabel('Username').waitFor();
     await shot(page, s.name, '01-sign-in');
-    await page.getByLabel('Username').fill('alice');
+    await page.getByLabel('Username').fill('satish');
     await page.getByLabel('Password').fill('wrong');
     await page.getByRole('button', { name: 'Log in' }).click();
     await page.getByRole('alert').waitFor();
     await shot(page, s.name, '01b-sign-in-error');
-    await page.getByLabel('Password').fill('Alice-demo-1');
+    await page.getByLabel('Password').fill('Satish-demo-1');
     await page.getByRole('button', { name: 'Log in' }).click();
     await page.getByRole('button', { name: 'Transfer' }).waitFor();
     await shot(page, s.name, '04-home');
@@ -53,12 +59,15 @@ for (const s of sizes) {
     for (const d of '6000') await page.getByRole('button', { name: d, exact: true }).click();
     await page.getByRole('button', { name: 'Review' }).click();
     await page.getByRole('button', { name: /^Move S\$/ }).click();
-    await expect(page.getByText('Over your daily limit')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: /is more than today allows/ })).toBeVisible({ timeout: 15_000 });
     await shot(page, s.name, '13-over-limit');
     await page.getByRole('button', { name: 'Back to home' }).click();
     await page.getByRole('button', { name: 'Pay', exact: true }).click();
     await shot(page, s.name, '05-pay');
     await page.getByRole('button', { name: 'Activity' }).click();
     await shot(page, s.name, '43-activity-coming-soon');
+    await page.goto('/?hour=21');
+    await page.getByRole('button', { name: 'Transfer' }).waitFor();
+    await shot(page, s.name, '04c-home-night');
   });
 }

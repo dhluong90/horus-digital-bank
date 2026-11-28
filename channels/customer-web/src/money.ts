@@ -40,6 +40,31 @@ export function formatMoney(money: Money): string {
   return `${p.negative ? '−' : ''}${p.symbol}${p.whole}${p.fraction ? `.${p.fraction}` : ''}`;
 }
 
+/** "S$2,800" when the cents are zero, otherwise "S$2,800.50". For headlines and buttons. */
+export function formatMoneyShort(money: Money): string {
+  const p = moneyParts(money);
+  const fraction = /^0*$/.test(p.fraction) ? '' : `.${p.fraction}`;
+  return `${p.negative ? '−' : ''}${p.symbol}${p.whole}${fraction}`;
+}
+
+/** Minor units back to keypad text ("2800", "2800.50"), so a known amount can prefill the amount step. */
+export function toAmountInput(money: Money): string {
+  if (!Number.isSafeInteger(money.amountMinor) || money.amountMinor < 0) throw new RangeError('amountMinor must be a non-negative safe integer');
+  const exp = exponentOf(money.currency);
+  const digits = BigInt(money.amountMinor).toString().padStart(exp + 1, '0');
+  const whole = digits.slice(0, digits.length - exp);
+  const fraction = exp === 0 ? '' : digits.slice(digits.length - exp);
+  return /^0*$/.test(fraction) ? whole : `${whole}.${fraction}`;
+}
+
+/** Share of `part` in `whole` as a percentage for drawing (0 to 100, one decimal), in integer arithmetic. */
+export function sharePercent(part: Money, whole: Money): number {
+  if (whole.amountMinor <= 0) return 0;
+  const tenths = (BigInt(Math.max(0, part.amountMinor)) * 1000n) / BigInt(whole.amountMinor);
+  const clamped = tenths > 1000n ? 1000n : tenths;
+  return Number(clamped) / 10;
+}
+
 /** Typed digits ("200", "12.5") to minor units, or null when empty, zero or malformed. */
 export function parseAmountInput(text: string, currency: string): number | null {
   const exp = exponentOf(currency);

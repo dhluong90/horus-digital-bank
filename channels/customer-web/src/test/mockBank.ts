@@ -1,6 +1,7 @@
 import { http, HttpResponse, delay, type RequestHandler } from 'msw';
 
-/** An in-memory stand-in for customer-bff and payments-bff, with the seeded demo data (Alice Tan). */
+/** An in-memory stand-in for customer-bff and payments-bff, with the seeded demo data (Satish).
+ *  The daily limit counts every completed payment of the day; a LIMIT_EXCEEDED rejection carries the `limit` object. */
 export interface MockBank {
   handlers: RequestHandler[];
   seen: { idempotencyKeys: string[]; traceparents: string[]; posts: number };
@@ -17,8 +18,10 @@ function acct(accountId: string, name: string, maskedNumber: string, minor: numb
   return { accountId, name, maskedNumber, balance: { currency: 'SGD', amountMinor: minor }, availableBalance: { currency: 'SGD', amountMinor: minor } };
 }
 
-export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolean } = {}): MockBank & { reset: () => void } {
+export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolean; resetsAt?: string; withLimit?: boolean } = {}): MockBank & { reset: () => void } {
   const limit = opts.dailyLimitMinor ?? 300000;
+  const resetsAt = opts.resetsAt ?? '2026-11-27T16:00:00Z';
+  let usedToday = 0;
   let signedIn = false;
   let accounts: Acct[] = [];
   const byKey = new Map<string, { paymentId: string }>();
@@ -28,6 +31,7 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
 
   const reset = () => {
     signedIn = false;
+    usedToday = 0;
     accounts = [
       acct('acc_01JZ0000000000000000000001', 'Everyday', '0001', 500000),
       acct('acc_01JZ0000000000000000000002', 'Savings', '0002', 1000000),
@@ -47,9 +51,9 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
   const handlers = [
     http.post('*/v1/sessions', async ({ request }) => {
       const body = (await request.json()) as { username: string; password: string };
-      if (body.username === 'alice' && body.password === 'Alice-demo-1') {
+      if (body.username === 'satish' && body.password === 'Satish-demo-1') {
         signedIn = true;
-        return HttpResponse.json({ displayName: 'Alice Tan' }, { status: 201 });
+        return HttpResponse.json({ displayName: 'Satish' }, { status: 201 });
       }
       return HttpResponse.json({ type: 'about:blank', title: 'Unauthorized', status: 401, code: 'BAD_CREDENTIALS' }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } });
     }),
@@ -59,7 +63,7 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
     }),
     http.get('*/v1/home', ({ request }) => {
       seen.traceparents.push(request.headers.get('traceparent') ?? '');
-      return signedIn ? HttpResponse.json({ displayName: 'Alice Tan', accounts }) : unauthorized();
+      return signedIn ? HttpResponse.json({ displayName: 'Satish', accounts }) : unauthorized();
     }),
     http.get('*/v1/accounts', () => (signedIn ? HttpResponse.json({ data: accounts, hasNext: false }) : unauthorized())),
     http.post('*/v1/payments', async ({ request }) => {
@@ -76,13 +80,16 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
       const to = accounts.find((a) => a.accountId === body.toAccountId);
       const amountMinor = body.amount.amountMinor;
       if (!from || !to) return HttpResponse.json({ type: 'about:blank', title: 'Unknown account', status: 422, code: 'ACCOUNT_NOT_FOUND' }, { status: 422 });
-      if (amountMinor > limit) {
-        payments.set(paymentId, { paymentId, status: 'REJECTED', type: 'OWN_TRANSFER', amount: body.amount, reasonCode: 'LIMIT_EXCEEDED', reasonMessage: "This payment would take today's total above your daily limit." });
+      if (usedToday + amountMinor > limit) {
+        const sgd = (minor: number) => ({ currency: 'SGD', amountMinor: minor });
+        const position = opts.withLimit === false ? {} : { limit: { daily: sgd(limit), usedToday: sgd(usedToday), remaining: sgd(limit - usedToday), resetsAt } };
+        payments.set(paymentId, { paymentId, status: 'REJECTED', type: 'OWN_TRANSFER', amount: body.amount, reasonCode: 'LIMIT_EXCEEDED', reasonMessage: "This payment would take today's total above your daily limit.", ...position });
       } else {
         for (const [a, sign] of [[from, -1], [to, 1]] as const) {
           a.balance.amountMinor += sign * amountMinor;
           a.availableBalance.amountMinor += sign * amountMinor;
         }
+        usedToday += amountMinor;
         payments.set(paymentId, { paymentId, status: 'COMPLETED', amount: body.amount, type: 'OWN_TRANSFER', reference: 'Top up savings', completedAt: '2026-11-27T12:43:00Z' });
       }
       return HttpResponse.json({ paymentId, status: 'PENDING' }, { status: 202, headers: { Location: `/v1/payments/${paymentId}` } });

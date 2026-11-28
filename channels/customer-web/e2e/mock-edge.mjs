@@ -1,15 +1,22 @@
 // A stand-in for the edge, customer-bff and payments-bff, used when the real stack is not running.
 // It follows experience/*/api/openapi.yaml: cookie session, accounts, idempotent POST /v1/payments (202),
-// server-sent events on /v1/payments/stream and the polling resource. Seed data: Alice Tan, SGD 5,000 and SGD 10,000.
+// server-sent events on /v1/payments/stream and the polling resource. Seed data: Satish, SGD 5,000 and SGD 10,000.
+// Daily limit SGD 3,000 across the day; a LIMIT_EXCEEDED rejection carries the `limit` object (payments-bff contract).
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
 const DAILY_LIMIT = 300000;
+const DAY_MS = 86_400_000;
+const SGT_MS = 8 * 3_600_000;
+/** The next midnight in Singapore (UTC+8, no daylight saving), as RFC 3339. */
+const nextSgMidnight = () => new Date(Math.floor((Date.now() + SGT_MS) / DAY_MS) * DAY_MS + DAY_MS - SGT_MS).toISOString();
+const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const EDGE = 'http://127.0.0.1';
 const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 
 let accounts;
+let usedToday = 0;
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
@@ -19,6 +26,7 @@ function reset() {
     { accountId: 'acc_01JZ0000000000000000000001', name: 'Everyday', maskedNumber: '0001', balance: { currency: 'SGD', amountMinor: 500000 }, availableBalance: { currency: 'SGD', amountMinor: 500000 } },
     { accountId: 'acc_01JZ0000000000000000000002', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
   ];
+  usedToday = 0;
   payments.clear();
   keys.clear();
   sessions.clear();
@@ -37,7 +45,9 @@ const body = (req) => new Promise((ok) => { let d = ''; req.on('data', (c) => (d
 const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? '') && sessions.has(RegExp.$2);
 
 function push(p) {
-  for (const s of streams) s.write(`event: payment.status\ndata: ${JSON.stringify(p)}\n\n`);
+  // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
+  const { limit: _limit, ...pushed } = p;
+  for (const s of streams) s.write(`event: payment.status\ndata: ${JSON.stringify(pushed)}\n\n`);
 }
 
 createServer(async (req, res) => {
@@ -46,10 +56,10 @@ createServer(async (req, res) => {
   if (req.method === 'POST' && path === '/__reset') { reset(); return json(res, 204, {}); }
   if (req.method === 'POST' && path === '/v1/sessions') {
     const b = await body(req);
-    if (b.username === 'alice' && b.password === 'Alice-demo-1') {
+    if (b.username === 'satish' && b.password === 'Satish-demo-1') {
       const sid = ulid();
       sessions.add(sid);
-      return json(res, 201, { displayName: 'Alice Tan' }, { 'Set-Cookie': `hb_session=${sid}; HttpOnly; SameSite=Lax; Path=/` });
+      return json(res, 201, { displayName: 'Satish' }, { 'Set-Cookie': `hb_session=${sid}; HttpOnly; SameSite=Lax; Path=/` });
     }
     return problem(res, 401, 'INVALID_CREDENTIALS', 'Unauthorized');
   }
@@ -60,7 +70,7 @@ createServer(async (req, res) => {
   if (!path.startsWith('/v1/')) { res.writeHead(404); return res.end(); }
   if (!authed(req)) return problem(res, 401, 'UNAUTHENTICATED', 'Unauthorized');
 
-  if (path === '/v1/home') return json(res, 200, { displayName: 'Alice Tan', accounts });
+  if (path === '/v1/home') return json(res, 200, { displayName: 'Satish', accounts });
   if (path === '/v1/accounts') return json(res, 200, { data: accounts, hasNext: false });
   if (path === '/v1/payments/stream') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -82,12 +92,14 @@ createServer(async (req, res) => {
     setTimeout(() => {
       const from = accounts.find((a) => a.accountId === b.fromAccountId);
       const to = accounts.find((a) => a.accountId === b.toAccountId);
-      if (b.amount.amountMinor > DAILY_LIMIT) {
-        Object.assign(p, { status: 'REJECTED', reasonCode: 'LIMIT_EXCEEDED', reasonMessage: "This payment would take today's total above your daily limit." });
+      if (usedToday + b.amount.amountMinor > DAILY_LIMIT) {
+        const limit = { daily: sgd(DAILY_LIMIT), usedToday: sgd(usedToday), remaining: sgd(DAILY_LIMIT - usedToday), resetsAt: nextSgMidnight() };
+        Object.assign(p, { status: 'REJECTED', reasonCode: 'LIMIT_EXCEEDED', reasonMessage: "This payment would take today's total above your daily limit.", limit });
       } else if (from && to && b.amount.amountMinor > from.balance.amountMinor) {
         Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Your account does not have enough for this.' });
       } else if (from && to) {
         for (const [a, sign] of [[from, -1], [to, 1]]) { a.balance.amountMinor += sign * b.amount.amountMinor; a.availableBalance.amountMinor += sign * b.amount.amountMinor; }
+        usedToday += b.amount.amountMinor;
         Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
       }
       push(p);

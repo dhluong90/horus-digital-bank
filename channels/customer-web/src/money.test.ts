@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, parseAmountInput, pressKey } from './money';
+import { formatMoney, formatMoneyShort, parseAmountInput, pressKey, sharePercent, toAmountInput } from './money';
 
 describe('money', () => {
   it('formats SGD minor units with separators and no floats', () => {
@@ -22,5 +22,21 @@ describe('money', () => {
     expect(s).toBe('1.55');
     expect(pressKey('', '.', 'SGD')).toBe('0.');
     expect(pressKey('0', '7', 'SGD')).toBe('7');
+  });
+  it('shortens whole amounts for headlines and keeps real cents', () => {
+    expect(formatMoneyShort({ currency: 'SGD', amountMinor: 280000 })).toBe('S$2,800');
+    expect(formatMoneyShort({ currency: 'SGD', amountMinor: 280050 })).toBe('S$2,800.50');
+  });
+  it('turns a known amount back into keypad text that parses to the same minor units', () => {
+    for (const amountMinor of [280000, 280050, 5, 100]) {
+      const text = toAmountInput({ currency: 'SGD', amountMinor });
+      expect(parseAmountInput(text, 'SGD')).toBe(amountMinor);
+    }
+    expect(toAmountInput({ currency: 'SGD', amountMinor: 280000 })).toBe('2800');
+  });
+  it('draws shares in integer arithmetic, clamped to the whole', () => {
+    const daily = { currency: 'SGD', amountMinor: 300000 };
+    expect(sharePercent({ currency: 'SGD', amountMinor: 20000 }, daily)).toBe(6.6);
+    expect(sharePercent({ currency: 'SGD', amountMinor: 400000 }, daily)).toBe(100);
   });
 });

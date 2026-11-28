@@ -1,4 +1,4 @@
-import type { Account } from '../../api/types';
+import type { Account, DailyLimit } from '../../api/types';
 import { parseAmountInput, pressKey, type Money } from '../../money';
 
 export type Screen = 'accounts' | 'pick-from' | 'pick-to' | 'amount' | 'review' | 'sending' | 'receipt' | 'rejected';
@@ -11,7 +11,14 @@ export interface FlowState {
   /** One key per user intent. It survives a retry of the same intent and is dropped when the intent changes. */
   intentKey: string | null;
   paymentId: string | null;
-  rejection: { code: string | null; message: string | null } | null;
+  rejection: Rejection | null;
+}
+
+export interface Rejection {
+  code: string | null;
+  message: string | null;
+  /** Today's limit position, sent with LIMIT_EXCEEDED when the server knows it. */
+  limit: DailyLimit | null;
 }
 
 export type Action =
@@ -21,8 +28,10 @@ export type Action =
   | { type: 'key'; key: string; currency: string }
   | { type: 'intent'; key: string }
   | { type: 'accepted'; paymentId: string }
-  | { type: 'rejected'; code: string | null; message: string | null }
-  | { type: 'retry' };
+  | { type: 'rejected'; code: string | null; message: string | null; limit?: DailyLimit | null }
+  | { type: 'retry' }
+  /** Start the amount step again with a known amount, as a new intent. */
+  | { type: 'prefill'; text: string };
 
 export function initialFlow(accounts: ReadonlyArray<Account>): FlowState {
   return {
@@ -58,9 +67,11 @@ export function flowReducer(state: FlowState, action: Action): FlowState {
     case 'accepted':
       return { ...state, paymentId: action.paymentId, screen: 'sending' };
     case 'rejected':
-      return { ...state, rejection: { code: action.code, message: action.message }, screen: 'rejected' };
+      return { ...state, rejection: { code: action.code, message: action.message, limit: action.limit ?? null }, screen: 'rejected' };
     case 'retry':
       return { ...state, screen: 'amount', paymentId: null, rejection: null, intentKey: null };
+    case 'prefill':
+      return { ...state, text: action.text, screen: 'amount', paymentId: null, rejection: null, intentKey: null };
   }
 }
 
