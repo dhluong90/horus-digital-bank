@@ -283,7 +283,7 @@ W79 tests the three arrival orders (before the fork, between fork and arm, after
 
 ## 4. Subprocess contracts
 
-**Envelope.** Every call passes `paymentId`, `uetr`, `paymentType`, `channel`, `tenantProfileVersion` and `occurrence` (default 1). Tenancy comes from the engine (the child runs in the parent's tenant) and never from a variable. A step handler calls a service with the client-credentials token of `payment-process` and the header `X-Tenant-Id` set from the instance's tenant. The callee checks that the service identity may act for that tenant and rejects a mismatch (W84).
+**Envelope.** Every call passes `paymentId`, `uetr`, `paymentType`, `channel`, `tenantProfileVersion` and `occurrence` (default 1). Tenancy comes from the engine (the child runs in the parent's tenant) and never from a variable. A step handler calls a service with the client-credentials token of `payment-process` and the header `X-Tenant-Id` set from the instance's tenant. The callee checks that the service identity may act for that tenant and rejects a mismatch (W84a, W84b).
 
 **Result.** Every subprocess returns exactly one output, `result = { outcome, reasonCode, decisions[], facts }`. `decisions` holds `{ ruleSet, version, ruleId }` for every rule evaluated. The parent maps it with `<horus:output name="<stage>" from="result"/>`.
 
@@ -578,7 +578,7 @@ Assumptions are marked [A]. They are planning estimates, not measurements.
 | Added wait per job at an idle poller | Up to `poll-interval`. Default 1 s means up to 32 s: **not acceptable** (engine gap EG-7). W04 is a measured gate, not only a setting. At **50 ms**, at most 1.6 s and about 0.8 s on average; under load the poller does not pause |
 | Pre-authorisation segment (stages 1 to 5: 5 calls, 9 remote steps) | 14 jobs x (25 ms average wait + 20 ms p99 HTTP + 5 ms TX) = **about 0.7 s**, inside the 1.5 s budget of the review [A] |
 | End to end after signing (hold, FAST, post) | Hold 0.35 s (core 300 ms) + FAST answer about 2 s [A] + post 0.35 s + 6 jobs x 50 ms = **about 3 s**, inside the 20 s rail timer |
-| Inbound answer to the scheme (the Kafka and outbox hop and the process start are not in this figure; spike W81 measures them and gate W67c enforces the p99) | Validation (3 remote steps) + screening (1) + accept: 6 jobs x 50 ms + 4 x 20 ms + core facts 300 ms = **about 0.7 s** [VERIFY FAST receiving timeout] |
+| Inbound answer to the scheme (the Kafka and outbox hop and the process start are not in this figure; spike W81b measures them and gate W67c enforces the p99) | Validation (3 remote steps) + screening (1) + accept: 6 jobs x 50 ms + 4 x 20 ms + core facts 300 ms = **about 0.7 s** [VERIFY FAST receiving timeout] |
 | Database transactions per payment in `payment-process` | About 2 per remote step + 1 per call result + start = **about 50**, about 3 ms each = 150 ms of connection time |
 | At 100 payments a second (10x a busy demo bank [A]) | 50 x 100 = 5,000 TX/s x 3 ms = **15 busy connections** on average. 2 replicas with a pool of 20 each give a p99 burst headroom of about 2.6x. Poll load: 2 replicas x 20 polls/s = 40 cheap `SKIP LOCKED` queries/s |
 | Instance and history rows | 13 instances and about 250 history rows per payment [A]. At 500,000 payments a day [A]: 6.5 M instances and 125 M history rows a day. Daily partitions, 30-day hot retention, then archive, plus a lower history level for straight-through children: **decision needed before production** |
@@ -683,7 +683,7 @@ Each id is one issue, sized for about one day of one engineer. "Needs" lists the
 | 4 | Inbound | The inbound parent and its subprocesses |
 | 5 | Proof | Bank profile, second bank, reconciliation, full acceptance and the scripted demo |
 
-The foundation and spike items of slice 0 go in the first batch. W79, W80 and W81 are spikes: each ends in a written result in section 3.4 or ADR-0007, and the work that needs it waits for that result.
+The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a and W81b are spikes: each ends in a written result in section 3.4 or ADR-0007, and the work that needs it waits for that result.
 
 ### 11.1 Foundation (`payment-process`, `payments`, `libs`)
 | Id | Item | Service | Needs | Slice |
@@ -696,10 +696,12 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80 and W8
 | W05 | Canonical PaymentInstruction in rail-adapter.yaml | libs/adapter-sdk | none | 2 |
 | W79 | Spike S-1: message arming. Parallel fork with an event-based gateway, answer before arm, answer after arm. Writes section 3.4 | payment-process | W01 | 0 |
 | W80 | Spike S-2: `reservations` input mapping over stage variables, with the fallback step | payment-process | W01, W03a | 0 |
-| W81 | Spike S-3: inbound path latency, from Kafka event through outbox to a started parent and its answer | payment-process, rail-fast | W04 | 4 |
+| W81a | Spike S-3, rail side: the inbound Kafka event and the outbox write that publishes it, with a latency probe | rail-fast | W04 | 4 |
+| W81b | Spike S-3, process side: from the outbox event to a started parent and its answer. Writes the measured inbound latency | payment-process | W04, W81a | 4 |
 | W82 | Step handlers `create-order`, `reject-order`, `complete-order` (the parent's own service tasks) | payments | W03b | 0 |
 | W83 | `payment.authorised` correlation endpoint and event, bound to the order | payments | W82 | 1 |
-| W84 | Tenant context on step calls: service token plus `X-Tenant-Id` from the instance, checked by the callee (section 4) | libs, payment-process | W01 | 0 |
+| W84a | Tenant context, callee side: the check that the calling service identity may act for the `X-Tenant-Id` header, rejecting a mismatch (section 4) | libs | none | 0 |
+| W84b | Tenant context, caller side: step handlers send the client-credentials token and `X-Tenant-Id` from the instance (section 4) | payment-process | W01, W84a | 0 |
 
 ### 11.2 Eligibility
 | Id | Item | Service | Needs | Slice |
@@ -818,7 +820,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80 and W8
 ### 11.13 Parent `payment-order`
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
-| W06a | Parent skeleton: create-order, eligibility, validation, reservation, a fixed dispatcher with the on-us rail only, posting, notify, complete or reject. Default flows go to a repair stub | payment-process | W01, W02, W03a, W82, W09, W16a, W34, W39, W48a, W54, W84 | 0 |
+| W06a | Parent skeleton: create-order, eligibility, validation, reservation, a fixed dispatcher with the on-us rail only, posting, notify, complete or reject. Default flows go to a repair stub | payment-process | W01, W02, W03a, W82, W09, W16a, W34, W39, W48a, W54, W84a, W84b | 0 |
 | W06b | Parent: add anti-scam, limits and screening, and the compensation call on refusal | payment-process | W06a, W21, W24, W29, W56 | 1 |
 | W06c | Parent: add authentication and the re-validation (`occurrence` 2) | payment-process | W06a, W16c, W31 | 1 |
 | W06d | Parent: add unknown outcome, core sync, the retry gateway and the real repair call | payment-process | W06a, W49, W59, W61b | 3 |
@@ -827,11 +829,11 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80 and W8
 ### 11.14 Inbound credits
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
-| W63 | rail-fast: inbound pacs.008 and pacs.002 answer | rail-fast | W41b, W81 | 4 |
+| W63 | rail-fast: inbound pacs.008 and pacs.002 answer | rail-fast | W41b, W81b | 4 |
 | W64 | Inbound credit record, accept and reject | payments | W63 | 4 |
 | W65 | Inbound and unapplied posting schemes | ledger | W45 | 4 |
 | W66 | rail-fast: pacs.004 return for unapplied credit | rail-fast | W63 | 4 |
-| W67a | Parent payment-inbound-credit: validation, screening, accept or reject | payment-process | W16a, W29, W64, W81 | 4 |
+| W67a | Parent payment-inbound-credit: validation, screening, accept or reject | payment-process | W16a, W29, W64, W81b | 4 |
 | W67b | Inbound parent: posting, unapplied and the repair return | payment-process | W67a, W48a, W65, W61a, W66 | 4 |
 | W67c | Inbound answer budget gate: measured p99 under the receiving-bank timeout | payment-process | W67b | 4 |
 
@@ -853,11 +855,13 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80 and W8
 | W89a | Tenant and realm records for bank-b | iam | none | 5 |
 | W89b | Tenant provisioning script: tenant records in payments, ledger, customer | tools | W89a | 5 |
 | W90 | Test checker identity: a service account with the checker role, scoped to one tenant, audited, enabled only by a non-production flag, so `apply-profile.sh` runs unattended in tests | iam | none | 5 |
-| W91a | Seed data for bank-a: parties, accounts, payees, limits | customer, ledger | none | 0 |
-| W91b | Seed data for bank-b | customer, ledger | W89b | 5 |
+| W91a | Seed data for bank-a in customer: parties and payees | customer | none | 0 |
+| W91c | Seed data for bank-a in ledger: accounts and limits for the W91a parties | ledger | W91a | 0 |
+| W91b | Seed data for bank-b in customer | customer | W89b | 5 |
+| W91d | Seed data for bank-b in ledger | ledger | W91b | 5 |
 | W92 | Scripted payment demo: on-us, FAST, unknown and repair, second bank | demo | W93b | 5 |
-| W93a | Skeleton acceptance: on-us transfer end to end, replay and refusal | tests | W06a, W91a | 0 |
-| W93b | Full acceptance pack across the six paths of section 5, on both tenants | tests | W06e, W67c, W74b, W91b | 5 |
+| W93a | Skeleton acceptance: on-us transfer end to end, replay and refusal | tests | W06a, W91a, W91c | 0 |
+| W93b | Full acceptance pack across the six paths of section 5, on both tenants | tests | W06e, W67c, W74b, W91b, W91d | 5 |
 | W96 | Raise EG-1 to EG-7 as issues on the engine project | engine project | none | 0 |
 
 ### 11.17 Contract tests
@@ -870,7 +874,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80 and W8
 | W78b | Event contracts for order events and the capability event | payments | W43, W35b | 2 |
 | W78c | Event contracts for core sync events | ledger | W47 | 2 |
 
-**Count: 117 items** (the first draft had 78: oversized and cross-service items are split, and the missing trace, step handlers, capability event, tenant provisioning, checker identity, seed data, demo and acceptance items are added).
+**Count: 121 items** (the first draft had 78: oversized items are split and every item names one service, and the missing trace, step handlers, capability event, tenant provisioning, checker identity, seed data, demo and acceptance items are added).
 
 **Critical path.** W01, W79, W06a, then W41a and W41b, W43, W44, then W06d (with W59 and W61a to W61b), W06e, W74b, W93b. Slices 1 and 2 run in parallel once slice 0 is merged, because they share only W01 and W82. The delivery lead sizes the days; this document gives the order and the dependencies only.
 
