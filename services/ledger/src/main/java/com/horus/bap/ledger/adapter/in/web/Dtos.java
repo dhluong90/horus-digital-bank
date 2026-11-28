@@ -6,7 +6,9 @@ import com.horus.bap.ledger.application.port.in.HoldUseCase.ReleaseByKeyResult;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.List;
 
 /** Wire shapes of the ledger API (api/openapi.yaml). Money is {currency, amountMinor}. */
@@ -69,6 +71,16 @@ final class Dtos {
     }
 
     record SweepExpiredDto(int sweptCount, List<String> holdIds) {
+    }
+
+    record CobPolicyRequest(String timeZone, Boolean cobOpen, LocalTime cobStart, LocalTime cobEnd, String cobPolicy) {
+    }
+
+    record CobPolicyDto(String timeZone, boolean cobOpen, LocalTime cobStart, LocalTime cobEnd, String cobPolicy,
+                        boolean closedNow) {
+        static CobPolicyDto of(TenantPolicy p, Instant now) {
+            return new CobPolicyDto(p.timeZone(), p.cobOpen(), p.cobStart(), p.cobEnd(), p.cobPolicy(), p.isClosedAt(now));
+        }
     }
 
     record CaptureRequest(String creditAccountId) {

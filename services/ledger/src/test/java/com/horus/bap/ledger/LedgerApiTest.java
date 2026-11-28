@@ -73,7 +73,8 @@ class LedgerApiTest {
     @BeforeEach
     void reset() {
         core.reset();
-        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold, led_idempotency, led_outbox").update();
+        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold, led_idempotency, led_outbox, led_tenant_policy").update();
+        jdbc.sql("DELETE FROM led_account WHERE tenant_id <> 'bank-a'").update();
     }
 
     static RequestPostProcessor service() {
@@ -289,5 +290,56 @@ class LedgerApiTest {
                 .isEqualTo("EXPIRED");
         assertThat(jdbc.sql("SELECT count(*) FROM led_outbox WHERE event_type = 'ledger.hold.expired.v1'").query(Integer.class).single())
                 .isEqualTo(1);
+    }
+
+    @Test
+    void closeOfBusinessPolicyRejectsHoldsPerTenantAndDifferentiatesTenants() throws Exception {
+        String bankBAccount = "acc_01JD00000000000000000000B1";
+        jdbc.sql("""
+                INSERT INTO led_account (tenant_id, account_id, party_id, core_account_id, name, masked_number, currency)
+                VALUES ('bank-b', ?, 'C-2001', '100-400001-1', 'Everyday', '****4001', 'SGD')
+                """).params(bankBAccount).update();
+        var bankBService = jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.write"),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
+
+        mvc.perform(get("/api/v1/cob-policies").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.timeZone").value("Asia/Singapore"))
+                .andExpect(jsonPath("$.cobOpen").value(false))
+                .andExpect(jsonPath("$.closedNow").value(false));
+
+        String closeReq = "{\"timeZone\":\"Asia/Singapore\",\"cobOpen\":true,\"cobStart\":\"23:30:00\",\"cobEnd\":\"00:30:00\",\"cobPolicy\":\"REJECT\"}";
+        mvc.perform(post("/api/v1/cob-policies").with(service()).header("Idempotency-Key", "cob-close-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(closeReq))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.cobOpen").value(true))
+                .andExpect(jsonPath("$.closedNow").value(true))
+                .andExpect(jsonPath("$.cobPolicy").value("REJECT"));
+
+        String bankAHold = "{\"paymentId\":\"pmt_01JD00000000000000000000C1\",\"accountId\":\"" + SATISH_EVERYDAY
+                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":10000}}";
+        mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "cob-hold-a1")
+                        .contentType(MediaType.APPLICATION_JSON).content(bankAHold))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("CORE_CLOSED"));
+
+        // bank-b remains unaffected and can still place holds
+        String bankBHold = "{\"paymentId\":\"pmt_01JD00000000000000000000C2\",\"accountId\":\"" + bankBAccount
+                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":10000}}";
+        mvc.perform(post("/api/v1/holds").with(bankBService).header("Idempotency-Key", "cob-hold-b1")
+                        .contentType(MediaType.APPLICATION_JSON).content(bankBHold))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC));
+
+        // Switching bank-a policy to STAND_IN allows holds even while cobOpen is true
+        String standInReq = "{\"timeZone\":\"Asia/Singapore\",\"cobOpen\":true,\"cobPolicy\":\"STAND_IN\"}";
+        mvc.perform(post("/api/v1/cob-policies").with(service()).header("Idempotency-Key", "cob-standin-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(standInReq))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.cobPolicy").value("STAND_IN"));
+
+        mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "cob-hold-a2")
+                        .contentType(MediaType.APPLICATION_JSON).content(bankAHold))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC));
     }
 }

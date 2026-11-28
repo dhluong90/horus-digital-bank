@@ -3,6 +3,7 @@ package com.horus.bap.ledger.application.port.out;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -35,4 +36,8 @@ public interface LedgerStore {
 
     /** Marks the journal POSTED and SYNCED and records the sync. */
     void markJournalPosted(Journal posted);
+
+    Optional<TenantPolicy> tenantPolicy(String tenantId);
+
+    void upsertTenantPolicy(TenantPolicy policy);
 }
