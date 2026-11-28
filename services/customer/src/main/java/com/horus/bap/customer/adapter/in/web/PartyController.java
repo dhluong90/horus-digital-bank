@@ -1,6 +1,7 @@
 package com.horus.bap.customer.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
+import com.horus.bap.customer.adapter.in.web.Dtos.AccountRelationshipDto;
 import com.horus.bap.customer.adapter.in.web.Dtos.PartyPaymentFactsDto;
 import com.horus.bap.customer.application.port.in.PartyQuery;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,5 +26,12 @@ class PartyController {
     PartyPaymentFactsDto paymentFacts(@PathVariable String partyId) {
         Caller caller = Caller.current();
         return PartyPaymentFactsDto.of(parties.factsOf(caller.tenantId(), partyId));
+    }
+
+    @GetMapping("/parties/{partyId}/account-relationships/{accountId}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
+    AccountRelationshipDto accountRelationship(@PathVariable String partyId, @PathVariable String accountId) {
+        Caller caller = Caller.current();
+        return AccountRelationshipDto.of(parties.relationshipOf(caller.tenantId(), partyId, accountId));
     }
 }

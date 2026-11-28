@@ -40,6 +40,41 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PARTY_NOT_FOUND
+  /api/v1/parties/{partyId}/account-relationships/{accountId}:
+    get:
+      operationId: getAccountRelationship
+      tags:
+      - parties
+      summary: Look up party relationship and mandate for an account
+      description: Returns whether the party is linked to the account, the relationship type, signing mandate, and debit authority. Unlinked pairs return `linked` false with `NONE` mandate.
+      security:
+      - oidc:
+        - svc:customer.read
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+      - name: accountId
+        in: path
+        required: true
+        description: Ledger account id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Relationship and mandate lookup result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountRelationship'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
 components:
   securitySchemes:
     oidc:
@@ -135,6 +170,44 @@ components:
           type: boolean
         channel:
           $ref: '#/components/schemas/ChannelType'
+    RelationshipType:
+      type: string
+      enum:
+      - OWNER
+      - JOINT_OWNER
+      - AUTHORISED_SIGNATORY
+      - POA
+      - NONE
+    MandateType:
+      type: string
+      enum:
+      - SINGLE
+      - JOINT_EITHER
+      - JOINT_ALL
+      - VIEW_ONLY
+      - NONE
+    AccountRelationship:
+      type: object
+      required:
+      - partyId
+      - accountId
+      - linked
+      - relationshipType
+      - mandateType
+      - canDebit
+      properties:
+        partyId:
+          type: string
+        accountId:
+          type: string
+        linked:
+          type: boolean
+        relationshipType:
+          $ref: '#/components/schemas/RelationshipType'
+        mandateType:
+          $ref: '#/components/schemas/MandateType'
+        canDebit:
+          type: boolean
     Problem:
       type: object
       required:
