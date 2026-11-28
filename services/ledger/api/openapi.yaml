@@ -97,6 +97,34 @@ paths:
       x-horus-error-codes:
       - ACCOUNT_NOT_FOUND
       - CORE_UNAVAILABLE
+  /api/v1/accounts/{accountId}/facts:
+    get:
+      operationId: getAccountFacts
+      tags:
+      - accounts
+      summary: Read an account's validation facts
+      description: Status, product code and active restrictions for eligibility and account validation.
+      security:
+      - oidc:
+        - accounts:read
+      parameters:
+      - $ref: '#/components/parameters/AccountId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The account facts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountFacts'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - ACCOUNT_NOT_FOUND
   /api/v1/holds:
     post:
       operationId: placeHold
@@ -435,6 +463,36 @@ components:
         asOf:
           type: string
           format: date-time
+    AccountFacts:
+      type: object
+      required:
+      - accountId
+      - partyId
+      - currency
+      - status
+      - productCode
+      - restrictions
+      properties:
+        accountId:
+          type: string
+        partyId:
+          type: string
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DORMANT
+          - FROZEN
+          - CLOSED
+        productCode:
+          type: string
+        restrictions:
+          type: array
+          items:
+            type: string
     HoldRequest:
       type: object
       required:

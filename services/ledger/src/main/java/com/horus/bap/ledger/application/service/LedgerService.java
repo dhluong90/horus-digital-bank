@@ -116,6 +116,12 @@ public class LedgerService implements HoldUseCase, AccountQuery {
     }
 
     @Override
+    public Account factsOf(String tenantId, String accountId) {
+        return store.account(tenantId, accountId)
+                .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + accountId + " not found"));
+    }
+
+    @Override
     public Journal journal(String tenantId, String journalId) {
         return store.journal(tenantId, journalId)
                 .orElseThrow(() -> new NotFound("JOURNAL_NOT_FOUND", "Journal " + journalId + " not found"));

@@ -2,6 +2,7 @@ package com.horus.bap.ledger.adapter.in.web;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.ledger.application.port.in.AccountQuery.AccountView;
+import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
 import java.time.Instant;
@@ -34,6 +35,13 @@ final class Dtos {
     }
 
     record BalanceDto(String accountId, MoneyDto balance, MoneyDto availableBalance, Instant asOf) {
+    }
+
+    record AccountFactsDto(String accountId, String partyId, String currency, String status, String productCode,
+                           List<String> restrictions) {
+        static AccountFactsDto of(Account a) {
+            return new AccountFactsDto(a.accountId(), a.partyId(), a.currency(), a.status(), a.productCode(), a.restrictions());
+        }
     }
 
     record HoldRequest(String paymentId, String accountId, MoneyDto amount) {

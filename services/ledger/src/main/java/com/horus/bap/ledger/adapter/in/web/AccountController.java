@@ -2,6 +2,7 @@ package com.horus.bap.ledger.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
 import com.horus.bap.ledger.adapter.in.web.Dtos.AccountDto;
+import com.horus.bap.ledger.adapter.in.web.Dtos.AccountFactsDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.AccountList;
 import com.horus.bap.ledger.adapter.in.web.Dtos.BalanceDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.MoneyDto;
@@ -41,5 +42,12 @@ class AccountController {
         Caller caller = Caller.current();
         AccountView v = accounts.balanceOf(caller.tenantId(), caller.requireCustomer(), accountId);
         return new BalanceDto(accountId, MoneyDto.of(v.balance()), MoneyDto.of(v.availableBalance()), clock.instant());
+    }
+
+    @GetMapping("/{accountId}/facts")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.read')")
+    AccountFactsDto facts(@PathVariable String accountId) {
+        Caller caller = Caller.current();
+        return AccountFactsDto.of(accounts.factsOf(caller.tenantId(), accountId));
     }
 }
