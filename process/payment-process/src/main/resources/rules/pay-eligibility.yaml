@@ -1,0 +1,67 @@
+schemaVersion: 1
+ruleSet: pay-eligibility
+description: Customer eligibility and segment rules for outgoing payments (E1 to E4)
+hitPolicy: first
+
+inputs:
+  - { name: partyStatus, type: string, description: "ACTIVE, SUSPENDED, CLOSED or DECEASED" }
+  - { name: restricted, type: boolean, description: "Police restriction order, court order or compliance block" }
+  - { name: kycState, type: string, description: "CURRENT, OVERDUE_GRACE, OVERDUE or EXPIRED" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: channel, type: string, description: "PWA, API, BRANCH or UNENROLLED" }
+  - { name: segment, type: string, description: "RETAIL, MINOR, PRESTIGE, STAFF, BASIC_ONLY or NON_RESIDENT" }
+
+outputs:
+  - { name: outcome, type: string }
+  - { name: reasonCode, type: string }
+  - { name: reasonMessage, type: string }
+
+rules:
+  - id: E1-PARTY-INACTIVE
+    when: { partyStatus: "in ['SUSPENDED', 'CLOSED', 'DECEASED']" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'CUSTOMER_NOT_ELIGIBLE'"
+      reasonMessage: "'Customer profile is not eligible for digital payments.'"
+  - id: E2-PARTY-RESTRICTED
+    when: { restricted: "== true" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'ACCOUNT_RESTRICTED'"
+      reasonMessage: "'This account cannot make outgoing payments right now.'"
+  - id: E1-KYC-EXPIRED
+    when: { kycState: "== 'EXPIRED'" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'KYC_REVIEW_REQUIRED'"
+      reasonMessage: "'Please update your identity verification before making a payment.'"
+  - id: E1-KYC-OVERDUE-THIRD-PARTY
+    when: { kycState: "== 'OVERDUE'", paymentType: "in ['SG_P2P', 'SG_FAST', 'INTERNAL_TRANSFER']" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'KYC_REVIEW_REQUIRED'"
+      reasonMessage: "'Identity verification is overdue for third-party transfers.'"
+  - id: E3-TYPE-NOT-ENTITLED
+    when: { segment: "== 'BASIC_ONLY'", paymentType: "in ['SG_P2P', 'SG_FAST']" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'PAYMENT_TYPE_NOT_ENTITLED'"
+      reasonMessage: "'This payment type is not enabled for your profile.'"
+  - id: E3-CHANNEL-NOT-ENTITLED
+    when: { channel: "== 'UNENROLLED'" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'CHANNEL_NOT_ENTITLED'"
+      reasonMessage: "'Channel enrolment is not complete.'"
+  - id: E4-SEGMENT-MINOR-THIRD-PARTY
+    when: { segment: "== 'MINOR'", paymentType: "in ['SG_P2P', 'SG_FAST']" }
+    then:
+      outcome: "'REFUSED'"
+      reasonCode: "'SEGMENT_NOT_ELIGIBLE'"
+      reasonMessage: "'Junior accounts require guardian approval for external transfers.'"
+  - id: E-DEFAULT-ALLOW
+    when: {}
+    then:
+      outcome: "'ELIGIBLE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Customer is eligible.'"
