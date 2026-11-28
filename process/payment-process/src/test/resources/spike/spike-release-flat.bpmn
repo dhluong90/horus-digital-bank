@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_spike-release-flat" targetNamespace="urn:horus-bank:spike"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:process id="spike-release-flat" isExecutable="true">
+    <bpmn:startEvent id="start"/>
+    <bpmn:serviceTask id="capture" horus:handler="spike.captureFlat">
+      <bpmn:extensionElements>
+        <horus:input name="limitReservationId" value="${instance.limitReservationId}"/>
+        <horus:input name="holdId" value="${instance.holdId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="capture"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="capture" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>

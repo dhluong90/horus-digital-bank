@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_spike-res-tolerant" targetNamespace="urn:horus-bank:spike"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:process id="spike-res-tolerant" isExecutable="true">
+    <bpmn:startEvent id="start"/>
+    <bpmn:serviceTask id="limit" horus:handler="spike.stageLimit" horus:resultVariable="limit"/>
+    <bpmn:serviceTask id="record" horus:handler="spike.recordAll" horus:resultVariable="reservations">
+      <bpmn:extensionElements>
+        <horus:input name="limit" value="${instance.limit}"/>
+        <horus:input name="reserve" value="${instance.reserve}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:callActivity id="release" calledElement="spike-release-map">
+      <bpmn:extensionElements>
+        <horus:input name="reservations" value="${instance.reservations}"/>
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:endEvent id="end"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="limit"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="limit" targetRef="record"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="record" targetRef="release"/>
+    <bpmn:sequenceFlow id="f4" sourceRef="release" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
