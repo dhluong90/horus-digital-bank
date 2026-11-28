@@ -3,6 +3,7 @@ package com.horus.bap.ledger.application.port.out;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.PostingScheme;
 import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.time.Instant;
 import java.util.List;
@@ -40,4 +41,10 @@ public interface LedgerStore {
     Optional<TenantPolicy> tenantPolicy(String tenantId);
 
     void upsertTenantPolicy(TenantPolicy policy);
+
+    List<PostingScheme> postingSchemes(String tenantId);
+
+    Optional<PostingScheme> postingScheme(String tenantId, String scheme);
+
+    void upsertPostingScheme(PostingScheme scheme);
 }

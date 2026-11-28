@@ -6,6 +6,15 @@
     { "id": "100-200001-1", "customer": "C-1001", "name": "Satish Kumar, Everyday", "balanceMinor": 500000 },
     { "id": "100-200002-9", "customer": "C-1001", "name": "Satish Kumar, Savings", "balanceMinor": 1000000 },
     { "id": "100-300001-5", "customer": "C-1002", "name": "Rohan Nair, Everyday", "balanceMinor": 30000 },
-    { "id": "100-300002-3", "customer": "C-1002", "name": "Rohan Nair, Savings", "balanceMinor": 200000 }
+    { "id": "100-300002-3", "customer": "C-1002", "name": "Rohan Nair, Savings", "balanceMinor": 200000 },
+    { "id": "GL-L-2350", "customer": "BANK-GL", "name": "Biller collection payable", "balanceMinor": 0 },
+    { "id": "GL-L-2320", "customer": "BANK-GL", "name": "FAST outgoing payable", "balanceMinor": 0 },
+    { "id": "GL-A-1230", "customer": "BANK-GL", "name": "FAST incoming receivable", "balanceMinor": 0 },
+    { "id": "GL-L-2910", "customer": "BANK-GL", "name": "Unapplied credits", "balanceMinor": 0 },
+    { "id": "GL-L-2930", "customer": "BANK-GL", "name": "Return and recall clearing", "balanceMinor": 0 },
+    { "id": "GL-R-4020", "customer": "BANK-GL", "name": "Fee income", "balanceMinor": 0 },
+    { "id": "GL-L-2410", "customer": "BANK-GL", "name": "GST payable", "balanceMinor": 0 },
+    { "id": "GL-A-1910", "customer": "BANK-GL", "name": "Unreconciled outgoing suspense", "balanceMinor": 0 },
+    { "id": "GL-A-1110", "customer": "BANK-GL", "name": "MAS current account", "balanceMinor": 0 }
   ]
 }

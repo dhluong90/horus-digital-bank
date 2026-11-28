@@ -8,6 +8,7 @@ import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.HoldState;
 import com.horus.bap.ledger.domain.model.Journal;
 import com.horus.bap.ledger.domain.model.JournalLine;
+import com.horus.bap.ledger.domain.model.PostingScheme;
 import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -89,13 +90,15 @@ public class JdbcLedgerStore implements LedgerStore {
 
     @Override
     public void insertJournal(Journal j) {
-        jdbc.sql("INSERT INTO led_journal (tenant_id, journal_id, payment_id, hold_id, status, core_sync) VALUES (?, ?, ?, ?, 'PENDING', 'PENDING')")
-                .params(j.tenantId(), j.journalId(), j.paymentId(), j.holdId()).update();
+        jdbc.sql("INSERT INTO led_journal (tenant_id, journal_id, payment_id, hold_id, posting_scheme, status, core_sync) "
+                        + "VALUES (?, ?, ?, ?, ?, 'PENDING', 'PENDING')")
+                .params(j.tenantId(), j.journalId(), j.paymentId(), j.holdId(), j.postingScheme()).update();
         int no = 1;
         for (JournalLine l : j.lines()) {
-            jdbc.sql("INSERT INTO led_journal_line (tenant_id, journal_id, line_no, account_id, direction, amount_minor, currency) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            jdbc.sql("INSERT INTO led_journal_line (tenant_id, journal_id, line_no, account_id, direction, amount_minor, currency, gl_code) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
                     .params(j.tenantId(), j.journalId(), no++, l.accountId(), l.direction().name(), l.amount().minorUnits(),
-                            l.amount().currency().getCurrencyCode()).update();
+                            l.amount().currency().getCurrencyCode(), l.glCode()).update();
         }
     }
 
@@ -143,16 +146,49 @@ public class JdbcLedgerStore implements LedgerStore {
                 .update();
     }
 
+    @Override
+    public List<PostingScheme> postingSchemes(String tenantId) {
+        return jdbc.sql("SELECT * FROM led_posting_scheme WHERE tenant_id = ? ORDER BY scheme")
+                .params(tenantId).query(JdbcLedgerStore::mapPostingScheme).list();
+    }
+
+    @Override
+    public Optional<PostingScheme> postingScheme(String tenantId, String scheme) {
+        return jdbc.sql("SELECT * FROM led_posting_scheme WHERE tenant_id = ? AND scheme = ?")
+                .params(tenantId, scheme).query(JdbcLedgerStore::mapPostingScheme).optional();
+    }
+
+    @Override
+    public void upsertPostingScheme(PostingScheme s) {
+        jdbc.sql("INSERT INTO led_posting_scheme (tenant_id, scheme, debit_gl_code, credit_gl_code, debit_core_account_id, credit_core_account_id) "
+                        + "VALUES (?, ?, ?, ?, ?, ?) "
+                        + "ON CONFLICT (tenant_id, scheme) DO UPDATE SET "
+                        + "debit_gl_code = EXCLUDED.debit_gl_code, "
+                        + "credit_gl_code = EXCLUDED.credit_gl_code, "
+                        + "debit_core_account_id = EXCLUDED.debit_core_account_id, "
+                        + "credit_core_account_id = EXCLUDED.credit_core_account_id")
+                .params(s.tenantId(), s.scheme(), s.debitGlCode(), s.creditGlCode(),
+                        s.debitCoreAccountId(), s.creditCoreAccountId())
+                .update();
+    }
+
+    private static PostingScheme mapPostingScheme(ResultSet rs, int n) throws SQLException {
+        return new PostingScheme(rs.getString("tenant_id"), rs.getString("scheme"),
+                rs.getString("debit_gl_code"), rs.getString("credit_gl_code"),
+                rs.getString("debit_core_account_id"), rs.getString("credit_core_account_id"));
+    }
+
     private Journal journal(ResultSet rs) throws SQLException {
         String tenant = rs.getString("tenant_id");
         String id = rs.getString("journal_id");
         List<JournalLine> lines = jdbc.sql("SELECT * FROM led_journal_line WHERE tenant_id = ? AND journal_id = ? ORDER BY line_no")
                 .params(tenant, id).query((l, n) -> new JournalLine(l.getString("account_id"), Direction.valueOf(l.getString("direction")),
-                        Money.ofMinor(l.getString("currency"), l.getLong("amount_minor")))).list();
+                        Money.ofMinor(l.getString("currency"), l.getLong("amount_minor")), l.getString("gl_code"))).list();
         Timestamp posted = rs.getTimestamp("posted_at");
         Instant at = posted == null ? null : posted.toInstant();
         return new Journal(tenant, id, rs.getString("payment_id"), rs.getString("hold_id"),
-                Journal.Status.valueOf(rs.getString("status")), rs.getString("core_reference"), lines, at);
+                rs.getString("posting_scheme"), Journal.Status.valueOf(rs.getString("status")),
+                rs.getString("core_reference"), lines, at);
     }
 
     private static Account account(ResultSet rs, int n) throws SQLException {
