@@ -1,18 +1,32 @@
 package com.horus.bap.customer.application.service;
 
+import com.horus.bap.customer.application.port.in.AlertUseCase;
 import com.horus.bap.customer.application.port.in.PartyQuery;
 import com.horus.bap.customer.application.port.out.CustomerStore;
+import com.horus.bap.customer.application.port.out.EventPublisher;
+import com.horus.bap.customer.application.port.out.NotificationPort;
 import com.horus.bap.customer.domain.model.AccountRelationship;
+import com.horus.bap.customer.domain.model.Alert;
 import com.horus.bap.customer.domain.model.Party;
 import com.horus.bap.customer.domain.model.Payee;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 
-public class CustomerService implements PartyQuery {
+public class CustomerService implements PartyQuery, AlertUseCase {
 
     private final CustomerStore store;
+    private final NotificationPort notify;
+    private final EventPublisher events;
+    private final Supplier<String> alertIds;
 
-    public CustomerService(CustomerStore store) {
+    public CustomerService(CustomerStore store, NotificationPort notify, EventPublisher events,
+                           Supplier<String> alertIds) {
         this.store = store;
+        this.notify = notify;
+        this.events = events;
+        this.alertIds = alertIds;
     }
 
     @Override
@@ -36,5 +50,29 @@ public class CustomerService implements PartyQuery {
     public Payee payeeFacts(String tenantId, String payeeId) {
         return store.payee(tenantId, payeeId)
                 .orElseThrow(() -> new NotFound("PAYEE_NOT_FOUND", "Payee " + payeeId + " not found"));
+    }
+
+    @Override
+    public Alert send(SendAlert c) {
+        NotificationPort.NotificationReceipt receipt;
+        try {
+            receipt = notify.send(c.key(), new NotificationPort.NotificationCommand(
+                    c.partyId(), c.channel(), c.event(), c.template(), c.message(),
+                    c.amount(), c.payeeNameMasked(), c.reference()));
+        } catch (NotificationPort.NotifyUnavailableException e) {
+            throw new NotifyDown("The notification gateway is unavailable. Retry later.", e);
+        }
+        Alert sent = new Alert(c.tenantId(), alertIds.get(), c.partyId(), c.channel(), c.event(), c.template(),
+                c.message(), c.amount(), c.payeeNameMasked(), c.reference(), Alert.Status.SENT,
+                receipt.notificationId(), receipt.sentAt());
+        store.insertAlert(sent);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("alertId", sent.alertId());
+        payload.put("partyId", sent.partyId());
+        payload.put("channel", sent.channel());
+        payload.put("status", sent.status().name());
+        payload.put("providerNotificationId", receipt.notificationId());
+        events.publish(c.tenantId(), "customer.alert.sent.v1", sent.alertId(), c.correlationId(), payload);
+        return sent;
     }
 }

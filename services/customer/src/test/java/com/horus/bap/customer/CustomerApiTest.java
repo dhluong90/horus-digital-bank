@@ -4,9 +4,15 @@ import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.open
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.customer.application.port.out.NotificationPort;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,7 +21,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -53,6 +61,34 @@ class CustomerApiTest {
                 throw new IllegalStateException("tests use jwt() post processor");
             };
         }
+
+        @Bean
+        @Primary
+        FakeNotify fakeNotify() {
+            return new FakeNotify();
+        }
+    }
+
+    static class FakeNotify implements NotificationPort {
+        boolean down;
+        int sendCalls;
+        final Map<String, NotificationReceipt> byKey = new HashMap<>();
+
+        void reset() {
+            down = false;
+            sendCalls = 0;
+            byKey.clear();
+        }
+
+        @Override
+        public NotificationReceipt send(String key, NotificationCommand command) {
+            if (down) {
+                throw new NotifyUnavailableException("notify unavailable", null);
+            }
+            sendCalls++;
+            return byKey.computeIfAbsent(key, k -> new NotificationReceipt(
+                    "NTF-%06d".formatted(byKey.size() + 1), "SENT", Instant.parse("2026-12-01T09:00:00Z")));
+        }
     }
 
     static final String SPEC = "api/openapi.yaml";
@@ -60,10 +96,12 @@ class CustomerApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired DataSource dataSource;
+    @Autowired FakeNotify fakeNotify;
 
     @BeforeEach
     void reset() {
-        jdbc.sql("TRUNCATE cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
+        fakeNotify.reset();
+        jdbc.sql("TRUNCATE cus_alert, cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel)
                 VALUES
@@ -192,5 +230,42 @@ class CustomerApiTest {
         mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000999999/facts").with(reader("bank-a")))
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("PAYEE_NOT_FOUND"));
+    }
+
+    @Test
+    void alertDeliveryRecordsAlertOutboxOnceEvenWhenRepeated() throws Exception {
+        var writer = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:customer.write"),
+                new SimpleGrantedAuthority("SCOPE_svc:customer.read"));
+        String body = """
+                {"partyId":"C-1001","channel":"PUSH","event":"COMPLETED","template":"PAYMENT_COMPLETED","message":"Paid S$200.00 to Rohan","amount":{"currency":"SGD","amountMinor":20000},"payeeNameMasked":"ROHAN **","reference":"pmt_1"}""";
+
+        var first = mvc.perform(post("/api/v1/alerts").with(writer).header("Idempotency-Key", "alt-key-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("SENT"))
+                .andExpect(jsonPath("$.providerNotificationId").value("NTF-000001"))
+                .andReturn();
+        String alertId = com.jayway.jsonpath.JsonPath.read(first.getResponse().getContentAsString(), "$.alertId");
+
+        // Repeating with the same Idempotency-Key returns 200 replay and does not invoke NotificationPort again
+        mvc.perform(post("/api/v1/alerts").with(writer).header("Idempotency-Key", "alt-key-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(jsonPath("$.alertId").value(alertId));
+
+        assertThat(fakeNotify.sendCalls).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM cus_alert WHERE tenant_id = 'bank-a'").query(Integer.class).single())
+                .isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM cus_outbox WHERE event_type = 'customer.alert.sent.v1'").query(Integer.class).single())
+                .isEqualTo(1);
+
+        // Notify down answers 503 NOTIFY_UNAVAILABLE
+        fakeNotify.down = true;
+        mvc.perform(post("/api/v1/alerts").with(writer).header("Idempotency-Key", "alt-key-2")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("NOTIFY_UNAVAILABLE"));
     }
 }
