@@ -6,6 +6,7 @@ import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableEx
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.HoldResult;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.Order;
+import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
 import io.github.dhluong90.bpm.process.spi.HandlerResult;
@@ -57,9 +58,9 @@ public final class PaymentProcessSteps {
         return new Remote("payments.createOrder", call -> {
             Map<String, Object> in = call.inputs();
             Money amount = Money.ofMinor(text(in, "currency"), number(in, "amountMinor"));
-            Order o = steps.createOrder(call.idempotencyKey(), new NewOrder(text(in, "paymentId"), text(in, "paymentType"),
-                    text(in, "customerId"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), amount,
-                    text(in, "remittance"), text(in, "endToEndId"), text(in, "uetr")));
+            Order o = steps.createOrder(stepKey(call, "create", text(in, "paymentId")), new NewOrder(text(in, "paymentId"),
+                    text(in, "paymentType"), text(in, "customerId"), text(in, "debtorAccountId"), text(in, "creditorAccountId"),
+                    amount, text(in, "remittance"), text(in, "endToEndId"), text(in, "uetr")));
             // The rule set reads money as the engine's own money value, in minor units.
             var total = io.github.dhluong90.bpm.expr.api.Money.ofMinor(o.projectedDailyTotal().currency().getCurrencyCode(),
                     o.projectedDailyTotal().minorUnits());
@@ -70,8 +71,8 @@ public final class PaymentProcessSteps {
     public static ServiceAdapter placeHold(PaymentSteps steps) {
         return new Remote("ledger.placeHold", call -> {
             Map<String, Object> in = call.inputs();
-            HoldResult r = steps.placeHold(call.idempotencyKey(), text(in, "paymentId"), text(in, "debtorAccountId"),
-                    Money.ofMinor(text(in, "currency"), number(in, "amountMinor")));
+            HoldResult r = steps.placeHold(stepKey(call, "place-hold", text(in, "paymentId")), text(in, "paymentId"),
+                    text(in, "debtorAccountId"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")));
             return switch (r) {
                 case HoldResult.Held h -> AdapterResult.completed(Map.of("outcome", "HELD", "holdId", h.holdId()));
                 case HoldResult.Refused f -> AdapterResult.completed(
@@ -81,23 +82,29 @@ public final class PaymentProcessSteps {
     }
 
     public static ServiceAdapter capture(PaymentSteps steps) {
-        return new Remote("ledger.capture", call -> AdapterResult.completed(Map.of("journalId",
-                steps.capture(call.idempotencyKey(), text(call.inputs(), "holdId"), text(call.inputs(), "creditorAccountId")))));
+        return new Remote("ledger.capture", call -> {
+            Map<String, Object> in = call.inputs();
+            String holdId = text(in, "holdId");
+            return AdapterResult.completed(Map.of("journalId",
+                    steps.capture(stepKey(call, "capture", holdId), holdId, text(in, "creditorAccountId"))));
+        });
     }
 
     public static ServiceAdapter completeOrder(PaymentSteps steps) {
         return new Remote("payments.completeOrder", call -> {
-            Order o = steps.completeOrder(call.idempotencyKey(), text(call.inputs(), "paymentId"), text(call.inputs(), "holdId"),
-                    text(call.inputs(), "journalId"));
+            Map<String, Object> in = call.inputs();
+            Order o = steps.completeOrder(stepKey(call, "complete", text(in, "paymentId")), text(in, "paymentId"),
+                    text(in, "holdId"), text(in, "journalId"));
             return AdapterResult.completed(Map.of("status", o.status()));
         });
     }
 
     public static ServiceAdapter rejectOrder(PaymentSteps steps) {
         return new Remote("payments.rejectOrder", call -> {
-            String code = text(call.inputs(), "reasonCode");
-            String message = text(call.inputs(), "reasonMessage");
-            Order o = steps.rejectOrder(call.idempotencyKey(), text(call.inputs(), "paymentId"), code, message);
+            Map<String, Object> in = call.inputs();
+            String code = text(in, "reasonCode");
+            String message = text(in, "reasonMessage");
+            Order o = steps.rejectOrder(stepKey(call, "reject", text(in, "paymentId")), text(in, "paymentId"), code, message);
             return AdapterResult.completed(Map.of("status", o.status(), "reasonCode", code, "reasonMessage", message));
         });
     }
@@ -117,6 +124,11 @@ public final class PaymentProcessSteps {
                     text(in, "holdId"), text(in, "journalId"));
             return HandlerResult.completed(Map.of());
         });
+    }
+
+    private static String stepKey(AdapterCall call, String defaultStep, String fallbackId) {
+        String id = fallbackId != null ? fallbackId : call.idempotencyKey();
+        return StepKey.fromInputs(call.inputs(), id, "payment-order", defaultStep).value();
     }
 
     private static String text(Map<String, Object> in, String name) {
