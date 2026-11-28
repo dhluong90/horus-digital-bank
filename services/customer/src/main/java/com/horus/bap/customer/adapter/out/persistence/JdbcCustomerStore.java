@@ -3,8 +3,11 @@ package com.horus.bap.customer.adapter.out.persistence;
 import com.horus.bap.customer.application.port.out.CustomerStore;
 import com.horus.bap.customer.domain.model.AccountRelationship;
 import com.horus.bap.customer.domain.model.Party;
+import com.horus.bap.customer.domain.model.Payee;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -32,6 +35,22 @@ public class JdbcCustomerStore implements CustomerStore {
                 .optional();
     }
 
+    @Override
+    public List<Payee> payeesOfParty(String tenantId, String partyId) {
+        return jdbc.sql("SELECT * FROM cus_payee WHERE tenant_id = ? AND party_id = ? ORDER BY payee_id")
+                .params(tenantId, partyId)
+                .query(JdbcCustomerStore::mapPayee)
+                .list();
+    }
+
+    @Override
+    public Optional<Payee> payee(String tenantId, String payeeId) {
+        return jdbc.sql("SELECT * FROM cus_payee WHERE tenant_id = ? AND payee_id = ?")
+                .params(tenantId, payeeId)
+                .query(JdbcCustomerStore::mapPayee)
+                .optional();
+    }
+
     private static Party mapParty(ResultSet rs, int n) throws SQLException {
         return new Party(rs.getString("tenant_id"), rs.getString("party_id"), rs.getString("full_name"),
                 rs.getString("status"), rs.getString("kyc_state"), rs.getString("segment"),
@@ -42,5 +61,13 @@ public class JdbcCustomerStore implements CustomerStore {
         return new AccountRelationship(rs.getString("tenant_id"), rs.getString("party_id"),
                 rs.getString("account_id"), true, rs.getString("relationship_type"),
                 rs.getString("mandate_type"), rs.getBoolean("can_debit"));
+    }
+
+    private static Payee mapPayee(ResultSet rs, int n) throws SQLException {
+        Timestamp added = rs.getTimestamp("added_at");
+        return new Payee(rs.getString("tenant_id"), rs.getString("payee_id"), rs.getString("party_id"),
+                rs.getString("name"), rs.getString("account_id"), rs.getString("bank_code"),
+                rs.getString("proxy_type"), rs.getString("proxy_value"), rs.getBoolean("third_party"),
+                added == null ? null : added.toInstant());
     }
 }
