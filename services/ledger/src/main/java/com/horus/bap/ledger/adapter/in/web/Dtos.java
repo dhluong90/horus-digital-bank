@@ -6,6 +6,7 @@ import com.horus.bap.ledger.application.port.in.HoldUseCase.ReleaseByKeyResult;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.PostingScheme;
 import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -83,17 +84,37 @@ final class Dtos {
         }
     }
 
-    record CaptureRequest(String creditAccountId) {
+    record CaptureRequest(String creditAccountId, String scheme) {
     }
 
-    record LineDto(String accountId, String direction, MoneyDto amount) {
+    record PostingRequest(String paymentId, String holdId, String postingScheme, String debitAccountId,
+                          String creditAccountId, MoneyDto amount) {
     }
 
-    record JournalDto(String journalId, String paymentId, String holdId, String status, String coreSyncStatus, String coreReference,
-                      List<LineDto> lines, Instant postedAt) {
+    record PostingSchemeRequest(String scheme, String debitGlCode, String creditGlCode,
+                                String debitCoreAccountId, String creditCoreAccountId) {
+    }
+
+    record PostingSchemeDto(String scheme, String debitGlCode, String creditGlCode,
+                            String debitCoreAccountId, String creditCoreAccountId) {
+        static PostingSchemeDto of(PostingScheme s) {
+            return new PostingSchemeDto(s.scheme(), s.debitGlCode(), s.creditGlCode(),
+                    s.debitCoreAccountId(), s.creditCoreAccountId());
+        }
+    }
+
+    record PostingSchemeList(List<PostingSchemeDto> data) {
+    }
+
+    record LineDto(String accountId, String direction, MoneyDto amount, String glCode) {
+    }
+
+    record JournalDto(String journalId, String paymentId, String holdId, String postingScheme, String status,
+                      String coreSyncStatus, String coreReference, List<LineDto> lines, Instant postedAt) {
         static JournalDto of(Journal j) {
-            return new JournalDto(j.journalId(), j.paymentId(), j.holdId(), j.status().name(), j.isPosted() ? "SYNCED" : "PENDING",
-                    j.coreReference(), j.lines().stream().map(l -> new LineDto(l.accountId(), l.direction().name(), MoneyDto.of(l.amount()))).toList(),
+            return new JournalDto(j.journalId(), j.paymentId(), j.holdId(), j.postingScheme(), j.status().name(),
+                    j.isPosted() ? "SYNCED" : "PENDING", j.coreReference(),
+                    j.lines().stream().map(l -> new LineDto(l.accountId(), l.direction().name(), MoneyDto.of(l.amount()), l.glCode())).toList(),
                     j.postedAt());
         }
     }

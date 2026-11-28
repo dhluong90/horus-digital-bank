@@ -61,14 +61,17 @@ class HoldController {
     @PostMapping("/holds/{holdId}:capture")
     @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
     ResponseEntity<JournalDto> capture(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key,
-                                       @RequestBody CaptureRequest body) {
-        if (body == null || body.creditAccountId() == null) {
+                                       @RequestBody(required = false) CaptureRequest body) {
+        String creditAccountId = body == null ? null : body.creditAccountId();
+        String scheme = (body == null || body.scheme() == null || body.scheme().isBlank()) ? "ONUS_TRANSFER" : body.scheme();
+        if ("ONUS_TRANSFER".equals(scheme) && (creditAccountId == null || creditAccountId.isBlank())) {
             throw ProblemException.validation("creditAccountId", "is required");
         }
         Caller caller = Caller.current();
-        return answer(idempotent.execute(caller.tenantId(), "captureHold", key, "capture|" + holdId + "|" + body.creditAccountId(), 200,
+        String fingerprint = "capture|" + holdId + "|" + creditAccountId + "|" + scheme;
+        return answer(idempotent.execute(caller.tenantId(), "captureHold", key, fingerprint, 200,
                 JournalDto.class, () -> JournalDto.of(holds.capture(new HoldUseCase.CaptureHold(caller.tenantId(), key, holdId,
-                        body.creditAccountId(), Correlation.current())))));
+                        creditAccountId, scheme, Correlation.current())))));
     }
 
     @PostMapping("/holds/{holdId}:release")

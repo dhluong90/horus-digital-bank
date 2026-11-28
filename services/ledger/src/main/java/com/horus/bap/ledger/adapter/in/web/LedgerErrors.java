@@ -7,7 +7,9 @@ import com.horus.bap.ledger.application.service.CoreClosed;
 import com.horus.bap.ledger.application.service.CoreDown;
 import com.horus.bap.ledger.application.service.HoldConflict;
 import com.horus.bap.ledger.application.service.InsufficientFunds;
+import com.horus.bap.ledger.application.service.InvalidPostingRequest;
 import com.horus.bap.ledger.application.service.NotFound;
+import com.horus.bap.ledger.application.service.UnmappedPostingScheme;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -48,5 +50,15 @@ class LedgerErrors {
     @ExceptionHandler(CoreClosed.class)
     ResponseEntity<ProblemBody> coreClosed(CoreClosed e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("CORE_CLOSED", "Core closed", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(UnmappedPostingScheme.class)
+    ResponseEntity<ProblemBody> unmappedScheme(UnmappedPostingScheme e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("POSTING_SCHEME_UNMAPPED", "Unmapped posting scheme", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(InvalidPostingRequest.class)
+    ResponseEntity<ProblemBody> invalidPosting(InvalidPostingRequest e, HttpServletRequest r) {
+        return problems.problem(ProblemException.validation(e.field(), e.getMessage()), r);
     }
 }

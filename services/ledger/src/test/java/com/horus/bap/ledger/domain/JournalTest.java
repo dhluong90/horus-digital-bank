@@ -52,4 +52,15 @@ class JournalTest {
         assertThatThrownBy(() -> new Hold("bank-a", "h", "p", "a", Money.zero("SGD"), HoldState.PLACED, "c", Instant.EPOCH))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void schemeTransferPreservesPostingSchemeAndGlCodesAcrossPostedTransition() {
+        Journal pending = Journal.transfer("bank-a", "jnl_2", "pmt_2", null, "FAST_OUT",
+                "acc_satish", "L-2020", "GL-L-2320", "L-2320", TWO_HUNDRED);
+        assertThat(pending.postingScheme()).isEqualTo("FAST_OUT");
+        assertThat(pending.lines()).extracting(JournalLine::glCode).containsExactly("L-2020", "L-2320");
+        Journal posted = pending.posted("PST-1", Instant.EPOCH);
+        assertThat(posted.postingScheme()).isEqualTo("FAST_OUT");
+        assertThat(posted.lines()).extracting(JournalLine::glCode).containsExactly("L-2020", "L-2320");
+    }
 }

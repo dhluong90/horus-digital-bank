@@ -75,6 +75,7 @@ class LedgerApiTest {
         core.reset();
         jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold, led_idempotency, led_outbox, led_tenant_policy").update();
         jdbc.sql("DELETE FROM led_account WHERE tenant_id <> 'bank-a'").update();
+        jdbc.sql("DELETE FROM led_posting_scheme WHERE tenant_id <> 'bank-a' OR scheme NOT IN ('ONUS_TRANSFER','ONUS_BILL','FAST_OUT','INBOUND_CREDIT','UNAPPLIED','RETURN_CLEARING','FEE','GST')").update();
     }
 
     static RequestPostProcessor service() {
@@ -341,5 +342,72 @@ class LedgerApiTest {
         mvc.perform(post("/api/v1/holds").with(service()).header("Idempotency-Key", "cob-hold-a2")
                         .contentType(MediaType.APPLICATION_JSON).content(bankAHold))
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC));
+    }
+
+    @Test
+    void postingSchemesMapGlAccountsAndRefuseUnmappedRail() throws Exception {
+        mvc.perform(get("/api/v1/posting-schemes").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(8));
+
+        // 1. On-us transfer maps both lines to L-2020
+        String onusHold = hold("gl-hold-1", SATISH_EVERYDAY, 15000);
+        mvc.perform(post("/api/v1/holds/" + onusHold + ":capture").with(service()).header("Idempotency-Key", "gl-cap-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"creditAccountId\":\"" + SATISH_SAVINGS + "\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.postingScheme").value("ONUS_TRANSFER"))
+                .andExpect(jsonPath("$.lines[0].glCode").value("L-2020"))
+                .andExpect(jsonPath("$.lines[1].glCode").value("L-2020"));
+
+        // 2. FAST_OUT captures hold to GL-L-2320 without requiring a customer credit account
+        String fastHold = hold("gl-hold-2", SATISH_EVERYDAY, 25000);
+        mvc.perform(post("/api/v1/holds/" + fastHold + ":capture").with(service()).header("Idempotency-Key", "gl-cap-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scheme\":\"FAST_OUT\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.postingScheme").value("FAST_OUT"))
+                .andExpect(jsonPath("$.lines[0].accountId").value(SATISH_EVERYDAY))
+                .andExpect(jsonPath("$.lines[0].glCode").value("L-2020"))
+                .andExpect(jsonPath("$.lines[1].accountId").value("GL-L-2320"))
+                .andExpect(jsonPath("$.lines[1].glCode").value("L-2320"));
+        assertThat(core.balanceOf("GL-L-2320")).isEqualTo(25000L);
+
+        // 3. Direct POST /api/v1/postings with ONUS_BILL credits L-2350
+        mvc.perform(post("/api/v1/postings").with(service()).header("Idempotency-Key", "gl-post-bill")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"paymentId":"pmt_01JD00000000000000000000B9","postingScheme":"ONUS_BILL","debitAccountId":"%s","amount":{"currency":"SGD","amountMinor":5000}}"""
+                                .formatted(SATISH_EVERYDAY)))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.postingScheme").value("ONUS_BILL"))
+                .andExpect(jsonPath("$.lines[1].accountId").value("GL-L-2350"))
+                .andExpect(jsonPath("$.lines[1].glCode").value("L-2350"));
+        assertThat(core.balanceOf("GL-L-2350")).isEqualTo(5000L);
+
+        // 4. Unmapped rail/scheme is refused with 422 POSTING_SCHEME_UNMAPPED
+        mvc.perform(post("/api/v1/postings").with(service()).header("Idempotency-Key", "gl-post-bad")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"paymentId":"pmt_01JD00000000000000000000U1","postingScheme":"UNMAPPED_RAIL","debitAccountId":"%s","creditAccountId":"%s","amount":{"currency":"SGD","amountMinor":1000}}"""
+                                .formatted(SATISH_EVERYDAY, SATISH_SAVINGS)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("POSTING_SCHEME_UNMAPPED"));
+
+        // 5. Registering a custom scheme makes it immediately runnable
+        mvc.perform(post("/api/v1/posting-schemes").with(service()).header("Idempotency-Key", "gl-cfg-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"scheme":"CUSTOM_FEE","debitGlCode":"L-2020","creditGlCode":"R-4020","creditCoreAccountId":"GL-R-4020"}"""))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.scheme").value("CUSTOM_FEE"));
+
+        mvc.perform(post("/api/v1/postings").with(service()).header("Idempotency-Key", "gl-post-custom")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"paymentId":"pmt_01JD00000000000000000000C9","postingScheme":"CUSTOM_FEE","debitAccountId":"%s","amount":{"currency":"SGD","amountMinor":100}}"""
+                                .formatted(SATISH_EVERYDAY)))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.lines[1].glCode").value("R-4020"));
     }
 }

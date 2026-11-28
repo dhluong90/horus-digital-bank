@@ -15,7 +15,15 @@ public interface HoldUseCase {
         }
     }
 
-    record CaptureHold(String tenantId, String key, String holdId, String creditAccountId, String correlationId) {
+    record CaptureHold(String tenantId, String key, String holdId, String creditAccountId, String scheme,
+                       String correlationId) {
+        public CaptureHold(String tenantId, String key, String holdId, String creditAccountId, String correlationId) {
+            this(tenantId, key, holdId, creditAccountId, "ONUS_TRANSFER", correlationId);
+        }
+    }
+
+    record PostJournal(String tenantId, String key, String paymentId, String holdId, String postingScheme,
+                       String debitAccountId, String creditAccountId, Money amount, String correlationId) {
     }
 
     record ReleaseHold(String tenantId, String key, String holdId, String correlationId) {
@@ -33,6 +41,8 @@ public interface HoldUseCase {
     Hold place(PlaceHold command);
 
     Journal capture(CaptureHold command);
+
+    Journal post(PostJournal command);
 
     Hold release(ReleaseHold command);
 

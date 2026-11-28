@@ -3,6 +3,7 @@ package com.horus.bap.ledger.application.service;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.ledger.application.port.in.AccountQuery;
 import com.horus.bap.ledger.application.port.in.HoldUseCase;
+import com.horus.bap.ledger.application.port.in.PostingSchemeUseCase;
 import com.horus.bap.ledger.application.port.in.TenantPolicyUseCase;
 import com.horus.bap.ledger.application.port.out.CorePort;
 import com.horus.bap.ledger.application.port.out.EventPublisher;
@@ -11,6 +12,7 @@ import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.HoldState;
 import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.PostingScheme;
 import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.time.Clock;
 import java.time.Instant;
@@ -24,7 +26,7 @@ import java.util.function.Supplier;
  * core call carries the caller's idempotency key, so a retry after a crash moves no money twice. Idempotent replay of
  * the whole request is done in front of this class.
  */
-public class LedgerService implements HoldUseCase, AccountQuery, TenantPolicyUseCase {
+public class LedgerService implements HoldUseCase, AccountQuery, TenantPolicyUseCase, PostingSchemeUseCase {
 
     private final LedgerStore store;
     private final CorePort core;
@@ -63,37 +65,89 @@ public class LedgerService implements HoldUseCase, AccountQuery, TenantPolicyUse
 
     @Override
     public Journal capture(CaptureHold c) {
-        Hold hold = store.hold(c.tenantId(), c.holdId())
-                .orElseThrow(() -> new NotFound("HOLD_NOT_FOUND", "Hold " + c.holdId() + " not found"));
-        Journal existing = store.journalOfHold(c.tenantId(), hold.holdId()).orElse(null);
+        return postWithHold(c.tenantId(), c.key(), c.holdId(), c.creditAccountId(), c.scheme(), null, c.correlationId());
+    }
+
+    @Override
+    public Journal post(PostJournal c) {
+        if (c.holdId() != null && !c.holdId().isBlank()) {
+            return postWithHold(c.tenantId(), c.key(), c.holdId(), c.creditAccountId(), c.postingScheme(), c.amount(), c.correlationId());
+        }
+        if (c.amount() == null || c.amount().minorUnits() <= 0) {
+            throw new InvalidPostingRequest("amount", "must be positive");
+        }
+        return executePosting(c.tenantId(), c.key(), c.paymentId(), null, c.postingScheme(),
+                c.debitAccountId(), c.creditAccountId(), c.amount(), c.correlationId());
+    }
+
+    private Journal postWithHold(String tenantId, String key, String holdId, String creditAccountId, String scheme,
+                                 Money explicitAmount, String correlationId) {
+        Hold hold = store.hold(tenantId, holdId)
+                .orElseThrow(() -> new NotFound("HOLD_NOT_FOUND", "Hold " + holdId + " not found"));
+        Journal existing = store.journalOfHold(tenantId, hold.holdId()).orElse(null);
         if (hold.status() == HoldState.CAPTURED && existing != null && existing.isPosted()) {
             return existing;
         }
         if (!hold.canTransition()) {
             throw new HoldConflict("Hold " + hold.holdId() + " is " + hold.status());
         }
-        Account debit = store.account(c.tenantId(), hold.accountId())
-                .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + hold.accountId() + " not found"));
-        Account credit = store.account(c.tenantId(), c.creditAccountId())
-                .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + c.creditAccountId() + " not found"));
+        if (explicitAmount != null && !explicitAmount.equals(hold.amount())) {
+            throw new InvalidPostingRequest("amount", "must match held amount");
+        }
+        return executePosting(tenantId, key, hold.paymentId(), hold, scheme,
+                hold.accountId(), creditAccountId, hold.amount(), correlationId);
+    }
+
+    private Journal executePosting(String tenantId, String key, String paymentId, Hold hold, String requestedScheme,
+                                   String debitAccountId, String creditAccountId, Money amount, String correlationId) {
+        String schemeName = (requestedScheme == null || requestedScheme.isBlank()) ? "ONUS_TRANSFER" : requestedScheme;
+        PostingScheme mapping = store.postingScheme(tenantId, schemeName)
+                .orElseThrow(() -> new UnmappedPostingScheme(schemeName, tenantId));
+        ResolvedLeg debit = resolveLeg(tenantId, debitAccountId, mapping.debitCoreAccountId(), "debitAccountId");
+        ResolvedLeg credit = resolveLeg(tenantId, creditAccountId, mapping.creditCoreAccountId(), "creditAccountId");
+        if (debit.ledgerAccountId().equals(credit.ledgerAccountId())) {
+            throw new InvalidPostingRequest("creditAccountId", "debit and credit account must differ");
+        }
+        Journal existing = hold == null ? null : store.journalOfHold(tenantId, hold.holdId()).orElse(null);
         Journal journal = existing != null ? existing
-                : Journal.transfer(c.tenantId(), journalIds.get(), hold.paymentId(), hold.holdId(), debit.accountId(),
-                        credit.accountId(), hold.amount());
+                : Journal.transfer(tenantId, journalIds.get(), paymentId, hold == null ? null : hold.holdId(),
+                        mapping.scheme(), debit.ledgerAccountId(), mapping.debitGlCode(),
+                        credit.ledgerAccountId(), mapping.creditGlCode(), amount);
         if (existing == null) {
             store.insertJournal(journal);
         }
-        CorePort.CorePosting posting = viaCore(() -> core.postTransfer(c.key(), debit.coreAccountId(), credit.coreAccountId(),
-                hold.amount(), hold.coreHoldId(), hold.paymentId()));
+        String coreHoldId = hold == null ? null : hold.coreHoldId();
+        CorePort.CorePosting posting = viaCore(() -> core.postTransfer(
+                key, debit.coreAccountId(), credit.coreAccountId(), amount, coreHoldId, paymentId));
         Journal posted = journal.posted(posting.postingId(), clock.instant());
         store.markJournalPosted(posted);
-        Hold captured = hold.captured();
-        store.updateHoldStatus(captured);
-        events.publish(c.tenantId(), "ledger.hold.captured.v1", hold.holdId(), c.correlationId(), holdEvent(captured));
-        events.publish(c.tenantId(), "ledger.journal.posted.v1", posted.journalId(), c.correlationId(), Map.of(
-                "journalId", posted.journalId(), "paymentId", posted.paymentId(), "coreReference", posting.postingId(),
-                "debitAccountId", debit.accountId(), "creditAccountId", credit.accountId(),
-                "amount", Map.of("currency", hold.amount().currency().getCurrencyCode(), "amountMinor", hold.amount().minorUnits())));
+        if (hold != null) {
+            Hold captured = hold.captured();
+            store.updateHoldStatus(captured);
+            events.publish(tenantId, "ledger.hold.captured.v1", hold.holdId(), correlationId, holdEvent(captured));
+        }
+        events.publish(tenantId, "ledger.journal.posted.v1", posted.journalId(), correlationId, Map.of(
+                "journalId", posted.journalId(), "paymentId", posted.paymentId(), "postingScheme", posted.postingScheme(),
+                "coreReference", posting.postingId(),
+                "debitAccountId", debit.ledgerAccountId(), "debitGlCode", mapping.debitGlCode(),
+                "creditAccountId", credit.ledgerAccountId(), "creditGlCode", mapping.creditGlCode(),
+                "amount", Map.of("currency", amount.currency().getCurrencyCode(), "amountMinor", amount.minorUnits())));
         return posted;
+    }
+
+    private ResolvedLeg resolveLeg(String tenantId, String requestedAccountId, String mappedCoreAccountId, String field) {
+        if (requestedAccountId != null && !requestedAccountId.isBlank()) {
+            Account account = store.account(tenantId, requestedAccountId)
+                    .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + requestedAccountId + " not found"));
+            return new ResolvedLeg(account.accountId(), account.coreAccountId());
+        }
+        if (mappedCoreAccountId != null && !mappedCoreAccountId.isBlank()) {
+            return new ResolvedLeg(mappedCoreAccountId, mappedCoreAccountId);
+        }
+        throw new InvalidPostingRequest(field, "is required for posting scheme");
+    }
+
+    private record ResolvedLeg(String ledgerAccountId, String coreAccountId) {
     }
 
     @Override
@@ -197,6 +251,19 @@ public class LedgerService implements HoldUseCase, AccountQuery, TenantPolicyUse
                 command.cobStart(), command.cobEnd(), command.cobPolicy());
         store.upsertTenantPolicy(policy);
         return policy;
+    }
+
+    @Override
+    public List<PostingScheme> schemesOf(String tenantId) {
+        return store.postingSchemes(tenantId);
+    }
+
+    @Override
+    public PostingScheme configure(ConfigurePostingScheme command) {
+        PostingScheme scheme = new PostingScheme(command.tenantId(), command.scheme(), command.debitGlCode(),
+                command.creditGlCode(), command.debitCoreAccountId(), command.creditCoreAccountId());
+        store.upsertPostingScheme(scheme);
+        return scheme;
     }
 
     private AccountView view(Account account) {
