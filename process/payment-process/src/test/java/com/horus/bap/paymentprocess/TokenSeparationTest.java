@@ -127,6 +127,17 @@ class TokenSeparationTest {
     }
 
     @Test
+    void serviceTokenWithMismatchedTenantHeaderIsRefusedWithProblemBody() throws Exception {
+        mvc.perform(get("/process/v1/payments/pmt_unknown").header("Authorization", bffServiceToken())
+                        .header("X-Tenant-Id", "bank-b").header("X-Customer-Id", "C-1001"))
+                .andExpect(status().isForbidden())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("TENANT_FORBIDDEN"));
+    }
+
+    @Test
     void aServiceTokenWithoutTheStartScopeCannotStartAPayment() throws Exception {
         String readOnly = token("payments-bff-svc", List.of("payment-process"), "svc:payment.read");
         mvc.perform(post("/process/v1/payments").header("Authorization", readOnly).header("Idempotency-Key", "k-2")
