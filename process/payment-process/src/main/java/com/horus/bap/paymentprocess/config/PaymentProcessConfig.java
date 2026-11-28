@@ -126,4 +126,9 @@ class PaymentProcessConfig {
     ServiceTaskHandler finishStep(PaymentSteps steps) {
         return PaymentProcessSteps.finish(steps);
     }
+
+    @Bean
+    ServiceTaskHandler buildReservationsStep() {
+        return PaymentProcessSteps.buildReservations();
+    }
 }
