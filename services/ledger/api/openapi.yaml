@@ -277,6 +277,116 @@ paths:
       - HOLD_STATE_CONFLICT
       - CORE_UNAVAILABLE
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/holds/{holdId}:extend:
+    post:
+      operationId: extendHold
+      tags:
+      - holds
+      summary: Extend a placed hold's expiry timestamp
+      description: Extends the expiry deadline of an active PLACED hold (e.g. during UNKNOWN resolution).
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/HoldId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtendHoldRequest'
+      responses:
+        '200':
+          description: The extended hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - HOLD_NOT_FOUND
+      - HOLD_STATE_CONFLICT
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/holds:release-by-key:
+    post:
+      operationId: releaseHoldByKey
+      tags:
+      - holds
+      summary: Idempotently release a hold by its placement key
+      description: Looks up the hold by the placement Idempotency-Key (`holdKey`). Safe no-op when unplaced or already released/expired.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseByKeyRequest'
+      responses:
+        '200':
+          description: Hold release outcome by key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseByKeyResult'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HOLD_STATE_CONFLICT
+      - CORE_UNAVAILABLE
+      - VALIDATION_FAILED
+  /api/v1/holds:sweep-expired:
+    post:
+      operationId: sweepExpiredHolds
+      tags:
+      - holds
+      summary: Sweep expired placed holds
+      description: Releases expired PLACED holds at the bank core, marks them EXPIRED, and emits `ledger.hold.expired.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Sweep summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepExpiredResult'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - CORE_UNAVAILABLE
   /api/v1/journals/{journalId}:
     get:
       operationId: getJournal
@@ -508,12 +618,16 @@ components:
           pattern: ^acc_[0-9A-Z]{26}$
         amount:
           $ref: '#/components/schemas/Money'
+        expiresAt:
+          type: string
+          format: date-time
     HoldState:
       type: string
       enum:
       - PLACED
       - CAPTURED
       - RELEASED
+      - EXPIRED
     Hold:
       type: object
       required:
@@ -537,6 +651,54 @@ components:
         createdAt:
           type: string
           format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    ExtendHoldRequest:
+      type: object
+      required:
+      - expiresAt
+      properties:
+        expiresAt:
+          type: string
+          format: date-time
+    ReleaseByKeyRequest:
+      type: object
+      required:
+      - holdKey
+      properties:
+        holdKey:
+          type: string
+          minLength: 1
+    ReleaseByKeyResult:
+      type: object
+      required:
+      - holdKey
+      - status
+      properties:
+        holdKey:
+          type: string
+        status:
+          type: string
+          enum:
+          - RELEASED
+          - EXPIRED
+          - NOOP
+        holdId:
+          type: string
+    SweepExpiredResult:
+      type: object
+      required:
+      - sweptCount
+      - holdIds
+      properties:
+        sweptCount:
+          type: integer
+          format: int32
+        holdIds:
+          type: array
+          items:
+            type: string
     CaptureRequest:
       type: object
       required:

@@ -2,6 +2,7 @@ package com.horus.bap.ledger.adapter.in.web;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.ledger.application.port.in.AccountQuery.AccountView;
+import com.horus.bap.ledger.application.port.in.HoldUseCase.ReleaseByKeyResult;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
@@ -44,13 +45,30 @@ final class Dtos {
         }
     }
 
-    record HoldRequest(String paymentId, String accountId, MoneyDto amount) {
+    record HoldRequest(String paymentId, String accountId, MoneyDto amount, Instant expiresAt) {
     }
 
-    record HoldDto(String holdId, String paymentId, String accountId, MoneyDto amount, String status, Instant createdAt) {
+    record HoldDto(String holdId, String paymentId, String accountId, MoneyDto amount, String status, Instant createdAt,
+                   Instant expiresAt) {
         static HoldDto of(Hold h) {
-            return new HoldDto(h.holdId(), h.paymentId(), h.accountId(), MoneyDto.of(h.amount()), h.status().name(), h.createdAt());
+            return new HoldDto(h.holdId(), h.paymentId(), h.accountId(), MoneyDto.of(h.amount()), h.status().name(),
+                    h.createdAt(), h.expiresAt());
         }
+    }
+
+    record ExtendHoldRequest(Instant expiresAt) {
+    }
+
+    record ReleaseByKeyRequest(String holdKey) {
+    }
+
+    record ReleaseByKeyDto(String holdKey, String status, String holdId) {
+        static ReleaseByKeyDto of(ReleaseByKeyResult r) {
+            return new ReleaseByKeyDto(r.holdKey(), r.status(), r.holdId());
+        }
+    }
+
+    record SweepExpiredDto(int sweptCount, List<String> holdIds) {
     }
 
     record CaptureRequest(String creditAccountId) {

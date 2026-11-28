@@ -38,26 +38,51 @@ public class JdbcLedgerStore implements LedgerStore {
 
     @Override
     public void insertHold(Hold h) {
-        jdbc.sql("INSERT INTO led_hold (tenant_id, hold_id, payment_id, account_id, amount_minor, currency, status, core_hold_id, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        jdbc.sql("INSERT INTO led_hold (tenant_id, hold_id, payment_id, account_id, amount_minor, currency, status, core_hold_id, created_at, hold_key, expires_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(h.tenantId(), h.holdId(), h.paymentId(), h.accountId(), h.amount().minorUnits(),
-                        h.amount().currency().getCurrencyCode(), h.status().name(), h.coreHoldId(), Timestamp.from(h.createdAt()))
+                        h.amount().currency().getCurrencyCode(), h.status().name(), h.coreHoldId(), Timestamp.from(h.createdAt()),
+                        h.holdKey(), h.expiresAt() == null ? null : Timestamp.from(h.expiresAt()))
                 .update();
     }
 
     @Override
     public Optional<Hold> hold(String tenantId, String holdId) {
         return jdbc.sql("SELECT * FROM led_hold WHERE tenant_id = ? AND hold_id = ?").params(tenantId, holdId)
-                .query((rs, n) -> new Hold(rs.getString("tenant_id"), rs.getString("hold_id"), rs.getString("payment_id"),
-                        rs.getString("account_id"), Money.ofMinor(rs.getString("currency"), rs.getLong("amount_minor")),
-                        HoldState.valueOf(rs.getString("status")), rs.getString("core_hold_id"),
-                        rs.getTimestamp("created_at").toInstant())).optional();
+                .query(JdbcLedgerStore::mapHold).optional();
+    }
+
+    @Override
+    public Optional<Hold> holdByKey(String tenantId, String holdKey) {
+        return jdbc.sql("SELECT * FROM led_hold WHERE tenant_id = ? AND hold_key = ? ORDER BY created_at DESC LIMIT 1")
+                .params(tenantId, holdKey).query(JdbcLedgerStore::mapHold).optional();
+    }
+
+    @Override
+    public List<Hold> expiredPlacedHolds(String tenantId, Instant now) {
+        return jdbc.sql("SELECT * FROM led_hold WHERE tenant_id = ? AND status = 'PLACED' AND expires_at IS NOT NULL "
+                        + "AND expires_at <= ? ORDER BY expires_at")
+                .params(tenantId, Timestamp.from(now)).query(JdbcLedgerStore::mapHold).list();
     }
 
     @Override
     public void updateHoldStatus(Hold h) {
         jdbc.sql("UPDATE led_hold SET status = ?, updated_at = now() WHERE tenant_id = ? AND hold_id = ?")
                 .params(h.status().name(), h.tenantId(), h.holdId()).update();
+    }
+
+    @Override
+    public void extendHold(Hold h) {
+        jdbc.sql("UPDATE led_hold SET expires_at = ?, updated_at = now() WHERE tenant_id = ? AND hold_id = ?")
+                .params(Timestamp.from(h.expiresAt()), h.tenantId(), h.holdId()).update();
+    }
+
+    private static Hold mapHold(ResultSet rs, int n) throws SQLException {
+        Timestamp exp = rs.getTimestamp("expires_at");
+        return new Hold(rs.getString("tenant_id"), rs.getString("hold_id"), rs.getString("payment_id"),
+                rs.getString("account_id"), Money.ofMinor(rs.getString("currency"), rs.getLong("amount_minor")),
+                HoldState.valueOf(rs.getString("status")), rs.getString("core_hold_id"),
+                rs.getTimestamp("created_at").toInstant(), rs.getString("hold_key"), exp == null ? null : exp.toInstant());
     }
 
     @Override

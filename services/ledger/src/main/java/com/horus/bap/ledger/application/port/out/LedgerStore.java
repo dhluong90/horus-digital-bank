@@ -3,6 +3,7 @@ package com.horus.bap.ledger.application.port.out;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.Journal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,7 +18,13 @@ public interface LedgerStore {
 
     Optional<Hold> hold(String tenantId, String holdId);
 
+    Optional<Hold> holdByKey(String tenantId, String holdKey);
+
+    List<Hold> expiredPlacedHolds(String tenantId, Instant now);
+
     void updateHoldStatus(Hold hold);
+
+    void extendHold(Hold hold);
 
     /** Inserts the journal and its lines. */
     void insertJournal(Journal journal);

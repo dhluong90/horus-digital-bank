@@ -11,6 +11,8 @@ import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.HoldState;
 import com.horus.bap.ledger.domain.model.Journal;
 import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -44,8 +46,10 @@ public class LedgerService implements HoldUseCase, AccountQuery {
         Account account = store.account(c.tenantId(), c.accountId())
                 .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + c.accountId() + " not found"));
         CorePort.CoreHold coreHold = viaCore(() -> core.placeHold(c.key(), account.coreAccountId(), c.amount(), c.paymentId()));
+        Instant now = clock.instant();
+        Instant expiresAt = c.expiresAt() != null ? c.expiresAt() : now.plusSeconds(86_400);
         Hold hold = new Hold(c.tenantId(), holdIds.get(), c.paymentId(), c.accountId(), c.amount(), HoldState.PLACED,
-                coreHold.coreHoldId(), clock.instant());
+                coreHold.coreHoldId(), now, c.key(), expiresAt);
         store.insertHold(hold);
         events.publish(c.tenantId(), "ledger.hold.placed.v1", hold.holdId(), c.correlationId(), holdEvent(hold));
         return hold;
@@ -56,11 +60,11 @@ public class LedgerService implements HoldUseCase, AccountQuery {
         Hold hold = store.hold(c.tenantId(), c.holdId())
                 .orElseThrow(() -> new NotFound("HOLD_NOT_FOUND", "Hold " + c.holdId() + " not found"));
         Journal existing = store.journalOfHold(c.tenantId(), hold.holdId()).orElse(null);
-        if (hold.status() == HoldState.RELEASED) {
-            throw new HoldConflict("Hold " + hold.holdId() + " is RELEASED");
-        }
         if (hold.status() == HoldState.CAPTURED && existing != null && existing.isPosted()) {
             return existing;
+        }
+        if (!hold.canTransition()) {
+            throw new HoldConflict("Hold " + hold.holdId() + " is " + hold.status());
         }
         Account debit = store.account(c.tenantId(), hold.accountId())
                 .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + hold.accountId() + " not found"));
@@ -90,7 +94,7 @@ public class LedgerService implements HoldUseCase, AccountQuery {
     public Hold release(ReleaseHold c) {
         Hold hold = store.hold(c.tenantId(), c.holdId())
                 .orElseThrow(() -> new NotFound("HOLD_NOT_FOUND", "Hold " + c.holdId() + " not found"));
-        if (hold.status() == HoldState.RELEASED) {
+        if (hold.status() == HoldState.RELEASED || hold.status() == HoldState.EXPIRED) {
             return hold;
         }
         if (hold.status() == HoldState.CAPTURED) {
@@ -101,6 +105,55 @@ public class LedgerService implements HoldUseCase, AccountQuery {
         store.updateHoldStatus(released);
         events.publish(c.tenantId(), "ledger.hold.released.v1", hold.holdId(), c.correlationId(), holdEvent(released));
         return released;
+    }
+
+    @Override
+    public Hold extend(ExtendHold c) {
+        Hold hold = store.hold(c.tenantId(), c.holdId())
+                .orElseThrow(() -> new NotFound("HOLD_NOT_FOUND", "Hold " + c.holdId() + " not found"));
+        if (!hold.canTransition()) {
+            throw new HoldConflict("Hold " + hold.holdId() + " is " + hold.status());
+        }
+        if (hold.isExpiredAt(clock.instant())) {
+            throw new HoldConflict("Hold " + hold.holdId() + " has expired");
+        }
+        Hold extended = hold.extendedTo(c.expiresAt());
+        store.extendHold(extended);
+        events.publish(c.tenantId(), "ledger.hold.extended.v1", extended.holdId(), c.correlationId(), holdEvent(extended));
+        return extended;
+    }
+
+    @Override
+    public ReleaseByKeyResult releaseByKey(ReleaseByKey c) {
+        Hold hold = store.holdByKey(c.tenantId(), c.holdKey()).orElse(null);
+        if (hold == null) {
+            return new ReleaseByKeyResult(c.holdKey(), "NOOP", null);
+        }
+        if (hold.status() == HoldState.CAPTURED) {
+            throw new HoldConflict("Hold " + hold.holdId() + " is CAPTURED");
+        }
+        if (hold.status() == HoldState.RELEASED || hold.status() == HoldState.EXPIRED) {
+            return new ReleaseByKeyResult(c.holdKey(), hold.status().name(), hold.holdId());
+        }
+        viaCore(() -> core.releaseHold(c.key(), hold.coreHoldId()));
+        Hold released = hold.released();
+        store.updateHoldStatus(released);
+        events.publish(c.tenantId(), "ledger.hold.released.v1", hold.holdId(), c.correlationId(), holdEvent(released));
+        return new ReleaseByKeyResult(c.holdKey(), released.status().name(), hold.holdId());
+    }
+
+    @Override
+    public List<String> sweepExpired(String tenantId, String correlationId) {
+        List<Hold> expired = store.expiredPlacedHolds(tenantId, clock.instant());
+        List<String> swept = new ArrayList<>();
+        for (Hold hold : expired) {
+            viaCore(() -> core.releaseHold("sweep:" + hold.holdId(), hold.coreHoldId()));
+            Hold marked = hold.expired();
+            store.updateHoldStatus(marked);
+            events.publish(tenantId, "ledger.hold.expired.v1", hold.holdId(), correlationId, holdEvent(marked));
+            swept.add(hold.holdId());
+        }
+        return List.copyOf(swept);
     }
 
     @Override

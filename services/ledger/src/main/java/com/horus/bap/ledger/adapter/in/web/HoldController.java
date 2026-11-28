@@ -6,11 +6,16 @@ import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.ledger.adapter.in.web.Dtos.CaptureRequest;
+import com.horus.bap.ledger.adapter.in.web.Dtos.ExtendHoldRequest;
 import com.horus.bap.ledger.adapter.in.web.Dtos.HoldDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.HoldRequest;
 import com.horus.bap.ledger.adapter.in.web.Dtos.JournalDto;
+import com.horus.bap.ledger.adapter.in.web.Dtos.ReleaseByKeyDto;
+import com.horus.bap.ledger.adapter.in.web.Dtos.ReleaseByKeyRequest;
+import com.horus.bap.ledger.adapter.in.web.Dtos.SweepExpiredDto;
 import com.horus.bap.ledger.application.port.in.AccountQuery;
 import com.horus.bap.ledger.application.port.in.HoldUseCase;
+import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -46,10 +51,11 @@ class HoldController {
             throw ProblemException.validation("amount.amountMinor", "must be greater than zero");
         }
         Caller caller = Caller.current();
-        String text = "place|" + body.paymentId() + "|" + body.accountId() + "|" + body.amount().currency() + "|" + body.amount().amountMinor();
+        String text = "place|" + body.paymentId() + "|" + body.accountId() + "|" + body.amount().currency() + "|"
+                + body.amount().amountMinor() + (body.expiresAt() == null ? "" : "|" + body.expiresAt());
         return answer(idempotent.execute(caller.tenantId(), "placeHold", key, text, 201, HoldDto.class,
                 () -> HoldDto.of(holds.place(new HoldUseCase.PlaceHold(caller.tenantId(), key, body.paymentId(), body.accountId(),
-                        body.amount().toMoney(), Correlation.current())))));
+                        body.amount().toMoney(), body.expiresAt(), Correlation.current())))));
     }
 
     @PostMapping("/holds/{holdId}:capture")
@@ -71,6 +77,43 @@ class HoldController {
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "releaseHold", key, "release|" + holdId, 200, HoldDto.class,
                 () -> HoldDto.of(holds.release(new HoldUseCase.ReleaseHold(caller.tenantId(), key, holdId, Correlation.current())))));
+    }
+
+    @PostMapping("/holds/{holdId}:extend")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
+    ResponseEntity<HoldDto> extend(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key,
+                                   @RequestBody ExtendHoldRequest body) {
+        if (body == null || body.expiresAt() == null) {
+            throw ProblemException.validation("expiresAt", "is required");
+        }
+        Caller caller = Caller.current();
+        return answer(idempotent.execute(caller.tenantId(), "extendHold", key, "extend|" + holdId + "|" + body.expiresAt(),
+                200, HoldDto.class, () -> HoldDto.of(holds.extend(new HoldUseCase.ExtendHold(caller.tenantId(), key, holdId,
+                        body.expiresAt(), Correlation.current())))));
+    }
+
+    @PostMapping("/holds:release-by-key")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
+    ResponseEntity<ReleaseByKeyDto> releaseByKey(@RequestHeader("Idempotency-Key") String key,
+                                                 @RequestBody ReleaseByKeyRequest body) {
+        if (body == null || body.holdKey() == null || body.holdKey().isBlank()) {
+            throw ProblemException.validation("holdKey", "is required");
+        }
+        Caller caller = Caller.current();
+        return answer(idempotent.execute(caller.tenantId(), "releaseHoldByKey", key, "releaseByKey|" + body.holdKey(),
+                200, ReleaseByKeyDto.class, () -> ReleaseByKeyDto.of(
+                        holds.releaseByKey(new HoldUseCase.ReleaseByKey(caller.tenantId(), key, body.holdKey(), Correlation.current())))));
+    }
+
+    @PostMapping("/holds:sweep-expired")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
+    ResponseEntity<SweepExpiredDto> sweepExpired(@RequestHeader("Idempotency-Key") String key) {
+        Caller caller = Caller.current();
+        return answer(idempotent.execute(caller.tenantId(), "sweepExpiredHolds", key, "sweep",
+                200, SweepExpiredDto.class, () -> {
+                    List<String> swept = holds.sweepExpired(caller.tenantId(), Correlation.current());
+                    return new SweepExpiredDto(swept.size(), swept);
+                }));
     }
 
     @GetMapping("/journals/{journalId}")
