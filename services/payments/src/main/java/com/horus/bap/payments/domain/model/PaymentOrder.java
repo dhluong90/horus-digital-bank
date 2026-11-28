@@ -30,21 +30,24 @@ public record PaymentOrder(String tenantId, String paymentId, String paymentType
     }
 
     public PaymentOrder completed(String holdId, String journalId, Instant now) {
-        requireCreated();
-        return new PaymentOrder(tenantId, paymentId, paymentType, partyId, debtorAccountId, creditorAccountId, amount,
-                remittanceInformation, endToEndId, uetr, OrderStatus.COMPLETED, businessDate, holdId, journalId, null, null, createdAt, now);
+        return transitionTo(OrderStatus.COMPLETED, holdId, journalId, null, null, now);
     }
 
     public PaymentOrder rejected(String reasonCode, String reasonMessage, Instant now) {
-        requireCreated();
-        return new PaymentOrder(tenantId, paymentId, paymentType, partyId, debtorAccountId, creditorAccountId, amount,
-                remittanceInformation, endToEndId, uetr, OrderStatus.REJECTED, businessDate, null, null, reasonCode, reasonMessage,
-                createdAt, now);
+        return transitionTo(OrderStatus.REJECTED, null, null, reasonCode, reasonMessage, now);
     }
 
-    private void requireCreated() {
-        if (status != OrderStatus.CREATED) {
-            throw new IllegalStateException("order " + paymentId + " is " + status);
+    public PaymentOrder transitionTo(OrderStatus target, String nextHoldId, String nextJournalId, String nextReasonCode,
+                                   String nextReasonMessage, Instant now) {
+        if (!status.canTransitionTo(target)) {
+            throw new IllegalStateException("order " + paymentId + " cannot move from " + status + " to " + target);
         }
+        boolean clearHoldAndJournal = target == OrderStatus.REJECTED || target == OrderStatus.FAILED || target == OrderStatus.EXPIRED;
+        String effectiveHold = nextHoldId != null ? nextHoldId : (clearHoldAndJournal ? null : holdId);
+        String effectiveJournal = nextJournalId != null ? nextJournalId : (clearHoldAndJournal ? null : journalId);
+        Instant done = (target.isTerminal() || target == OrderStatus.COMPLETED) ? now : completedAt;
+        return new PaymentOrder(tenantId, paymentId, paymentType, partyId, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, target, businessDate, effectiveHold, effectiveJournal,
+                nextReasonCode, nextReasonMessage, createdAt, done);
     }
 }
