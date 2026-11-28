@@ -31,6 +31,13 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("remittance", c.remittanceInformation() == null ? "" : c.remittanceInformation());
         vars.put("endToEndId", c.endToEndId() == null ? "" : c.endToEndId());
         vars.put("uetr", c.uetr());
+        vars.put("stage", c.stage());
+        vars.put("profileVersion", c.profileVersion());
+        vars.put("attempts", c.attempts());
+        vars.put("reservations", c.reservations());
+        vars.put("limit", c.limit());
+        vars.put("reserve", c.reserve());
+        vars.put("screen", c.screen());
         return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(vars)
                 .withIdempotencyKey("pay:" + c.paymentId())).id();
     }

@@ -8,47 +8,68 @@ import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 public class JdbcCaseStore implements CaseStore {
 
+    private static final TypeReference<Map<String, Integer>> ATTEMPTS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<Map<String, String>> RESERVATIONS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<Map<String, Object>> RESULT_TYPE = new TypeReference<>() {};
+
     private final JdbcClient jdbc;
+    private final ObjectMapper json;
 
     public JdbcCaseStore(JdbcClient jdbc) {
+        this(jdbc, JsonMapper.builder().build());
+    }
+
+    public JdbcCaseStore(JdbcClient jdbc, ObjectMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
     }
 
     @Override
     public void insert(PaymentCase c) {
         jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, "
-                        + "creditor_account_id, amount_minor, currency, remittance_info, end_to_end_id, uetr, status, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        + "creditor_account_id, amount_minor, currency, remittance_info, end_to_end_id, uetr, status, created_at, "
+                        + "stage, profile_version, attempts, reservations, limit_result, reserve_result, screen_result) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(c.tenantId(), c.paymentId(), c.customerId(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
                         c.amount().minorUnits(), c.amount().currency().getCurrencyCode(), c.remittanceInformation(), c.endToEndId(),
-                        c.uetr(), c.status().name(), Timestamp.from(c.createdAt()))
+                        c.uetr(), c.status().name(), Timestamp.from(c.createdAt()), c.stage(), c.profileVersion(),
+                        writeJson(c.attempts()), writeJson(c.reservations()), writeJson(c.limit()),
+                        writeJson(c.reserve()), writeJson(c.screen()))
                 .update();
     }
 
     @Override
     public Optional<PaymentCase> find(String tenantId, String paymentId) {
         return jdbc.sql("SELECT * FROM prc_payment_case WHERE tenant_id = ? AND payment_id = ?").params(tenantId, paymentId)
-                .query(JdbcCaseStore::map).optional();
+                .query(this::map).optional();
     }
 
     @Override
     public void update(PaymentCase c) {
         LimitDecision d = c.limitDecision();
         jdbc.sql("UPDATE prc_payment_case SET status = ?, reason_code = ?, reason_message = ?, limit_rule_set = ?, "
-                        + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, limit_daily_minor = ?, limit_used_minor = ?, limit_resets_at = ?, hold_id = ?, journal_id = ?, completed_at = ? "
+                        + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, limit_daily_minor = ?, limit_used_minor = ?, limit_resets_at = ?, "
+                        + "hold_id = ?, journal_id = ?, completed_at = ?, stage = ?, profile_version = ?, attempts = ?, "
+                        + "reservations = ?, limit_result = ?, reserve_result = ?, screen_result = ? "
                         + "WHERE tenant_id = ? AND payment_id = ?")
                 .params(c.status().name(), c.reasonCode(), c.reasonMessage(), d == null ? null : d.ruleSet(),
                         d == null ? null : d.ruleSetVersion(), d == null ? null : d.outcome(), d == null ? null : d.ruleId(),
                         d == null || d.detail() == null ? null : d.detail().daily().minorUnits(),
                         d == null || d.detail() == null ? null : d.detail().usedToday().minorUnits(),
                         d == null || d.detail() == null ? null : Timestamp.from(d.detail().resetsAt()),
-                        c.holdId(), c.journalId(), c.completedAt() == null ? null : Timestamp.from(c.completedAt()), c.tenantId(),
-                        c.paymentId())
+                        c.holdId(), c.journalId(), c.completedAt() == null ? null : Timestamp.from(c.completedAt()),
+                        c.stage(), c.profileVersion(), writeJson(c.attempts()), writeJson(c.reservations()),
+                        writeJson(c.limit()), writeJson(c.reserve()), writeJson(c.screen()),
+                        c.tenantId(), c.paymentId())
                 .update();
     }
 
@@ -56,6 +77,17 @@ public class JdbcCaseStore implements CaseStore {
     public void setInstanceId(String tenantId, String paymentId, String instanceId) {
         jdbc.sql("UPDATE prc_payment_case SET instance_id = ? WHERE tenant_id = ? AND payment_id = ?")
                 .params(instanceId, tenantId, paymentId).update();
+    }
+
+    private String writeJson(Map<String, ?> map) {
+        return json.writeValueAsString(map == null ? Map.of() : map);
+    }
+
+    private <V> Map<String, V> readJson(String raw, TypeReference<Map<String, V>> type) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        return json.readValue(raw, type);
     }
 
     private static LimitDecision.Detail detail(ResultSet rs) throws SQLException {
@@ -68,7 +100,7 @@ public class JdbcCaseStore implements CaseStore {
                 rs.getTimestamp("limit_resets_at").toInstant());
     }
 
-    private static PaymentCase map(ResultSet rs, int row) throws SQLException {
+    private PaymentCase map(ResultSet rs, int row) throws SQLException {
         LimitDecision d = rs.getString("limit_outcome") == null ? null
                 : new LimitDecision(rs.getString("limit_rule_set"), rs.getInt("limit_rule_version"), rs.getString("limit_outcome"),
                         rs.getString("limit_rule_id"), detail(rs));
@@ -78,6 +110,12 @@ public class JdbcCaseStore implements CaseStore {
                 Money.ofMinor(rs.getString("currency"), rs.getLong("amount_minor")), rs.getString("remittance_info"),
                 rs.getString("end_to_end_id"), rs.getString("uetr"), CaseStatus.valueOf(rs.getString("status")),
                 rs.getString("reason_code"), rs.getString("reason_message"), d, rs.getString("instance_id"), rs.getString("hold_id"),
-                rs.getString("journal_id"), rs.getTimestamp("created_at").toInstant(), done == null ? null : done.toInstant());
+                rs.getString("journal_id"), rs.getTimestamp("created_at").toInstant(), done == null ? null : done.toInstant(),
+                rs.getString("stage"), rs.getInt("profile_version"),
+                readJson(rs.getString("attempts"), ATTEMPTS_TYPE),
+                readJson(rs.getString("reservations"), RESERVATIONS_TYPE),
+                readJson(rs.getString("limit_result"), RESULT_TYPE),
+                readJson(rs.getString("reserve_result"), RESULT_TYPE),
+                readJson(rs.getString("screen_result"), RESULT_TYPE));
     }
 }
