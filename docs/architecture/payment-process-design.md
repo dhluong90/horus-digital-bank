@@ -72,7 +72,7 @@ It is defined once in `libs/adapter-sdk/api/rail-adapter.yaml` (an ADR-0006 obli
 
 ### 3.1 `payment-order` (single outbound credit transfer)
 
-Every box with a double border is a call activity. A gateway follows each call and routes on `result.outcome`. Every gateway has a default flow to `pay-repair-v1`, which is not drawn. `create-order`, `reject-order` and `complete-order` are the parent's own remote service tasks on `payments`.
+Every box with a double border is a call activity. A gateway follows each call and routes on `result.outcome`. Every gateway has a default flow to `pay-repair-v1`, which is not drawn. Every call activity also has a timer boundary that routes to `pay-repair-v1` (section 3.4). `RETRY_STAGE` is the only way back into a stage (section 4, Idempotency). `create-order`, `reject-order` and `complete-order` are the parent's own remote service tasks on `payments`.
 
 ```mermaid
 flowchart TB
@@ -91,6 +91,7 @@ flowchart TB
   PO[["pay-posting-v1"]]
   CS[["pay-core-sync-v1"]]
   RP[["pay-repair-v1"]]
+  RT{"retry which stage<br/>facts.retryStage"}
   CP[["pay-compensation-v1"]]
   NT[["pay-notify-v1"]]
   OK(["complete-order<br/>COMPLETED"])
@@ -115,6 +116,8 @@ flowchart TB
   CS -- "CONFIRMED" --> NT
   CS -- "FAILED" --> RP
   RP -- "COMPLETED" --> NT
+  RP -- "RETRY_STAGE" --> RT
+  RT --> FR & RE & PO & CS
   NT --> OK
   REF{"refused, blocked<br/>or expired"}
   EL & AV & AS & LC & SC & AU & RV & FR --> REF
@@ -188,7 +191,9 @@ Notes:
 
 ### 3.3 Case and order status
 
-`payments` owns the order state. The process drives every transition through a step call (overview section 3.3). This table replaces the three POC states (review finding D2).
+`payments` owns the order state and serves it (`GET /api/v1/payment-orders/{id}`, 13 states). The process drives every transition through a step call (overview section 3.3) and keeps no copy. The case in `payment-process` holds only its own facts: `stage` (the active call activity), `attempts`, `reservations`, the profile version and the `uetr`.
+
+`GET /process/v1/payments/{id}` returns `{ stage, orderStatus, ... }`. `orderStatus` is read through from `payments` on each request with a 300 ms timeout. If `payments` is slow or down, the field is `null` and `stage` still returns, so the process endpoint never serves a stale order state. The BFFs read lists and the SSE feed from `payments` directly. This table replaces the three POC states (review finding D2).
 
 | From | Trigger (subprocess, outcome) | To | Event `payments.order.*.v1` |
 |---|---|---|---|
@@ -238,19 +243,64 @@ stateDiagram-v2
 
 `SCHEDULED` stays out of the MVP, because scheduled payment is a stretch item (D-066 in the open decision log update).
 
+### 3.4 Waiting, timeouts and stuck children
+
+**Stage timeout.** Every call activity has an interrupting timer boundary, `stageTimeouts.<subprocess>` in the profile, default 60 s. It routes to `pay-repair-v1` with `case.stuckStage` set and opens a work item. Five calls are exempt because they carry their own deadline: authentication (300 s), screening (review SLA inside the child), unknown-outcome (resolution deadline), repair (SLA escalation) and the rail (`capability.timeout`). A technical failure in a child stays an incident there (ADR-0007 D2.3). The parent no longer waits on it for ever: the boundary fires, the token leaves the call, and any late result from the child is dropped. Every step is keyed, so a child that finishes late repeats nothing.
+
+**Money held by a stuck child.** If a child crashes between the ledger call and its result, the parent never learns the id. Compensation and repair therefore do not depend on ids alone. `release-hold` and `release-counter` accept the originating key `{paymentId}:{subprocess}:{step}:{occurrence}`, and `pay-compensation-v1` derives the key of every stage that may have started (a no-op if nothing was placed). Two sweeps are the last defence: the ledger hold expiry sweep (W32) and a counter reservation expiry sweep in `payments` (W94). The counter reservation carries `expires_at` = now + `limitReservationTtl` (profile, default the hold expiry plus the resolution deadline). The sweep releases a reservation only when its order is terminal and not `COMPLETED`, or never left `INITIATED`. `payments` owns both the counter and the order state, so the sweep reads no other service's data.
+
+**Waiting for a message.** Engine 1.0 behaviour for a message that arrives before the catch is armed is unconfirmed [VERIFY, spike W79]. The design does not depend on it.
+
+```mermaid
+flowchart TB
+  F{{"Parallel fork, one transaction"}}
+  A["Branch A: remote step<br/>execute, or pending-auth"]
+  B{"Branch B: event-based gateway<br/>armed in the same transaction"}
+  M1["catch accepted.v1"]
+  M2["catch rejected.v1"]
+  T["timer from the profile"]
+  R["authoritative read<br/>status enquiry, order, journal"]
+  O(["outcome"])
+  F --> A
+  F --> B
+  B --> M1 --> O
+  B --> M2 --> O
+  B --> T --> R --> O
+  classDef engine fill:#E0F2F1,stroke:#00796B,stroke-width:2px,color:#16231F
+  classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
+  classDef obs fill:#ECEFF1,stroke:#546E7A,color:#16231F
+  class F,B,M1,M2,T engine
+  class A,R host
+  class O obs
+```
+
+1. **Arm first.** The wait sits on a branch forked together with the send. The catch is armed in the same transaction that creates the send job, and the job runs only after commit. So the answer, even an immediate one from the mock FAST, finds the catch armed.
+2. **Authoritative read on timer.** A timer never means failure. It ends in a read: the status enquiry (rail), the order record (authentication: was it signed?), the sync status (core sync). A lost message costs latency only, and the 20 s timer cannot fire on a payment that succeeded without the read finding it.
+3. **Core sync reads first.** The ledger may confirm before the child starts, so `pay-core-sync-v1` reads the sync status first, then waits on the message or a poll timer (profile `coreSyncPoll`, default 5 s).
+4. **Consumer retry.** The consumer of `payments.order.*` and `ledger.core-sync.*` retries a correlation that finds no waiting instance 3 times over 5 s before it logs and drops the message.
+
+W79 tests the three arrival orders (before the fork, between fork and arm, after arm) and the buffered case. If the fork pattern is not available in the engine, the fallback is a poll loop on the authoritative read (timer 2 s) in the same three subprocesses, which needs no message at all.
+
 ## 4. Subprocess contracts
 
-**Envelope.** Every call passes `paymentId`, `uetr`, `paymentType`, `channel`, `tenantProfileVersion` and `occurrence` (default 1). Tenancy comes from the engine (the child runs in the parent's tenant) and never from a variable.
+**Envelope.** Every call passes `paymentId`, `uetr`, `paymentType`, `channel`, `tenantProfileVersion` and `occurrence` (default 1). Tenancy comes from the engine (the child runs in the parent's tenant) and never from a variable. A step handler calls a service with the client-credentials token of `payment-process` and the header `X-Tenant-Id` set from the instance's tenant. The callee checks that the service identity may act for that tenant and rejects a mismatch (W84).
 
 **Result.** Every subprocess returns exactly one output, `result = { outcome, reasonCode, decisions[], facts }`. `decisions` holds `{ ruleSet, version, ruleId }` for every rule evaluated. The parent maps it with `<horus:output name="<stage>" from="result"/>`.
 
 **Errors.**
 - No subprocess lets a BPMN error escape (engine gap EG-1). A business refusal is an `outcome` value plus a `reasonCode` from the catalogue (AP-10).
-- A technical failure stays an incident in the child.
+- A technical failure stays an incident in the child. The parent leaves it through the stage timeout (section 3.4).
 - A child that ends `FAILED` reaches the parent as `CHILD_FAILED`, and an error boundary routes it to `pay-repair-v1`.
 - The refusal codes are reserved as BPMN error codes for the day the engine propagates them.
 
-**Idempotency.** The key of every remote step is `{paymentId}:{subprocess}:{step}:{occurrence}`. It is deterministic, so a retried child (a new instance, with new job ids) repeats nothing.
+**Idempotency and `occurrence`.** The key of every remote step is `{paymentId}:{subprocess}:{step}:{occurrence}`. It is deterministic, so a retried child (a new instance, with new job ids) repeats nothing: the same key replays the original result.
+
+- **Who owns the counter.** `occurrence` is an attempt counter per subprocess key, held in the case as `attempts[<subprocess>]`, starting at 1. The parent puts `attempts[<subprocess>]` in the envelope of each call.
+- **Replay and new attempt are different.** A crash, a redelivered job or a re-run child keeps `occurrence`, so the key replays. A new attempt has a new `occurrence`, so it has a new key and runs for real.
+- **Two places advance it.** The parent, on a deliberate second call of the same subprocess (re-validation is 2). And `pay-repair-v1` action `RETRY_STAGE`: the repair step bumps `attempts[<stage>]` in the case atomically, then returns `RETRY_STAGE` with `facts.retryStage`. The parent routes through the retry gateway to that stage's call activity with the new `occurrence`.
+- **Retryable stages.** Only `pay-funds-reservation-v1`, `pay-route-and-execute-v1`, `pay-posting-v1` and `pay-core-sync-v1`. A rail retry is allowed only after a known `REJECTED` or `NOT_AVAILABLE`, or an `ABSENT` status enquiry, never after an unresolved `UNKNOWN`. A posting retry first reads the ledger by the previous key and is refused if that journal is `POSTED`.
+- **Rail retry identifiers.** `railAttempt` is the `occurrence` of the rail subprocess. The scheme message id and `instructionId` are `{uetr}-{railAttempt}`, so each attempt is unique at the scheme. The `uetr` never changes. The hold is untouched by a rail retry (its key and `occurrence` stay), so the same money stays reserved. The hold's own `occurrence` advances only after the hold was released or expired.
+- **Test.** W61c: a rejected `execute`, then a repair retry, must send a second pacs.008 with a new message id and the same uetr, while a replay of the first key still returns the rejection.
 
 | Subprocess | Inputs (beyond the envelope) | `result.outcome` values and refusal codes | Remote steps (service, key step) | `facts` returned | Variation lives in |
 |---|---|---|---|---|---|
@@ -266,9 +316,11 @@ stateDiagram-v2
 | `pay-posting-v1` | `holdId` (none for inbound), `postingScheme` (`ONUS_TRANSFER`, `ONUS_BILL`, `FAST_OUT`, `INBOUND_CREDIT`, `UNAPPLIED`), `creditorResolved` | `POSTED`, `SYNC_PENDING` (the core timed out, so the Ledger queries and retries), `SUSPENSE` (the core refused after the rail accepted: Dr A-1910, Cr L-2320) | `ledger` capture or post with the scheme (`post`) | `journalId`, `coreJournalId` | The posting scheme maps to GL codes in the `ledger` GL mapping per tenant (review section 7) |
 | `pay-core-sync-v1` | `journalId` | `CONFIRMED`, `FAILED` | Waits for `ledger.core-sync.confirmed.v1` or `failed.v1` on `journalId`, with a timer boundary from the profile | `coreJournalId` | Timer duration in the profile; retry policy in `ledger` |
 | `pay-notify-v1` | `partyId`, `event` (`COMPLETED`, `REJECTED`, `FAILED`, `EXPIRED`, `INBOUND_CREDITED`), `amount`, `payeeNameMasked` | `SENT`, `SKIPPED` (below the customer's alert threshold) | `customer` alerts `POST /api/v1/alerts` (`alert`) | `alertId` | Rule set `pay-notification` (threshold, channels per type); delivery adapter in `customer` (`NotificationPort`). The payment-status Web Push from `payments-bff` stays as it is |
-| `pay-compensation-v1` | `reservations { limitReservationId, holdId, freezeHoldId }`, `reason`, `keepFreeze` | `COMPENSATED`; `PARTIAL` (a release failed, so a repair item is opened) | Reverse order: `ledger` release hold (`release-hold`), then `payments` release counter (`release-counter`); each is a no-op if absent | `released[]` | No variation; the reverse order is fixed |
+| `pay-compensation-v1` | `reservations { limitReservationId, holdId, freezeHoldId }` (any id may be absent after a child crash), `reason`, `keepFreeze` | `COMPENSATED`; `PARTIAL` (a release failed, so a repair item is opened) | Reverse order: `ledger` release hold (`release-hold`), then `payments` release counter (`release-counter`); by id, or by derived key when the id is absent; each is a no-op if nothing was placed | `released[]` | No variation; the reverse order is fixed |
 | `pay-unknown-outcome-v1` | `rail`, `uetr`, `holdId`, `capability` | `SETTLED`, `ABSENT`, `UNRESOLVED` | `ledger` extend hold to the resolution deadline (`extend-hold`); `payments` status enquiry (`enquiry:<n>`), which sends pacs.028 for FAST or `queryPosting` for on-us; an event-based gateway waits for a late pacs.002 or the retry timer | `resolution`, `enquiries` | Rule set `pay-unknown-resolution` (retries, back-off, deadline per rail) |
-| `pay-repair-v1` | `case` (status, history link), `allowedActions` | `COMPLETED`, `RELEASED`, `RETURNED` | Maker task (operations) chooses: retry, release hold, force complete with evidence, return (pacs.004), write to suspense. Checker task with four eyes. Then one remote step for the chosen action (`action:<name>`). A non-interrupting timer escalates after the SLA (T+1) | `action`, `makerId`, `checkerId`, `evidenceRef` | Rule set `pay-repair-actions` (actions allowed per case state and amount, second checker above a threshold) |
+| `pay-repair-v1` | `case` (status, history link), `allowedActions` | `COMPLETED`, `RELEASED`, `RETURNED`, `RETRY_STAGE` (with `facts.retryStage`) | Maker task (operations) chooses: retry, release hold, force complete with evidence, return (pacs.004), write to suspense. Checker task with four eyes. Then one remote step for the chosen action (`action:<name>`); `retry` also bumps `attempts` (see Idempotency). A non-interrupting timer escalates after the SLA (T+1) | `action`, `makerId`, `checkerId`, `evidenceRef` | Rule set `pay-repair-actions` (actions allowed per case state and amount, second checker above a threshold) |
+
+**The `reservations` variable.** The parent does not copy ids into a record. Each stage output (`limit`, `reserve`, `screen`) is already persisted by its output mapping. The parent builds `reservations` at the moment of use, as the input expression of the `pay-compensation-v1` and repair calls: `{ limitReservationId: limit.facts.limitReservationId, holdId: reserve.facts.holdId, freezeHoldId: screen.facts.freezeHoldId }`. Spike W80 proves a nested-path input mapping in engine 1.0. The fallback is a parent step `record-reservation` after each reserving stage, which writes the id into the case through the process's own API outside any open transaction. Because a crash can leave an id unrecorded, release by key (section 3.4) is the safety net in both cases.
 
 Every subprocess has a contract test in `process/payment-process` (section 10.2). The test starts it alone with input fixtures and asserts `result` for each outcome. The same tests gate any bank-specific version (ADR-0007 D4 item 3).
 
@@ -388,7 +440,7 @@ The profile is a source bundle in git and not a runtime store: at run time each 
 - every rule set referenced exists;
 - no combination of type, method and rail is left without a rail.
 
-Each change goes through the owner's maker-checker. The profile version is written on every case.
+Each change goes through the owner's maker-checker. The profile version is written on every case. The profile also carries `stageTimeouts`, `limitReservationTtl` and `coreSyncPoll` (section 3.4). Unattended runs in tests use the test checker identity (W90), which is disabled in production.
 
 ### 6.2 Example (bank-a, Singapore, abridged)
 
@@ -455,6 +507,11 @@ Bank B is a second Singapore bank on a different core, with lower limits and a r
 3. Run `tools/apply-profile.sh bank-b`. It creates the tenant's payment types, rail capabilities and rule set versions, deploys the same `payment-order`, `payment-inbound-credit` and sixteen subprocess definitions into tenant `bank-b`, and generates the dispatcher for its enabled rails.
 4. Run the acceptance pack with `TENANT=bank-b`. The test `SecondBankZeroChangeTest` asserts that the deployed parent definitions are byte-identical to bank-a's.
 
+**Override and base upgrade.** A tenant override has the same key as the HORUS base, so approving a newer base version retires the override (engine gap EG-3), and the tenant would silently run the base. Three rules prevent it:
+1. An override records `baseVersion` and a contract hash in its header.
+2. A base release of subprocess X is never deployed alone into a tenant that has an override of X. `apply-profile.sh` deploys the override, rebased on the new base, as the latest version. The tenant never runs a window on the plain base, so a bank-specific control is not skipped.
+3. CI fails a base release when any profile in `profiles/` holds an override with a stale `baseVersion`, unless the same pull request rebases it. The rebased override must pass the subprocess contract tests (W01).
+
 | Part | May change for a bank | How |
 |---|---|---|
 | Parent definitions `payment-order`, `payment-inbound-credit` | **No** | Same file, deployed into each tenant |
@@ -518,10 +575,10 @@ Assumptions are marked [A]. They are planning estimates, not measurements.
 | Engine instances per outbound payment (happy path, step-up needed) | 1 parent + 12 children (eligibility, validation twice, anti-scam, limit, screening, authentication, reservation, dispatcher, rail, posting, notify) = **13**; POC: 1 |
 | Remote steps per PayNow payment | create, party facts, debit facts, mandate, proxy confirm, controls, device, payee, counter, screen, pending-auth, recheck debit, recheck credit, hold, execute, post, complete, alert = **18** |
 | Jobs per payment | 12 call results + 18 remote steps + 2 timers = **32** |
-| Added wait per job at an idle poller | Up to `poll-interval`. Default 1 s means up to 32 s: **not acceptable** (engine gap EG-7). At **50 ms**, at most 1.6 s and about 0.8 s on average; under load the poller does not pause |
+| Added wait per job at an idle poller | Up to `poll-interval`. Default 1 s means up to 32 s: **not acceptable** (engine gap EG-7). W04 is a measured gate, not only a setting. At **50 ms**, at most 1.6 s and about 0.8 s on average; under load the poller does not pause |
 | Pre-authorisation segment (stages 1 to 5: 5 calls, 9 remote steps) | 14 jobs x (25 ms average wait + 20 ms p99 HTTP + 5 ms TX) = **about 0.7 s**, inside the 1.5 s budget of the review [A] |
 | End to end after signing (hold, FAST, post) | Hold 0.35 s (core 300 ms) + FAST answer about 2 s [A] + post 0.35 s + 6 jobs x 50 ms = **about 3 s**, inside the 20 s rail timer |
-| Inbound answer to the scheme | Validation (3 remote steps) + screening (1) + accept: 6 jobs x 50 ms + 4 x 20 ms + core facts 300 ms = **about 0.7 s** [VERIFY FAST receiving timeout] |
+| Inbound answer to the scheme (the Kafka and outbox hop and the process start are not in this figure; spike W81 measures them and gate W67c enforces the p99) | Validation (3 remote steps) + screening (1) + accept: 6 jobs x 50 ms + 4 x 20 ms + core facts 300 ms = **about 0.7 s** [VERIFY FAST receiving timeout] |
 | Database transactions per payment in `payment-process` | About 2 per remote step + 1 per call result + start = **about 50**, about 3 ms each = 150 ms of connection time |
 | At 100 payments a second (10x a busy demo bank [A]) | 50 x 100 = 5,000 TX/s x 3 ms = **15 busy connections** on average. 2 replicas with a pool of 20 each give a p99 burst headroom of about 2.6x. Poll load: 2 replicas x 20 polls/s = 40 cheap `SKIP LOCKED` queries/s |
 | Instance and history rows | 13 instances and about 250 history rows per payment [A]. At 500,000 payments a day [A]: 6.5 M instances and 125 M history rows a day. Daily partitions, 30-day hot retention, then archive, plus a lower history level for straight-through children: **decision needed before production** |
@@ -587,14 +644,14 @@ Every port model is a capability, not a technology (ADR-0002, HEX rules). No arr
 
 | Service | New modules or capabilities | New or changed APIs | New events |
 |---|---|---|---|
-| `payment-process` | 2 parents, 16 subprocesses, 15 rule sets, step handlers, `ScreeningPort` and rules-only `FraudPort`, rail capability and payment-type read models, `reservations` on the case | `GET /process/v1/payments/{id}` shows the 13 states; inbound starts from events | Consumes `payments.inbound-credit.received.v1`, `payments.order.{accepted,rejected}.v1`, `ledger.core-sync.*.v1`, `payments.rail-capability.activated.v1` |
-| `payments` | Atomic limit counters per type; controls (kill switch, operator block applied at once and approved afterwards, lapsing); rail capability registry; `RailPort` per adapter; `ProxyDirectoryPort`; biller settlement mode (on-us or FAST); inbound credit record; status enquiry; minimal recon of executions against the FAST cycle report | `POST /api/v1/limit-reservations` and `:release`; `GET /api/v1/payment-controls/{partyId}`; `GET /api/v1/proxy-lookups/{lookupId}`; `GET /api/v1/fast-participants/{bankCode}`; `GET`, `POST /api/v1/rail-capabilities` with maker-checker; `POST /api/v1/payment-orders/{id}:status-enquiry`; `POST /api/v1/inbound-credits/{id}:accept` and `:reject` | `payments.order.{status-unknown,expired,authorisation-requested}.v1`, `payments.inbound-credit.{received,accepted,rejected}.v1`, `payments.rail-capability.activated.v1`, `payments.control.*.v1` |
-| `ledger` | Hold expiry with sweep and extend; freeze hold type; posting schemes per rail; suspense (A-1910, L-2910); core sync state and `queryPosting`; close-of-business policy per tenant; minimal recon (sub-ledger to core, hold and suspense ageing) | `GET /api/v1/accounts/{id}/facts` (status, product, restrictions, masked name); `POST /api/v1/holds/{id}:extend`; `POST /api/v1/postings` with `postingScheme`; `GET /api/v1/recon/breaks` | `ledger.hold.expired.v1`, `ledger.posting.suspended.v1` |
+| `payment-process` | 2 parents, 16 subprocesses, 15 rule sets, step handlers, `ScreeningPort` and rules-only `FraudPort`, rail capability and payment-type read models, `attempts` and `reservations` on the case, stage timeouts | `GET /process/v1/payments/{id}` returns `stage` and the order status read through from `payments`; `GET /process/v1/payments/{id}/trace`; inbound starts from events | Consumes `payments.inbound-credit.received.v1`, `payments.order.{accepted,rejected}.v1`, `ledger.core-sync.*.v1`, `payments.rail-capability.activated.v1` |
+| `payments` | Atomic limit counters per type; controls (kill switch, operator block applied at once and approved afterwards, lapsing); rail capability registry; `RailPort` per adapter; `ProxyDirectoryPort`; biller settlement mode (on-us or FAST); inbound credit record; status enquiry; minimal recon of executions against the FAST cycle report | `POST /api/v1/limit-reservations` and `:release` (by id or by key), with an expiry sweep; step handlers `create-order`, `reject-order`, `complete-order` and the `payment.authorised` endpoint; `GET /api/v1/payment-controls/{partyId}`; `GET /api/v1/proxy-lookups/{lookupId}`; `GET /api/v1/fast-participants/{bankCode}`; `GET`, `POST /api/v1/rail-capabilities` with maker-checker; `POST /api/v1/payment-orders/{id}:status-enquiry`; `POST /api/v1/inbound-credits/{id}:accept` and `:reject` | `payments.order.{status-unknown,expired,authorisation-requested}.v1`, `payments.inbound-credit.{received,accepted,rejected}.v1`, `payments.rail-capability.activated.v1`, `payments.control.*.v1` |
+| `ledger` | Hold expiry with sweep and extend; freeze hold type; posting schemes per rail; suspense (A-1910, L-2910); core sync state and `queryPosting`; close-of-business policy per tenant; minimal recon (sub-ledger to core, hold and suspense ageing) | `GET /api/v1/accounts/{id}/facts` (status, product, restrictions, masked name); `POST /api/v1/holds/{id}:extend`; release by key; `POST /api/v1/postings` with `postingScheme`; `GET /api/v1/recon/breaks` | `ledger.hold.expired.v1`, `ledger.posting.suspended.v1` |
 | `customer` | Party eligibility facts (status, KYC, restriction flag, segment); account relationships and mandates; payee facts (added at, third party); alerts module with `NotificationPort`; high-risk activity alerts to old and new contacts | `GET /api/v1/parties/{id}/payment-facts`; `GET /api/v1/parties/{id}/account-relationships/{accountId}`; `GET /api/v1/payees/{id}/facts`; `POST /api/v1/alerts` | `customer.alert.{sent,failed}.v1`, `customer.contact.changed.v1` |
 | `iam` | Device binding facts for cooling-off | `GET /api/v1/parties/{id}/devices/{deviceId}/facts` (activated at) | `iam.device.activated.v1` (alerts) |
 | `rail-fast` | pacs.028 status enquiry; inbound pacs.008 with a pacs.002 answer; pacs.004 return; SGQR decode; availability events | `POST /rail/v1/status-enquiries`, `POST /rail/v1/qr-decodes`, `POST /rail/v1/returns`; inbound handled at the scheme edge | `rail.credit-transfer.received.v1`, `rail.availability.changed.v1` |
 | `payments-bff` | Method list per tenant; kill switch | `GET /v1/payments/methods`; `PUT /v1/payments/controls` (exists) | none |
-| `backoffice-bff` | Repair queue with four-eyes actions; operator blocks; recon breaks view | `GET /v1/repairs`, `POST /v1/repairs/{taskId}:propose` and `:approve`; `GET /v1/recon/breaks` | none |
+| `backoffice-bff` | Repair queue with four-eyes actions; operator blocks; recon breaks view | `GET /v1/payments/{id}/trace`; `GET /v1/repairs`, `POST /v1/repairs/{taskId}:propose` and `:approve`; `GET /v1/recon/breaks` | none |
 
 ### 10.3 Contract-test impact
 
@@ -615,151 +672,207 @@ All provider-side contracts run in the one slim Java leg per pull request (fast 
 
 ## 11. Work breakdown for the delivery lead
 
-Each id is one issue. "Needs" lists the ids that must merge first. Grouping follows the subprocess, then the service. Foundation items (W01 to W06) go in the first batch, because the others build on them.
+Each id is one issue, sized for about one day of one engineer. "Needs" lists the ids that must merge first. An id with a letter (`W16a`) was split so that each part touches one service. The last column is the slice. Slices are built in order, and the work inside a slice runs in parallel.
 
-### 11.1 Foundation (`payment-process`, `libs`)
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W01 | Subprocess contract kit and BPMN lint rules | payment-process | none |
-| W02 | Deterministic step keys paymentId:subprocess:step | payment-process | none |
-| W03 | Case model: 13 statuses and reservations record | payment-process, payments | none |
-| W04 | Engine job poll interval 50 ms and latency test | payment-process | none |
-| W05 | Canonical PaymentInstruction in rail-adapter.yaml | libs/adapter-sdk | none |
-| W06 | Parent payment-order rebuilt from call activities | payment-process | W01, W02, W03 |
+| Slice | Name | What exists when it is done |
+|---|---|---|
+| 0 | Walking skeleton | An on-us transfer runs through the parent and six children (eligibility, validation, funds reservation, dispatcher with the on-us rail, posting, notify), with seed data and an acceptance test. Parent and children meet in the first slice, not the last |
+| 1 | Stages | Anti-scam, limits, screening, authentication and re-validation are added to the parent one by one |
+| 2 | FAST | The rail registry, the FAST adapter, the generated dispatcher, core sync, and the wait pattern of section 3.4 |
+| 3 | Failure paths | Stage timeouts, compensation, unknown outcome, repair and its retry rule, the trace |
+| 4 | Inbound | The inbound parent and its subprocesses |
+| 5 | Proof | Bank profile, second bank, reconciliation, full acceptance and the scripted demo |
+
+The foundation and spike items of slice 0 go in the first batch. W79, W80 and W81 are spikes: each ends in a written result in section 3.4 or ADR-0007, and the work that needs it waits for that result.
+
+### 11.1 Foundation (`payment-process`, `payments`, `libs`)
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W01 | Subprocess contract kit and BPMN lint rules (incl. the override rule of section 7) | payment-process | none | 0 |
+| W02 | Deterministic step keys `paymentId:subprocess:step:occurrence`, and replay test | payment-process | none | 0 |
+| W03a | Case model in the process: stage, `attempts`, `reservations` | payment-process | none | 0 |
+| W03b | Order state machine, 13 statuses, in the order module | payments | none | 0 |
+| W04 | Job poll interval 50 ms, with a measured gate: p99 of a 12-child payment under 2 s on the CI profile, reported | payment-process | none | 0 |
+| W05 | Canonical PaymentInstruction in rail-adapter.yaml | libs/adapter-sdk | none | 2 |
+| W79 | Spike S-1: message arming. Parallel fork with an event-based gateway, answer before arm, answer after arm. Writes section 3.4 | payment-process | W01 | 0 |
+| W80 | Spike S-2: `reservations` input mapping over stage variables, with the fallback step | payment-process | W01, W03a | 0 |
+| W81 | Spike S-3: inbound path latency, from Kafka event through outbox to a started parent and its answer | payment-process, rail-fast | W04 | 4 |
+| W82 | Step handlers `create-order`, `reject-order`, `complete-order` (the parent's own service tasks) | payments | W03b | 0 |
+| W83 | `payment.authorised` correlation endpoint and event, bound to the order | payments | W82 | 1 |
+| W84 | Tenant context on step calls: service token plus `X-Tenant-Id` from the instance, checked by the callee (section 4) | libs, payment-process | W01 | 0 |
 
 ### 11.2 Eligibility
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W07 | Party payment facts API: status, KYC, segment | customer | none |
-| W08 | Rule set pay-eligibility with E1 to E4 rows | payment-process | none |
-| W09 | Subprocess pay-eligibility-v1 | payment-process | W01, W07, W08 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W07 | Party payment facts API: status, KYC, segment | customer | none | 0 |
+| W08 | Rule set pay-eligibility with E1 to E4 rows | payment-process | none | 0 |
+| W09 | Subprocess pay-eligibility-v1 | payment-process | W01, W07, W08 | 0 |
 
 ### 11.3 Account validation
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W10 | Account facts API: status, product, restrictions | ledger | none |
-| W11 | Account relationship and mandate lookup | customer | none |
-| W12 | Proxy lookup record confirmed by lookupId | payments | none |
-| W13 | FAST participant table and account formats | payments | none |
-| W14 | Biller settlement mode, on-us or FAST | payments | none |
-| W15 | Rule sets pay-account-validation and payee confirm | payment-process | none |
-| W16 | Subprocess pay-account-validation-v1, full and recheck | payment-process | W01, W10 to W15 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W10 | Account facts API: status, product, restrictions | ledger | none | 0 |
+| W11 | Account relationship and mandate lookup | customer | none | 0 |
+| W12 | Proxy lookup record confirmed by lookupId | payments | none | 1 |
+| W13 | FAST participant table and account formats | payments | none | 1 |
+| W14 | Biller settlement mode, on-us or FAST | payments | none | 1 |
+| W15 | Rule sets pay-account-validation and payee confirm | payment-process | none | 0 |
+| W16a | Subprocess pay-account-validation-v1, on-us account number, scope FULL | payment-process | W01, W10, W11, W15 | 0 |
+| W16b | pay-account-validation-v1: proxy, bank code and biller methods | payment-process | W16a, W12, W13, W14 | 1 |
+| W16c | pay-account-validation-v1: scope RECHECK | payment-process | W16a | 1 |
 
 ### 11.4 Anti-scam controls
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W17 | Device binding facts for cooling-off | iam | none |
-| W18 | Payee facts: added at, third party flag | customer | none |
-| W19 | Kill switch and operator blocks with lapse | payments | none |
-| W20 | Rule sets pay-cooling-off and pay-scam-signals | payment-process | none |
-| W21 | Subprocess pay-anti-scam-v1 | payment-process | W01, W17 to W20 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W17 | Device binding facts for cooling-off | iam | none | 1 |
+| W18 | Payee facts: added at, third party flag | customer | none | 1 |
+| W19 | Kill switch and operator blocks with lapse | payments | none | 1 |
+| W20 | Rule sets pay-cooling-off and pay-scam-signals | payment-process | none | 1 |
+| W21 | Subprocess pay-anti-scam-v1 | payment-process | W01, W17 to W20 | 1 |
 
 ### 11.5 Limits
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W22 | Atomic limit counter per type and business day | payments | none |
-| W23 | Rule set pay-limits per type, channel, customer | payment-process | none |
-| W24 | Subprocess pay-limit-check-v1 | payment-process | W01, W22, W23 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W22 | Atomic limit counter per type and business day, with reservation expiry time and release by key | payments | none | 1 |
+| W94 | Counter reservation expiry sweep: releases a reservation older than `limitReservationTtl` whose order is terminal and not completed, or never reached `SENT` | payments | W22, W03b | 3 |
+| W23 | Rule set pay-limits per type, channel, customer | payment-process | none | 1 |
+| W24 | Subprocess pay-limit-check-v1 | payment-process | W01, W22, W23 | 1 |
 
 ### 11.6 Screening
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W25 | Screening adapter API and mock server | libs/adapter-sdk | none |
-| W26 | ScreeningPort and HTTP adapter | payment-process | W25 |
-| W27 | Freeze hold type for a true sanctions hit | ledger | none |
-| W28 | Rule set pay-screening, fail closed on instant | payment-process | none |
-| W29 | Subprocess pay-screening-v1 with four-eyes review | payment-process | W01, W26 to W28 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W25 | Screening adapter API and mock server | libs/adapter-sdk | none | 1 |
+| W26 | ScreeningPort and HTTP adapter | payment-process | W25 | 1 |
+| W27 | Freeze hold type for a true sanctions hit | ledger | none | 1 |
+| W28 | Rule set pay-screening, fail closed on instant | payment-process | none | 1 |
+| W29 | Subprocess pay-screening-v1 with four-eyes review | payment-process | W01, W26 to W28 | 1 |
 
 ### 11.7 Authentication
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W30 | Rule set pay-step-up with type and payee triggers | payment-process | none |
-| W31 | Subprocess pay-authentication-v1, 300 s timer | payment-process | W01, W03, W30 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W30 | Rule set pay-step-up with type and payee triggers | payment-process | none | 1 |
+| W31 | Subprocess pay-authentication-v1, 300 s timer, wait pattern of section 3.4 | payment-process | W01, W03a, W30, W79, W83 | 1 |
 
 ### 11.8 Funds reservation
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W32 | Hold expiry, extend and expiry sweep | ledger | none |
-| W33 | Close-of-business policy per tenant, reject | ledger | none |
-| W34 | Subprocess pay-funds-reservation-v1 | payment-process | W01, W32, W33 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W32 | Hold expiry, extend, expiry sweep, and release by key | ledger | none | 0 |
+| W33 | Close-of-business policy per tenant, reject | ledger | none | 0 |
+| W34 | Subprocess pay-funds-reservation-v1 | payment-process | W01, W32, W33 | 0 |
 
 ### 11.9 Route and execute (rail plug-ins)
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W35 | Rail capability registry with maker-checker | payments | W05 |
-| W36 | RailPort client per adapter endpoint | payments | W05, W35 |
-| W37 | Rule sets pay-rail-selection and cut-off | payment-process | W35 |
-| W38 | Dispatcher generator for pay-route-and-execute-v1 | tools, payment-process | W01, W37 |
-| W39 | Subprocess pay-rail-onus-v1 | payment-process | W01, W16 |
-| W40 | Rail adapter test kit for /rail/v1 | libs/adapter-sdk | W05 |
-| W41 | rail-fast: pacs.008 out, pacs.002 in, timeout | rail-fast | W05, W40 |
-| W42 | rail-fast: SGQR decode and PayNow CAS lookup | rail-fast | W40 |
-| W43 | Execute command and rail outcome events | payments | W36, W41 |
-| W44 | Subprocess pay-rail-fast-v1 with rail timer | payment-process | W01, W43 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W35a | Rail capability registry with maker-checker | payments | W05 | 2 |
+| W35b | Publish `payments.rail-capability.activated.v1` from the registry | payments | W35a | 2 |
+| W88 | Consume the capability event into the read model in `payment-process` | payment-process | W35b | 2 |
+| W36 | RailPort client per adapter endpoint | payments | W05, W35a | 2 |
+| W37 | Rule sets pay-rail-selection and cut-off | payment-process | W88 | 2 |
+| W38a | Dispatcher generator for pay-route-and-execute-v1 | tools | W01, W37 | 2 |
+| W38b | Deploy the generated dispatcher per tenant through maker-checker, with a regenerate-on-rail-change check | payment-process | W38a, W39, W44 | 2 |
+| W39 | Subprocess pay-rail-onus-v1 (ledger creditor re-check, booking is the posting) | payment-process | W01, W10 | 0 |
+| W40 | Rail adapter test kit for /rail/v1 | libs/adapter-sdk | W05 | 2 |
+| W41a | rail-fast: pacs.008 out, `POST /rail/v1/credit-transfers` returns 202 SENT | rail-fast | W05, W40 | 2 |
+| W41b | rail-fast: pacs.002 in, accepted and rejected events | rail-fast | W41a | 2 |
+| W41c | FAST simulator modes: immediate answer, delayed answer, no answer, reject | rail-fast | W41a | 2 |
+| W42 | rail-fast: SGQR decode and PayNow CAS lookup | rail-fast | W40 | 2 |
+| W43 | Execute command and rail outcome events | payments | W36, W41b | 2 |
+| W44 | Subprocess pay-rail-fast-v1 with rail timer, wait pattern of section 3.4 | payment-process | W01, W43, W79 | 2 |
 
 ### 11.10 Posting and core sync
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W45 | Posting schemes per rail and GL mapping | ledger | none |
-| W46 | Suspense posting when core refuses after accept | ledger | W45 |
-| W47 | Core sync state, queryPosting and sync events | ledger | none |
-| W48 | Subprocess pay-posting-v1 | payment-process | W01, W45, W46 |
-| W49 | Subprocess pay-core-sync-v1 | payment-process | W01, W47 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W45 | Posting schemes per rail and GL mapping | ledger | none | 0 |
+| W46 | Suspense posting when core refuses after accept | ledger | W45 | 3 |
+| W47 | Core sync state, queryPosting, sync status read and sync events | ledger | none | 2 |
+| W48a | Subprocess pay-posting-v1: POSTED path, ONUS_TRANSFER and ONUS_BILL | payment-process | W01, W45 | 0 |
+| W48b | pay-posting-v1: FAST_OUT and SYNC_PENDING | payment-process | W48a, W47 | 2 |
+| W48c | pay-posting-v1: SUSPENSE path | payment-process | W48a, W46 | 3 |
+| W49 | Subprocess pay-core-sync-v1: read first, then message or poll timer | payment-process | W01, W47, W79 | 2 |
 
 ### 11.11 Notify and alerts
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W50 | Notification adapter API and mock server | libs/adapter-sdk | none |
-| W51 | Alerts module with NotificationPort | customer | W50 |
-| W52 | High-risk activity alerts to old and new contact | customer | W51 |
-| W53 | Rule set pay-notification | payment-process | none |
-| W54 | Subprocess pay-notify-v1 | payment-process | W01, W51, W53 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W50 | Notification adapter API and mock server | libs/adapter-sdk | none | 0 |
+| W51 | Alerts module with NotificationPort | customer | W50 | 0 |
+| W52 | High-risk activity alerts to old and new contact | customer | W51 | 5 |
+| W53 | Rule set pay-notification | payment-process | none | 0 |
+| W54 | Subprocess pay-notify-v1 | payment-process | W01, W51, W53 | 0 |
 
 ### 11.12 Compensation, unknown outcome and repair
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W55 | Release limit counter by reservation id | payments | W22 |
-| W56 | Subprocess pay-compensation-v1, reverse order | payment-process | W01, W32, W55 |
-| W57 | rail-fast: pacs.028 status enquiry | rail-fast | W41 |
-| W58 | Status enquiry command and UNKNOWN state | payments | W43, W57 |
-| W59 | Subprocess pay-unknown-outcome-v1 | payment-process | W01, W32, W58 |
-| W60 | Rule sets pay-unknown-resolution and repair actions | payment-process | none |
-| W61 | Subprocess pay-repair-v1 with maker and checker | payment-process | W01, W60 |
-| W62 | Repair queue and four-eyes actions in back office | backoffice-bff | W61 |
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W55 | Release limit counter by reservation id or by key | payments | W22 |1 |
+| W56 | Subprocess pay-compensation-v1, reverse order, ids from `reservations` or keys derived for each stage that may have started | payment-process | W01, W32, W55 |1 |
+| W57 | rail-fast: pacs.028 status enquiry | rail-fast | W41a | 3 |
+| W58 | Status enquiry command and UNKNOWN state | payments | W43, W57 | 3 |
+| W59 | Subprocess pay-unknown-outcome-v1 | payment-process | W01, W32, W58 | 3 |
+| W60 | Rule sets pay-unknown-resolution and repair actions | payment-process | none | 3 |
+| W61a | Subprocess pay-repair-v1: maker and checker tasks, SLA escalation timer, outcomes | payment-process | W01, W60 | 3 |
+| W61b | pay-repair-v1 actions: release hold, force complete, return, write to suspense, and `RETRY_STAGE` with the occurrence bump of section 4 | payment-process | W61a, W56, W58 | 3 |
+| W61c | Repair retry test: rejected execute, retry, second pacs.008 with a new message id and the same uetr; the old key still replays the rejection | payment-process | W61b, W44 | 3 |
+| W62 | Repair queue and four-eyes actions in back office | backoffice-bff | W61a | 3 |
+| W85 | Process trace API `GET /process/v1/payments/{id}/trace`: case, children by business key, order status, rule decisions | payment-process | W03a, W06a | 3 |
+| W86 | Back-office trace page `GET /v1/payments/{id}/trace` (the Q4 default and the only cockpit link) | backoffice-bff | W85 | 3 |
 
-### 11.13 Inbound credits
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W63 | rail-fast: inbound pacs.008 and pacs.002 answer | rail-fast | W41 |
-| W64 | Inbound credit record, accept and reject | payments | W63 |
-| W65 | Inbound and unapplied posting schemes | ledger | W45 |
-| W66 | rail-fast: pacs.004 return for unapplied credit | rail-fast | W63 |
-| W67 | Parent payment-inbound-credit reusing subprocesses | payment-process | W16, W29, W48, W61, W64, W65 |
+### 11.13 Parent `payment-order`
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W06a | Parent skeleton: create-order, eligibility, validation, reservation, a fixed dispatcher with the on-us rail only, posting, notify, complete or reject. Default flows go to a repair stub | payment-process | W01, W02, W03a, W82, W09, W16a, W34, W39, W48a, W54, W84 | 0 |
+| W06b | Parent: add anti-scam, limits and screening, and the compensation call on refusal | payment-process | W06a, W21, W24, W29, W56 | 1 |
+| W06c | Parent: add authentication and the re-validation (`occurrence` 2) | payment-process | W06a, W16c, W31 | 1 |
+| W06d | Parent: add unknown outcome, core sync, the retry gateway and the real repair call | payment-process | W06a, W49, W59, W61b | 3 |
+| W06e | Parent: stage timeout boundary on each call activity, profile `stageTimeouts`, and the crash-in-child test | payment-process | W06d, W94 | 3 |
 
-### 11.14 Reconciliation (minimal)
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W68 | Sub-ledger to core match and ageing report | ledger | W47 |
-| W69 | Executions to FAST cycle report match | payments | W43 |
+### 11.14 Inbound credits
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W63 | rail-fast: inbound pacs.008 and pacs.002 answer | rail-fast | W41b, W81 | 4 |
+| W64 | Inbound credit record, accept and reject | payments | W63 | 4 |
+| W65 | Inbound and unapplied posting schemes | ledger | W45 | 4 |
+| W66 | rail-fast: pacs.004 return for unapplied credit | rail-fast | W63 | 4 |
+| W67a | Parent payment-inbound-credit: validation, screening, accept or reject | payment-process | W16a, W29, W64, W81 | 4 |
+| W67b | Inbound parent: posting, unapplied and the repair return | payment-process | W67a, W48a, W65, W61a, W66 | 4 |
+| W67c | Inbound answer budget gate: measured p99 under the receiving-bank timeout | payment-process | W67b | 4 |
 
-### 11.15 Bank profile and plug-and-play proof
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W70 | Bank profile schema and apply-profile tool | tools | W35, W38 |
-| W71 | Profile bank-a as the Singapore default | profiles | W70 |
-| W72 | Rule set pay-reason-mapping per tenant | payment-process | none |
-| W73 | Method list per tenant in payments-bff | payments-bff | W70 |
-| W74 | Second profile bank-b and zero-change parent test | profiles, tests | W71 |
+### 11.15 Reconciliation (minimal)
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W68 | Sub-ledger to core match and ageing report | ledger | W47 | 5 |
+| W69 | Executions to FAST cycle report match | payments | W43 | 5 |
 
-### 11.16 Contract tests
-| Id | Item | Service | Needs |
-|---|---|---|---|
-| W75 | Contracts: process to customer and iam | payment-process | W07, W11, W17, W18 |
-| W76 | Contracts: process to payments, new operations | payment-process | W22, W43 |
-| W77 | Contracts: process to ledger, new operations | payment-process | W10, W32, W45 |
-| W78 | Event contracts for rail, order and core sync | rail-fast, payments, ledger | W43, W47, W63 |
+### 11.16 Bank profile, tenant, seed data, demo and acceptance
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W70 | Bank profile schema and apply-profile tool | tools | W35a, W38a | 5 |
+| W71 | Profile bank-a as the Singapore default | profiles | W70 | 5 |
+| W72 | Rule set pay-reason-mapping per tenant | payment-process | none | 5 |
+| W73 | Method list per tenant in payments-bff | payments-bff | W70 | 5 |
+| W74a | Second profile bank-b | profiles | W71 | 5 |
+| W74b | Zero-change parent test `SecondBankZeroChangeTest` | tests | W74a, W89b, W90, W06d | 5 |
+| W89a | Tenant and realm records for bank-b | iam | none | 5 |
+| W89b | Tenant provisioning script: tenant records in payments, ledger, customer | tools | W89a | 5 |
+| W90 | Test checker identity: a service account with the checker role, scoped to one tenant, audited, enabled only by a non-production flag, so `apply-profile.sh` runs unattended in tests | iam | none | 5 |
+| W91a | Seed data for bank-a: parties, accounts, payees, limits | customer, ledger | none | 0 |
+| W91b | Seed data for bank-b | customer, ledger | W89b | 5 |
+| W92 | Scripted payment demo: on-us, FAST, unknown and repair, second bank | demo | W93b | 5 |
+| W93a | Skeleton acceptance: on-us transfer end to end, replay and refusal | tests | W06a, W91a | 0 |
+| W93b | Full acceptance pack across the six paths of section 5, on both tenants | tests | W06e, W67c, W74b, W91b | 5 |
+| W96 | Raise EG-1 to EG-7 as issues on the engine project | engine project | none | 0 |
 
-**Count: 78 items.** The critical path runs W01 to W06, then W35 and W36, then W41, W43 and W44, then W57 to W59, then W70 and W74.
+### 11.17 Contract tests
+| Id | Item | Service | Needs | Slice |
+|---|---|---|---|---|
+| W75 | Contracts: process to customer and iam | payment-process | W07, W11, W17, W18 | 1 |
+| W76 | Contracts: process to payments, new operations | payment-process | W22, W43, W82 | 2 |
+| W77 | Contracts: process to ledger, new operations | payment-process | W10, W32, W45 | 2 |
+| W78a | Event contracts for rail events (accepted, rejected, received) | rail-fast | W41b, W63 | 4 |
+| W78b | Event contracts for order events and the capability event | payments | W43, W35b | 2 |
+| W78c | Event contracts for core sync events | ledger | W47 | 2 |
+
+**Count: 117 items** (the first draft had 78: oversized and cross-service items are split, and the missing trace, step handlers, capability event, tenant provisioning, checker identity, seed data, demo and acceptance items are added).
+
+**Critical path.** W01, W79, W06a, then W41a and W41b, W43, W44, then W06d (with W59 and W61a to W61b), W06e, W74b, W93b. Slices 1 and 2 run in parallel once slice 0 is merged, because they share only W01 and W82. The delivery lead sizes the days; this document gives the order and the dependencies only.
 
 ## 12. Open questions
 
@@ -768,5 +881,5 @@ Each id is one issue. "Needs" lists the ids that must merge first. Grouping foll
 | Q1 | **Decision needed (product owner, before production).** History level, daily partitions and retention for child instances (section 9) | Product owner | Full history in the MVP, because volumes are small |
 | Q2 | Raise engine gaps EG-1 to EG-7 on the engine project; which go into the engine's next release? | Engine maintainers | Workarounds of ADR-0007 |
 | Q3 | FAST receiving-bank answer timeout and pacs.028 retry rules [VERIFY] | Banking domain | 20 s outbound timer, 3 enquiries at 30 s intervals [A] |
-| Q4 | Does the cockpit search find children by the business-key prefix `paymentId/`? [VERIFY]; if not, a back-office trace page joins them | Process team | Back-office trace page `GET /v1/payments/{id}/trace` lists the children |
+| Q4 | Does the cockpit search find children by the business-key prefix `paymentId/`? [VERIFY]; if not, a back-office trace page joins them | Process team | Back-office trace page `GET /v1/payments/{id}/trace` lists the children (W85, W86) |
 | Q5 | NAPAS and VietQR scheme details for the worked example [VERIFY] | Banking domain | Example only; nothing is built for Vietnam in the MVP |

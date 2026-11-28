@@ -82,9 +82,12 @@ A rail or a method is a plug-in made of three parts: an adapter that implements 
 ### D2. Contract rules for every subprocess
 1. **Inputs.** Only the declared inputs go in. Every subprocess receives the envelope `paymentId`, `uetr`, `tenantProfileVersion`, `paymentType`, `channel` and `occurrence`, plus its own inputs.
 2. **Outputs.** Exactly one output goes back: `result = { outcome, reasonCode, decisions[], facts }`. `decisions` lists the rule set, version and rule id of every decision taken. Business refusals are outcome values. The parent routes on `result.outcome`, and every gateway after a call has a default flow to `pay-repair-v1`, so an unknown outcome never gets lost.
-3. **BPMN errors.** A subprocess raises no BPMN error to its parent, because the engine does not propagate one (engine gap EG-1). Technical failure stays an incident in the child, where the cockpit shows it. A child that ends `FAILED` reaches the parent as `CHILD_FAILED`, and an error boundary on the call routes it to `pay-repair-v1`. The refusal codes are reserved now as BPMN error codes. When EG-1 is fixed they can become thrown errors without changing the contract.
-4. **Idempotency.** Every remote step uses a deterministic key `{paymentId}:{subprocess}:{step}:{occurrence}`, never the engine job id. A retried child is a new instance with new job ids, so a job-id key would place a second hold. The POC's job-id keys move to this scheme.
-5. **Reservations.** Every reservation is returned in `result.facts` (`limitReservationId`, `holdId`) and recorded by the parent in its `reservations` variable. Only `pay-compensation-v1` undoes them.
+3. **BPMN errors.** A subprocess raises no BPMN error to its parent, because the engine does not propagate one (engine gap EG-1). Technical failure stays an incident in the child, where the cockpit shows it. The parent does not wait on it for ever: every call activity has an interrupting timer boundary (`stageTimeouts` in the profile, default 60 s) that routes to `pay-repair-v1`, and a late result from the child is dropped. A child that ends `FAILED` reaches the parent as `CHILD_FAILED`, and an error boundary on the call routes it to `pay-repair-v1`. The refusal codes are reserved now as BPMN error codes. When EG-1 is fixed they can become thrown errors without changing the contract.
+4. **Idempotency.** Every remote step uses a deterministic key `{paymentId}:{subprocess}:{step}:{occurrence}`, never the engine job id. `occurrence` is an attempt counter per subprocess in the case. A crash or redelivery keeps it (the key replays). The parent advances it for a deliberate second call, and `pay-repair-v1` advances it with `RETRY_STAGE`, so a repair retry is a new attempt with a new key. A rail retry sends `{uetr}-{railAttempt}` as the scheme message id and never changes the `uetr`. A retried child is a new instance with new job ids, so a job-id key would place a second hold. The POC's job-id keys move to this scheme.
+5. **Reservations.** Every reservation is returned in `result.facts` (`limitReservationId`, `holdId`). The parent builds its `reservations` input from the persisted stage outputs when it calls compensation or repair (spike W80, with a fallback step). Only `pay-compensation-v1` undoes them. Release also works by the originating key, because a child can crash after the ledger call and before its result. A hold expiry sweep (ledger) and a counter reservation expiry sweep (`payments`) are the last defence.
+6. **Waiting.** A message catch is armed on a branch forked in the same transaction as the send, so an immediate answer is never lost. A timer ends in an authoritative read (status enquiry, order, sync status), never in failure. Engine behaviour for an early message is verified by spike W79; the fallback is a poll loop (design document section 3.4).
+7. **Ownership.** `payments` owns and serves the order state. The process keeps `stage`, `attempts` and `reservations`, and reads the order status through from `payments`.
+8. **Overrides.** An override shares the base key, so a base upgrade retires it (EG-3). A base release is never deployed alone into a tenant that has an override of that key: the rebased override is deployed instead, and CI fails a release while an override has a stale `baseVersion`.
 
 ### D3. Three axes and the plug-in contract
 - **Type** (internal, P2P, bill, inbound) is a payment-type record in `payments` (ADR-0003). It names its family parent, its allowed methods and its rule rows.
@@ -133,6 +136,7 @@ Code changes are allowed only in adapters. Each bank-specific item goes in one o
   - hold expiry;
   - rail timeouts and status enquiry retries;
   - the repair SLA;
+  - stage timeouts, the counter reservation TTL and the core-sync poll interval;
   - error-code mapping (`pay-reason-mapping`);
   - adapter selection per port;
   - the ledger's GL mapping;
@@ -144,7 +148,7 @@ Code changes are allowed only in adapters. Each bank-specific item goes in one o
 1. **Parent of call activities, outcomes as data, rail and method plug-ins, bank profile applied through APIs (chosen).**
    - Pros: each stage is written and tested once. A second bank is a profile and no code. A new rail is one adapter, one subprocess and one profile entry. Every child is visible in the cockpit as its own instance.
    - Cons: about 13 instances per payment instead of 1; a job hop per call; contract discipline is needed, enforced by lint rules and contract tests; the dispatcher must be generated.
-   - Cost: it fits inside the MVP plan; the 78 build items are in design document section 11.
+   - Cost: it fits inside the MVP plan; the 117 build items, in six slices that start with a walking skeleton, are in design document section 11.
 2. **Embedded subprocesses inside one `payment-order` definition.**
    - Pros: one instance, no job hop per stage, and BPMN errors propagate natively inside one instance.
    - Cons: a stage cannot be reused by `payment-inbound-credit` or by a later batch family without copying it, and a bank cannot replace one stage without replacing the whole definition.
@@ -190,7 +194,7 @@ Code changes are allowed only in adapters. Each bank-specific item goes in one o
   - **EG-7.** The call result is always delivered by a polled job, so latency equals the poll interval when idle. *Request:* resume the parent in the same transaction when the child ends there, or wake the poller on commit.
 - **Obligations if accepted**
   - Architecture keeps the contract table, the profile schema and the rail adapter API current.
-  - The backend engineer builds the work breakdown in design document section 11.
+  - The backend engineer builds the work breakdown in design document section 11, slice by slice.
   - QA builds the subprocess contract kit and the "second bank, zero parent change" test.
   - The delivery lead creates the issues from section 11.
   - The engine gaps EG-1 to EG-7 are raised on the engine project.
