@@ -14,6 +14,7 @@ import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Function;
 import org.springframework.web.client.RestClientResponseException;
@@ -134,6 +135,37 @@ public final class PaymentProcessSteps {
     private static String serviceTenantId(ServiceCall call) {
         String explicit = text(call.inputs(), "tenantId");
         return explicit != null ? explicit : call.tenantId();
+    }
+
+    public static ServiceTaskHandler buildReservations() {
+        return new Local("case.buildReservations", call -> {
+            Map<String, Object> ids = new LinkedHashMap<>();
+            collectReservationIds(call.inputs().get("reservations"), ids);
+            for (String stage : new String[] { "limit", "reserve", "screen" }) {
+                Object stageResult = call.inputs().get(stage);
+                if (stageResult instanceof Map<?, ?> m && m.get("facts") instanceof Map<?, ?> facts) {
+                    collectReservationIds(facts, ids);
+                }
+            }
+            for (String key : new String[] { "limitReservationId", "reservationId", "holdId", "freezeHoldId" }) {
+                String value = text(call.inputs(), key);
+                if (value != null) {
+                    ids.put(key, value);
+                }
+            }
+            return HandlerResult.completed(ids);
+        });
+    }
+
+    private static void collectReservationIds(Object rawMap, Map<String, Object> target) {
+        if (rawMap instanceof Map<?, ?> map) {
+            map.forEach((k, v) -> {
+                String key = String.valueOf(k);
+                if (key.endsWith("Id") && v != null && !v.toString().isBlank()) {
+                    target.put(key, v);
+                }
+            });
+        }
     }
 
     private static String stepKey(AdapterCall call, String defaultStep, String fallbackId) {

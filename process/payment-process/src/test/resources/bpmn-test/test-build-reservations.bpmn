@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_test-build-reservations" targetNamespace="urn:horus-bank:test"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:process id="test-build-reservations" isExecutable="true">
+    <bpmn:startEvent id="start"/>
+    <bpmn:serviceTask id="build" horus:handler="case.buildReservations" horus:resultVariable="reservations">
+      <bpmn:extensionElements>
+        <horus:input name="limit" value="${instance.limit}"/>
+        <horus:input name="reserve" value="${instance.reserve}"/>
+        <horus:input name="screen" value="${instance.screen}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:callActivity id="compensate" calledElement="spike-release-map">
+      <bpmn:extensionElements>
+        <horus:input name="reservations" value="${instance.reservations}"/>
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:endEvent id="end"/>
+    <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="build"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="build" targetRef="compensate"/>
+    <bpmn:sequenceFlow id="f3" sourceRef="compensate" targetRef="end"/>
+  </bpmn:process>
+</bpmn:definitions>
