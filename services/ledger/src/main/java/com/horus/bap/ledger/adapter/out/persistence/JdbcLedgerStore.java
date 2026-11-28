@@ -103,7 +103,15 @@ public class JdbcLedgerStore implements LedgerStore {
     }
 
     private static Account account(ResultSet rs, int n) throws SQLException {
+        String rawRestrictions = rs.getString("restrictions");
+        List<String> restrictions = (rawRestrictions == null || rawRestrictions.isBlank())
+                ? List.of()
+                : java.util.Arrays.stream(rawRestrictions.split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList();
         return new Account(rs.getString("tenant_id"), rs.getString("account_id"), rs.getString("party_id"),
-                rs.getString("core_account_id"), rs.getString("name"), rs.getString("masked_number"), rs.getString("currency").trim());
+                rs.getString("core_account_id"), rs.getString("name"), rs.getString("masked_number"),
+                rs.getString("currency").trim(), rs.getString("status"), rs.getString("product_code"), restrictions);
     }
 }

@@ -222,4 +222,18 @@ class LedgerApiTest {
     void noTokenIsUnauthorised() throws Exception {
         mvc.perform(get("/api/v1/accounts")).andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void accountFactsReturnsStatusProductAndRestrictionsForSeededAccountAnd404WhenUnknown() throws Exception {
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/facts").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.accountId").value(SATISH_EVERYDAY))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.productCode").value("EVERYDAY"))
+                .andExpect(jsonPath("$.restrictions.length()").value(0));
+
+        mvc.perform(get("/api/v1/accounts/acc_01JD00000000000000009999ZZ/facts").with(service()))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+    }
 }

@@ -14,5 +14,7 @@ public interface AccountQuery {
 
     AccountView balanceOf(String tenantId, String partyId, String accountId);
 
+    Account factsOf(String tenantId, String accountId);
+
     Journal journal(String tenantId, String journalId);
 }
