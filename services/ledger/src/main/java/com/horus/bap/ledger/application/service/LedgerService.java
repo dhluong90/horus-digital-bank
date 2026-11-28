@@ -3,6 +3,7 @@ package com.horus.bap.ledger.application.service;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.ledger.application.port.in.AccountQuery;
 import com.horus.bap.ledger.application.port.in.HoldUseCase;
+import com.horus.bap.ledger.application.port.in.TenantPolicyUseCase;
 import com.horus.bap.ledger.application.port.out.CorePort;
 import com.horus.bap.ledger.application.port.out.EventPublisher;
 import com.horus.bap.ledger.application.port.out.LedgerStore;
@@ -10,6 +11,7 @@ import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.HoldState;
 import com.horus.bap.ledger.domain.model.Journal;
+import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -22,7 +24,7 @@ import java.util.function.Supplier;
  * core call carries the caller's idempotency key, so a retry after a crash moves no money twice. Idempotent replay of
  * the whole request is done in front of this class.
  */
-public class LedgerService implements HoldUseCase, AccountQuery {
+public class LedgerService implements HoldUseCase, AccountQuery, TenantPolicyUseCase {
 
     private final LedgerStore store;
     private final CorePort core;
@@ -45,8 +47,12 @@ public class LedgerService implements HoldUseCase, AccountQuery {
     public Hold place(PlaceHold c) {
         Account account = store.account(c.tenantId(), c.accountId())
                 .orElseThrow(() -> new NotFound("ACCOUNT_NOT_FOUND", "Account " + c.accountId() + " not found"));
-        CorePort.CoreHold coreHold = viaCore(() -> core.placeHold(c.key(), account.coreAccountId(), c.amount(), c.paymentId()));
         Instant now = clock.instant();
+        TenantPolicy policy = policyOf(c.tenantId());
+        if (policy.isClosedAt(now) && policy.rejectsWhenClosed()) {
+            throw new CoreClosed("The bank core is in close-of-business for tenant " + c.tenantId());
+        }
+        CorePort.CoreHold coreHold = viaCore(() -> core.placeHold(c.key(), account.coreAccountId(), c.amount(), c.paymentId()));
         Instant expiresAt = c.expiresAt() != null ? c.expiresAt() : now.plusSeconds(86_400);
         Hold hold = new Hold(c.tenantId(), holdIds.get(), c.paymentId(), c.accountId(), c.amount(), HoldState.PLACED,
                 coreHold.coreHoldId(), now, c.key(), expiresAt);
@@ -178,6 +184,19 @@ public class LedgerService implements HoldUseCase, AccountQuery {
     public Journal journal(String tenantId, String journalId) {
         return store.journal(tenantId, journalId)
                 .orElseThrow(() -> new NotFound("JOURNAL_NOT_FOUND", "Journal " + journalId + " not found"));
+    }
+
+    @Override
+    public TenantPolicy policyOf(String tenantId) {
+        return store.tenantPolicy(tenantId).orElseGet(() -> TenantPolicy.openDefault(tenantId));
+    }
+
+    @Override
+    public TenantPolicy configure(ConfigureCobPolicy command) {
+        TenantPolicy policy = new TenantPolicy(command.tenantId(), command.timeZone(), command.cobOpen(),
+                command.cobStart(), command.cobEnd(), command.cobPolicy());
+        store.upsertTenantPolicy(policy);
+        return policy;
     }
 
     private AccountView view(Account account) {

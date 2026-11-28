@@ -30,6 +30,7 @@ public class FakeCore implements CorePort {
         balance.put("100-200002-9", 1000000L);
         balance.put("100-300001-5", 30000L);
         balance.put("100-300002-3", 200000L);
+        balance.put("100-400001-1", 500000L);
     }
 
     public long balanceOf(String id) {

@@ -8,8 +8,10 @@ import com.horus.bap.ledger.domain.model.Hold;
 import com.horus.bap.ledger.domain.model.HoldState;
 import com.horus.bap.ledger.domain.model.Journal;
 import com.horus.bap.ledger.domain.model.JournalLine;
+import com.horus.bap.ledger.domain.model.TenantPolicy;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -113,6 +115,32 @@ public class JdbcLedgerStore implements LedgerStore {
     public void markJournalPosted(Journal j) {
         jdbc.sql("UPDATE led_journal SET status = 'POSTED', core_sync = 'SYNCED', core_reference = ?, posted_at = ? WHERE tenant_id = ? AND journal_id = ?")
                 .params(j.coreReference(), Timestamp.from(j.postedAt()), j.tenantId(), j.journalId()).update();
+    }
+
+    @Override
+    public Optional<TenantPolicy> tenantPolicy(String tenantId) {
+        return jdbc.sql("SELECT * FROM led_tenant_policy WHERE tenant_id = ?").params(tenantId)
+                .query((rs, n) -> {
+                    Time start = rs.getTime("cob_start");
+                    Time end = rs.getTime("cob_end");
+                    return new TenantPolicy(rs.getString("tenant_id"), rs.getString("time_zone"),
+                            rs.getBoolean("cob_open"), start == null ? null : start.toLocalTime(),
+                            end == null ? null : end.toLocalTime(), rs.getString("cob_policy"));
+                }).optional();
+    }
+
+    @Override
+    public void upsertTenantPolicy(TenantPolicy p) {
+        jdbc.sql("INSERT INTO led_tenant_policy (tenant_id, time_zone, cob_open, cob_start, cob_end, cob_policy) "
+                        + "VALUES (?, ?, ?, ?, ?, ?) "
+                        + "ON CONFLICT (tenant_id) DO UPDATE SET time_zone = EXCLUDED.time_zone, "
+                        + "cob_open = EXCLUDED.cob_open, cob_start = EXCLUDED.cob_start, "
+                        + "cob_end = EXCLUDED.cob_end, cob_policy = EXCLUDED.cob_policy")
+                .params(p.tenantId(), p.timeZone(), p.cobOpen(),
+                        p.cobStart() == null ? null : Time.valueOf(p.cobStart()),
+                        p.cobEnd() == null ? null : Time.valueOf(p.cobEnd()),
+                        p.cobPolicy())
+                .update();
     }
 
     private Journal journal(ResultSet rs) throws SQLException {
