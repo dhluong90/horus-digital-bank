@@ -30,7 +30,7 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     }
 
     @Override
-    public List<OwnedAccount> accountsOf(String customerToken) {
+    public List<OwnedAccount> accountsOf(String tenantId, String customerId) {
         return List.of(new OwnedAccount(EVERYDAY, "SGD"), new OwnedAccount(SAVINGS, "SGD"));
     }
 

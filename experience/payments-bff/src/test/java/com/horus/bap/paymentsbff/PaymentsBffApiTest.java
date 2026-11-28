@@ -62,7 +62,7 @@ class PaymentsBffApiTest {
 
     @Test
     void aTransferIsAcceptedWith202AndTheCallersKeyReachesTheProcess() throws Exception {
-        when(process.start(any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        when(process.start(any(), any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.PENDING, false));
         mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(header().string("Location", "/v1/payments/" + PMT));
@@ -70,7 +70,7 @@ class PaymentsBffApiTest {
 
     @Test
     void aReplayIsAnswered202WithTheReplayHeader() throws Exception {
-        when(process.start(any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.COMPLETED, true));
+        when(process.start(any(), any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.COMPLETED, true));
         mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isAccepted()).andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.paymentId").value(PMT));
     }
@@ -84,19 +84,19 @@ class PaymentsBffApiTest {
 
     @Test
     void theProcessCodesPassThrough() throws Exception {
-        when(process.start(any(), eq("key-3"), any())).thenThrow(new Refused(422, "ACCOUNT_NOT_OWNED", "Not your account."));
+        when(process.start(any(), any(), eq("key-3"), any())).thenThrow(new Refused(422, "ACCOUNT_NOT_OWNED", "Not your account."));
         mvc.perform(post("/v1/payments").with(alice()).header("Idempotency-Key", "key-3").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_OWNED"));
     }
 
     @Test
     void aPendingPaymentAsksThePollerToWaitAndARejectedOneCarriesItsReason() throws Exception {
-        when(process.find(any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING, "OWN_TRANSFER", E, S,
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING, "OWN_TRANSFER", E, S,
                 Money.ofMinor("SGD", 20000), null, null, null, Instant.parse("2026-11-27T09:12:44Z"), null)));
         mvc.perform(get("/v1/payments/" + PMT).with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(header().string("Retry-After", "1"));
         String other = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB";
-        when(process.find(any(), eq(other))).thenReturn(Optional.of(new PaymentStatus(other, State.REJECTED, "OWN_TRANSFER", E, S,
+        when(process.find(any(), any(), eq(other))).thenReturn(Optional.of(new PaymentStatus(other, State.REJECTED, "OWN_TRANSFER", E, S,
                 Money.ofMinor("SGD", 350000), null, "LIMIT_EXCEEDED", "This payment would take today's total above your daily limit.",
                 Instant.parse("2026-11-27T09:14:02Z"), null)));
         mvc.perform(get("/v1/payments/" + other).with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
@@ -105,7 +105,7 @@ class PaymentsBffApiTest {
 
     @Test
     void anUnknownPaymentIs404() throws Exception {
-        when(process.find(any(), eq(PMT))).thenReturn(Optional.empty());
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.empty());
         mvc.perform(get("/v1/payments/" + PMT).with(alice())).andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }

@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.Correlation;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;

@@ -34,7 +34,7 @@ class PaymentController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
     ResponseEntity<Accepted> start(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentCommand b) {
         if (b == null || b.paymentType() == null || b.debtorAccountId() == null || b.creditorAccountId() == null
                 || b.instructedAmount() == null || b.instructedAmount().currency() == null) {
@@ -52,7 +52,7 @@ class PaymentController {
         String text = String.join("|", b.paymentType(), b.debtorAccountId(), b.creditorAccountId(), b.instructedAmount().currency(),
                 String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance), String.valueOf(b.endToEndId()));
         Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key, text, 202, Accepted.class,
-                () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, caller.token(), b.paymentType(),
+                () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(),
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
@@ -64,7 +64,7 @@ class PaymentController {
     }
 
     @GetMapping("/{paymentId}")
-    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
     CaseDto get(@PathVariable String paymentId) {
         Caller caller = Caller.current();
         return CaseDto.of(payments.get(caller.tenantId(), caller.customerId(), paymentId));

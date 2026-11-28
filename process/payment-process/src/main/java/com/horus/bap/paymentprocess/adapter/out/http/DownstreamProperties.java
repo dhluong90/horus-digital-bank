@@ -21,6 +21,6 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("payment-process.downstream")
 public record DownstreamProperties(@NotBlank String paymentsUrl, @NotBlank String ledgerUrl, String tokenUri,
-                                   @DefaultValue("services") String clientId, String clientSecret,
+                                   @DefaultValue("payment-process-svc") String clientId, String clientSecret,
                                    @DefaultValue("2s") Duration connectTimeout, @DefaultValue("10s") Duration readTimeout) {
 }

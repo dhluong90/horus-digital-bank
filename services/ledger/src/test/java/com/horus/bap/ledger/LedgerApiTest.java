@@ -78,13 +78,13 @@ class LedgerApiTest {
 
     static RequestPostProcessor service() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
-                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_payments:write"),
-                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_payments:read"));
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.write"),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
     }
 
     static RequestPostProcessor alice() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
-                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_accounts:read"));
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
     }
 
     private String hold(String key, String account, long minor) throws Exception {
@@ -105,6 +105,21 @@ class LedgerApiTest {
                 .andExpect(jsonPath("$.data[0].name").value("Everyday"))
                 .andExpect(jsonPath("$.data[0].balance.amountMinor").value(500000))
                 .andExpect(jsonPath("$.data[1].balance.amountMinor").value(1000000));
+    }
+
+    @Test
+    void aServiceTokenWithOnBehalfActsForTheCustomerNamedInTheHeader() throws Exception {
+        var bff = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+        mvc.perform(get("/api/v1/accounts").with(bff).header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-1001"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
+    }
+
+    @Test
+    void theCustomerHeaderIsIgnoredWithoutOnBehalfSoNobodyCanNameAnotherCustomer() throws Exception {
+        mvc.perform(get("/api/v1/accounts").with(service()).header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-1001"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CUSTOMER_MISSING"));
     }
 
     @Test

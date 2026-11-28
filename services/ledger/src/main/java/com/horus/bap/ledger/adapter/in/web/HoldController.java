@@ -37,7 +37,7 @@ class HoldController {
     }
 
     @PostMapping("/holds")
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
     ResponseEntity<HoldDto> place(@RequestHeader("Idempotency-Key") String key, @RequestBody HoldRequest body) {
         if (body == null || body.paymentId() == null || body.accountId() == null || body.amount() == null) {
             throw ProblemException.validation("body", "paymentId, accountId and amount are required");
@@ -53,7 +53,7 @@ class HoldController {
     }
 
     @PostMapping("/holds/{holdId}:capture")
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
     ResponseEntity<JournalDto> capture(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key,
                                        @RequestBody CaptureRequest body) {
         if (body == null || body.creditAccountId() == null) {
@@ -66,7 +66,7 @@ class HoldController {
     }
 
     @PostMapping("/holds/{holdId}:release")
-    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
     ResponseEntity<HoldDto> release(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key) {
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "releaseHold", key, "release|" + holdId, 200, HoldDto.class,
@@ -74,7 +74,7 @@ class HoldController {
     }
 
     @GetMapping("/journals/{journalId}")
-    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.read')")
     JournalDto journal(@PathVariable String journalId) {
         return JournalDto.of(query.journal(Caller.current().tenantId(), journalId));
     }

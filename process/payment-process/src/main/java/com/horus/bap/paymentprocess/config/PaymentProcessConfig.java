@@ -8,7 +8,7 @@ import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
 import com.horus.bap.paymentprocess.adapter.out.http.RestAccountDirectory;
 import com.horus.bap.paymentprocess.adapter.out.http.RestLedgerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
-import com.horus.bap.paymentprocess.adapter.out.http.ServiceTokenProvider;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
@@ -52,7 +52,7 @@ class PaymentProcessConfig {
 
     @Bean
     ServiceTokenProvider serviceTokenProvider(DownstreamProperties props, Clock clock) {
-        return new ServiceTokenProvider(props, RestClient.builder(), clock);
+        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
     }
 
     @Bean
@@ -66,8 +66,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    AccountDirectory accountDirectory(DownstreamProperties props) {
-        return new RestAccountDirectory(RestClient.builder(), props);
+    AccountDirectory accountDirectory(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestAccountDirectory(RestClient.builder(), props, tokens);
     }
 
     @Bean

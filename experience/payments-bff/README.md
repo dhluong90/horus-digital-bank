@@ -1,6 +1,6 @@
 # payments-bff
 
-Backend for the payments journey. Port 8085. No database. Maps the channel form (`OWN_TRANSFER`) to the `payment-process` command with the caller's own token and `Idempotency-Key`, and pushes finished payments to the app.
+Backend for the payments journey. Port 8085. No database. Maps the channel form (`OWN_TRANSFER`) to the `payment-process` command with this service's own client-credentials token (`payments-bff-svc`) and `Idempotency-Key`, naming the customer in `X-Customer-Id` and `X-Tenant-Id`; the customer's token is never forwarded, and pushes finished payments to the app.
 
 - `POST /v1/payments` answers 202, also on an idempotent replay (with `Idempotency-Replayed: true`).
 - `GET /v1/payments/{id}` polls; `Retry-After` while PENDING.
@@ -16,4 +16,6 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 | `REDIS_HOST`, `REDIS_PORT` | localhost, 6379 | session store (read only) |
 | `KAFKA_BOOTSTRAP` | localhost:9092 | order events |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | local Keycloak | token validation |
+| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payments-bff`, `customer-pwa,customer-bff` | customer tokens only; a service token is refused |
+| `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payments-bff-svc`, empty | client-credentials sign-in for the call to payment-process |
 | `SESSION_COOKIE_NAME` | hb_session | cookie name |

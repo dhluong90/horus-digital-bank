@@ -2,6 +2,7 @@ package com.horus.bap.customerbff.config;
 
 import com.horus.bap.commons.session.SessionRefresher;
 import com.horus.bap.commons.session.SessionStore;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakIdentityProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakProperties;
 import com.horus.bap.customerbff.adapter.out.ledger.RestLedgerAccounts;
@@ -48,10 +49,15 @@ class BeanConfig {
     }
 
     @Bean
-    LedgerAccounts ledgerAccounts(LedgerProperties props) {
+    ServiceTokenProvider serviceTokens(LedgerProperties props, Clock clock) {
+        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
+    }
+
+    @Bean
+    LedgerAccounts ledgerAccounts(LedgerProperties props, ServiceTokenProvider tokens) {
         var factory = new JdkClientHttpRequestFactory();
         factory.setReadTimeout(props.readTimeout());
-        return new RestLedgerAccounts(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build());
+        return new RestLedgerAccounts(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), tokens);
     }
 
     @Bean

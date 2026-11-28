@@ -105,7 +105,7 @@ class HostSecurityConfiguration {
     }
 
     /**
-     * Scope claims become {@code SCOPE_*} authorities for the endpoint checks. A token that may write payments also gets
+     * Scope claims become {@code SCOPE_*} authorities for the endpoint checks. A service token that may start payments (svc:payment.start, held only by payments-bff-svc) also gets
      * the channel role, which {@code application.yml} maps to engine permissions.
      */
     static JwtAuthenticationConverter scopesAndChannelRole() {
@@ -113,7 +113,7 @@ class HostSecurityConfiguration {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
             Collection<GrantedAuthority> authorities = new ArrayList<>(scopes.convert(jwt));
-            if (authorities.stream().anyMatch(a -> a.getAuthority().equals("SCOPE_payments:write"))) {
+            if (authorities.stream().anyMatch(a -> a.getAuthority().equals("SCOPE_svc:payment.start"))) {
                 authorities.add(new SimpleGrantedAuthority(CHANNEL_ROLE));
             }
             return authorities;

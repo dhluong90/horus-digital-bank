@@ -85,7 +85,7 @@ class CustomerBffApiTest {
 
     @Test
     void aliceSeesHerAccountsAndHome() throws Exception {
-        when(ledger.accountsOf(any())).thenReturn(List.of(everyday()));
+        when(ledger.accountsOf(any(), any())).thenReturn(List.of(everyday()));
         mvc.perform(get("/v1/accounts").with(alice())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].name").value("Everyday")).andExpect(jsonPath("$.data[0].maskedNumber").value("0001"))
                 .andExpect(jsonPath("$.data[0].balance.amountMinor").value(500000));
@@ -101,7 +101,7 @@ class CustomerBffApiTest {
 
     @Test
     void aLedgerOutageIs503CoreUnavailable() throws Exception {
-        when(ledger.accountsOf(any())).thenThrow(new LedgerUnavailableException("down", new RuntimeException()));
+        when(ledger.accountsOf(any(), any())).thenThrow(new LedgerUnavailableException("down", new RuntimeException()));
         mvc.perform(get("/v1/accounts").with(alice())).andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("CORE_UNAVAILABLE"));
     }

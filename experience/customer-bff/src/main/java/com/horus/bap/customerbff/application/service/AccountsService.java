@@ -14,7 +14,7 @@ public class AccountsService implements AccountsUseCase {
     }
 
     @Override
-    public List<AccountView> accounts(String customerToken) {
-        return ledger.accountsOf(customerToken);
+    public List<AccountView> accounts(String tenantId, String customerId) {
+        return ledger.accountsOf(tenantId, customerId);
     }
 }
