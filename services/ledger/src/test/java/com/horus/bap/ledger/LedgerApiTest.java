@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,8 +18,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -69,6 +72,7 @@ class LedgerApiTest {
     @Autowired MockMvc mvc;
     @Autowired FakeCore core;
     @Autowired JdbcClient jdbc;
+    @Autowired DataSource dataSource;
 
     @BeforeEach
     void reset() {
@@ -409,5 +413,42 @@ class LedgerApiTest {
                                 .formatted(SATISH_EVERYDAY)))
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.lines[1].glCode").value("R-4020"));
+    }
+
+    @Test
+    void demoSeedAccountsAndLimitsAreIdempotentForAllBankAParties() throws Exception {
+        var populator = new ResourceDatabasePopulator(new ClassPathResource("db/seed/R__demo_seed.sql"));
+        populator.execute(dataSource);
+        populator.execute(dataSource);
+
+        assertThat(jdbc.sql("SELECT count(*) FROM led_account WHERE tenant_id = 'bank-a'").query(Integer.class).single())
+                .isEqualTo(6);
+        assertThat(jdbc.sql("SELECT count(*) FROM led_account_limit WHERE tenant_id = 'bank-a'").query(Integer.class).single())
+                .isEqualTo(6);
+
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/facts").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.dailyLimit.amountMinor").value(500000))
+                .andExpect(jsonPath("$.perTxLimit.amountMinor").value(300000));
+
+        mvc.perform(get("/api/v1/accounts/acc_01JD00000000000000000000M1/facts").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.partyId").value("C-1003"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.dailyLimit.amountMinor").value(100000))
+                .andExpect(jsonPath("$.perTxLimit.amountMinor").value(50000));
+
+        mvc.perform(get("/api/v1/accounts/acc_01JD00000000000000000000X1/facts").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.partyId").value("C-1004"))
+                .andExpect(jsonPath("$.status").value("FROZEN"))
+                .andExpect(jsonPath("$.restrictions[0]").value("LEGAL_HOLD"));
+
+        var rohan = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1002")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
+        mvc.perform(get("/api/v1/accounts").with(rohan))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].balance.amountMinor").value(30000));
     }
 }

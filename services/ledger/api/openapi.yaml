@@ -797,6 +797,10 @@ components:
           type: array
           items:
             type: string
+        dailyLimit:
+          $ref: '#/components/schemas/Money'
+        perTxLimit:
+          $ref: '#/components/schemas/Money'
     HoldRequest:
       type: object
       required:

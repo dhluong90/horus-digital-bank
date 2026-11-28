@@ -7,6 +7,8 @@
     { "id": "100-200002-9", "customer": "C-1001", "name": "Satish Kumar, Savings", "balanceMinor": 1000000 },
     { "id": "100-300001-5", "customer": "C-1002", "name": "Rohan Nair, Everyday", "balanceMinor": 30000 },
     { "id": "100-300002-3", "customer": "C-1002", "name": "Rohan Nair, Savings", "balanceMinor": 200000 },
+    { "id": "100-300003-1", "customer": "C-1003", "name": "Mei Lin Tan, Everyday", "balanceMinor": 150000 },
+    { "id": "100-300004-9", "customer": "C-1004", "name": "Restricted User, Everyday", "balanceMinor": 50000 },
     { "id": "GL-L-2350", "customer": "BANK-GL", "name": "Biller collection payable", "balanceMinor": 0 },
     { "id": "GL-L-2320", "customer": "BANK-GL", "name": "FAST outgoing payable", "balanceMinor": 0 },
     { "id": "GL-A-1230", "customer": "BANK-GL", "name": "FAST incoming receivable", "balanceMinor": 0 },

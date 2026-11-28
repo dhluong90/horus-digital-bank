@@ -30,6 +30,8 @@ public class FakeCore implements CorePort {
         balance.put("100-200002-9", 1000000L);
         balance.put("100-300001-5", 30000L);
         balance.put("100-300002-3", 200000L);
+        balance.put("100-300003-1", 150000L);
+        balance.put("100-300004-9", 50000L);
         balance.put("100-400001-1", 500000L);
         for (String gl : new String[] {
                 "GL-L-2350", "GL-L-2320", "GL-A-1230", "GL-L-2910", "GL-L-2930",

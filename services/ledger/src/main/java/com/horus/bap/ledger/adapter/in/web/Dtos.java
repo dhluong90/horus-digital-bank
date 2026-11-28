@@ -42,9 +42,12 @@ final class Dtos {
     }
 
     record AccountFactsDto(String accountId, String partyId, String currency, String status, String productCode,
-                           List<String> restrictions) {
+                           List<String> restrictions, MoneyDto dailyLimit, MoneyDto perTxLimit) {
         static AccountFactsDto of(Account a) {
-            return new AccountFactsDto(a.accountId(), a.partyId(), a.currency(), a.status(), a.productCode(), a.restrictions());
+            return new AccountFactsDto(a.accountId(), a.partyId(), a.currency(), a.status(), a.productCode(),
+                    a.restrictions(),
+                    a.dailyLimit() == null ? null : MoneyDto.of(a.dailyLimit()),
+                    a.perTxLimit() == null ? null : MoneyDto.of(a.perTxLimit()));
         }
     }
 
