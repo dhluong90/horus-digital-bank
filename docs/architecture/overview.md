@@ -288,7 +288,7 @@ CREATE TABLE pay_payment_type (
   version          INT         NOT NULL,
   status           TEXT        NOT NULL CHECK (status IN ('DRAFT','PENDING_APPROVAL','ACTIVE','SUPERSEDED','RETIRED')),
   process_key      TEXT        NOT NULL,          -- payment-order, payment-order-batch, -mandate, -inbound
-  process_version  INT         NOT NULL,          -- pinned; a new BPMN version needs a new type version
+  process_version  INT         NOT NULL,          -- informative only; ADR-0007 D5: bind by process_key, the engine retires pinned versions
   rule_sets        JSONB       NOT NULL,          -- stage -> rule set name; versions resolve at evaluation and are logged
   parameters       JSONB       NOT NULL,          -- currencies, min and max Money, channels, purpose codes, ISO profile, history level
   maker_id         TEXT        NOT NULL,
@@ -320,7 +320,7 @@ stateDiagram-v2
   RETIRED --> [*]
 ```
 
-Running instances finish on the type version and process version they started with. A new version applies to new payments only, unless operations migrate waiting instances (Process Engine instance migration).
+Running instances finish on the type version and process version they started with. Binding by key, with the major version in subprocess keys, follows [ADR-0007](../adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md) D5, because the engine retires an older definition version once a newer one is approved. A new version applies to new payments only, unless operations migrate waiting instances (Process Engine instance migration).
 
 The payment order lifecycle (INITIATED to COMPLETED, with REJECTED, PENDING_REVIEW, BLOCKED, PENDING_APPROVAL, EXPIRED, RESERVED, SCHEDULED, SENT, FAILED, UNKNOWN and RETURNED) is the state diagram in `payments-singapore.md` section 3. The `payments` order aggregate implements it as written; the process drives every transition through a step call.
 
