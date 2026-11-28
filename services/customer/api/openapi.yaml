@@ -1,0 +1,177 @@
+openapi: 3.1.0
+info:
+  title: customer
+  version: 0.1.0
+  description: 'System domain service: customer parties, KYC/eligibility facts, account relationships, payees and alerts.'
+tags:
+- name: parties
+  description: Customer parties and payment eligibility facts.
+paths:
+  /api/v1/parties/{partyId}/payment-facts:
+    get:
+      operationId: getPartyPaymentFacts
+      tags:
+      - parties
+      summary: Read a party's payment eligibility facts
+      description: Returns party status, KYC state, segment, restriction flag and enrolled channel for payment eligibility checks.
+      security:
+      - oidc:
+        - svc:customer.read
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Party payment facts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartyPaymentFacts'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PARTY_NOT_FOUND
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            svc:customer.read: Read party, mandate and payee facts
+            svc:customer.write: Manage payees, alerts and dispute reports
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Set by the edge, passed unchanged (AP-15).
+      schema:
+        type: string
+  responses:
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found, or not yours.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    PartyStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - SUSPENDED
+      - CLOSED
+      - DECEASED
+    KycState:
+      type: string
+      enum:
+      - CURRENT
+      - OVERDUE_GRACE
+      - OVERDUE
+      - EXPIRED
+    CustomerSegment:
+      type: string
+      enum:
+      - RETAIL
+      - MINOR
+      - PRESTIGE
+      - STAFF
+      - BASIC_ONLY
+      - NON_RESIDENT
+    ChannelType:
+      type: string
+      enum:
+      - PWA
+      - API
+      - BRANCH
+      - UNENROLLED
+    PartyPaymentFacts:
+      type: object
+      required:
+      - partyId
+      - fullName
+      - status
+      - kycState
+      - segment
+      - restricted
+      - channel
+      properties:
+        partyId:
+          type: string
+        fullName:
+          type: string
+        status:
+          $ref: '#/components/schemas/PartyStatus'
+        kycState:
+          $ref: '#/components/schemas/KycState'
+        segment:
+          $ref: '#/components/schemas/CustomerSegment'
+        restricted:
+          type: boolean
+        channel:
+          $ref: '#/components/schemas/ChannelType'
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

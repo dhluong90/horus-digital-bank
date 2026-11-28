@@ -1,0 +1,29 @@
+package com.horus.bap.customer.adapter.in.web;
+
+import com.horus.bap.commons.web.Caller;
+import com.horus.bap.customer.adapter.in.web.Dtos.PartyPaymentFactsDto;
+import com.horus.bap.customer.application.port.in.PartyQuery;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Party facts read API consumed by payment eligibility and validation stages (W07). */
+@RestController
+@RequestMapping("/api/v1")
+class PartyController {
+
+    private final PartyQuery parties;
+
+    PartyController(PartyQuery parties) {
+        this.parties = parties;
+    }
+
+    @GetMapping("/parties/{partyId}/payment-facts")
+    @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
+    PartyPaymentFactsDto paymentFacts(@PathVariable String partyId) {
+        Caller caller = Caller.current();
+        return PartyPaymentFactsDto.of(parties.factsOf(caller.tenantId(), partyId));
+    }
+}
