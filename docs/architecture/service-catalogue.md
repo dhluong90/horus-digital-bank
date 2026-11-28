@@ -20,7 +20,11 @@ A **service** here is a deployable with its own container image, Helm chart, sem
 | Engine cockpit | Served by `payment-process` (engine cockpit module) on the internal ingress; in the MVP the back office reaches it through `backoffice-bff` | It reads the engine tables it sits beside; a separate service would read another service's tables |
 | `customer-web` (PWA) and the back-office web app | Static bundles served by `customer-bff` and `backoffice-bff`; `payments-bff` serves API only, on the same origin through the edge | One origin per channel: no CORS, same-site cookies, one CSP (overview section 5) |
 | Payment execution | Module of `payments` | One aggregate, one transaction (D-035) |
-| Limits, limit counters, payment controls (customer limit, pause, operator block) | Rule sets in `payment-process` (`pay-limits`); counters and controls are a module of `payments` | A limit check and the counter reservation must commit with the order; a separate service would need a saga for every payment |
+| Limits, limit counters, payment controls (customer limit, kill switch, operator block) | Rule sets in `payment-process` (`pay-limits`, per payment type); atomic counters per type and business day, and controls, are modules of `payments` ([payment-process-design.md](payment-process-design.md) section 4) | A limit check and the counter reservation must commit together; a separate service would need a saga for every payment |
+| Ops floor: `UNKNOWN` resolution, hold expiry, four-eyes repair, minimal reconciliation | Subprocesses in `payment-process` (`pay-unknown-outcome-v1`, `pay-repair-v1`); hold expiry, suspense and the sub-ledger-to-core match in `ledger`; the match of executions to the FAST cycle report in `payments` | Product owner decision, 28 Nov 2026: modules, not new services ([ADR-0007](../adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)) |
+| Customer alerts (SMS, email) | Alerts module of `customer` behind a `NotificationPort`, with a mock notification server in `libs/adapter-sdk/mock-servers/`; the payment-status Web Push stays in `payments-bff` | `customer` already holds the contact data; keeping alerts there keeps personal data out of the money services |
+| Sanctions screening provider | `ScreeningPort` in `payment-process` calling the HORUS screening adapter API (`/screening/v1`), implemented by a mock server in the MVP | Same pattern as the mock core (AP-24); `screening-<provider>` stays a later adapter service |
+| Bank profile (tenant configuration pack) | Versioned bundle in `profiles/<tenant>/`, applied by `tools/apply-profile.sh` through the owning services' APIs with maker-checker | A runtime configuration service would duplicate data that `payments`, `ledger` and the Rule Engine own (ADR-0007 option 6) |
 | Payment-type registry and biller directory | Modules of `payments` (D-037) | Same aggregate family, same maker-checker, read by the same process step |
 | PayNow directory (CAS) lookup | Inside `rail-fast` | One adapter per rail family; PayNow is an overlay on FAST (D-035) |
 | Mock core | Node 22 mock server in `libs/adapter-sdk/mock-servers/core`, a simulator profile (D-033, D-039) | It implements the HORUS core adapter API (`/core/v1`) directly, so no Java core adapter is needed until a real core is chosen (D-009) |
@@ -125,6 +129,15 @@ There is no edge between the two BFFs, by design.
 |---|---|---|---|---|---|
 | `rail-fast` (`adapters/rail-fast`) | MVP | FAST and PayNow; BIAN Payment Rail Operations | Database `rail_fast`: `rfa_message_log` (every pacs.008, pacs.002, pacs.028 and CAS call, keyed by UETR), `rfa_outbox` | Called by `payments` only: `POST /rail/v1/credit-transfers` (202), `POST /rail/v1/status-enquiries`, `POST /rail/v1/proxy-lookups` (query) | Publishes `rail-fast.events.v1`: `rail.credit-transfer.{accepted,rejected,status-unknown}.v1`. ISO 20022 mapping lives here only (D-040) |
 | Core adapter API, implemented by the mock core | POC (mock) | Core banking anti-corruption layer; ADR-0004 `CorePort` over HTTP | The mock keeps state in memory from its seed | Called by `ledger` only: `/core/v1/accounts/{accountId}`, `/core/v1/holds`, `/core/v1/postings`, `/core/v1/postings/{key}`, `/core/v1/availability`, `/core/v1/gl-batches` | None. A real `core-<family>` adapter later is a service with the same API |
+
+### 2.6 MVP payment process changes
+
+The MVP payment process is built from reusable subprocesses, with rails and methods as plug-ins and a bank profile per tenant ([ADR-0007](../adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md), [payment-process-design.md](payment-process-design.md)). It adds no service. The new modules, APIs and events per service are listed in section 10.2 of the design. The edges it adds:
+
+- `payment-process` calls `customer` (party facts, mandates, payee facts, alerts) and `iam` (device facts);
+- `payment-process` calls the screening adapter API;
+- `customer` calls the notification adapter API;
+- `payment-process` consumes `ledger.events.v1` (core sync) and `payments.inbound-credit.received.v1`.
 
 ## 3. Diagrams
 
@@ -235,6 +248,7 @@ flowchart TB
   BB -- "6. MVP" --> PP & PAY
   PP -- "7. steps" --> PAY
   PP -- "8. steps" --> LED
+  PP -- "8b. facts, alerts, MVP" --> CUS & IAM
   PAY -- "9. MVP" --> RF
   LED -- "10" --> CORE
   RF -. "11. rail outcome" .-> PAY
@@ -414,8 +428,9 @@ sequenceDiagram
 | A `biller` adapter or biller directory service | In the MVP billers are HORUS records with maker-checker, paid over FAST to the collection account (business flows 1.3). An adapter returns only when an external biller aggregator is connected |
 | A separate PayNow directory adapter | PayNow is an overlay on FAST; one adapter per rail family (D-035) |
 | A Java core adapter in front of the mock core | The mock implements the core adapter API itself; a pass-through would be code with no behaviour. The first real core gets its adapter (D-009) |
-| `notification` in the MVP | The only MVP alert is a Web Push of the payment outcome, which `payments-bff` already sends from the event. SMS and email, templates and delivery logs arrive with `notification` later. D-051 |
-| `reconciliation` in the MVP | No MVP feature needs it: the demo resolves failures by compensation. It joins with UNKNOWN resolution and scheme reports after the MVP |
+| `notification` in the MVP | The anti-scam alerts (product owner decision, 28 Nov 2026) are sent by the alerts module of `customer` through a `NotificationPort`, and the payment-status Web Push stays in `payments-bff`. Templates, delivery logs and more channels justify a `notification` service later. Refines D-051 |
+| `reconciliation` in the MVP | Minimal reconciliation is in the MVP as modules: the sub-ledger-to-core match and the ageing of holds and suspense in `ledger`, and the match of executions to the FAST cycle report in `payments` (product owner decision, 28 Nov 2026). A `reconciliation` service comes with match 3 (`camt.053`) and more rails |
+| One `rail-adapter` service holding every rail as a module | Each scheme certifies and releases on its own calendar and needs its own egress zone and mTLS identity, and a defect in one rail must not stop another. One adapter service per rail family (D-035), with overlays such as PayNow as modules. Every adapter implements `/rail/v1` ([payment-process-design.md](payment-process-design.md) section 8) |
 | Process Engine or Rule Engine as servers | ADR-0003: embedded libraries, no extra hop, decisions in the step transaction |
 | Cockpit as a service | It reads engine tables, which only `payment-process` may read |
 | Ledger split into accounts, journals and core sync | One transaction holds a journal, its lines and its sync state |

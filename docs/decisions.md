@@ -125,6 +125,26 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-04
 | D-057 | Home redesign direction | A, Harbour hours, tentatively approved on 27 Nov 2026 (#55). The over-limit screen shows the amount left today, when the limit resets, "Send S$X now" and "Raise my daily limit". "Split it" waits for #5. The rejected payment carries a `limit` object (`daily`, `usedToday`, `remaining`, `resetsAt`) for it |
 | D-058 | Demo customer | The demo customer is Satish (C-1001), replacing the first demo customer (#55). User `satish`, display name "Satish", legal name "Satish Kumar" in the seed (surname assumed, product owner to confirm). Account numbers and balances are unchanged |
 
+## MVP scope (28 Nov 2026)
+
+All decided by the product owner on 28 Nov 2026 after the POC demo and the [payment process review](features.md#5-coverage-of-the-payment-process-review). Plan: [roadmap](roadmap.md); features: [features](features.md).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-057 | POC accepted | The POC is accepted. The MVP starts now; the full feature list gate (G1) is passed by D-058 to D-069 (#2, #18) |
+| D-058 | Internal transfer scope | Internal transfer includes third-party payees in the same bank, not only own accounts (F-026) |
+| D-059 | Anti-scam duties in the MVP | Cooling-off after a new device, a customer kill switch, real-time alerts, alerts on high-risk changes and PayNow name confirmation are in the MVP (F-028, F-035, F-036, F-037) |
+| D-060 | Ops floor | An `UNKNOWN` state, hold expiry and release, a four-eyes repair queue and minimal reconciliation are in the MVP, built as modules of `payments` and `ledger`, not new services (F-030, F-040 to F-042; service catalogue unchanged at 10) |
+| D-061 | Core close-of-business | A payment during core close-of-business is rejected; the policy is configurable per tenant (F-031) |
+| D-062 | Bill settlement | Bill payment settles over both FAST and on-us (F-013) |
+| D-063 | Inbound credits | Inbound PayNow and FAST credits are in the MVP, kept thin: credit at once, unmatched to suspense and returned (F-034) |
+| D-064 | MVP-must gaps and POC defects | All 23 MVP-must gaps of the review are in scope, plus the two POC defects: a limit per payment type (F-032) and an atomic daily total (F-033). The five should-do gaps (duplicate warning, scam scoring, monitoring feed, scheme returns, report-a-scam) stay out unless time remains |
+| D-065 | Urgent scam block | The customer's kill switch applies at once. An operator block is applied at once and approved by a second person afterwards; an unapproved block lapses after a configurable period and is reviewed. Moved out of Parked (F-019, F-035) |
+| D-066 | Scheduled payment | Stays a stretch (confirms D-008). "Split it" on the over-limit screen is hidden until Scheduled Payment ships (#5, #55) |
+| D-067 | Home design and demo customer | Home direction A "Harbour hours" is approved (27 Nov; "tentatively approved" by the product owner), and the demo customer Alice Tan is renamed Satish (27 Nov) (#55) |
+| D-068 | Technical direction: reusable subprocesses, loose coupling | The standard payment process is composed of reusable BPMN subprocesses (call activities) for eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair. Components are loosely coupled so a new bank is adapted by configuration and adapters, not by code changes. Refines D-017 and D-036. The architect writes the ADR (ADR to follow) (F-044) |
+| D-069 | MVP estimate | The wider scope moves the MVP plan from 11 to 16 team days; the product owner's review time is shown separately ([roadmap](roadmap.md)) |
+
 ## Parked
 
 | Item | State |
@@ -133,5 +153,4 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-04
 | Anything after the MVP, including the model bank | Deferred (D-013) |
 | Production-proof criteria | Post-MVP planning (D-041) |
 | Real core and partner bank | No date (D-009, D-013) |
-| Scheduled Payment as committed MVP scope | Product owner to confirm (D-008) |
-| Urgent scam block: apply at once and approve afterwards, or approve first (current prototype) | Product owner to decide before the MVP build |
+| Scheduled Payment as committed MVP scope | Decided: stretch, not committed (D-066) |

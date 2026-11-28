@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Run the checks of .github/workflows/ci.yml and contracts.yml on this machine.
+# Usage: tools/ci-local.sh [base-ref]      (default base-ref: origin/main)
+# Jobs, in order, fail fast: java, mock-core, compose, contracts.
+# A tool that is not installed gives "SKIPPED: <tool> not installed", never a silent pass.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+base="${1:-origin/main}"
+
+results=()
+failed=0
+
+# Docker pull hangs in the macOS credential helper: use an empty config that still sees the CLI plugins.
+docker_cfg="$(mktemp -d)"; trap 'rm -rf "$docker_cfg"' EXIT
+mkdir -p "$docker_cfg/cli-plugins"
+[[ -d "$HOME/.docker/cli-plugins" ]] && ln -s "$HOME"/.docker/cli-plugins/* "$docker_cfg/cli-plugins/" 2>/dev/null
+export DOCKER_CONFIG="$docker_cfg"
+
+summary() {
+  echo; echo "== CI summary"
+  printf '  %s\n' "${results[@]}"
+  [[ $failed -eq 0 ]] && echo "RESULT: PASS" || echo "RESULT: FAIL"
+}
+
+# job <name> <required tools, space separated> <function>
+job() {
+  local name="$1" tools="$2" fn="$3" t
+  for t in $tools; do
+    if ! command -v "$t" >/dev/null; then
+      echo "== $name: SKIPPED: $t not installed"
+      results+=("SKIPPED  $name ($t not installed)"); return 0
+    fi
+  done
+  echo "== $name"
+  local start=$SECONDS
+  if "$fn"; then results+=("PASS     $name ($((SECONDS-start))s)")
+  else results+=("FAIL     $name ($((SECONDS-start))s)"); failed=1; summary; exit 1; fi
+}
+
+j_java()      { tools/install-engines.sh && mvn -B -ntp verify; }
+j_mock_core() { (cd libs/adapter-sdk/mock-servers/core && node --test); }
+j_compose()   { docker compose -f deploy/compose.yml config -q; }
+j_contracts() { api/check-contracts.sh "$base"; }
+
+job java       "java mvn curl jq" j_java
+job mock-core  "node"             j_mock_core
+job compose    "docker"           j_compose
+job contracts  "node npx oasdiff git" j_contracts
+summary
