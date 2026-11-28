@@ -49,7 +49,7 @@ public class PaymentEventListener {
             PaymentStatus status = new PaymentStatus(data.path("paymentId").asString(), state, "OWN_TRANSFER",
                     data.path("debtorAccountId").asString(null), data.path("creditorAccountId").asString(null),
                     Money.ofMinor(amount.path("currency").asString(), amount.path("amountMinor").asLong()), null,
-                    data.path("reasonCode").asString(null), data.path("reasonMessage").asString(null), null, time);
+                    data.path("reasonCode").asString(null), data.path("reasonMessage").asString(null), null, null, time);
             updates.publish(tenant, party, status);
         } catch (RuntimeException e) {
             LOG.warn("ignoring an event that could not be read: {}", e.toString());

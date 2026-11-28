@@ -152,7 +152,7 @@ All 23 MVP-must gaps are covered, plus inbound credits (D-063).
 
 ## 6. Acceptance criteria
 
-Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are in [business-flows.md](business-flows.md), section 4. Seed customers are Satish and Rohan Nair.
+Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are in [business-flows.md](business-flows.md), section 4. Seed customers are Satish Kumar and Rohan Nair.
 
 | Id | Acceptance criterion (one line) |
 |---|---|
@@ -173,7 +173,7 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-015 | A maker lowers the PayNow daily limit from `500000` to `300000`; the change is active only after a different checker approves and applies to the next payment (PAY-R-032) |
 | DBK-F-016 | `ops.maker` and `ops.checker` sign in to the back office; a maker cannot approve their own change |
 | DBK-F-017 | Satish saves Ben Lim as a payee; a newly added payee is flagged new until first paid and needs step-up (PAY-R-033) |
-| DBK-F-018 | Satish sets her own daily PayNow limit at or below the bank maximum and can pause her payments; the next payment obeys it |
+| DBK-F-018 | Satish sets his own daily PayNow limit at or below the bank maximum and can pause his payments; the next payment obeys it |
 | DBK-F-019 | The operator blocks PayNow for Rohan; his next PayNow is rejected `PAYMENT_BLOCKED`; unblocking restores it (PAY-R-031) |
 | DBK-F-020 | A completed third-party payment sends an alert and shows a receipt with reference and time; an own-account move sends no alert (PAY-R-008) |
 | DBK-F-021 | One search on the payment's `uetr` shows every step and every decision with its rule set version across all layers |

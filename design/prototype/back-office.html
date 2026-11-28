@@ -585,7 +585,7 @@ function freshState(){
       {id:'b1', name:'Sunrise Utilities Pte Ltd', cat:'Utilities', refLabel:'Utilities account no.', pieces:[{t:'D',n:10}], bank:'Harbour Bank', acct:'098-765432-1', min:100, max:1000000, status:'live', since:'1 Dec 2026', ver:1}
     ],
     customers:[
-      {id:'c1', name:'Alice Tan', mobile:'+65 8111 0001', since:'2019', segment:'Personal', blocked:false, pending:null},
+      {id:'c1', name:'Satish Kumar', mobile:'+65 8111 0001', since:'2019', segment:'Personal', blocked:false, pending:null},
       {id:'c2', name:'Tan Wei Jie', mobile:'+65 9*** 4412', since:'2021', segment:'Personal', blocked:false, pending:null},
       {id:'c3', name:'Nur Aisyah Binte Omar', mobile:'+65 8*** 2290', since:'2016', segment:'Personal', blocked:false, pending:null},
       {id:'c5', name:'Rohan Pillai', mobile:'+65 8*** 0002', since:'2022', segment:'Personal', blocked:false, pending:null},
@@ -1154,7 +1154,7 @@ function scrTypes(){
 
 /* ---- 6 Trace a payment ---- */
 const TRACES = {
-  t1:{ref:'HB 0112 4821 7730', amt:50000, type:'PayNow', from:'Alice Tan · Everyday ••• 0001', to:'BEN L** · +65 9123 4567', when:'1 Dec 2026, 9:14 am', took:'1.8 seconds', status:'ok',
+  t1:{ref:'HB 0112 4821 7730', amt:50000, type:'PayNow', from:'Satish Kumar · Everyday ••• 0001', to:'BEN L** · +65 9123 4567', when:'1 Dec 2026, 9:14 am', took:'1.8 seconds', status:'ok',
     stages:[
       {t:'9:14:05.112', n:'Received', w:'From the mobile app. Not a repeat of an earlier request.'},
       {t:'9:14:05.140', n:'Checked and enriched', w:'PayNow found the name BEN LIM, shown to the customer as BEN L**.', d:[['Cut-off and value date',1,'Today, instant']]},
@@ -1164,11 +1164,11 @@ const TRACES = {
       {t:'9:14:05.392', n:'Routed', w:'Sent through FAST to Lion City Bank.', d:[['Route',1,'FAST via PayNow']]},
       {t:'9:14:06.301', n:'Sent', w:'FAST accepted the payment in 0.9 seconds.'},
       {t:'9:14:06.488', n:'Settled and posted', w:'Hold used. Balanced posting, core banking confirmed.'},
-      {t:'9:14:06.910', n:'Customer told', w:'Push alert and receipt sent to Alice.', d:[['Alerts',1,'Alert sent']]},
+      {t:'9:14:06.910', n:'Customer told', w:'Push alert and receipt sent to Satish.', d:[['Alerts',1,'Alert sent']]},
       {t:'10:00:00', n:'Reconciled', w:'Matched in the 10 am FAST settlement report.', end:true}
     ],
-    ledger:[['Alice Tan · Everyday','−S$500.00'],['FAST settlement','+S$500.00']], core:'Confirmed 9:14:06 am', recon:'Matched 10:00 am'},
-  t2:{ref:'HB 0112 4822 0418', amt:30000, type:'PayNow', from:'Alice Tan · Everyday ••• 0001', to:'WONG K** M** · +65 9877 1203', when:'1 Dec 2026, 9:22 am', took:'0.2 seconds', status:'fail',
+    ledger:[['Satish Kumar · Everyday','−S$500.00'],['FAST settlement','+S$500.00']], core:'Confirmed 9:14:06 am', recon:'Matched 10:00 am'},
+  t2:{ref:'HB 0112 4822 0418', amt:30000, type:'PayNow', from:'Satish Kumar · Everyday ••• 0001', to:'WONG K** M** · +65 9877 1203', when:'1 Dec 2026, 9:22 am', took:'0.2 seconds', status:'fail',
     stages:[
       {t:'9:22:41.020', n:'Received', w:'From the mobile app. Not a repeat of an earlier request.'},
       {t:'9:22:41.051', n:'Checked and enriched', w:'PayNow found the name WONG KAI MING, shown as WONG K** M**.', d:[['Cut-off and value date',1,'Today, instant']]},

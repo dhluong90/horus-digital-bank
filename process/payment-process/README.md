@@ -6,7 +6,7 @@ Flow of an internal transfer: record the case, evaluate `pay-limits` (over the d
 
 ## Run locally
 
-`make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, user `ops`, password from `HORUS_DEMO_PASSWORD` (dev profile only).
+`make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
 
 ## Environment
 
@@ -17,6 +17,7 @@ Flow of an internal transfer: record the case, evaluate `pay-limits` (over the d
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
 | `PAYMENTS_URL`, `LEDGER_URL` | localhost:8082, localhost:8083 | downstream services |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `services`, empty | client-credentials sign-in for the engine steps |
+| `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |
 | `HORUS_DEMO_PASSWORD` | empty | password of the demo cockpit operator (dev only) |
 | `SESSION_COOKIE_SECURE` | true | set false for the plain-http laptop demo |

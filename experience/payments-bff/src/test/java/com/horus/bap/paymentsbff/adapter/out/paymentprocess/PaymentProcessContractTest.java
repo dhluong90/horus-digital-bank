@@ -40,7 +40,7 @@ class PaymentProcessContractTest {
 
     @Test
     void startingATransferIsAcceptedAndPending() {
-        var started = adapter().start("alice-token", "contract-start-200",
+        var started = adapter().start("satish-token", "contract-start-200",
                 new Start("OWN_TRANSFER", EVERYDAY, SAVINGS, Money.ofMinor("SGD", 20000), "Top up savings"));
         assertThat(started.paymentId()).startsWith("pmt_");
         assertThat(started.status()).isEqualTo(State.PENDING);
@@ -49,7 +49,7 @@ class PaymentProcessContractTest {
 
     @Test
     void aFinishedTransferReadsBackAsCompleted() {
-        var s = adapter().find("alice-token", "pmt_01JD00000000000000000000C1").orElseThrow();
+        var s = adapter().find("satish-token", "pmt_01JD00000000000000000000C1").orElseThrow();
         assertThat(s.status()).isEqualTo(State.COMPLETED);
         assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 20000));
         assertThat(s.fromAccountId()).isEqualTo(EVERYDAY);
@@ -59,14 +59,18 @@ class PaymentProcessContractTest {
 
     @Test
     void aTransferOverTheDailyLimitReadsBackAsRejectedWithTheLimitReason() {
-        var s = adapter().find("alice-token", "pmt_01JD00000000000000000000C2").orElseThrow();
+        var s = adapter().find("satish-token", "pmt_01JD00000000000000000000C2").orElseThrow();
         assertThat(s.status()).isEqualTo(State.REJECTED);
         assertThat(s.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
         assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 350000));
+        assertThat(s.limit().daily()).isEqualTo(Money.ofMinor("SGD", 300000));
+        assertThat(s.limit().usedToday()).isEqualTo(Money.ofMinor("SGD", 120000));
+        assertThat(s.limit().remaining()).isEqualTo(Money.ofMinor("SGD", 180000));
+        assertThat(s.limit().resetsAt()).isEqualTo(java.time.Instant.parse("2026-11-26T16:00:00Z"));
     }
 
     @Test
     void anUnknownPaymentIsNotFound() {
-        assertThat(adapter().find("alice-token", "pmt_01JD00000000000000000000X9")).isEmpty();
+        assertThat(adapter().find("satish-token", "pmt_01JD00000000000000000000X9")).isEmpty();
     }
 }

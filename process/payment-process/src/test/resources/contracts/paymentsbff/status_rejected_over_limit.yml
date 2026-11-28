@@ -18,6 +18,17 @@ response:
       amountMinor: 350000
     reasonCode: LIMIT_EXCEEDED
     reasonMessage: This payment would take your transfers for the day above the daily limit.
+    limit:
+      daily:
+        currency: SGD
+        amountMinor: 300000
+      usedToday:
+        currency: SGD
+        amountMinor: 120000
+      remaining:
+        currency: SGD
+        amountMinor: 180000
+      resetsAt: "2026-11-26T16:00:00Z"
     createdAt: "2026-11-26T09:05:00Z"
     completedAt: "2026-11-26T09:05:01Z"
   matchers:

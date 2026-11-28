@@ -30,7 +30,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 public abstract class ContractBase {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
-    static final String ALICE_EVERYDAY = "acc_01JD00000000000000000000A1";
+    static final String SATISH_EVERYDAY = "acc_01JD00000000000000000000A1";
     static final String HELD = "hld_01JD0000000000000000000H01";
 
     static {
@@ -75,10 +75,10 @@ public abstract class ContractBase {
                 .defaultRequest(post("/").with(service)).build();
         RestAssuredMockMvc.mockMvc(mvc);
 
-        // Given state for capture_hold: a S$200.00 hold on Alice's Everyday account with a known id.
+        // Given state for capture_hold: a S$200.00 hold on Satish's Everyday account with a known id.
         String placed = mvc.perform(post("/api/v1/holds").with(service).header("Idempotency-Key", "given-hold")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P0\",\"accountId\":\"" + ALICE_EVERYDAY
+                        .content("{\"paymentId\":\"pmt_01JD00000000000000000000P0\",\"accountId\":\"" + SATISH_EVERYDAY
                                 + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":20000}}"))
                 .andReturn().getResponse().getContentAsString();
         String generated = com.jayway.jsonpath.JsonPath.read(placed, "$.holdId");

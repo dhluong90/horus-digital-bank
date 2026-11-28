@@ -43,7 +43,7 @@ paths:
             schema:
               $ref: '#/components/schemas/PaymentCommand'
             examples:
-              aliceInternal:
+              satishInternal:
                 value:
                   paymentType: INTERNAL_TRANSFER
                   debtorAccountId: acc_01JZ0000000000000000000001
@@ -136,6 +136,17 @@ paths:
                       ruleSetVersion: 1
                       outcome: DECLINE
                       ruleId: R2
+                    limit:
+                      daily:
+                        currency: SGD
+                        amountMinor: 300000
+                      usedToday:
+                        currency: SGD
+                        amountMinor: 120000
+                      remaining:
+                        currency: SGD
+                        amountMinor: 180000
+                      resetsAt: '2026-11-27T16:00:00Z'
                     uetr: 7b8a1c52-3f4e-4f0e-9a64-2f6c7d1e9b10
                     createdAt: '2026-11-27T09:14:02Z'
         '401':
@@ -307,6 +318,30 @@ components:
         ruleId:
           type: string
           example: R2
+    LimitDetail:
+      type: object
+      description: How the daily limit stood when this payment was declined. Present only when the payment is REJECTED with LIMIT_EXCEEDED.
+      required:
+      - daily
+      - usedToday
+      - remaining
+      - resetsAt
+      properties:
+        daily:
+          $ref: '#/components/schemas/Money'
+        usedToday:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: What the customer had sent today before this payment
+        remaining:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The daily limit less what was used, never below zero
+        resetsAt:
+          type: string
+          format: date-time
+          description: The next midnight in the bank's time zone (Asia/Singapore by default; 16:00 UTC), when the day's total starts again
+          example: '2026-11-27T16:00:00Z'
     PaymentCase:
       type: object
       required:
@@ -339,6 +374,8 @@ components:
           type: string
         limitDecision:
           $ref: '#/components/schemas/LimitDecision'
+        limit:
+          $ref: '#/components/schemas/LimitDetail'
         uetr:
           type: string
           format: uuid

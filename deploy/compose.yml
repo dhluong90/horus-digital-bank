@@ -64,7 +64,7 @@ services:
       KC_HEALTH_ENABLED: "true"
       SERVICES_CLIENT_SECRET: ${SERVICES_CLIENT_SECRET:-horus-services-demo}
       CUSTOMER_BFF_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
-      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Alice-demo-1}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Satish-demo-1}
     volumes:
       - ./keycloak/horus-bank-realm.json:/opt/keycloak/data/import/horus-bank-realm.json:ro
     # The browser sign-in page; bound to the laptop loopback only.
@@ -95,7 +95,7 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       CORE_URL: http://core-mock:9090
       KAFKA_BOOTSTRAP: kafka:9092
-      # Demo only: the seed (Alice Tan, C-1001) lives in db/seed and is not part of a production image config.
+      # Demo only: the seed (Satish Kumar, C-1001) lives in db/seed and is not part of a production image config.
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs

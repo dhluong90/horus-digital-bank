@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-049 to D-055 on 27 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-055 are the service catalogue and API decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-049 to D-058 on 27 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -122,6 +122,8 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026 and D-04
 | D-054 | API versioning | Major version in the URL (`/v1`); additive changes only within a major; breaking changes need `/v2` and a sunset date for `/v1` (#43) |
 | D-055 | Event schema registry | Apicurio Registry, JSON Schema, `FULL_TRANSITIVE`, from the MVP; client code stays registry-neutral so a bank may run another compatible registry (#43) |
 | D-056 | Spring Boot 4.2 baseline | The build moves from Spring Boot 4.1.3 to 4.2.0 (GA in Maven Central) because Spring Cloud 2026.0.0, which the edge needs, targets 4.2. The edge no longer overrides the compatibility verifier. D-029 is amended: Java 25 stays, Spring Boot is 4.2.x. `mvn clean verify` and `make demo` pass on 4.2.0 (#42) |
+| D-057 | Home redesign direction | A, Harbour hours, tentatively approved on 27 Nov 2026 (#55). The over-limit screen shows the amount left today, when the limit resets, "Send S$X now" and "Raise my daily limit". "Split it" waits for #5. The rejected payment carries a `limit` object (`daily`, `usedToday`, `remaining`, `resetsAt`) for it |
+| D-058 | Demo customer | The demo customer is Satish (C-1001), replacing the first demo customer (#55). User `satish`, display name "Satish", legal name "Satish Kumar" in the seed (surname assumed, product owner to confirm). Account numbers and balances are unchanged |
 
 ## MVP scope (28 Nov 2026)
 

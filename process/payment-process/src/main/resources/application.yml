@@ -63,6 +63,9 @@ horus:
           ROLE_PAYMENT_OPS: [rules:read, rules:log:read]
 
 payment-process:
+  limit:
+    # A day ends at the next midnight in this zone; the over-limit message says when the limit resets.
+    zone: ${LIMIT_ZONE:Asia/Singapore}
   downstream:
     payments-url: ${PAYMENTS_URL:http://localhost:8082}
     ledger-url: ${LEDGER_URL:http://localhost:8083}

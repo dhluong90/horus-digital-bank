@@ -36,7 +36,7 @@ git clone https://github.com/dhluong90/horus-digital-bank.git && cd horus-digita
 make demo
 ```
 
-`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), Keycloak (realm `horus-bank`, user `alice` with password `Alice-demo-1`, demo only), the mock core and six services, waits until every container is healthy, then signs in as Alice and makes thin calls through the layers from the edge. Expected output ends with:
+`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), Keycloak (realm `horus-bank`, user `satish` with password `Satish-demo-1`, demo only), the mock core and six services, waits until every container is healthy, then signs in as Satish and makes thin calls through the layers from the edge. Expected output ends with:
 
 ```
 OK: edge-gateway -> payments-bff -> payment-process -> payments -> ledger -> core-mock

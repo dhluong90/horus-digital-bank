@@ -40,14 +40,25 @@ final class Dtos {
         }
     }
 
+    /** The daily limit as the customer sees it; {@code resetsAt} is when the day's total starts again. */
+    record LimitDetailDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt) {
+        static LimitDetailDto of(PaymentCase c) {
+            LimitDecision.Detail d = c.limitDecision() == null ? null : c.limitDecision().detail();
+            if (d == null || !"LIMIT_EXCEEDED".equals(c.reasonCode())) {
+                return null;
+            }
+            return new LimitDetailDto(MoneyDto.of(d.daily()), MoneyDto.of(d.usedToday()), MoneyDto.of(d.remaining()), d.resetsAt());
+        }
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
-                   LimitDecisionDto limitDecision, String uetr, Instant createdAt, Instant completedAt) {
+                   LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt) {
         static CaseDto of(PaymentCase c) {
             return new CaseDto(c.paymentId(), c.status().name(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
                     MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
-                    c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), c.uetr(), c.createdAt(), c.completedAt());
+                    c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt());
         }
     }
 }

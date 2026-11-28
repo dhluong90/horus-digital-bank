@@ -19,7 +19,7 @@ class JournalTest {
 
     @Test
     void transferBuildsOneDebitAndOneCreditOfTheSameAmount() {
-        Journal j = Journal.transfer("bank-a", "jnl_1", "pmt_1", "hld_1", "acc_alice", "acc_rohan", TWO_HUNDRED);
+        Journal j = Journal.transfer("bank-a", "jnl_1", "pmt_1", "hld_1", "acc_satish", "acc_rohan", TWO_HUNDRED);
         assertThat(j.lines()).extracting(JournalLine::direction).containsExactly(Direction.DEBIT, Direction.CREDIT);
         assertThat(j.amount()).isEqualTo(TWO_HUNDRED);
         assertThat(j.isPosted()).isFalse();
@@ -41,7 +41,7 @@ class JournalTest {
 
     @Test
     void holdMovesOnceFromPlacedToCapturedOrReleased() {
-        Hold hold = new Hold("bank-a", "hld_1", "pmt_1", "acc_alice", TWO_HUNDRED, HoldState.PLACED, "HLD-000001", Instant.EPOCH);
+        Hold hold = new Hold("bank-a", "hld_1", "pmt_1", "acc_satish", TWO_HUNDRED, HoldState.PLACED, "HLD-000001", Instant.EPOCH);
         assertThat(hold.captured().status()).isEqualTo(HoldState.CAPTURED);
         assertThatThrownBy(() -> hold.captured().released()).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> hold.released().captured()).isInstanceOf(IllegalStateException.class);
