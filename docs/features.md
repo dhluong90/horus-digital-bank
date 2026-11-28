@@ -1,6 +1,6 @@
 # Features
 
-44 features: 8 for the POC (accepted by the product owner on 28 Nov 2026, D-057) and for the MVP 35 committed plus 1 stretch (Scheduled Payment, D-066). The product owner approved the MVP list on 28 Nov 2026 (D-058 to D-069). Titles are working names. The demo customer is Satish (D-067).
+55 features: 8 for the POC (accepted by the product owner on 28 Nov 2026, D-057), 35 committed for the MVP (D-058 to D-069), and 12 committed for Slice 6 Singapore production and plug-and-play toggles (`DBK-F-045` to `DBK-F-055`, plus Scheduled Payment `DBK-F-022` promoted from stretch by D-072; D-070 to D-075). Titles are working names. The demo customer is Satish (D-067).
 
 Sections: 1 POC features, 2 MVP by journey, 3 in and out, 4 dependencies, 5 coverage of the payment process review, 6 acceptance criteria. Rule sets are Rule Engine decision tables, described in [payments-singapore.md](architecture/payments-singapore.md) and [business-flows.md](business-flows.md). Demo steps P1 to P3 (POC) and D1 to D5 (MVP) are in the [roadmap](roadmap.md). Layer codes: E Edge, X Experience (BFF), P Process, S System.
 
@@ -81,21 +81,28 @@ The MVP demo steps are D1 to D5 in the roadmap; every feature below is checked b
 | DBK-F-023 | Platform: Inject a Fault into Rail or Core | The team injects a rail or core fault and shows the payment recover. |
 | DBK-F-025 | Platform: Happy-Case Acceptance Report | One command gives a report of every happy case against its rule card. |
 
-### Stretch
+### Singapore production and plug-and-play controls (Slice 6, D-070 to D-075)
 
 | Id | Feature | Outcome |
 |---|---|---|
-| DBK-F-022 | Payments: Schedule a Payment for Later | Satish sets a payment for a future date and it runs with limits re-checked (D-008, D-066). Not committed. |
+| DBK-F-022 | Payments: Schedule a Payment for Later | Satish sets a payment for a future date or taps "Split it" on over-limit, and it runs with limits re-checked (D-008, D-072). |
+| DBK-F-045 | Protect: Warn on Duplicate Payments | A repeat payment to the same payee and amount within a configured window warns Satish and asks for explicit confirmation (G06, D-070). |
+| DBK-F-046 | Protect: Score Scam Velocity and Mule Payees | Rapid drain, transfer bursts, and mule-list payees trigger `pay-scam-signals` and `FraudPort` for hold-for-callback or block (G12, D-070). |
+| DBK-F-047 | Platform: Publish AML Monitoring Event Feed | Every terminal and hold state change publishes a schema-governed event for the bank's MAS Notice 626 monitoring system (G14, D-070). |
+| DBK-F-048 | Payments: Handle Inbound FAST Returns | An inbound `pacs.004` return moves a completed order to `RETURNED`, posts through return clearing, and notifies the customer (G22, D-070). |
+| DBK-F-049 | Protect: Report a Scam or Dispute 24x7 | Satish submits an in-app scam or dispute report any hour, optionally triggers the kill switch, and opens a tracked 21-business-day case (G28, D-070). |
+| DBK-F-050 | Protect: Lock Funds with Money Lock | Satish locks a balance tranche so it stays excluded from digital `availableBalance`; unlocking requires four-eyes verification (G09b, D-071). |
+| DBK-F-051 | Trust: Pay 24x7 Through Core Stand-In | During core close-of-business under `STAND_IN` policy, payments reserve up to `standInLimit` and catch up when the core reopens (G16b, D-071). |
+| DBK-F-052 | Ops: Initiate Outbound Payment Recall | Operations requests a `camt.056` recall under four eyes and handles `camt.029` / `pacs.004` settlement outcomes (G18b, D-071). |
+| DBK-F-053 | Ops: Reconcile Settlement Statement (`camt.053`) | Ledger ingests `camt.053` statements and executes the third zero-tolerance match against `A-1110` FAST cycle totals (G25b, D-071). |
+| DBK-F-054 | Platform: Tune Child History and Partitioning | Straight-through subprocesses run at `audit` history level from the bank profile with daily PostgreSQL partitions and 30-day archive (D-074). |
+| DBK-F-055 | Platform: Toggle Payment Stages by Profile | Any optional stage subprocess or feature is enabled, disabled (`SKIPPED`), or overridden per bank and payment type without code changes (D-073). |
 
 ## 3. In and out
 
-**In: 35 committed MVP features** (the 17 listed in the earlier version, less the stretch, plus 19 added by the review of the payment process) and the two defects of the POC (a limit per payment type, F-032; an atomic daily total, F-033).
+**In: 47 post-POC features** (35 committed MVP features from D-058 to D-069, plus 11 Singapore production and stage-toggle features `F-045` to `F-055` and Scheduled Payment `F-022` promoted into Slice 6 by D-070 to D-075). "Split it" on the over-limit screen is enabled with `F-022` (D-072).
 
-**Stretch, not committed: 1.** Scheduled Payment (F-022). "Split it" on the over-limit screen stays hidden until it ships (D-066).
-
-**Out of the MVP, kept as should-do if time remains: 5.** Duplicate-payment warning (G06), rule-based scam scoring beyond sanctions (G12), the documented feed to the bank's transaction monitoring (G14), inbound scheme returns pacs.004 (G22), and a report-a-scam button with case creation (G28). The thin inbound credit (F-034) is in.
-
-**Out later:** Money Lock, a machine-learning fraud provider, MEPS+ and GIRO, recall and answer messages, statement ingestion (camt.053) and the third reconciliation match, full dispute workflow, real FAST and PayNow certification, a real core and partner bank, and everything after the MVP (D-013).
+**Out later:** a machine-learning fraud provider, MEPS+ and GIRO, full dispute arbitration beyond 24x7 reporting and recall, real FAST and PayNow certification, a real core and partner bank, and everything after the Singapore production baseline (D-013).
 
 ## 4. Dependencies
 
@@ -121,6 +128,12 @@ flowchart LR
   F36["F-036 Cooling-off"]:::engine --> F37["F-037 High-risk alerts"]:::host
   F35["F-035 Kill switch"]:::engine --> F19["F-019 Ops block"]:::client
   F39 --> F42["F-042 Reconciliation"]:::obs
+  F44 --> F55["F-055 Stage toggles"]:::engine
+  F35 --> F49["F-049 Scam/dispute 24x7"]:::client
+  F39 --> F50["F-050 Money Lock"]:::host
+  F31 --> F51["F-051 COB Stand-In"]:::host
+  F34 --> F48["F-048 Inbound returns"]:::host
+  F42 --> F53["F-053 Recon camt.053"]:::obs
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
   classDef engine fill:#E0F2F1,stroke:#00796B,stroke-width:2px,color:#16231F
@@ -129,25 +142,29 @@ flowchart LR
 
 ## 5. Coverage of the payment process review
 
-All 23 MVP-must gaps are covered, plus inbound credits (D-063).
+All 23 MVP-must gaps, all 5 remaining should-do gaps (`G06`, `G12`, `G14`, `G22`, `G28`), inbound credits (`G29`), and the Singapore production controls (`G09b`, `G16b`, `G18b`, `G25b`) are covered (`D-063`, `D-070`, `D-071`).
 
 | Gap | Features |
 |---|---|
 | G01 Customer eligibility, G02 Debit account | F-027 |
 | G03 Payee and proxy, G04 FAST format, G05 Biller | F-026, F-028, F-013 |
+| G06 Duplicate payment warning | F-045 |
 | G07 Step-up | F-010 |
 | G08 Cooling-off | F-036 |
-| G09 Kill switch and blocks | F-035, F-019 |
+| G09 Kill switch and blocks, G09b Money Lock | F-035, F-019, F-050 |
 | G10 Notifications | F-020, F-037 |
 | G11 Limits | F-032, F-033, F-018, F-015 |
+| G12 Scam and velocity scoring | F-046 |
 | G13 Sanctions | F-038 |
+| G14 AML transaction monitoring feed | F-047 |
 | G15 Funds hold, G19 Posting | F-039, F-040 |
-| G16 Cut-off, G17 Routing, G18 ISO 20022 | F-029, F-031, F-011 |
+| G16 Cut-off, G16b 24x7 COB Stand-In, G17 Routing, G18 ISO 20022, G18b Outbound recalls | F-029, F-031, F-051, F-011, F-052 |
 | G20 Unknown outcomes, G27 Status model | F-030 |
-| G21 Compensation | F-012 |
+| G21 Compensation, G22 Inbound scheme returns (`pacs.004`) | F-012, F-048 |
 | G23 Repair queue, G24 Four eyes | F-041, F-014, F-015, F-019 |
-| G25 Reconciliation | F-042 |
+| G25 Reconciliation, G25b Statement match (`camt.053`) | F-042, F-053 |
 | G26 Audit evidence | F-043 |
+| G28 24x7 scam and dispute reporting | F-049 |
 | G29 Inbound credits | F-034 |
 
 ## 6. Acceptance criteria
@@ -199,4 +216,15 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-041 | An unknown outcome and a core sync failure appear in the queue with history; the maker picks retry, release, force-complete or return; a different checker approves from a diff; self-approval is refused (D-060; G23, G24). |
 | DBK-F-042 | A daily run matches sub-ledger to mock core and to the FAST cycle report; a seeded difference is listed as a break with hold and suspense ageing (D-060; G25). |
 | DBK-F-043 | One payment query returns device, authentication result, the confirmed text and amount, rule versions and every operator action; records cannot be changed (G26). |
-| DBK-F-044 | The `payment-order` definition calls eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair as call activities; swapping a bank's core adapter or rule set changes no process code (D-068; ADR to follow). |
+| DBK-F-044 | The `payment-order` definition calls eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair as call activities; swapping a bank's core adapter or rule set changes no process code (D-068; [ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)). |
+| DBK-F-045 | Sending the same amount to the same payee within the duplicate window triggers a warning and proceeds only after explicit customer confirmation (`G06`, `D-070`). |
+| DBK-F-046 | Rapid account drain (over 80 percent of available balance), burst velocity, or a `FraudPort` mule match triggers `HOLD_FOR_CALLBACK` four-eyes review or `SCAM_SIGNAL_BLOCKED` (`G12`, `D-070`). |
+| DBK-F-047 | Every terminal and hold state change emits a schema-governed `payments.aml-monitoring.v1` event containing originator, beneficiary, UETR and rule versions (`G14`, `D-070`). |
+| DBK-F-048 | An inbound `pacs.004` return transitions a `COMPLETED` order to `RETURNED`, posts `L-2930` to `L-2020`, and notifies the customer (`G22`, `D-070`). |
+| DBK-F-049 | Satish files a 24x7 scam or dispute report, optionally freezes digital payments immediately, and tracks the 21-business-day SLA case in back office (`G28`, `D-070`). |
+| DBK-F-050 | Locking `200000` via Money Lock reduces digital `availableBalance` from `500000` to `300000` and blocks a `350000` transfer while ledger balance stays `500000`; unlock requires four-eyes verification (`G09b`, `D-071`). |
+| DBK-F-051 | With the core in close-of-business and tenant policy set to `STAND_IN`, payments up to `standInLimit` reserve against the sub-ledger shadow balance (`STAND_IN_HELD`) and sync automatically when the core reopens (`G16b`, `D-071`). |
+| DBK-F-052 | Operations initiates a `camt.056` recall under four eyes on a completed order and settles `camt.029` / `pacs.004` outcomes cleanly (`G18b`, `D-071`). |
+| DBK-F-053 | Ingesting a `camt.053` settlement statement completes the third zero-tolerance match against `A-1110` FAST cycle totals and lists any break (`G25b`, `D-071`). |
+| DBK-F-054 | Subprocess history level (`audit` vs `full`) is configured in the bank profile and backed by daily PostgreSQL partitions plus 30-day archive migrations (`D-074`). |
+| DBK-F-055 | Disabling an optional stage (such as `pay-screening-v1`) or feature in a bank profile returns `SKIPPED` at entry with zero downstream calls, while disabling mandatory money-safety stages is rejected by `apply-profile.sh --check` (`D-073`). |
