@@ -35,7 +35,8 @@ class DevRuleSetSeeder {
             "pay-limits",
             "pay-eligibility",
             "pay-account-validation",
-            "pay-payee-confirmation");
+            "pay-payee-confirmation",
+            "pay-notification");
 
     private final VersionService versions;
 
