@@ -46,8 +46,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    CaseStore caseStore(JdbcClient jdbc) {
-        return new JdbcCaseStore(jdbc);
+    CaseStore caseStore(JdbcClient jdbc, ObjectMapper json) {
+        return new JdbcCaseStore(jdbc, json);
     }
 
     @Bean

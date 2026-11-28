@@ -2,6 +2,9 @@ package com.horus.bap.paymentprocess.domain.model;
 
 import com.horus.bap.commons.money.Money;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * What the customer asked for and where the process has got to. PENDING moves once to COMPLETED or REJECTED; a finished
@@ -10,7 +13,9 @@ import java.time.Instant;
 public record PaymentCase(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
                           String creditorAccountId, Money amount, String remittanceInformation, String endToEndId, String uetr,
                           CaseStatus status, String reasonCode, String reasonMessage, LimitDecision limitDecision, String instanceId,
-                          String holdId, String journalId, Instant createdAt, Instant completedAt) {
+                          String holdId, String journalId, Instant createdAt, Instant completedAt,
+                          String stage, int profileVersion, Map<String, Integer> attempts, Map<String, String> reservations,
+                          Map<String, Object> limit, Map<String, Object> reserve, Map<String, Object> screen) {
 
     public PaymentCase {
         if (amount.isNegative() || amount.isZero()) {
@@ -19,13 +24,30 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         if (debtorAccountId.equals(creditorAccountId)) {
             throw new IllegalArgumentException("debtor and creditor account are the same");
         }
+        stage = stage == null || stage.isBlank() ? "INITIATED" : stage;
+        profileVersion = profileVersion <= 0 ? 1 : profileVersion;
+        attempts = immutableCopy(attempts);
+        reservations = immutableCopy(reservations);
+        limit = immutableCopy(limit);
+        reserve = immutableCopy(reserve);
+        screen = immutableCopy(screen);
+    }
+
+    public PaymentCase(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                       String creditorAccountId, Money amount, String remittanceInformation, String endToEndId, String uetr,
+                       CaseStatus status, String reasonCode, String reasonMessage, LimitDecision limitDecision, String instanceId,
+                       String holdId, String journalId, Instant createdAt, Instant completedAt) {
+        this(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount, remittanceInformation,
+                endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId, createdAt,
+                completedAt, "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public static PaymentCase open(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
                                    String creditorAccountId, Money amount, String remittanceInformation, String endToEndId,
                                    String uetr, Instant now) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
-                remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null);
+                remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
     }
 
     public boolean isFinished() {
@@ -34,27 +56,101 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
 
     public PaymentCase completed(String holdId, String journalId, Instant now) {
         requirePending();
+        Map<String, String> nextReservations = new LinkedHashMap<>(reservations);
+        if (holdId != null && !holdId.isBlank()) {
+            nextReservations.put("holdId", holdId);
+        }
+        Map<String, Object> nextReserve = new LinkedHashMap<>(reserve);
+        nextReserve.put("status", "CAPTURED");
+        if (holdId != null) {
+            nextReserve.put("holdId", holdId);
+        }
+        if (journalId != null) {
+            nextReserve.put("journalId", journalId);
+        }
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.COMPLETED, null, null, limitDecision, instanceId, holdId,
-                journalId, createdAt, now);
+                journalId, createdAt, now, "COMPLETED", profileVersion, attempts, nextReservations, limit, nextReserve, screen);
     }
 
     public PaymentCase rejected(String reasonCode, String reasonMessage, Instant now) {
         requirePending();
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.REJECTED, reasonCode, reasonMessage, limitDecision, instanceId,
-                null, null, createdAt, now);
+                null, null, createdAt, now, "REJECTED", profileVersion, attempts, reservations, limit, reserve, screen);
     }
 
     public PaymentCase withLimitDecision(LimitDecision decision) {
+        Map<String, Integer> nextAttempts = new LinkedHashMap<>(attempts);
+        nextAttempts.merge("pay-limits", 1, Integer::sum);
+        Map<String, Object> nextLimit = new LinkedHashMap<>(limit);
+        if (decision != null) {
+            nextLimit.put("outcome", decision.outcome());
+            nextLimit.put("ruleSet", decision.ruleSet());
+            nextLimit.put("ruleVersion", decision.ruleSetVersion());
+            if (decision.ruleId() != null) {
+                nextLimit.put("ruleId", decision.ruleId());
+            }
+        }
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, decision, instanceId, holdId, journalId,
-                createdAt, completedAt);
+                createdAt, completedAt, "LIMITS", profileVersion, nextAttempts, reservations, nextLimit, reserve, screen);
+    }
+
+    public PaymentCase withStage(String nextStage) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, nextStage, profileVersion, attempts, reservations, limit, reserve, screen);
+    }
+
+    public PaymentCase bumpAttempt(String subprocess) {
+        Map<String, Integer> nextAttempts = new LinkedHashMap<>(attempts);
+        nextAttempts.merge(subprocess, 1, Integer::sum);
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, nextAttempts, reservations, limit, reserve, screen);
+    }
+
+    public PaymentCase withReservation(String key, String value) {
+        Map<String, String> nextReservations = new LinkedHashMap<>(reservations);
+        if (value == null) {
+            nextReservations.remove(key);
+        } else {
+            nextReservations.put(key, value);
+        }
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, nextReservations, limit, reserve, screen);
+    }
+
+    public PaymentCase withLimit(Map<String, Object> nextLimit) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, reservations, nextLimit, reserve, screen);
+    }
+
+    public PaymentCase withReserve(Map<String, Object> nextReserve) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, nextReserve, screen);
+    }
+
+    public PaymentCase withScreen(Map<String, Object> nextScreen) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, nextScreen);
     }
 
     private void requirePending() {
         if (isFinished()) {
             throw new IllegalStateException("payment " + paymentId + " is " + status);
         }
+    }
+
+    private static <K, V> Map<K, V> immutableCopy(Map<K, V> source) {
+        if (source == null || source.isEmpty()) {
+            return Map.of();
+        }
+        return Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 }
