@@ -1,0 +1,20 @@
+package com.horus.bap.customer.application.service;
+
+import com.horus.bap.customer.application.port.in.PartyQuery;
+import com.horus.bap.customer.application.port.out.CustomerStore;
+import com.horus.bap.customer.domain.model.Party;
+
+public class CustomerService implements PartyQuery {
+
+    private final CustomerStore store;
+
+    public CustomerService(CustomerStore store) {
+        this.store = store;
+    }
+
+    @Override
+    public Party factsOf(String tenantId, String partyId) {
+        return store.party(tenantId, partyId)
+                .orElseThrow(() -> new NotFound("PARTY_NOT_FOUND", "Party " + partyId + " not found"));
+    }
+}

@@ -279,6 +279,48 @@
       ]
     },
     {
+      "name": "svc:customer.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#77). Held by service clients only; the audience limits it to customer.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-customer",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "customer",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:customer.write",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#77). Held by service clients only; the audience limits it to customer.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-customer-write",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "customer",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:on-behalf",
       "protocol": "openid-connect",
       "description": "A service may name the customer it acts for in X-Customer-Id and X-Tenant-Id (#48). Carries no audience.",
@@ -383,6 +425,7 @@
         "profile",
         "roles",
         "svc:ledger.read",
+        "svc:customer.read",
         "svc:on-behalf"
       ],
       "optionalClientScopes": []
@@ -451,6 +494,8 @@
         "svc:payments.write",
         "svc:ledger.read",
         "svc:ledger.write",
+        "svc:customer.read",
+        "svc:customer.write",
         "svc:on-behalf"
       ],
       "optionalClientScopes": []
