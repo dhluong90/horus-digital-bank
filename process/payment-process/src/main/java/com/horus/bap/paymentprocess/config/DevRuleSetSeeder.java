@@ -31,7 +31,11 @@ class DevRuleSetSeeder {
 
     private static final Log LOG = LogFactory.getLog(DevRuleSetSeeder.class);
     static final String RULE_SET = "pay-limits";
-    private static final List<String> RULE_SETS = List.of("pay-limits", "pay-eligibility");
+    private static final List<String> RULE_SETS = List.of(
+            "pay-limits",
+            "pay-eligibility",
+            "pay-account-validation",
+            "pay-payee-confirmation");
 
     private final VersionService versions;
 

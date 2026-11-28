@@ -1,0 +1,41 @@
+schemaVersion: 1
+ruleSet: pay-account-validation
+description: Debit account product eligibility (E5a), mandate and currency validation (E5b)
+hitPolicy: first
+
+inputs:
+  - { name: productCode, type: string, description: "SAVINGS, CURRENT, FIXED_DEPOSIT, LOAN or CPF_ESCROW" }
+  - { name: mandateType, type: string, description: "SINGLE, JOINT_EITHER, JOINT_ALL, VIEW_ONLY or NONE" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: accountCurrency, type: string, description: "ISO 4217 currency code of debit account" }
+
+outputs:
+  - { name: outcome, type: string }
+  - { name: reasonCode, type: string }
+  - { name: reasonMessage, type: string }
+
+rules:
+  - id: AV-PRODUCT-INELIGIBLE
+    when: { productCode: "in ['FIXED_DEPOSIT', 'LOAN', 'CPF_ESCROW']" }
+    then:
+      outcome: "'REJECTED'"
+      reasonCode: "'ACCOUNT_NOT_ELIGIBLE'"
+      reasonMessage: "'This account product does not allow outgoing payments.'"
+  - id: AV-MANDATE-INSUFFICIENT
+    when: { mandateType: "in ['JOINT_ALL', 'VIEW_ONLY', 'NONE']" }
+    then:
+      outcome: "'REJECTED'"
+      reasonCode: "'MANDATE_INSUFFICIENT'"
+      reasonMessage: "'Your mandate on this account does not allow single-signer digital payments.'"
+  - id: AV-CURRENCY-UNSUPPORTED
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT']", accountCurrency: "!= 'SGD'" }
+    then:
+      outcome: "'REJECTED'"
+      reasonCode: "'CURRENCY_MISMATCH'"
+      reasonMessage: "'Singapore scheme payments require an SGD account.'"
+  - id: AV-DEFAULT-VALID
+    when: {}
+    then:
+      outcome: "'VALID'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Account product, mandate and currency are valid.'"

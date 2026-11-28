@@ -1,0 +1,44 @@
+schemaVersion: 1
+ruleSet: pay-payee-confirmation
+description: Payee confirmation mode and EUPG name check requirement by method (V9)
+hitPolicy: first
+
+inputs:
+  - { name: method, type: string, description: "OWN_ACCOUNT, ON_US_ACCOUNT, PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, FAST_ACCOUNT or BILLER" }
+  - { name: nameConfirmed, type: boolean, description: "Whether customer confirmed the displayed payee name or warning" }
+
+outputs:
+  - { name: outcome, type: string }
+  - { name: confirmationMode, type: string }
+  - { name: reasonCode, type: string }
+  - { name: reasonMessage, type: string }
+
+rules:
+  - id: PC-OWN-ACCOUNT
+    when: { method: "== 'OWN_ACCOUNT'" }
+    then:
+      outcome: "'VALID'"
+      confirmationMode: "'NONE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Own account transfer requires no payee confirmation.'"
+  - id: PC-FAST-WARNING
+    when: { method: "== 'FAST_ACCOUNT'", nameConfirmed: "== true" }
+    then:
+      outcome: "'VALID'"
+      confirmationMode: "'NO_NAME_CHECK_WARNING'"
+      reasonCode: "'OK'"
+      reasonMessage: "'FAST account transfer warning acknowledged.'"
+  - id: PC-UNCONFIRMED
+    when: { nameConfirmed: "== false" }
+    then:
+      outcome: "'REJECTED'"
+      confirmationMode: "'CONFIRM_REQUIRED'"
+      reasonCode: "'PAYEE_NOT_CONFIRMED'"
+      reasonMessage: "'Please confirm the recipient name before continuing.'"
+  - id: PC-CONFIRMED-DEFAULT
+    when: {}
+    then:
+      outcome: "'VALID'"
+      confirmationMode: "'MASKED_NAME_CONFIRMED'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Payee name confirmed.'"
