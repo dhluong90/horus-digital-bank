@@ -1,4 +1,4 @@
-# Daily limit for payments. Version 1: an own transfer may not take the party's day total above SGD 3,000.00 (POC demo value).
+# Daily limit for payments. Version 1 (dailyLimit repeats the number for the over-limit screen): an own transfer may not take the party's day total above SGD 3,000.00 (POC demo value).
 # Bank staff change the number by publishing a new version through maker-checker; no code changes.
 schemaVersion: 1
 ruleSet: pay-limits
@@ -10,6 +10,7 @@ inputs:
 
 outputs:
   - { name: outcome, type: string }
+  - { name: dailyLimit, type: money, description: "The limit the rule applies, so a declined customer can be told what is left today" }
   - { name: reasonCode, type: string }
   - { name: reasonMessage, type: string }
 
@@ -18,11 +19,13 @@ rules:
     when: { projectedDailyTotal: "> 3000 SGD" }
     then:
       outcome: "'DECLINE'"
+      dailyLimit: "3000 SGD"
       reasonCode: "'LIMIT_EXCEEDED'"
       reasonMessage: "'This payment would take your transfers for the day above the daily limit.'"
   - id: LIM-DEFAULT
     when: {}
     then:
       outcome: "'ALLOW'"
+      dailyLimit: "3000 SGD"
       reasonCode: "'OK'"
       reasonMessage: "'Within the daily limit.'"

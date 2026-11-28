@@ -1,6 +1,6 @@
-# Edge payment-process -> ledger (D-052). Consumer: RestLedgerGateway.placeHold. Alice Tan, Everyday, S$200.00.
+# Edge payment-process -> ledger (D-052). Consumer: RestLedgerGateway.placeHold. Satish Kumar, Everyday, S$200.00.
 name: place_hold
-description: A hold of S$200.00 on Alice's Everyday account is placed and the hold id is returned
+description: A hold of S$200.00 on Satish's Everyday account is placed and the hold id is returned
 request:
   method: POST
   url: /api/v1/holds

@@ -26,7 +26,7 @@ class SessionTokenFilterTest {
     private final SessionStore store = new SessionStore(null, null, PROPS) {
         @Override
         public Optional<Session> find(String id) {
-            return "known".equals(id) ? Optional.of(new Session("bank-a", "C-1001", "Alice Tan", "tok-alice", "r", NOW.plusSeconds(600))) : Optional.empty();
+            return "known".equals(id) ? Optional.of(new Session("bank-a", "C-1001", "Satish Kumar", "tok-satish", "r", NOW.plusSeconds(600))) : Optional.empty();
         }
     };
     private final SessionTokenFilter filter = new SessionTokenFilter(store, PROPS, null, Duration.ZERO, CLOCK);
@@ -45,7 +45,7 @@ class SessionTokenFilterTest {
     void aKnownSessionCookieBecomesTheBearerToken() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/v1/home");
         request.setCookies(new Cookie("hb_session", "known"));
-        assertThat(authorizationSeenDownstream(request)).isEqualTo("Bearer tok-alice");
+        assertThat(authorizationSeenDownstream(request)).isEqualTo("Bearer tok-satish");
     }
 
     @Test
@@ -90,7 +90,7 @@ class SessionTokenFilterTest {
 
     @Test
     void aTokenNearExpiryIsRenewedWithTheRefreshTokenAndTheNewOneIsUsed() throws Exception {
-        Session old = new Session("bank-a", "C-1001", "Alice Tan", "tok-old", "refresh-1", NOW.plusSeconds(60));
+        Session old = new Session("bank-a", "C-1001", "Satish Kumar", "tok-old", "refresh-1", NOW.plusSeconds(60));
         var deleted = new java.util.ArrayList<String>();
         SessionRefresher refresher = (id, s) -> Optional.of(s.withTokens("tok-new", "refresh-2", NOW.plusSeconds(900)));
         var f = new SessionTokenFilter(storeHolding(old, deleted), PROPS, refresher, Duration.ofMinutes(2), CLOCK);
@@ -100,7 +100,7 @@ class SessionTokenFilterTest {
 
     @Test
     void aTokenFarFromExpiryIsNotRefreshed() throws Exception {
-        Session fresh = new Session("bank-a", "C-1001", "Alice Tan", "tok-fresh", "refresh-1", NOW.plusSeconds(800));
+        Session fresh = new Session("bank-a", "C-1001", "Satish Kumar", "tok-fresh", "refresh-1", NOW.plusSeconds(800));
         SessionRefresher refresher = (id, s) -> {
             throw new AssertionError("must not refresh");
         };
@@ -110,7 +110,7 @@ class SessionTokenFilterTest {
 
     @Test
     void whenTheRefreshIsRefusedTheSessionIsDeletedAndTheRequestIsUnauthenticated() throws Exception {
-        Session old = new Session("bank-a", "C-1001", "Alice Tan", "tok-old", "refresh-1", NOW.minusSeconds(5));
+        Session old = new Session("bank-a", "C-1001", "Satish Kumar", "tok-old", "refresh-1", NOW.minusSeconds(5));
         var deleted = new java.util.ArrayList<String>();
         var f = new SessionTokenFilter(storeHolding(old, deleted), PROPS, (id, s) -> Optional.empty(), Duration.ofMinutes(2), CLOCK);
         assertThat(authorizationSeenDownstream(f, withCookie())).isNull();
@@ -119,7 +119,7 @@ class SessionTokenFilterTest {
 
     @Test
     void aReaderWithoutRefresherDoesNotPassOnAnExpiredToken() throws Exception {
-        Session old = new Session("bank-a", "C-1001", "Alice Tan", "tok-old", "refresh-1", NOW.minusSeconds(5));
+        Session old = new Session("bank-a", "C-1001", "Satish Kumar", "tok-old", "refresh-1", NOW.minusSeconds(5));
         assertThat(authorizationSeenDownstream(new SessionTokenFilter(storeHolding(old, new java.util.ArrayList<>()), PROPS, null,
                 Duration.ZERO, CLOCK), withCookie())).isNull();
     }

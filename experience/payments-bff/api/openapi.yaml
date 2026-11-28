@@ -52,8 +52,8 @@ paths:
             schema:
               $ref: '#/components/schemas/PaymentRequest'
             examples:
-              aliceEverydayToSavings:
-                summary: Alice moves SGD 200.00 from Everyday to Savings
+              satishEverydayToSavings:
+                summary: Satish moves SGD 200.00 from Everyday to Savings
                 value:
                   type: OWN_TRANSFER
                   fromAccountId: acc_01JZ0000000000000000000001
@@ -206,6 +206,17 @@ paths:
                       amountMinor: 350000
                     reasonCode: LIMIT_EXCEEDED
                     reasonMessage: This payment would take today's total above your daily limit.
+                    limit:
+                      daily:
+                        currency: SGD
+                        amountMinor: 300000
+                      usedToday:
+                        currency: SGD
+                        amountMinor: 120000
+                      remaining:
+                        currency: SGD
+                        amountMinor: 180000
+                      resetsAt: '2026-11-27T16:00:00Z'
                     createdAt: '2026-11-27T09:14:02Z'
         '401':
           $ref: '#/components/responses/Problem401'
@@ -389,12 +400,41 @@ components:
         reasonMessage:
           type: string
           description: Customer-readable reason
+        limit:
+          $ref: '#/components/schemas/LimitDetail'
         createdAt:
           type: string
           format: date-time
         completedAt:
           type: string
           format: date-time
+    LimitDetail:
+      type: object
+      description: |
+        How the daily limit stood when this payment was declined. Present only when status is REJECTED and reasonCode is
+        LIMIT_EXCEEDED, and only on the read of the payment (`GET /v1/payments/{paymentId}`); the pushed update carries the
+        status and reason, so read the payment once to get this. Amounts are exact (D-053).
+      required:
+      - daily
+      - usedToday
+      - remaining
+      - resetsAt
+      properties:
+        daily:
+          $ref: '#/components/schemas/Money'
+        usedToday:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: What the customer had sent today before this payment
+        remaining:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The daily limit less what was used today, never below zero
+        resetsAt:
+          type: string
+          format: date-time
+          description: The next midnight in Asia/Singapore, when the day's total starts again
+          example: '2026-11-27T16:00:00Z'
     Money:
       type: object
       required:

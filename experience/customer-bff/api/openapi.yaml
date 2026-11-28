@@ -40,10 +40,10 @@ paths:
             schema:
               $ref: '#/components/schemas/SessionRequest'
             examples:
-              alice:
+              satish:
                 value:
-                  username: alice
-                  password: Alice-demo-1
+                  username: satish
+                  password: Satish-demo-1
       responses:
         '201':
           description: Signed in. The session cookie is set.
@@ -52,9 +52,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Session'
               examples:
-                alice:
+                satish:
                   value:
-                    displayName: Alice Tan
+                    displayName: Satish
         '400':
           $ref: '#/components/responses/Problem400'
         '401':
@@ -100,9 +100,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Home'
               examples:
-                alice:
+                satish:
                   value:
-                    displayName: Alice Tan
+                    displayName: Satish
                     accounts:
                     - accountId: acc_01JZ0000000000000000000001
                       name: Everyday
@@ -255,7 +255,7 @@ components:
       properties:
         displayName:
           type: string
-          example: Alice Tan
+          example: Satish
     Account:
       type: object
       required:

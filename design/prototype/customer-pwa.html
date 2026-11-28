@@ -598,7 +598,7 @@ const R = {};
 R.login = () => view(`<main>
     <div class="word">${ic('mark')}<b>Harbour Bank</b></div>
     <div class="art" aria-hidden="true"><div class="stack"><span class="c1"></span><span class="c2"><b>${ic('mark')}Harbour Bank</b><span>•••• •••• 0011</span></span><span class="badge">${ic('shield')}</span></div></div>
-    <h1>Good evening,<br>Alice</h1>
+    <h1>Good evening,<br>Satish</h1>
     <p class="sub">Your accounts are one look away.</p>
   </main>
   <footer class="dock">
@@ -617,7 +617,7 @@ R['login-pass'] = () => view(`${appbar('Enter passcode')}
 
 R.home = () => {
   const a = S.accounts, latest = S.activity.slice(0,3);
-  return view(`<header class="topbar"><div class="greet"><small>Good evening</small><b>Alice Tan</b></div><button class="avatar" data-act="tab" data-arg="profile" aria-label="Profile">AT</button></header>
+  return view(`<header class="topbar"><div class="greet"><small>Good evening</small><b>Satish Kumar</b></div><button class="avatar" data-act="tab" data-arg="profile" aria-label="Profile">SK</button></header>
   <main class="content">
     <div class="bal"><div class="art" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="lbl">Everyday ••• ${a.ev.mask}</div><div class="hero disp">${amt(a.ev.bal,44)}</div>
@@ -844,7 +844,7 @@ R['paused-block'] = () => outcome({kind:'neutral', label:'Paused', title:'Paymen
 R['resume-face'] = () => R.controls().replace(/<\/div>$/, faceOverlay(S._fidOk) + '</div>');
 R.profile = () => view(`${appbar('Profile',{back:false})}
   <main class="content">
-    <div class="me"><span class="avatar">AT</span><b>Alice Tan</b><span class="muted small">+65 8111 0001</span></div>
+    <div class="me"><span class="avatar">SK</span><b>Satish Kumar</b><span class="muted small">+65 8111 0001</span></div>
     <button class="pcard${S.paused?' paused':''}" data-act="go" data-arg="controls"><span class="tile">${ic(S.paused?'pause':'shield')}</span><span class="tx">${S.paused?'Payments are paused':'Payments are on'}<small>${S.paused?'Resume in payment controls':'Limits set by you, pause any time'}</small></span>${ic('chev')}</button>
     <div class="panelcard" style="margin-top:20px">
       <div class="lrow"><span class="ring">${ic('list')}</span><span class="tx"><b>Accounts</b><span>Everyday ••• ${S.accounts.ev.mask} · Savings ••• ${S.accounts.sv.mask}</span></span></div>

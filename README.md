@@ -36,7 +36,7 @@ git clone https://github.com/dhluong90/horus-digital-bank.git && cd horus-digita
 make demo
 ```
 
-`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), Keycloak (realm `horus-bank`, user `alice` with password `Alice-demo-1`, demo only), the mock core and six services, waits until every container is healthy, then signs in as Alice and makes thin calls through the layers from the edge. Expected output ends with:
+`make demo` installs the HORUS Process Engine and Rule Engine from their public release (no credentials), builds the jars, starts PostgreSQL, Redis, Kafka (KRaft), Keycloak (realm `horus-bank`, user `satish` with password `Satish-demo-1`, demo only), the mock core and six services, waits until every container is healthy, then signs in as Satish and makes thin calls through the layers from the edge. Expected output ends with:
 
 ```
 OK: edge-gateway -> payments-bff -> payment-process -> payments -> ledger -> core-mock
@@ -54,6 +54,7 @@ The scripted demo is in [docs/demo/POC-DEMO.md](docs/demo/POC-DEMO.md).
 | `make demo-reset` | Drops every volume and starts again from the seed data |
 | `make e2e` | Runs the PWA's Playwright suite against the running stack |
 | `make down` | Stops the stack (`docker compose -f deploy/compose.yml down -v` also drops the data) |
+| `make ci` | Runs the CI checks (build, tests, compose, contract gate) on this machine |
 
 Only the edge (`http://localhost:8080`, PWA and API on one origin) and Keycloak (`http://localhost:8180`, the issuer URL that tokens carry) publish a port. Every `/v1` call needs a bearer token or the `hb_session` cookie except `POST /v1/sessions`; the PWA files and health probes are open. `/v1/payments/**` goes to `payments-bff`, the rest of `/v1/**` to `customer-bff`; everything else is 404. The edge limits each caller to 10 commands and 60 queries a minute. Every service answers `/actuator/health` inside the compose network.
 

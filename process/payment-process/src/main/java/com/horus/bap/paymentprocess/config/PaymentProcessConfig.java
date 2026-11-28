@@ -37,7 +37,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
 @Configuration
-@EnableConfigurationProperties(DownstreamProperties.class)
+@EnableConfigurationProperties({DownstreamProperties.class, LimitProperties.class})
 class PaymentProcessConfig {
 
     @Bean
@@ -82,8 +82,9 @@ class PaymentProcessConfig {
 
     @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, PaymentsGateway payments,
-                                  LedgerGateway ledger, LimitDecisionLookup decisions, Clock clock) {
-        return new PaymentService(cases, launcher, accounts, payments, ledger, decisions, () -> Ulid.prefixed("pmt"), clock);
+                                  LedgerGateway ledger, LimitDecisionLookup decisions, Clock clock, LimitProperties limit) {
+        return new PaymentService(cases, launcher, accounts, payments, ledger, decisions, () -> Ulid.prefixed("pmt"), clock,
+                limit.zone());
     }
 
     @Bean

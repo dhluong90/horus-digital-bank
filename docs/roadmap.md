@@ -1,6 +1,6 @@
 # Roadmap: POC and MVP
 
-_Status: plan v2, 26 Nov 2026, for the product owner. The POC is the first stage, the MVP the second. Nothing is planned after the MVP (D-013). Inputs: [decisions](decisions.md), [features](features.md), [business flows](business-flows.md), [architecture overview](architecture/overview.md). All durations are working days of the delivery team (basis in section 2). The product owner's review time is shown separately and is never inside the team estimate._
+_Status: plan v3, 28 Nov 2026 (POC accepted, MVP scope approved, D-057 to D-069). Plan v2 was 26 Nov 2026. The POC is the first stage, the MVP the second. Nothing is planned after the MVP (D-013). Inputs: [decisions](decisions.md), [features](features.md), [business flows](business-flows.md), [architecture overview](architecture/overview.md). All durations are working days of the delivery team (basis in section 2). The product owner's review time is shown separately and is never inside the team estimate._
 
 ## 1. Outcome and scope
 
@@ -9,7 +9,7 @@ Both stages prove one design: one standard payment process across payment types,
 | | POC: one transfer through four layers | MVP: three payment types by configuration |
 |---|---|---|
 | Outcome | A bank architect watches one own-account transfer go from the PWA through Edge, Experience, Process and System to a mock core | A payments product owner adds a biller and changes a limit with maker-checker and no release, while customers use three payment types |
-| In scope | The 8 POC features (DBK-F-001 to 008) | POC plus PayNow (FAST simulator), Bill Payment, beneficiaries, payment controls, maker-checker back office, fault injection, Cucumber happy cases. Stretch: Scheduled Payment |
+| In scope | The 8 POC features (DBK-F-001 to 008) | POC plus 35 committed features: same-bank payees, PayNow and FAST, bill payment, inbound credits, eligibility and account checks, anti-scam duties, ops floor, maker-checker back office, reusable subprocesses, Cucumber happy cases. Stretch: Scheduled Payment |
 | Checked by | Three-step demo: P1 sign in and send SGD 100; P2 balance and push; P3 cockpit shows the instance, the limit decision and the rule version, and the sub-ledger entry synced to the core | Five-step live demo D1 to D5 (D-011) and a Serenity report |
 
 The five MVP demo steps:
@@ -48,66 +48,41 @@ The main schedule risk is lost time, not typing speed. The measured rate fell fr
 
 **Cut or simplified to fit 2 days.** No full feature and flow stage and no full design stage before the POC; the existing screens are adapted, not redesigned. No separate walking-skeleton stage. Sign-in is a seeded local login behind the Edge interface (Keycloak joins in the MVP). Idempotency in PostgreSQL only (Redis joins in the MVP). Plain JSON events with the envelope, no schema registry yet. No Cucumber, no back office, no step-up, no rail, one language, one phone viewport, no security review. Design craft critique is one pass at the end of Day 2.
 
-## 4. MVP plan: 11 team working days, 12 elapsed
+## 4. MVP plan: 16 team working days (replaces the 11-day plan)
+
+_Updated 28 Nov 2026 after the POC was accepted and the product owner approved the wider MVP (D-057 to D-069). The features-and-flows stage and gate G1 are done._
+
+**Basis.** The engines did 266 pull requests in 7 days. This repository's POC took about 1 day for 9 pull requests. The MVP has 35 committed features against the 16 of the earlier plan. The plan takes 2.5 to 3.5 features a day (about 3 on average), because the POC foundation exists and the subprocesses and rule sets are reused, but each feature crosses four layers, needs a Cucumber case and the UI needs design fidelity. [ASSUMPTION: 3 features a day. Test: count features merged at the end of milestone 1 (10 in 3 days) and rescale the rest.]
 
 ```mermaid
 flowchart LR
-  D0{{"Day 0: repo ready, design picked, 8 POC features approved"}}:::gate
-  POC["POC build and demo<br/>Days 1 to 2"]:::host
-  S1["Features and flows, full and flows<br/>Days 1 to 2, in parallel"]:::host
-  G1{{"G1 product owner approves full feature list"}}:::gate
-  S2B["Full design, both channels<br/>2 days"]:::client
-  G2{{"G2 product owner accepts the full design"}}:::gate
-  B1["MVP build, backend first<br/>3 days"]:::engine
-  B2["MVP build, UI and remaining<br/>4 days"]:::engine
-  H["Hardening, Cucumber report, rehearsal<br/>1 day"]:::host
-  A["Acceptance demo<br/>1 day"]:::host
-  D0 --> POC
-  D0 --> S1 --> G1
-  G1 --> S2B --> G2 --> B2
-  G1 --> B1 --> B2 --> H --> A
-  POC -.-> B1
+  G1{{"G1 passed 28 Nov: scope approved"}}:::gate --> M1["Milestone 1: Payments built from reusable parts<br/>3 days, 10 features"]:::engine
+  M1 --> M2["Milestone 2: Three payment types customers trust<br/>4 days, 10 features"]:::host
+  M2 --> M3["Milestone 3: Anti-scam and controls<br/>4 days, 9 features"]:::client
+  M3 --> M4["Milestone 4: Ops floor and proof<br/>3 days, 6 features"]:::obs
+  M4 --> H["Hardening and rehearsal<br/>1 day"]:::host --> A["Acceptance demo<br/>1 day"]:::host
+  D["Full design incl. Home A, ops screens<br/>2 days, parallel with M1"]:::client --> G2{{"G2 product owner accepts design"}}:::gate --> M3
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
   classDef engine fill:#E0F2F1,stroke:#00796B,stroke-width:2px,color:#16231F
   classDef gate fill:#FFF3E0,stroke:#EF6C00,stroke-width:3px,color:#16231F
+  classDef obs fill:#ECEFF1,stroke:#546E7A,color:#16231F
 ```
 
-```mermaid
-gantt
-  title Illustrative start Day 0 = Mon 30 Nov 2026, working days only
-  dateFormat YYYY-MM-DD
-  axisFormat %d %b
-  excludes weekends
-  section POC (team)
-  POC build and demo :poc, 2026-11-30, 2d
-  POC demo ready :milestone, pd, after poc, 0d
-  section Define and design (team)
-  Features and flows :s1, 2026-11-30, 2d
-  Full design :s2b, after g1, 2d
-  section Product owner review (assumed 1 day each, not team time)
-  POC review, in parallel :after poc, 1d
-  G1 feature list :g1, after s1, 1d
-  G2 full design :g2, after s2b, 1d
-  section MVP build (team)
-  Backend first :b1, after g1, 3d
-  UI and remaining :b2, after g2, 4d
-  Hardening and rehearsal :h, after b2, 1d
-  Acceptance demo :a, after h, 1d
-```
-
-| Stage | Days | Exit gate | Product owner review (outside the team estimate) |
+| Milestone (outcome) | Days | Features | Exit gate |
 |---|---:|---|---|
-| Repository and design pick | 0 | Day 0 conditions above | Acts before the clock starts |
-| POC (skeleton and build merged) | 2 | P1 to P3 run; product management and architecture sign off | POC review, in parallel with Stage 1 |
-| Features and flows | 2 (parallel with POC) | Criteria testable; Singapore rules right | G1, assumed 1 day |
-| Design options | done | Three directions exist; the product owner picks | Day 0 |
-| Full design | 2 (parallel with backend build) | Design craft sign-off at 1440x900 and 1440x1200 | G2, overlaps backend build |
-| MVP build | 7 (3 backend first, 4 with UI) | Every MVP feature green in Cucumber | none |
-| Hardening and rehearsal | 1 | D1 to D5 rehearsed | none |
-| Acceptance | 1 | Product owner accepts per feature | Acceptance review time after the demo |
+| 1. Payments: One Process Built from Reusable Parts. A bank architect sees the payment process assembled from subprocesses and checking eligibility, limits and holds correctly | 3 (days 1 to 3) | F-044, 027, 032, 033, 030, 039, 026, 031, 029, 043 | Same-bank payee payment runs through the subprocesses; two concurrent payments cannot exceed the limit; swapping the mock core adapter changes no process code |
+| 2. Payments: Three Payment Types Customers Trust. Satish pays own, same-bank, PayNow and bill payees, sees names confirmed and gets alerts, and a failure recovers | 4 (days 4 to 7) | F-009, 028, 010, 011, 012, 013, 017, 020, 034, 023 | D1 and D4 rehearse green; a silent rail ends `UNKNOWN` then resolves |
+| 3. Protect: Anti-Scam Duties and Bank Controls. Satish can freeze his payments; operators change limits and billers with maker-checker and no release | 4 (days 8 to 11) | F-035, 036, 037, 038, 018, 019, 016, 015, 014 | D2 and D3 green; kill switch rejects in the same second; no code for a new biller |
+| 4. Operate: Ops Floor and Proof. Operations works stuck payments with four eyes and sees the ledger agree with core and rail | 3 (days 12 to 14) | F-040, 041, 042, 024, 021, 025 | D5 green; every MVP feature green in the Cucumber report |
+| Hardening and rehearsal | 1 (day 15) | none | D1 to D5 rehearsed |
+| Acceptance demo | 1 (day 16) | none | Product owner accepts per feature |
 
-Team days: 2 (features and flows, with POC) + 9 after G1 = 11. Elapsed with 1 day of product owner review at G1: 12. Every extra day at G1 adds a day; at G2 it adds a day only once the backend work (3 days) is done.
+**Team days: 16.** Stretch, Scheduled Payment (F-022): add 1 day only if milestone 4 ends early; not committed.
+
+**Product owner review time, shown separately (not team time):** G2 full design, 1 day, overlapping milestones 1 and 2 so it adds no elapsed time if answered by the end of day 7; acceptance review after the demo, 1 to 2 days. Elapsed: 17 to 18 days.
+
+**Kill and replan criteria.** If milestone 1 yields fewer than 7 features in 3 days, rescale and cut the five should-do items first, then F-034 and F-038 to a stub. If swapping the core adapter needs a process code change, stop and fix the coupling before milestone 2 (D-068). Product owner decisions on dates and release stay with Luong.
 
 ## 5. Gates
 
@@ -132,4 +107,4 @@ The team never accepts its own work.
 
 ## 7. Parked
 
-Pricing and licensing, anything after the MVP, production proofs, a real core and partner bank, and Scheduled Payment as committed MVP scope (product owner to confirm). See [decisions](decisions.md).
+Pricing and licensing, anything after the MVP, production proofs, a real core and partner bank, and Scheduled Payment as committed MVP scope (decided: stretch, D-066). See [decisions](decisions.md).

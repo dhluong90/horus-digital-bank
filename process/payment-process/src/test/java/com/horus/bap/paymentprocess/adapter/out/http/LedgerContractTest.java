@@ -22,8 +22,8 @@ import org.springframework.web.client.RestClient;
 @AutoConfigureStubRunner(ids = "com.horus.bap:ledger:+:stubs", stubsMode = StubsMode.CLASSPATH)
 class LedgerContractTest {
 
-    static final String ALICE_EVERYDAY = "acc_01JD00000000000000000000A1";
-    static final String ALICE_SAVINGS = "acc_01JD00000000000000000000A2";
+    static final String SATISH_EVERYDAY = "acc_01JD00000000000000000000A1";
+    static final String SATISH_SAVINGS = "acc_01JD00000000000000000000A2";
 
     @Configuration
     static class Empty {
@@ -40,27 +40,27 @@ class LedgerContractTest {
 
     @Test
     void aHoldOfTwoHundredDollarsIsPlacedAndTheHoldIdIsRead() {
-        HoldResult r = gateway().placeHold("contract-hold-200", "pmt_01JD00000000000000000000P1", ALICE_EVERYDAY, Money.ofMinor("SGD", 20000));
+        HoldResult r = gateway().placeHold("contract-hold-200", "pmt_01JD00000000000000000000P1", SATISH_EVERYDAY, Money.ofMinor("SGD", 20000));
         assertThat(r).isInstanceOfSatisfying(HoldResult.Held.class, h -> assertThat(h.holdId()).startsWith("hld_"));
     }
 
     @Test
     void aHoldAboveTheBalanceIsRefusedWithInsufficientFunds() {
-        HoldResult r = gateway().placeHold("contract-hold-too-much", "pmt_01JD00000000000000000000P2", ALICE_EVERYDAY,
+        HoldResult r = gateway().placeHold("contract-hold-too-much", "pmt_01JD00000000000000000000P2", SATISH_EVERYDAY,
                 Money.ofMinor("SGD", 500001));
         assertThat(r).isInstanceOfSatisfying(HoldResult.Refused.class, f -> assertThat(f.reasonCode()).isEqualTo("INSUFFICIENT_FUNDS"));
     }
 
     @Test
     void aCoreThatIsDownIsReportedAsCoreUnavailable() {
-        HoldResult r = gateway().placeHold("contract-hold-core-down", "pmt_01JD00000000000000000000P3", ALICE_EVERYDAY,
+        HoldResult r = gateway().placeHold("contract-hold-core-down", "pmt_01JD00000000000000000000P3", SATISH_EVERYDAY,
                 Money.ofMinor("SGD", 30000));
         assertThat(r).isInstanceOfSatisfying(HoldResult.Refused.class, f -> assertThat(f.reasonCode()).isEqualTo("CORE_UNAVAILABLE"));
     }
 
     @Test
     void capturingTheHoldReturnsTheJournalId() {
-        String journal = gateway().capture("contract-capture-1", "hld_01JD0000000000000000000H01", ALICE_SAVINGS);
+        String journal = gateway().capture("contract-capture-1", "hld_01JD0000000000000000000H01", SATISH_SAVINGS);
         assertThat(journal).startsWith("jnl_");
     }
 }

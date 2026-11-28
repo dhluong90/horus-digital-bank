@@ -23,12 +23,20 @@ final class Dtos {
     record PaymentAccepted(String paymentId, String status) {
     }
 
+    record LimitDetail(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt) {
+        static LimitDetail of(PaymentStatus.LimitDetail l) {
+            return l == null ? null
+                    : new LimitDetail(MoneyDto.of(l.daily()), MoneyDto.of(l.usedToday()), MoneyDto.of(l.remaining()), l.resetsAt());
+        }
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Status(String paymentId, String status, String type, String fromAccountId, String toAccountId, MoneyDto amount,
-                  String reference, String reasonCode, String reasonMessage, Instant createdAt, Instant completedAt) {
+                  String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                  Instant completedAt) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
-                    s.reference(), s.reasonCode(), s.reasonMessage(), s.createdAt(), s.completedAt());
+                    s.reference(), s.reasonCode(), s.reasonMessage(), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt());
         }
     }
 }
