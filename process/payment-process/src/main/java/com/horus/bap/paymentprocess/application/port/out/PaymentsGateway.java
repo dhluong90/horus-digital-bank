@@ -12,9 +12,9 @@ public interface PaymentsGateway {
     record Order(String paymentId, String status, Money projectedDailyTotal) {
     }
 
-    Order createOrder(String key, NewOrder order);
+    Order createOrder(String tenantId, String key, NewOrder order);
 
-    Order completeOrder(String key, String paymentId, String holdId, String journalId);
+    Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId);
 
-    Order rejectOrder(String key, String paymentId, String reasonCode, String reasonMessage);
+    Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 }

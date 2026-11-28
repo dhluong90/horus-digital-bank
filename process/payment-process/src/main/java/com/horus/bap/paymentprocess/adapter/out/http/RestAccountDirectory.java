@@ -25,7 +25,7 @@ public class RestAccountDirectory implements AccountDirectory {
     @Override
     public List<OwnedAccount> accountsOf(String tenantId, String customerId) {
         AccountList list = HttpSupport.call("ledger", () -> client.get().uri("/api/v1/accounts")
-                .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(AccountList.class));
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, customerId, null)).retrieve().body(AccountList.class));
         return list == null || list.data() == null ? List.of()
                 : list.data().stream().map(a -> new OwnedAccount(a.accountId(), a.currency())).toList();
     }

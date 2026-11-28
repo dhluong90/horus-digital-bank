@@ -1,8 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
-import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.money.Money;
-import com.horus.bap.commons.web.Correlation;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
@@ -33,9 +32,10 @@ public class RestLedgerGateway implements LedgerGateway {
     }
 
     @Override
-    public HoldResult placeHold(String key, String paymentId, String accountId, Money amount) {
+    public HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
         try {
-            HoldReply r = HttpSupport.call("ledger", () -> client.post().uri("/api/v1/holds").headers(h -> headers(h, key))
+            HoldReply r = HttpSupport.call("ledger", () -> client.post().uri("/api/v1/holds")
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key))
                     .body(new HoldBody(paymentId, accountId, MoneyDto.of(amount))).retrieve().body(HoldReply.class));
             return new HoldResult.Held(r.holdId());
         } catch (DownstreamUnavailableException e) {
@@ -60,10 +60,11 @@ public class RestLedgerGateway implements LedgerGateway {
     }
 
     @Override
-    public String capture(String key, String holdId, String creditAccountId) {
+    public String capture(String tenantId, String key, String holdId, String creditAccountId) {
         try {
             JournalReply r = HttpSupport.call("ledger", () -> client.post().uri("/api/v1/holds/" + holdId + ":capture")
-                    .headers(h -> headers(h, key)).body(new CaptureBody(creditAccountId)).retrieve().body(JournalReply.class));
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key))
+                    .body(new CaptureBody(creditAccountId)).retrieve().body(JournalReply.class));
             return r.journalId();
         } catch (RestClientResponseException e) {
             Problem p = e.getResponseBodyAs(Problem.class);
@@ -72,11 +73,5 @@ public class RestLedgerGateway implements LedgerGateway {
             }
             throw e;
         }
-    }
-
-    private void headers(org.springframework.http.HttpHeaders h, String key) {
-        h.set("Idempotency-Key", key);
-        h.set(Correlation.HEADER, HttpSupport.correlation());
-        tokens.bearer().ifPresent(h::setBearerAuth);
     }
 }

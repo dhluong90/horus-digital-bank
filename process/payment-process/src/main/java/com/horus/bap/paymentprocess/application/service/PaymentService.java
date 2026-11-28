@@ -80,28 +80,28 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     }
 
     @Override
-    public Order createOrder(String key, NewOrder order) {
-        return payments.createOrder(key, order);
+    public Order createOrder(String tenantId, String key, NewOrder order) {
+        return payments.createOrder(tenantId, key, order);
     }
 
     @Override
-    public HoldResult placeHold(String key, String paymentId, String accountId, Money amount) {
-        return ledger.placeHold(key, paymentId, accountId, amount);
+    public HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
+        return ledger.placeHold(tenantId, key, paymentId, accountId, amount);
     }
 
     @Override
-    public String capture(String key, String holdId, String creditAccountId) {
-        return ledger.capture(key, holdId, creditAccountId);
+    public String capture(String tenantId, String key, String holdId, String creditAccountId) {
+        return ledger.capture(tenantId, key, holdId, creditAccountId);
     }
 
     @Override
-    public Order completeOrder(String key, String paymentId, String holdId, String journalId) {
-        return payments.completeOrder(key, paymentId, holdId, journalId);
+    public Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
+        return payments.completeOrder(tenantId, key, paymentId, holdId, journalId);
     }
 
     @Override
-    public Order rejectOrder(String key, String paymentId, String reasonCode, String reasonMessage) {
-        return payments.rejectOrder(key, paymentId, reasonCode, reasonMessage);
+    public Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        return payments.rejectOrder(tenantId, key, paymentId, reasonCode, reasonMessage);
     }
 
     @Override

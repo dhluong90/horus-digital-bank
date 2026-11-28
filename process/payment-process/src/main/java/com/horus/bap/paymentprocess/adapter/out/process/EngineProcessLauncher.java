@@ -21,6 +21,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
     @Override
     public String start(PaymentCase c) {
         Map<String, Object> vars = new LinkedHashMap<>();
+        vars.put("tenantId", c.tenantId());
         vars.put("paymentId", c.paymentId());
         vars.put("paymentType", c.paymentType());
         vars.put("customerId", c.customerId());
