@@ -31,6 +31,7 @@ class DevRuleSetSeeder {
 
     private static final Log LOG = LogFactory.getLog(DevRuleSetSeeder.class);
     static final String RULE_SET = "pay-limits";
+    private static final List<String> RULE_SETS = List.of("pay-limits", "pay-eligibility");
 
     private final VersionService versions;
 
@@ -40,8 +41,14 @@ class DevRuleSetSeeder {
 
     @EventListener(ApplicationReadyEvent.class)
     void seed() {
+        for (String ruleSet : RULE_SETS) {
+            seedOne(ruleSet);
+        }
+    }
+
+    private void seedOne(String ruleSet) {
         byte[] source;
-        try (InputStream in = new ClassPathResource("rules/pay-limits.yaml").getInputStream()) {
+        try (InputStream in = new ClassPathResource("rules/" + ruleSet + ".yaml").getInputStream()) {
             source = in.readAllBytes();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -50,15 +57,15 @@ class DevRuleSetSeeder {
         try {
             draft = as("seed-author", "rules:author", () -> versions.importRuleSet(ImportRequest.yaml(source)));
         } catch (RuleSetExistsException e) {
-            LOG.info("Rule set " + RULE_SET + " exists; not seeded again");
+            LOG.info("Rule set " + ruleSet + " exists; not seeded again");
             return;
         }
         RuleSetVersion requested = as("seed-author", "rules:author",
-                () -> versions.requestPublish(RULE_SET, draft.version(), WriteOptions.none()));
+                () -> versions.requestPublish(ruleSet, draft.version(), WriteOptions.none()));
         RuleSetVersion published = as("seed-approver", "rules:approve",
-                () -> versions.approve(RULE_SET, draft.version(),
+                () -> versions.approve(ruleSet, draft.version(),
                         new WriteOptions(null, requested.lockVersion(), null).expectingContent(requested.canonicalHash())));
-        LOG.info("Rule set " + RULE_SET + " v" + published.version() + " " + published.status());
+        LOG.info("Rule set " + ruleSet + " v" + published.version() + " " + published.status());
     }
 
     private static <T> T as(String user, String permission, Supplier<T> work) {
