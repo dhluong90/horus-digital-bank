@@ -57,13 +57,19 @@ class CustomerApiTest {
 
     @BeforeEach
     void reset() {
-        jdbc.sql("TRUNCATE cus_party, cus_idempotency, cus_outbox").update();
+        jdbc.sql("TRUNCATE cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel)
                 VALUES
                   ('bank-a', 'C-1001', 'Satish Kumar', 'ACTIVE', 'CURRENT', 'PRESTIGE', false, 'PWA'),
                   ('bank-a', 'C-1003', 'Restricted Party', 'SUSPENDED', 'EXPIRED', 'BASIC_ONLY', true, 'PWA'),
                   ('bank-b', 'C-1001', 'Other Tenant Party', 'ACTIVE', 'CURRENT', 'RETAIL', false, 'API')
+                """).update();
+        jdbc.sql("""
+                INSERT INTO cus_account_relationship (tenant_id, party_id, account_id, relationship_type, mandate_type, can_debit)
+                VALUES
+                  ('bank-a', 'C-1001', 'acc_01JD00000000000000000000A1', 'OWNER', 'SINGLE', true),
+                  ('bank-a', 'C-1001', 'acc_01JD00000000000000000000A2', 'JOINT_OWNER', 'JOINT_ALL', false)
                 """).update();
     }
 
@@ -108,5 +114,36 @@ class CustomerApiTest {
         var noScope = jwt().jwt(j -> j.claim("tenant_id", "bank-a"));
         mvc.perform(get("/api/v1/parties/C-1001/payment-facts").with(noScope))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void returnsAccountRelationshipMandateAndNegativeResultWhenUnlinked() throws Exception {
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.linked").value(true))
+                .andExpect(jsonPath("$.relationshipType").value("OWNER"))
+                .andExpect(jsonPath("$.mandateType").value("SINGLE"))
+                .andExpect(jsonPath("$.canDebit").value(true));
+
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A2").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.linked").value(true))
+                .andExpect(jsonPath("$.relationshipType").value("JOINT_OWNER"))
+                .andExpect(jsonPath("$.mandateType").value("JOINT_ALL"))
+                .andExpect(jsonPath("$.canDebit").value(false));
+
+        // Unlinked account returns clear negative answer
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000R1").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.linked").value(false))
+                .andExpect(jsonPath("$.relationshipType").value("NONE"))
+                .andExpect(jsonPath("$.mandateType").value("NONE"))
+                .andExpect(jsonPath("$.canDebit").value(false));
+
+        // Cross-tenant query is isolated
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1").with(reader("bank-b")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.linked").value(false))
+                .andExpect(jsonPath("$.canDebit").value(false));
     }
 }
