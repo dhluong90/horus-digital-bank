@@ -11,6 +11,7 @@ import com.horus.bap.payments.adapter.in.web.Dtos.OrderDto;
 import com.horus.bap.payments.adapter.in.web.Dtos.OrderRequest;
 import com.horus.bap.payments.adapter.in.web.Dtos.RejectOrder;
 import com.horus.bap.payments.application.port.in.OrderUseCase;
+import java.util.Set;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +26,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/payment-orders")
 class OrderController {
+
+    private static final Set<String> SUPPORTED_TYPES = Set.of(
+            "INTERNAL_TRANSFER", "OWN_TRANSFER", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY",
+            "SG_P2P", "SG_FAST", "SG_BILL", "BILL_PAYMENT");
 
     private final OrderUseCase orders;
     private final IdempotentExecutor idempotent;
@@ -41,8 +46,8 @@ class OrderController {
                 || b.creditorAccountId() == null || b.instructedAmount() == null || b.uetr() == null) {
             throw ProblemException.validation("body", "paymentId, paymentType, partyId, debtorAccountId, creditorAccountId, instructedAmount and uetr are required");
         }
-        if (!"INTERNAL_TRANSFER".equals(b.paymentType())) {
-            throw ProblemException.validation("paymentType", "only INTERNAL_TRANSFER is supported");
+        if (!SUPPORTED_TYPES.contains(b.paymentType())) {
+            throw ProblemException.validation("paymentType", "unsupported paymentType: " + b.paymentType());
         }
         if (b.instructedAmount().amountMinor() <= 0) {
             throw ProblemException.validation("instructedAmount.amountMinor", "must be greater than zero");

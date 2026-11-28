@@ -142,4 +142,57 @@ class PaymentsApiTest {
         mvc.perform(post("/api/v1/payment-orders").with(jwt().jwt(j -> j.claim("tenant_id", "bank-a"))).header("Idempotency-Key", "k1")
                 .contentType(MediaType.APPLICATION_JSON).content(order(P1, 1))).andExpect(status().isForbidden());
     }
+
+    @Test
+    void createCompleteRejectSupportMvpTypesIdempotentReplayAndStateConflicts() throws Exception {
+        String sgInternal = """
+                {"paymentId":"%s","paymentType":"SG_INTERNAL_OWN","partyId":"C-1001","debtorAccountId":"%s","creditorAccountId":"%s",
+                 "instructedAmount":{"currency":"SGD","amountMinor":50000},"remittanceInformation":"Topup","uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae8"}"""
+                .formatted(P1, A1, R1);
+
+        mvc.perform(post("/api/v1/payment-orders").with(service("bank-a")).header("Idempotency-Key", "w82-create-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(sgInternal))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.paymentType").value("SG_INTERNAL_OWN"))
+                .andExpect(jsonPath("$.status").value("CREATED"));
+
+        // Replay create changes nothing
+        mvc.perform(post("/api/v1/payment-orders").with(service("bank-a")).header("Idempotency-Key", "w82-create-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(sgInternal))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC));
+
+        // Complete and replay complete
+        String completeBody = "{\"holdId\":\"hld_01JD0000000000000000000001\",\"journalId\":\"jnl_01JD0000000000000000000001\"}";
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":complete").with(service("bank-a")).header("Idempotency-Key", "w82-comp-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(completeBody))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":complete").with(service("bank-a")).header("Idempotency-Key", "w82-comp-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(completeBody))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.completed.v1'").query(Integer.class).single())
+                .isEqualTo(1);
+
+        // Create P2, reject, replay reject, and refuse conflicting complete
+        create("w82-create-2", P2, 10000, 10000);
+        String rejectBody = "{\"reasonCode\":\"NOT_ELIGIBLE\",\"reasonMessage\":\"Failed eligibility\"}";
+        mvc.perform(post("/api/v1/payment-orders/" + P2 + ":reject").with(service("bank-a")).header("Idempotency-Key", "w82-rej-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(rejectBody))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.reasonCode").value("NOT_ELIGIBLE"));
+        mvc.perform(post("/api/v1/payment-orders/" + P2 + ":reject").with(service("bank-a")).header("Idempotency-Key", "w82-rej-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(rejectBody))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.rejected.v1'").query(Integer.class).single())
+                .isEqualTo(1);
+
+        mvc.perform(post("/api/v1/payment-orders/" + P2 + ":complete").with(service("bank-a")).header("Idempotency-Key", "w82-comp-2")
+                        .contentType(MediaType.APPLICATION_JSON).content(completeBody))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("ORDER_STATE_CONFLICT"));
+    }
 }
