@@ -104,6 +104,29 @@ public class JdbcLimitStore implements LimitStore {
     }
 
     @Override
+    public Optional<LimitReservation> findReservation(String tenantId, String reservationId) {
+        return jdbc.sql("""
+            SELECT * FROM pay_limit_reservation
+             WHERE tenant_id = ? AND reservation_id = ?
+            """)
+            .params(tenantId, reservationId)
+            .query(JdbcLimitStore::mapReservation)
+            .optional();
+    }
+
+    @Override
+    public Optional<LimitReservation> findReservationForUpdate(String tenantId, String reservationId) {
+        return jdbc.sql("""
+            SELECT * FROM pay_limit_reservation
+             WHERE tenant_id = ? AND reservation_id = ?
+             FOR UPDATE
+            """)
+            .params(tenantId, reservationId)
+            .query(JdbcLimitStore::mapReservation)
+            .optional();
+    }
+
+    @Override
     public Optional<LimitReservation> findReservationByKeyForUpdate(String tenantId, String reservationKey) {
         return jdbc.sql("""
             SELECT * FROM pay_limit_reservation

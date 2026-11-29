@@ -8,6 +8,7 @@ import com.horus.bap.payments.application.service.BlockStateConflict;
 import com.horus.bap.payments.application.service.ControlVersionConflict;
 import com.horus.bap.payments.application.service.FourEyesViolation;
 import com.horus.bap.payments.application.service.LimitExceeded;
+import com.horus.bap.payments.application.service.LimitReservationNotFound;
 import com.horus.bap.payments.application.service.OrderNotFound;
 import com.horus.bap.payments.application.service.OrderStateConflict;
 import jakarta.servlet.http.HttpServletRequest;
@@ -57,6 +58,11 @@ class OrderErrors {
     @ExceptionHandler(LimitExceeded.class)
     ResponseEntity<ProblemBody> limitExceeded(LimitExceeded e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("LIMIT_EXCEEDED", "Daily limit exceeded", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(LimitReservationNotFound.class)
+    ResponseEntity<ProblemBody> limitReservationNotFound(LimitReservationNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("LIMIT_RESERVATION_NOT_FOUND", e.getMessage()), r);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

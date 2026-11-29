@@ -12,6 +12,7 @@ import com.horus.bap.payments.adapter.in.web.Dtos.ReleaseLimitByKeyRequest;
 import com.horus.bap.payments.adapter.in.web.Dtos.ReleaseLimitDto;
 import com.horus.bap.payments.adapter.in.web.Dtos.ReserveLimitRequest;
 import com.horus.bap.payments.application.port.in.LimitUseCase;
+import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseById;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseByKey;
 import com.horus.bap.payments.application.port.in.LimitUseCase.Reserve;
 import java.time.Clock;
@@ -20,6 +21,7 @@ import java.time.LocalDate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -71,6 +73,27 @@ class LimitController {
                 Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
                 Money.ofMinor(b.limit().currency(), b.limit().amountMinor()),
                 expiresAt, Correlation.current()))));
+        return answer(res);
+    }
+
+    @GetMapping("/limit-reservations/{reservationId}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    LimitReservationDto getReservation(@PathVariable String reservationId) {
+        return LimitReservationDto.of(limits.getReservation(Caller.current().tenantId(), reservationId));
+    }
+
+    @PostMapping("/limit-reservations/{reservationId}:release")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    ResponseEntity<ReleaseLimitDto> releaseById(
+        @PathVariable String reservationId,
+        @RequestHeader("Idempotency-Key") String key
+    ) {
+        Caller caller = Caller.current();
+        Result<ReleaseLimitDto> res = idempotent.execute(
+            caller.tenantId(), "releaseLimitById", key, "releaseById|" + reservationId,
+            200, ReleaseLimitDto.class,
+            () -> ReleaseLimitDto.of(limits.releaseById(
+                new ReleaseById(caller.tenantId(), reservationId, Correlation.current()))));
         return answer(res);
     }
 

@@ -82,6 +82,14 @@ public class LimitService implements LimitUseCase {
     }
 
     @Override
+    public ReleaseResult releaseById(ReleaseById c) {
+        Instant now = clock.instant();
+        LimitReservation existing = store.findReservationForUpdate(c.tenantId(), c.reservationId())
+            .orElseThrow(() -> new LimitReservationNotFound(c.reservationId()));
+        return releaseLockedReservation(existing, now, c.correlationId());
+    }
+
+    @Override
     public ReleaseResult releaseByKey(ReleaseByKey c) {
         Instant now = clock.instant();
         LimitReservation existing = store.findReservationByKeyForUpdate(c.tenantId(), c.reservationKey()).orElse(null);
@@ -89,6 +97,17 @@ public class LimitService implements LimitUseCase {
             return new ReleaseResult(c.reservationKey(), null, "NOOP", null);
         }
         return releaseLockedReservation(existing, now, c.correlationId());
+    }
+
+    @Override
+    public ReservationView getReservation(String tenantId, String reservationId) {
+        LimitReservation res = store.findReservation(tenantId, reservationId)
+            .orElseThrow(() -> new LimitReservationNotFound(reservationId));
+        Money total = store.findCounter(
+                tenantId, res.partyId(), res.limitType(), res.businessDate(), res.amount().currency().getCurrencyCode())
+            .map(LimitCounter::reserved)
+            .orElse(Money.zero(res.amount().currency().getCurrencyCode()));
+        return new ReservationView(res, total);
     }
 
     @Override

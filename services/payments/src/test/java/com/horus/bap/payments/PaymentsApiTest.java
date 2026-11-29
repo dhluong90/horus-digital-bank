@@ -399,4 +399,55 @@ class PaymentsApiTest {
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.reservedTotal.amountMinor").value(90000));
     }
+
+    @Test
+    void releaseLimitByIdFreesOnceRepeatChangesNothingAndUnknownKeyIsNoop() throws Exception {
+        String req1 = """
+                {"partyId":"C-1001","limitType":"SG_FAST","reservationKey":"pmt_11:pay-limit-check-v1:counter:1",
+                 "amount":{"currency":"SGD","amountMinor":25000},"limit":{"currency":"SGD","amountMinor":100000},"ttlSeconds":900}""";
+        String req2 = """
+                {"partyId":"C-1001","limitType":"SG_FAST","reservationKey":"pmt_12:pay-limit-check-v1:counter:1",
+                 "amount":{"currency":"SGD","amountMinor":15000},"limit":{"currency":"SGD","amountMinor":100000},"ttlSeconds":900}""";
+
+        var r1 = mvc.perform(post("/api/v1/limit-reservations").with(service("bank-a")).header("Idempotency-Key", "lim-id-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(req1))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andReturn();
+        String resId1 = com.jayway.jsonpath.JsonPath.read(r1.getResponse().getContentAsString(), "$.reservationId");
+
+        mvc.perform(post("/api/v1/limit-reservations").with(service("bank-a")).header("Idempotency-Key", "lim-id-2")
+                        .contentType(MediaType.APPLICATION_JSON).content(req2))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(40000));
+
+        // Release by reservationId frees 25000 once -> counter becomes 15000
+        mvc.perform(post("/api/v1/limit-reservations/" + resId1 + ":release").with(service("bank-a")).header("Idempotency-Key", "rel-by-id-1"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reservationId").value(resId1))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(15000));
+
+        // Repeating release with a new Idempotency-Key and by key changes nothing
+        mvc.perform(post("/api/v1/limit-reservations/" + resId1 + ":release").with(service("bank-a")).header("Idempotency-Key", "rel-by-id-2"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(15000));
+
+        mvc.perform(post("/api/v1/limit-reservations:release-by-key").with(service("bank-a")).header("Idempotency-Key", "rel-same-key")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reservationKey\":\"pmt_11:pay-limit-check-v1:counter:1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(15000));
+
+        // Unknown reservationKey is a no-op; unknown reservationId is 404
+        mvc.perform(post("/api/v1/limit-reservations:release-by-key").with(service("bank-a")).header("Idempotency-Key", "rel-unknown-key")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reservationKey\":\"pmt_missing:pay-limit-check-v1:counter:1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("NOOP"));
+
+        mvc.perform(post("/api/v1/limit-reservations/lim_01JD0000000000000000999999:release").with(service("bank-a"))
+                        .header("Idempotency-Key", "rel-unknown-id"))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("LIMIT_RESERVATION_NOT_FOUND"));
+    }
 }
