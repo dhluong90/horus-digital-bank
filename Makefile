@@ -14,6 +14,7 @@ build: engines     ## compile and run every unit test
 
 test: build
 	cd libs/adapter-sdk/mock-servers/core && node --test
+	cd libs/adapter-sdk/mock-servers/screening && node --test
 
 web:               ## build the PWA bundle (skipped while channels/customer-web does not exist)
 	@if [ -f $(WEB)/package.json ]; then cd $(WEB) && npm ci --no-audit --no-fund && npm run build; else echo "no $(WEB), skipping"; fi

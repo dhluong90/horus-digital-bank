@@ -40,12 +40,14 @@ job() {
 j_java()      { tools/install-engines.sh && mvn -B -ntp verify; }
 j_mock_core() { (cd libs/adapter-sdk/mock-servers/core && node --test); }
 j_mock_notify() { (cd libs/adapter-sdk/mock-servers/notify && node --test); }
+j_mock_screening() { (cd libs/adapter-sdk/mock-servers/screening && node --test); }
 j_compose()   { docker compose -f deploy/compose.yml config -q; }
 j_contracts() { api/check-contracts.sh "$base"; }
 
-job java        "java mvn curl jq" j_java
-job mock-core   "node"             j_mock_core
-job mock-notify "node"             j_mock_notify
-job compose     "docker"           j_compose
-job contracts   "node npx oasdiff git" j_contracts
+job java           "java mvn curl jq" j_java
+job mock-core      "node"             j_mock_core
+job mock-notify    "node"             j_mock_notify
+job mock-screening "node"             j_mock_screening
+job compose        "docker"           j_compose
+job contracts      "node npx oasdiff git" j_contracts
 summary

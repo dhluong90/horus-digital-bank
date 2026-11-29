@@ -93,6 +93,14 @@ services:
       <<: *health
       start_period: 3s
 
+  screening-mock:
+    build:
+      context: ../libs/adapter-sdk/mock-servers/screening
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9092/health"]
+      <<: *health
+      start_period: 3s
+
   ledger:
     <<: *service
     build:

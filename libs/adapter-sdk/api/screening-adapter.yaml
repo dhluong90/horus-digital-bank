@@ -1,0 +1,250 @@
+openapi: 3.1.0
+info:
+  title: screening adapter API
+  version: 0.1.0
+  description: 'The HORUS sanctions and watchlist screening adapter API (`ScreeningPort` over HTTP, W25). Implemented by `screening-mock` for tests and by bank screening gateways later. Called by `payment-process` (`pay-screening-v1`) over `/screening/v1`. Every POST is idempotent on `Idempotency-Key`.'
+tags:
+- name: health
+  description: Adapter liveness check.
+- name: screening
+  description: Sanctions and watchlist screening evaluations.
+paths:
+  /screening/v1/ping:
+    get:
+      operationId: pingScreeningAdapter
+      tags:
+      - health
+      summary: Adapter ping
+      description: Returns adapter service identity for health diagnostics.
+      security:
+      - oidc:
+        - screening:read
+      responses:
+        '200':
+          description: Adapter identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PingResponse'
+        '401':
+          $ref: '#/components/responses/Problem401'
+  /screening/v1/screen:
+    post:
+      operationId: screenPayment
+      tags:
+      - screening
+      summary: Screen a payment counterparty
+      description: Screens the counterparty and payment attributes against sanctions and watchlists. Replaying the same `Idempotency-Key` and body returns the original screening result (`200`).
+      security:
+      - oidc:
+        - screening:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScreeningRequest'
+      responses:
+        '200':
+          description: Screening evaluation result (new or replayed for the same key).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScreeningResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SCREENING_BAD_REQUEST
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - SCREENING_UNAVAILABLE
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16).
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            screening:read: screening:read
+            screening:write: screening:write
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per screening evaluation attempt (AP-08).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    Problem400:
+      description: Malformed request body or missing header.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation or idempotency mismatch.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: Screening provider unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    PingResponse:
+      type: object
+      required:
+      - service
+      - downstream
+      properties:
+        service:
+          type: string
+        downstream:
+          type: array
+          items:
+            type: string
+    ScreeningDirection:
+      type: string
+      enum:
+      - OUTBOUND
+      - INBOUND
+    ScreeningStatus:
+      type: string
+      enum:
+      - CLEAR
+      - POSSIBLE_HIT
+      - TRUE_HIT
+    ScreeningRequest:
+      type: object
+      required:
+      - partyId
+      - direction
+      - counterpartyName
+      - amount
+      properties:
+        partyId:
+          type: string
+          example: C-1001
+        direction:
+          $ref: '#/components/schemas/ScreeningDirection'
+        counterpartyName:
+          type: string
+          minLength: 1
+          example: ALICE TAN
+        countryCode:
+          type: string
+          pattern: ^[A-Z]{2}$
+          example: SG
+        remittance:
+          type: string
+          maxLength: 140
+          example: Invoice 1042
+        amount:
+          $ref: '#/components/schemas/Money'
+    ScreeningResult:
+      type: object
+      required:
+      - screeningRef
+      - status
+      - matchedList
+      - score
+      - checkedAt
+      properties:
+        screeningRef:
+          type: string
+          example: SCR-000001
+        status:
+          $ref: '#/components/schemas/ScreeningStatus'
+        matchedList:
+          type:
+          - string
+          - 'null'
+          description: Matched sanctions or watchlist name when a hit occurs, or null when clear.
+          example: OFAC_SDN
+        score:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
+          example: 0
+        checkedAt:
+          type: string
+          format: date-time
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

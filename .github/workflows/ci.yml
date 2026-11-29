@@ -41,6 +41,17 @@ jobs:
       - run: node --test
         working-directory: libs/adapter-sdk/mock-servers/core
 
+  mock-screening:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test
+        working-directory: libs/adapter-sdk/mock-servers/screening
+
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 5
