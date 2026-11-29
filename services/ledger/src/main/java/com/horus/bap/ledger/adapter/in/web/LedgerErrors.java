@@ -5,6 +5,7 @@ import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.ledger.application.service.CoreClosed;
 import com.horus.bap.ledger.application.service.CoreDown;
+import com.horus.bap.ledger.application.service.FourEyesViolation;
 import com.horus.bap.ledger.application.service.HoldConflict;
 import com.horus.bap.ledger.application.service.InsufficientFunds;
 import com.horus.bap.ledger.application.service.InvalidPostingRequest;
@@ -32,7 +33,13 @@ class LedgerErrors {
 
     @ExceptionHandler(HoldConflict.class)
     ResponseEntity<ProblemBody> conflict(HoldConflict e, HttpServletRequest r) {
-        return problems.problem(ProblemException.conflict("HOLD_STATE_CONFLICT", e.getMessage()), r);
+        return problems.problem(ProblemException.conflict(e.code(), e.getMessage()), r);
+    }
+
+    @ExceptionHandler(FourEyesViolation.class)
+    ResponseEntity<ProblemBody> fourEyes(FourEyesViolation e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("FOUR_EYES_REQUIRED",
+                "Four-eyes review required", e.getMessage()), r);
     }
 
     @ExceptionHandler(InsufficientFunds.class)

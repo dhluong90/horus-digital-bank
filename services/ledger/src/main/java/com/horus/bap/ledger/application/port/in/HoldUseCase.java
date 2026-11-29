@@ -2,6 +2,8 @@ package com.horus.bap.ledger.application.port.in;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.HoldAuditEntry;
+import com.horus.bap.ledger.domain.model.HoldType;
 import com.horus.bap.ledger.domain.model.Journal;
 import java.time.Instant;
 import java.util.List;
@@ -9,9 +11,14 @@ import java.util.List;
 public interface HoldUseCase {
 
     record PlaceHold(String tenantId, String key, String paymentId, String accountId, Money amount, Instant expiresAt,
-                     String correlationId) {
+                     HoldType holdType, String reason, String actor, String correlationId) {
+        public PlaceHold(String tenantId, String key, String paymentId, String accountId, Money amount, Instant expiresAt,
+                         String correlationId) {
+            this(tenantId, key, paymentId, accountId, amount, expiresAt, HoldType.PAYMENT, null, null, correlationId);
+        }
+
         public PlaceHold(String tenantId, String key, String paymentId, String accountId, Money amount, String correlationId) {
-            this(tenantId, key, paymentId, accountId, amount, null, correlationId);
+            this(tenantId, key, paymentId, accountId, amount, null, HoldType.PAYMENT, null, null, correlationId);
         }
     }
 
@@ -27,6 +34,10 @@ public interface HoldUseCase {
     }
 
     record ReleaseHold(String tenantId, String key, String holdId, String correlationId) {
+    }
+
+    record ReviewedReleaseHold(String tenantId, String key, String holdId, String reviewReference, String reason,
+                               String makerActor, String reviewerActor, String correlationId) {
     }
 
     record ExtendHold(String tenantId, String key, String holdId, Instant expiresAt, String correlationId) {
@@ -46,9 +57,13 @@ public interface HoldUseCase {
 
     Hold release(ReleaseHold command);
 
+    Hold reviewedRelease(ReviewedReleaseHold command);
+
     Hold extend(ExtendHold command);
 
     ReleaseByKeyResult releaseByKey(ReleaseByKey command);
 
     List<String> sweepExpired(String tenantId, String correlationId);
+
+    List<HoldAuditEntry> holdAudits(String tenantId, String holdId);
 }

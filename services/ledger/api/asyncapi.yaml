@@ -16,6 +16,10 @@ channels:
         $ref: '#/components/messages/HoldCaptured'
       HoldReleased:
         $ref: '#/components/messages/HoldReleased'
+      HoldFrozen:
+        $ref: '#/components/messages/HoldFrozen'
+      HoldFreezeReleased:
+        $ref: '#/components/messages/HoldFreezeReleased'
       JournalPosted:
         $ref: '#/components/messages/JournalPosted'
 operations:
@@ -103,6 +107,64 @@ components:
             accountId: acc_01JZ0000000000000000000001
             amount: *id001
             status: RELEASED
+    HoldFrozen:
+      name: ledger.hold.frozen.v1
+      title: A sanctions freeze hold was placed
+      summary: A sanctions freeze hold was placed
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeHoldFrozen'
+      examples:
+      - name: example
+        payload:
+          specversion: '1.0'
+          id: 01JZ9K3Q7M8T3V5R4N6P2B1CFE
+          source: /horus/dbk/ledger
+          type: ledger.hold.frozen.v1
+          subject: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
+          time: '2026-11-27T09:12:45Z'
+          datacontenttype: application/json
+          tenantid: bank-a
+          correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+          data:
+            holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
+            paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            accountId: acc_01JZ0000000000000000000001
+            amount: *id001
+            status: PLACED
+            holdType: FREEZE
+            actor: analyst-1
+            reason: True sanctions hit
+    HoldFreezeReleased:
+      name: ledger.hold.freeze-released.v1
+      title: A sanctions freeze hold was lifted after review
+      summary: A sanctions freeze hold was lifted after review
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeHoldFreezeReleased'
+      examples:
+      - name: example
+        payload:
+          specversion: '1.0'
+          id: 01JZ9K3Q7M8T3V5R4N6P2B1CFE
+          source: /horus/dbk/ledger
+          type: ledger.hold.freeze-released.v1
+          subject: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
+          time: '2026-11-27T09:15:45Z'
+          datacontenttype: application/json
+          tenantid: bank-a
+          correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+          data:
+            holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
+            paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            accountId: acc_01JZ0000000000000000000001
+            amount: *id001
+            status: RELEASED
+            holdType: FREEZE
+            reviewedBy: checker-1
+            reviewedAt: '2026-11-27T09:15:45Z'
+            reason: '[REV-001] False positive cleared'
+            reviewReference: REV-001
     JournalPosted:
       name: ledger.journal.posted.v1
       title: A balanced journal was posted and synced to the core
@@ -377,3 +439,160 @@ components:
           format: uuid
         data:
           $ref: '#/components/schemas/Journal'
+    FreezeHold:
+      type: object
+      required:
+      - holdId
+      - paymentId
+      - accountId
+      - amount
+      - status
+      - holdType
+      - actor
+      properties:
+        holdId:
+          type: string
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - PLACED
+        holdType:
+          type: string
+          enum:
+          - FREEZE
+        actor:
+          type: string
+        reason:
+          type: string
+    FreezeReleasedHold:
+      type: object
+      required:
+      - holdId
+      - paymentId
+      - accountId
+      - amount
+      - status
+      - holdType
+      - reviewedBy
+      - reviewedAt
+      - reason
+      properties:
+        holdId:
+          type: string
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - RELEASED
+        holdType:
+          type: string
+          enum:
+          - FREEZE
+        reviewedBy:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+        reviewReference:
+          type: string
+    EnvelopeHoldFrozen:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+        type:
+          type: string
+          const: ledger.hold.frozen.v1
+        subject:
+          type: string
+          description: Aggregate id
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/FreezeHold'
+    EnvelopeHoldFreezeReleased:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+        type:
+          type: string
+          const: ledger.hold.freeze-released.v1
+        subject:
+          type: string
+          description: Aggregate id
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/FreezeReleasedHold'

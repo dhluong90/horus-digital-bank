@@ -77,7 +77,7 @@ class LedgerApiTest {
     @BeforeEach
     void reset() {
         core.reset();
-        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold, led_idempotency, led_outbox, led_tenant_policy").update();
+        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold_audit, led_hold, led_idempotency, led_outbox, led_tenant_policy").update();
         jdbc.sql("DELETE FROM led_account WHERE tenant_id <> 'bank-a'").update();
         jdbc.sql("DELETE FROM led_posting_scheme WHERE tenant_id <> 'bank-a' OR scheme NOT IN ('ONUS_TRANSFER','ONUS_BILL','FAST_OUT','INBOUND_CREDIT','UNAPPLIED','RETURN_CLEARING','FEE','GST')").update();
     }
@@ -450,5 +450,110 @@ class LedgerApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].balance.amountMinor").value(30000));
+    }
+
+    @Test
+    void freezeHoldBlocksFundsRefusesStandardReleaseAndLiftsOnlyViaReviewedReleaseWithAudit() throws Exception {
+        var maker = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("analyst-1")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.write"),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
+        var checker = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("checker-1")).authorities(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.write"),
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
+
+        String freezeReq = """
+                {"paymentId":"pmt_01JD00000000000000000000F1","accountId":"%s","amount":{"currency":"SGD","amountMinor":25000},"holdType":"FREEZE","reason":"Sanctions hit REF-100"}"""
+                .formatted(SATISH_EVERYDAY);
+        var placed = mvc.perform(post("/api/v1/holds").with(maker).header("Idempotency-Key", "freeze-k-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(freezeReq))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PLACED"))
+                .andExpect(jsonPath("$.holdType").value("FREEZE"))
+                .andExpect(jsonPath("$.reason").value("Sanctions hit REF-100"))
+                .andExpect(jsonPath("$.expiresAt").doesNotExist())
+                .andReturn();
+        String freezeHoldId = com.jayway.jsonpath.JsonPath.read(placed.getResponse().getContentAsString(), "$.holdId");
+
+        // Available balance is reduced while ledger balance remains unchanged
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/balance").with(satish()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.balance.amountMinor").value(500000))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(475000));
+
+        // Standard release, release-by-key, capture, extend, and sweep-expired never lift a FREEZE hold
+        mvc.perform(post("/api/v1/holds/" + freezeHoldId + ":release").with(service()).header("Idempotency-Key", "freeze-rel-1"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FREEZE_HOLD_REQUIRES_REVIEW"));
+        mvc.perform(post("/api/v1/holds:release-by-key").with(service()).header("Idempotency-Key", "freeze-relkey-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"holdKey\":\"freeze-k-1\"}"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FREEZE_HOLD_REQUIRES_REVIEW"));
+        mvc.perform(post("/api/v1/holds/" + freezeHoldId + ":capture").with(service()).header("Idempotency-Key", "freeze-cap-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"creditAccountId\":\"" + ROHAN_EVERYDAY + "\"}"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FREEZE_HOLD_REQUIRES_REVIEW"));
+        mvc.perform(post("/api/v1/holds/" + freezeHoldId + ":extend").with(service()).header("Idempotency-Key", "freeze-ext-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expiresAt\":\"2099-01-01T00:00:00Z\"}"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FREEZE_HOLD_REQUIRES_REVIEW"));
+        mvc.perform(post("/api/v1/holds:sweep-expired").with(service()).header("Idempotency-Key", "freeze-sweep-1"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.sweptCount").value(0));
+
+        // Same creator/maker cannot perform the reviewed release (four-eyes enforced)
+        String releaseBody = """
+                {"reviewReference":"COMP-2026-42","reason":"False positive confirmed"}""";
+        mvc.perform(post("/api/v1/holds/" + freezeHoldId + ":reviewed-release").with(maker)
+                        .header("Idempotency-Key", "freeze-rev-same")
+                        .contentType(MediaType.APPLICATION_JSON).content(releaseBody))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+
+        // Distinct checker lifts the freeze hold
+        mvc.perform(post("/api/v1/holds/" + freezeHoldId + ":reviewed-release").with(checker)
+                        .header("Idempotency-Key", "freeze-rev-ok")
+                        .contentType(MediaType.APPLICATION_JSON).content(releaseBody))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.holdType").value("FREEZE"))
+                .andExpect(jsonPath("$.reviewedBy").value("checker-1"))
+                .andExpect(jsonPath("$.reviewedAt").isNotEmpty());
+
+        // Idempotent replay succeeds without duplicating audit/outbox rows
+        mvc.perform(post("/api/v1/holds/" + freezeHoldId + ":reviewed-release").with(checker)
+                        .header("Idempotency-Key", "freeze-rev-ok")
+                        .contentType(MediaType.APPLICATION_JSON).content(releaseBody))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC));
+
+        // Funds are available again
+        mvc.perform(get("/api/v1/accounts/" + SATISH_EVERYDAY + "/balance").with(satish()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
+
+        // Both placement and reviewed release are recorded in led_hold_audit and exposed via /audits
+        mvc.perform(get("/api/v1/holds/" + freezeHoldId + "/audits").with(checker))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.holdId").value(freezeHoldId))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].action").value("FREEZE_PLACED"))
+                .andExpect(jsonPath("$.data[0].actor").value("analyst-1"))
+                .andExpect(jsonPath("$.data[1].action").value("FREEZE_RELEASED"))
+                .andExpect(jsonPath("$.data[1].actor").value("checker-1"));
+
+        assertThat(jdbc.sql("SELECT count(*) FROM led_hold_audit WHERE hold_id = ?").params(freezeHoldId)
+                .query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM led_outbox WHERE event_type = 'ledger.hold.frozen.v1'")
+                .query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM led_outbox WHERE event_type = 'ledger.hold.freeze-released.v1'")
+                .query(Integer.class).single()).isEqualTo(1);
+
+        // Reviewed release is refused on a standard PAYMENT hold
+        String paymentHoldId = hold("pay-k-1", SATISH_EVERYDAY, 10000);
+        mvc.perform(post("/api/v1/holds/" + paymentHoldId + ":reviewed-release").with(checker)
+                        .header("Idempotency-Key", "pay-rev-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(releaseBody))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HOLD_STATE_CONFLICT"));
     }
 }

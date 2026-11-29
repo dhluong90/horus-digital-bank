@@ -5,7 +5,9 @@ import com.horus.bap.ledger.application.port.out.LedgerStore;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Direction;
 import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.HoldAuditEntry;
 import com.horus.bap.ledger.domain.model.HoldState;
+import com.horus.bap.ledger.domain.model.HoldType;
 import com.horus.bap.ledger.domain.model.Journal;
 import com.horus.bap.ledger.domain.model.JournalLine;
 import com.horus.bap.ledger.domain.model.PostingScheme;
@@ -47,11 +49,15 @@ public class JdbcLedgerStore implements LedgerStore {
 
     @Override
     public void insertHold(Hold h) {
-        jdbc.sql("INSERT INTO led_hold (tenant_id, hold_id, payment_id, account_id, amount_minor, currency, status, core_hold_id, created_at, hold_key, expires_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        jdbc.sql("INSERT INTO led_hold (tenant_id, hold_id, payment_id, account_id, amount_minor, currency, status, hold_type, "
+                        + "core_hold_id, created_at, hold_key, expires_at, freeze_reason, reviewed_by, reviewed_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(h.tenantId(), h.holdId(), h.paymentId(), h.accountId(), h.amount().minorUnits(),
-                        h.amount().currency().getCurrencyCode(), h.status().name(), h.coreHoldId(), Timestamp.from(h.createdAt()),
-                        h.holdKey(), h.expiresAt() == null ? null : Timestamp.from(h.expiresAt()))
+                        h.amount().currency().getCurrencyCode(), h.status().name(), h.holdType().name(),
+                        h.coreHoldId(), Timestamp.from(h.createdAt()), h.holdKey(),
+                        h.expiresAt() == null ? null : Timestamp.from(h.expiresAt()),
+                        h.freezeReason(), h.reviewedBy(),
+                        h.reviewedAt() == null ? null : Timestamp.from(h.reviewedAt()))
                 .update();
     }
 
@@ -69,8 +75,8 @@ public class JdbcLedgerStore implements LedgerStore {
 
     @Override
     public List<Hold> expiredPlacedHolds(String tenantId, Instant now) {
-        return jdbc.sql("SELECT * FROM led_hold WHERE tenant_id = ? AND status = 'PLACED' AND expires_at IS NOT NULL "
-                        + "AND expires_at <= ? ORDER BY expires_at")
+        return jdbc.sql("SELECT * FROM led_hold WHERE tenant_id = ? AND status = 'PLACED' AND hold_type = 'PAYMENT' "
+                        + "AND expires_at IS NOT NULL AND expires_at <= ? ORDER BY expires_at")
                 .params(tenantId, Timestamp.from(now)).query(JdbcLedgerStore::mapHold).list();
     }
 
@@ -81,17 +87,58 @@ public class JdbcLedgerStore implements LedgerStore {
     }
 
     @Override
+    public void markHoldReviewedReleased(Hold h) {
+        jdbc.sql("UPDATE led_hold SET status = ?, reviewed_by = ?, reviewed_at = ?, updated_at = now() "
+                        + "WHERE tenant_id = ? AND hold_id = ?")
+                .params(h.status().name(), h.reviewedBy(), Timestamp.from(h.reviewedAt()), h.tenantId(), h.holdId())
+                .update();
+    }
+
+    @Override
     public void extendHold(Hold h) {
         jdbc.sql("UPDATE led_hold SET expires_at = ?, updated_at = now() WHERE tenant_id = ? AND hold_id = ?")
                 .params(Timestamp.from(h.expiresAt()), h.tenantId(), h.holdId()).update();
     }
 
+    @Override
+    public void insertHoldAudit(HoldAuditEntry e) {
+        jdbc.sql("INSERT INTO led_hold_audit (tenant_id, audit_id, hold_id, hold_type, action, actor, reason, occurred_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                .params(e.tenantId(), e.auditId(), e.holdId(), e.holdType().name(), e.action(), e.actor(),
+                        e.reason(), Timestamp.from(e.occurredAt()))
+                .update();
+    }
+
+    @Override
+    public List<HoldAuditEntry> holdAudits(String tenantId, String holdId) {
+        return jdbc.sql("SELECT * FROM led_hold_audit WHERE tenant_id = ? AND hold_id = ? "
+                        + "ORDER BY occurred_at ASC, audit_id ASC")
+                .params(tenantId, holdId).query(JdbcLedgerStore::mapHoldAudit).list();
+    }
+
     private static Hold mapHold(ResultSet rs, int n) throws SQLException {
         Timestamp exp = rs.getTimestamp("expires_at");
+        Timestamp rev = rs.getTimestamp("reviewed_at");
+        String rawType = rs.getString("hold_type");
+        HoldType holdType = rawType == null ? HoldType.PAYMENT : HoldType.valueOf(rawType);
         return new Hold(rs.getString("tenant_id"), rs.getString("hold_id"), rs.getString("payment_id"),
                 rs.getString("account_id"), Money.ofMinor(rs.getString("currency"), rs.getLong("amount_minor")),
-                HoldState.valueOf(rs.getString("status")), rs.getString("core_hold_id"),
-                rs.getTimestamp("created_at").toInstant(), rs.getString("hold_key"), exp == null ? null : exp.toInstant());
+                HoldState.valueOf(rs.getString("status")), holdType, rs.getString("core_hold_id"),
+                rs.getTimestamp("created_at").toInstant(), rs.getString("hold_key"),
+                exp == null ? null : exp.toInstant(), rs.getString("freeze_reason"),
+                rs.getString("reviewed_by"), rev == null ? null : rev.toInstant());
+    }
+
+    private static HoldAuditEntry mapHoldAudit(ResultSet rs, int n) throws SQLException {
+        return new HoldAuditEntry(
+                rs.getString("tenant_id"),
+                rs.getString("audit_id"),
+                rs.getString("hold_id"),
+                HoldType.valueOf(rs.getString("hold_type")),
+                rs.getString("action"),
+                rs.getString("actor"),
+                rs.getString("reason"),
+                rs.getTimestamp("occurred_at").toInstant());
     }
 
     @Override
