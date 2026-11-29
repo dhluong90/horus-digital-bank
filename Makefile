@@ -4,7 +4,7 @@ COMPOSE := docker compose -f deploy/compose.yml
 WEB := channels/customer-web
 export PWA_DIST := $(if $(wildcard $(WEB)/package.json),$(WEB)/dist,deploy/static-empty)
 
-.PHONY: build web jars demo demo-reset down smoke e2e test engines ci
+.PHONY: build web jars demo demo-reset down smoke e2e test engines ci profile-check
 
 engines:           ## install the Process Engine and Rule Engine into ~/.m2 (public release, no credentials)
 	tools/install-engines.sh
@@ -12,9 +12,12 @@ engines:           ## install the Process Engine and Rule Engine into ~/.m2 (pub
 build: engines     ## compile and run every unit test
 	mvn -B -ntp verify
 
-test: build
+test: build profile-check
 	cd libs/adapter-sdk/mock-servers/core && node --test
 	cd libs/adapter-sdk/mock-servers/screening && node --test
+
+profile-check:     ## validate the bank profile bundle
+	tools/apply-profile.sh --check profiles/bank-a/profile.yaml
 
 web:               ## build the PWA bundle (skipped while channels/customer-web does not exist)
 	@if [ -f $(WEB)/package.json ]; then cd $(WEB) && npm ci --no-audit --no-fund && npm run build; else echo "no $(WEB), skipping"; fi
