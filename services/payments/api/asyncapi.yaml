@@ -19,6 +19,8 @@ channels:
         $ref: '#/components/messages/OrderRejected'
       ControlChanged:
         $ref: '#/components/messages/ControlChanged'
+      LimitChanged:
+        $ref: '#/components/messages/LimitChanged'
 operations:
   publishPaymentsEvents:
     action: send
@@ -115,6 +117,13 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeControlChanged'
+    LimitChanged:
+      name: payments.limit.changed.v1
+      title: Limit counter reservation created, released, or expired
+      summary: Published when daily limit counter headroom is reserved, released, or expired
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeLimitChanged'
   schemas:
     Money:
       type: object
@@ -396,3 +405,78 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/ControlEvent'
+    LimitEvent:
+      type: object
+      required:
+      - reservationId
+      - reservationKey
+      - partyId
+      - limitType
+      - status
+      properties:
+        reservationId:
+          type: string
+        reservationKey:
+          type: string
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        limitType:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        status:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        limit:
+          $ref: '#/components/schemas/Money'
+        reservedTotal:
+          $ref: '#/components/schemas/Money'
+        expiresAt:
+          type: string
+          format: date-time
+    EnvelopeLimitChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.limit.reserved.v1
+          - payments.limit.released.v1
+          - payments.limit.expired.v1
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/LimitEvent'

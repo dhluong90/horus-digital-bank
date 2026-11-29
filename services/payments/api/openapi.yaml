@@ -18,6 +18,8 @@ tags:
   description: Per-party kill switch, payment control evaluation, and control audit entries.
 - name: payment-blocks
   description: Immediate operator payment blocks with lapse expiry, four-eyes approval, and lift.
+- name: limit-counters
+  description: Atomic per-type daily limit counters, reservations, and release by key.
 paths:
   /api/v1/payment-orders:
     post:
@@ -559,6 +561,143 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+  /api/v1/limit-reservations:
+    post:
+      operationId: reserveLimit
+      tags:
+      - limit-counters
+      summary: Reserve daily limit headroom atomically
+      description: Atomically checks headroom against the daily counter for a limit type and creates a reservation with an expiry timestamp.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReserveLimitRequest'
+      responses:
+        '201':
+          description: Limit reservation created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LimitReservation'
+        '200':
+          description: Idempotent replay of an earlier limit reservation.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LimitReservation'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - LIMIT_EXCEEDED
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/limit-reservations:release-by-key:
+    post:
+      operationId: releaseLimitByKey
+      tags:
+      - limit-counters
+      summary: Release a limit reservation by key
+      description: Releases an active limit reservation once by reservationKey and returns NOOP if unknown or unchanged if already released.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseLimitByKeyRequest'
+      responses:
+        '200':
+          description: Release outcome.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseLimitResult'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/limit-counters:
+    get:
+      operationId: getLimitCounter
+      tags:
+      - limit-counters
+      summary: Read reserved daily total for a party and limit type
+      description: Returns the current reserved daily total for a party, limitType, businessDate, and currency.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: limitType
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{3}$
+          default: SGD
+      - name: businessDate
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Current counter state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LimitCounter'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
 components:
   securitySchemes:
     oidc:
@@ -1051,3 +1190,129 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ControlAuditEntry'
+    ReservationStatus:
+      type: string
+      enum:
+      - RESERVED
+      - RELEASED
+      - EXPIRED
+      - CONSUMED
+      - NOOP
+    ReserveLimitRequest:
+      type: object
+      required:
+      - partyId
+      - limitType
+      - amount
+      - limit
+      properties:
+        partyId:
+          type: string
+        limitType:
+          type: string
+        paymentId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        reservationKey:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        limit:
+          $ref: '#/components/schemas/Money'
+        ttlSeconds:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 604800
+        expiresAt:
+          type: string
+          format: date-time
+    ReleaseLimitByKeyRequest:
+      type: object
+      required:
+      - reservationKey
+      properties:
+        reservationKey:
+          type: string
+    LimitReservation:
+      type: object
+      required:
+      - reservationId
+      - reservationKey
+      - partyId
+      - limitType
+      - businessDate
+      - amount
+      - limit
+      - reservedTotal
+      - status
+      - expiresAt
+      - createdAt
+      properties:
+        reservationId:
+          type: string
+        reservationKey:
+          type: string
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        limitType:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        amount:
+          $ref: '#/components/schemas/Money'
+        limit:
+          $ref: '#/components/schemas/Money'
+        reservedTotal:
+          $ref: '#/components/schemas/Money'
+        status:
+          $ref: '#/components/schemas/ReservationStatus'
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        releasedAt:
+          type: string
+          format: date-time
+    ReleaseLimitResult:
+      type: object
+      required:
+      - reservationKey
+      - status
+      properties:
+        reservationKey:
+          type: string
+        reservationId:
+          type: string
+        status:
+          $ref: '#/components/schemas/ReservationStatus'
+        reservedTotal:
+          $ref: '#/components/schemas/Money'
+    LimitCounter:
+      type: object
+      required:
+      - partyId
+      - limitType
+      - businessDate
+      - reservedTotal
+      - updatedAt
+      properties:
+        partyId:
+          type: string
+        limitType:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        reservedTotal:
+          $ref: '#/components/schemas/Money'
+        updatedAt:
+          type: string
+          format: date-time

@@ -10,6 +10,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,7 +68,7 @@ class PaymentsApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_idempotency, pay_outbox").update();
+        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_idempotency, pay_outbox").update();
     }
 
     static RequestPostProcessor service(String tenant) {
@@ -316,5 +320,83 @@ class PaymentsApiTest {
         mvc.perform(get("/api/v1/payment-control-audits").with(maker))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(4));
+    }
+
+    @Test
+    void concurrentLimitReservesNeverExceedLimitAndReleaseByKeyFreesOnce() throws Exception {
+        String req1 = """
+                {"partyId":"C-1001","limitType":"SG_P2P","paymentId":"%s","reservationKey":"pmt_1:pay-limit-check-v1:counter:1",
+                 "amount":{"currency":"SGD","amountMinor":60000},"limit":{"currency":"SGD","amountMinor":100000},"ttlSeconds":900}"""
+                .formatted(P1);
+        String req2 = """
+                {"partyId":"C-1001","limitType":"SG_P2P","paymentId":"%s","reservationKey":"pmt_2:pay-limit-check-v1:counter:1",
+                 "amount":{"currency":"SGD","amountMinor":60000},"limit":{"currency":"SGD","amountMinor":100000},"ttlSeconds":900}"""
+                .formatted(P2);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> f1 = pool.submit(() -> {
+                ready.countDown();
+                go.await();
+                return mvc.perform(post("/api/v1/limit-reservations").with(service("bank-a")).header("Idempotency-Key", "lim-race-1")
+                                .contentType(MediaType.APPLICATION_JSON).content(req1))
+                        .andReturn().getResponse().getStatus();
+            });
+            Future<Integer> f2 = pool.submit(() -> {
+                ready.countDown();
+                go.await();
+                return mvc.perform(post("/api/v1/limit-reservations").with(service("bank-a")).header("Idempotency-Key", "lim-race-2")
+                                .contentType(MediaType.APPLICATION_JSON).content(req2))
+                        .andReturn().getResponse().getStatus();
+            });
+            ready.await();
+            go.countDown();
+            List<Integer> statuses = List.of(f1.get(), f2.get());
+            assertThat(statuses).containsExactlyInAnyOrder(201, 422);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Counter total must never exceed 60000 (the single winning 600.00 reservation)
+        mvc.perform(get("/api/v1/limit-counters").with(service("bank-a")).param("partyId", "C-1001").param("limitType", "SG_P2P"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(60000));
+
+        // Additional reserve with 40000 fits exactly up to 100000 and exposes expiresAt
+        String req3 = """
+                {"partyId":"C-1001","limitType":"SG_P2P","reservationKey":"pmt_3:pay-limit-check-v1:counter:1",
+                 "amount":{"currency":"SGD","amountMinor":40000},"limit":{"currency":"SGD","amountMinor":100000},"ttlSeconds":900}""";
+        mvc.perform(post("/api/v1/limit-reservations").with(service("bank-a")).header("Idempotency-Key", "lim-fit-3")
+                        .contentType(MediaType.APPLICATION_JSON).content(req3))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RESERVED"))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(100000))
+                .andExpect(jsonPath("$.expiresAt").isNotEmpty());
+
+        // Release by key frees 40000 once; repeating with another key changes nothing
+        mvc.perform(post("/api/v1/limit-reservations:release-by-key").with(service("bank-a")).header("Idempotency-Key", "lim-rel-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reservationKey\":\"pmt_3:pay-limit-check-v1:counter:1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(60000));
+
+        mvc.perform(post("/api/v1/limit-reservations:release-by-key").with(service("bank-a")).header("Idempotency-Key", "lim-rel-2")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reservationKey\":\"pmt_3:pay-limit-check-v1:counter:1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(60000));
+
+        // Expired reservations drop out on next reserve
+        jdbc.sql("UPDATE pay_limit_reservation SET expires_at = now() - interval '1 second' WHERE tenant_id = 'bank-a' AND status = 'RESERVED'")
+                .update();
+        String req4 = """
+                {"partyId":"C-1001","limitType":"SG_P2P","reservationKey":"pmt_4:pay-limit-check-v1:counter:1",
+                 "amount":{"currency":"SGD","amountMinor":90000},"limit":{"currency":"SGD","amountMinor":100000},"ttlSeconds":900}""";
+        mvc.perform(post("/api/v1/limit-reservations").with(service("bank-a")).header("Idempotency-Key", "lim-after-exp")
+                        .contentType(MediaType.APPLICATION_JSON).content(req4))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reservedTotal.amountMinor").value(90000));
     }
 }

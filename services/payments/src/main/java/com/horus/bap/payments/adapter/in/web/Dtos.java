@@ -1,13 +1,18 @@
 package com.horus.bap.payments.adapter.in.web;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
+import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlEvaluation;
+import com.horus.bap.payments.domain.model.LimitCounter;
+import com.horus.bap.payments.domain.model.LimitReservation;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import com.horus.bap.payments.domain.model.PaymentOrder;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 /** Wire shapes of the payments API (api/openapi.yaml). Money is {currency, amountMinor}. */
@@ -94,5 +99,38 @@ final class Dtos {
     }
 
     record ControlAuditListDto(List<ControlAuditDto> data) {
+    }
+
+    record ReserveLimitRequest(String partyId, String limitType, MoneyDto amount, MoneyDto limit, String paymentId,
+                               LocalDate businessDate, String reservationKey, Long ttlSeconds, Instant expiresAt) {
+    }
+
+    record ReleaseLimitByKeyRequest(String reservationKey) {
+    }
+
+    record LimitReservationDto(String reservationId, String reservationKey, String paymentId, String partyId,
+                               String limitType, LocalDate businessDate, MoneyDto amount, MoneyDto limit,
+                               MoneyDto reservedTotal, String status, Instant expiresAt, Instant createdAt,
+                               Instant releasedAt) {
+        static LimitReservationDto of(ReservationView v) {
+            LimitReservation r = v.reservation();
+            return new LimitReservationDto(
+                r.reservationId(), r.reservationKey(), r.paymentId(), r.partyId(), r.limitType(),
+                r.businessDate(), MoneyDto.of(r.amount()), MoneyDto.of(r.limit()),
+                MoneyDto.of(v.reservedTotal()), r.status().name(), r.expiresAt(), r.createdAt(), r.releasedAt());
+        }
+    }
+
+    record ReleaseLimitDto(String reservationKey, String reservationId, String status, MoneyDto reservedTotal) {
+        static ReleaseLimitDto of(ReleaseResult r) {
+            return new ReleaseLimitDto(r.reservationKey(), r.reservationId(), r.status(),
+                r.reservedTotal() == null ? null : MoneyDto.of(r.reservedTotal()));
+        }
+    }
+
+    record LimitCounterDto(String partyId, String limitType, LocalDate businessDate, MoneyDto reservedTotal, Instant updatedAt) {
+        static LimitCounterDto of(LimitCounter c) {
+            return new LimitCounterDto(c.partyId(), c.limitType(), c.businessDate(), MoneyDto.of(c.reserved()), c.updatedAt());
+        }
     }
 }
