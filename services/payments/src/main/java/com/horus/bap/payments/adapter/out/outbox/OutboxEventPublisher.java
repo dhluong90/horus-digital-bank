@@ -34,6 +34,15 @@ public class OutboxEventPublisher implements EventPublisher {
             data.put("reasonCode", o.reasonCode());
             data.put("reasonMessage", o.reasonMessage());
         }
+        if (o.authorisedAt() != null) {
+            data.put("authorisedAt", o.authorisedAt().toString());
+        }
+        if (o.authorisationRef() != null) {
+            data.put("authorisationRef", o.authorisationRef());
+        }
+        if (o.authMethod() != null) {
+            data.put("authMethod", o.authMethod());
+        }
         outbox.append(o.tenantId(), type, o.paymentId(), correlationId, o.uetr(), data);
     }
 

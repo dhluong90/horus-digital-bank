@@ -37,15 +37,19 @@ final class Dtos {
     record RejectOrder(String reasonCode, String reasonMessage) {
     }
 
+    record AuthoriseOrder(String authorisationRef, String authMethod) {
+    }
+
     record OrderDto(String paymentId, String status, String paymentType, String partyId, String debtorAccountId,
                     String creditorAccountId, MoneyDto instructedAmount, MoneyDto projectedDailyTotal, String remittanceInformation,
                     String holdId, String journalId, String reasonCode, String reasonMessage, String uetr, Instant createdAt,
-                    Instant completedAt) {
+                    Instant completedAt, Instant authorisedAt, String authorisationRef, String authMethod) {
         static OrderDto of(Created c) {
             PaymentOrder o = c.order();
             return new OrderDto(o.paymentId(), o.status().name(), o.paymentType(), o.partyId(), o.debtorAccountId(),
                     o.creditorAccountId(), MoneyDto.of(o.amount()), MoneyDto.of(c.projectedDailyTotal()), o.remittanceInformation(),
-                    o.holdId(), o.journalId(), o.reasonCode(), o.reasonMessage(), o.uetr(), o.createdAt(), o.completedAt());
+                    o.holdId(), o.journalId(), o.reasonCode(), o.reasonMessage(), o.uetr(), o.createdAt(), o.completedAt(),
+                    o.authorisedAt(), o.authorisationRef(), o.authMethod());
         }
     }
 

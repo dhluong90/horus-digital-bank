@@ -44,10 +44,13 @@ public class JdbcOrderStore implements OrderStore {
 
     @Override
     public void update(PaymentOrder o) {
-        jdbc.sql("UPDATE pay_order SET status = ?, hold_id = ?, journal_id = ?, reason_code = ?, reason_message = ?, completed_at = ? "
+        jdbc.sql("UPDATE pay_order SET status = ?, hold_id = ?, journal_id = ?, reason_code = ?, reason_message = ?, "
+                        + "completed_at = ?, authorised_at = ?, authorisation_ref = ?, auth_method = ? "
                         + "WHERE tenant_id = ? AND payment_id = ?")
                 .params(o.status().name(), o.holdId(), o.journalId(), o.reasonCode(), o.reasonMessage(),
-                        o.completedAt() == null ? null : Timestamp.from(o.completedAt()), o.tenantId(), o.paymentId())
+                        o.completedAt() == null ? null : Timestamp.from(o.completedAt()),
+                        o.authorisedAt() == null ? null : Timestamp.from(o.authorisedAt()),
+                        o.authorisationRef(), o.authMethod(), o.tenantId(), o.paymentId())
                 .update();
     }
 
@@ -62,12 +65,15 @@ public class JdbcOrderStore implements OrderStore {
 
     private static PaymentOrder map(ResultSet rs, int n) throws SQLException {
         Timestamp completed = rs.getTimestamp("completed_at");
+        Timestamp authorised = rs.getTimestamp("authorised_at");
         return new PaymentOrder(rs.getString("tenant_id"), rs.getString("payment_id"), rs.getString("payment_type"),
                 rs.getString("party_id"), rs.getString("debtor_account_id"), rs.getString("creditor_account_id"),
                 Money.ofMinor(rs.getString("currency").trim(), rs.getLong("amount_minor")), rs.getString("remittance_info"),
                 rs.getString("end_to_end_id"), rs.getString("uetr"), OrderStatus.valueOf(rs.getString("status")),
                 rs.getDate("business_date").toLocalDate(), rs.getString("hold_id"), rs.getString("journal_id"),
                 rs.getString("reason_code"), rs.getString("reason_message"), rs.getTimestamp("created_at").toInstant(),
-                completed == null ? null : completed.toInstant());
+                completed == null ? null : completed.toInstant(),
+                authorised == null ? null : authorised.toInstant(),
+                rs.getString("authorisation_ref"), rs.getString("auth_method"));
     }
 }

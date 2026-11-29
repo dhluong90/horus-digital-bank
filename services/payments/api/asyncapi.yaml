@@ -17,6 +17,10 @@ channels:
         $ref: '#/components/messages/OrderCompleted'
       OrderRejected:
         $ref: '#/components/messages/OrderRejected'
+      OrderAuthorisationRequested:
+        $ref: '#/components/messages/OrderAuthorisationRequested'
+      OrderAuthorised:
+        $ref: '#/components/messages/OrderAuthorised'
       ControlChanged:
         $ref: '#/components/messages/ControlChanged'
       LimitChanged:
@@ -110,6 +114,20 @@ components:
             amount:
               currency: SGD
               amountMinor: 20000
+    OrderAuthorisationRequested:
+      name: payments.order.authorisation-requested.v1
+      title: Step-up authorisation requested for a payment order
+      summary: Published once when a payment order enters PENDING_AUTH
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderAuthorisationRequested'
+    OrderAuthorised:
+      name: payments.order.authorised.v1
+      title: Payer authorised the payment order
+      summary: Published once when a non-terminal payment order is authorised, correlated on paymentId
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderAuthorised'
     ControlChanged:
       name: payments.control.changed.v1
       title: Kill switch or operator payment block state changed
@@ -201,6 +219,13 @@ components:
         completedAt:
           type: string
           format: date-time
+        authorisedAt:
+          type: string
+          format: date-time
+        authorisationRef:
+          type: string
+        authMethod:
+          type: string
     EnvelopeOrderCreated:
       type: object
       required:
@@ -316,6 +341,90 @@ components:
         subject:
           type: string
           description: Aggregate id
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/Order'
+    EnvelopeOrderAuthorisationRequested:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.authorisation-requested.v1
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          $ref: '#/components/schemas/Order'
+    EnvelopeOrderAuthorised:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.authorised.v1
+        subject:
+          type: string
         time:
           type: string
           format: date-time

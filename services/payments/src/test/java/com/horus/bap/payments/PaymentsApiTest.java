@@ -450,4 +450,54 @@ class PaymentsApiTest {
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("LIMIT_RESERVATION_NOT_FOUND"));
     }
+
+    @Test
+    void authorisePublishesOnceAcrossRepeatsAndRejectsTerminalOrders() throws Exception {
+        create("auth-create-1", P1, 25000, 25000);
+
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":request-authorisation").with(service("bank-a"))
+                        .header("Idempotency-Key", "req-auth-1"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+
+        String body = "{\"authorisationRef\":\"chg_01JD0000000000000000000001\",\"authMethod\":\"APP_BIOMETRIC\"}";
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-1").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING_AUTH"))
+                .andExpect(jsonPath("$.authorisedAt").isNotEmpty())
+                .andExpect(jsonPath("$.authorisationRef").value("chg_01JD0000000000000000000001"))
+                .andExpect(jsonPath("$.authMethod").value("APP_BIOMETRIC"));
+
+        // Repeated call with same key replays, and a distinct key also publishes no second event
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-1").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC));
+
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-2").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.authorisedAt").isNotEmpty());
+
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.authorised.v1' AND event_key = ?")
+                .param("bank-a:" + P1).query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.authorisation-requested.v1'")
+                .query(Integer.class).single()).isEqualTo(1);
+
+        // Wrong tenant gets 404; terminal REJECTED order gets 409 conflict
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-b"))
+                        .header("Idempotency-Key", "auth-other-tenant").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC));
+
+        create("auth-create-2", P2, 10000, 35000);
+        mvc.perform(post("/api/v1/payment-orders/" + P2 + ":reject").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-rej")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"LIMIT_EXCEEDED\",\"reasonMessage\":\"Too high\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        mvc.perform(post("/api/v1/payment-orders/" + P2 + ":authorise").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-on-rejected").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("ORDER_STATE_CONFLICT"));
+    }
 }

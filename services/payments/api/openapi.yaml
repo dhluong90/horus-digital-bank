@@ -196,6 +196,92 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-orders/{paymentId}:request-authorisation:
+    post:
+      operationId: requestOrderAuthorisation
+      tags:
+      - payment-orders
+      summary: Move a payment order to PENDING_AUTH while awaiting step-up
+      description: Transitions a non-terminal payment order to PENDING_AUTH and emits payments.order.authorisation-requested.v1 once.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The order awaiting authorisation.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-orders/{paymentId}:authorise:
+    post:
+      operationId: authorisePaymentOrder
+      tags:
+      - payment-orders
+      summary: Record payer authorisation for a payment order
+      description: Marks a payment order authorised and emits payments.order.authorised.v1 once; repeated calls publish nothing extra.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthoriseOrder'
+      responses:
+        '200':
+          description: The authorised order.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
   /api/v1/payment-controls/{partyId}:
     get:
       operationId: getPaymentControls
@@ -1003,6 +1089,22 @@ components:
         completedAt:
           type: string
           format: date-time
+        authorisedAt:
+          type: string
+          format: date-time
+        authorisationRef:
+          type: string
+        authMethod:
+          type: string
+    AuthoriseOrder:
+      type: object
+      properties:
+        authorisationRef:
+          type: string
+          maxLength: 100
+        authMethod:
+          type: string
+          maxLength: 40
     CompleteOrder:
       type: object
       required:
