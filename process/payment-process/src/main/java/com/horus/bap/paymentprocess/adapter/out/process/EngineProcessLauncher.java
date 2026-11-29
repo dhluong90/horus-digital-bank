@@ -13,9 +13,15 @@ public class EngineProcessLauncher implements ProcessLauncher {
     public static final String DEFINITION_KEY = "payment-order";
 
     private final ProcessEngine engine;
+    private final StageToggleProperties stages;
 
     public EngineProcessLauncher(ProcessEngine engine) {
+        this(engine, StageToggleProperties.defaults());
+    }
+
+    public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages) {
         this.engine = engine;
+        this.stages = stages == null ? StageToggleProperties.defaults() : stages;
     }
 
     @Override
@@ -36,6 +42,9 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("tenantProfileVersion", c.profileVersion());
         vars.put("occurrence", 1);
         vars.put("stageEnabled", true);
+        vars.put("eligibilityEnabled", stages.eligibilityEnabled());
+        vars.put("validationEnabled", stages.validationEnabled());
+        vars.put("notifyEnabled", stages.notifyEnabled());
         vars.put("methodKind", methodKind(c.paymentType()));
         vars.put("nameConfirmed", true);
         vars.put("scope", "FULL");
