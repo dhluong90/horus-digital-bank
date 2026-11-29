@@ -72,6 +72,40 @@ public class OrderService implements OrderUseCase {
     }
 
     @Override
+    public Created requestAuthorisation(String tenantId, String paymentId, String correlationId) {
+        PaymentOrder order = store.findForUpdate(tenantId, paymentId).orElseThrow(() -> new OrderNotFound(paymentId));
+        if (order.status() == OrderStatus.PENDING_AUTH) {
+            return view(order);
+        }
+        PaymentOrder updated;
+        try {
+            updated = order.requestAuthorisation();
+        } catch (IllegalStateException e) {
+            throw new OrderStateConflict(e.getMessage());
+        }
+        store.update(updated);
+        events.orderChanged("payments.order.authorisation-requested.v1", updated, correlationId);
+        return view(updated);
+    }
+
+    @Override
+    public Created authorise(String tenantId, String paymentId, String authorisationRef, String authMethod, String correlationId) {
+        PaymentOrder order = store.findForUpdate(tenantId, paymentId).orElseThrow(() -> new OrderNotFound(paymentId));
+        if (order.authorisedAt() != null) {
+            return view(order);
+        }
+        PaymentOrder updated;
+        try {
+            updated = order.authorised(authorisationRef, authMethod, clock.instant());
+        } catch (IllegalStateException e) {
+            throw new OrderStateConflict(e.getMessage());
+        }
+        store.update(updated);
+        events.orderChanged("payments.order.authorised.v1", updated, correlationId);
+        return view(updated);
+    }
+
+    @Override
     public Created get(String tenantId, String paymentId) {
         return view(store.find(tenantId, paymentId).orElseThrow(() -> new OrderNotFound(paymentId)));
     }

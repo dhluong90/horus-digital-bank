@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.Correlation;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.adapter.in.web.Dtos.AuthoriseOrder;
 import com.horus.bap.payments.adapter.in.web.Dtos.CompleteOrder;
 import com.horus.bap.payments.adapter.in.web.Dtos.OrderDto;
 import com.horus.bap.payments.adapter.in.web.Dtos.OrderRequest;
@@ -92,6 +93,26 @@ class OrderController {
         return answer(idempotent.execute(caller.tenantId(), "rejectOrder", key, "reject|" + paymentId + "|" + b.reasonCode() + "|" + b.reasonMessage(),
                 200, OrderDto.class, () -> OrderDto.of(orders.reject(caller.tenantId(), paymentId, b.reasonCode(), b.reasonMessage(),
                         Correlation.current()))));
+    }
+
+    @PostMapping("/{paymentId}:request-authorisation")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    ResponseEntity<OrderDto> requestAuthorisation(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key) {
+        Caller caller = Caller.current();
+        return answer(idempotent.execute(caller.tenantId(), "requestAuthorisation", key, "requestAuth|" + paymentId,
+                200, OrderDto.class, () -> OrderDto.of(orders.requestAuthorisation(caller.tenantId(), paymentId, Correlation.current()))));
+    }
+
+    @PostMapping("/{paymentId}:authorise")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_payments:write')")
+    ResponseEntity<OrderDto> authorise(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
+                                       @RequestBody(required = false) AuthoriseOrder b) {
+        Caller caller = Caller.current();
+        String ref = b == null ? null : b.authorisationRef();
+        String method = b == null ? null : b.authMethod();
+        String fingerprint = "authorise|" + paymentId + "|" + String.valueOf(ref) + "|" + String.valueOf(method);
+        return answer(idempotent.execute(caller.tenantId(), "authoriseOrder", key, fingerprint,
+                200, OrderDto.class, () -> OrderDto.of(orders.authorise(caller.tenantId(), paymentId, ref, method, Correlation.current()))));
     }
 
     private static <T> ResponseEntity<T> answer(Result<T> result) {

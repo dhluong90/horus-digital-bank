@@ -20,5 +20,9 @@ public interface OrderUseCase {
 
     Created reject(String tenantId, String paymentId, String reasonCode, String reasonMessage, String correlationId);
 
+    Created requestAuthorisation(String tenantId, String paymentId, String correlationId);
+
+    Created authorise(String tenantId, String paymentId, String authorisationRef, String authMethod, String correlationId);
+
     Created get(String tenantId, String paymentId);
 }
