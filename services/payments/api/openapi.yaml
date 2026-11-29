@@ -20,6 +20,12 @@ tags:
   description: Immediate operator payment blocks with lapse expiry, four-eyes approval, and lift.
 - name: limit-counters
   description: Atomic per-type daily limit counters, reservations, and release by key.
+- name: proxy-lookups
+  description: Store and confirm PayNow proxy lookups.
+- name: fast-participants
+  description: Singapore FAST participant banks and account format rules.
+- name: billers
+  description: Registered billers and their ONUS or FAST settlement configuration.
 paths:
   /api/v1/payment-orders:
     post:
@@ -851,6 +857,237 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+  /api/v1/proxy-lookups:
+    post:
+      operationId: createProxyLookup
+      tags:
+      - proxy-lookups
+      summary: Store a proxy lookup record
+      description: Stores a resolved proxy lookup with an expiry timestamp for subsequent confirmation.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProxyLookupRequest'
+      responses:
+        '201':
+          description: Proxy lookup record stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+        '200':
+          description: Idempotent replay of an earlier proxy lookup creation.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/proxy-lookups/{lookupId}:
+    get:
+      operationId: getProxyLookup
+      tags:
+      - proxy-lookups
+      summary: Read a proxy lookup record
+      description: Returns the proxy lookup record within the caller's tenant, or 404 if unknown or belonging to another tenant.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/LookupId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The proxy lookup record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
+  /api/v1/proxy-lookups/{lookupId}:confirm:
+    post:
+      operationId: confirmProxyLookup
+      tags:
+      - proxy-lookups
+      summary: Confirm a proxy lookup once
+      description: Confirms a pending proxy lookup once; repeating with a new key returns 409 PROXY_LOOKUP_ALREADY_CONFIRMED and expired lookups return 409 PROXY_LOOKUP_EXPIRED.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/LookupId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The confirmed proxy lookup record.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
+      - PROXY_LOOKUP_ALREADY_CONFIRMED
+      - PROXY_LOOKUP_EXPIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/fast-participants:
+    get:
+      operationId: listFastParticipants
+      tags:
+      - fast-participants
+      summary: List Singapore FAST participant banks
+      description: Returns Singapore FAST participant banks and their account format rules, optionally filtered by active status.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: List of Singapore FAST participants.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FastParticipantList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+  /api/v1/fast-participants/{bankCode}:
+    get:
+      operationId: getFastParticipant
+      tags:
+      - fast-participants
+      summary: Read a FAST participant by bank code
+      description: Returns the FAST participant bank and account format rules for bankCode, or 404 FAST_PARTICIPANT_NOT_FOUND if unknown.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BankCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The FAST participant record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FastParticipant'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - FAST_PARTICIPANT_NOT_FOUND
+  /api/v1/billers:
+    get:
+      operationId: listBillers
+      tags:
+      - billers
+      summary: List billers for the caller's tenant
+      description: Returns billers configured for the caller's tenant with their settlement mode and reference regex, optionally filtered by status.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BillerStatus'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: List of billers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+  /api/v1/billers/{billerCode}:
+    get:
+      operationId: getBiller
+      tags:
+      - billers
+      summary: Read a biller by biller code
+      description: Returns the biller configuration and settlement mode for billerCode in the caller's tenant, or 404 BILLER_NOT_FOUND if unknown.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The biller record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Biller'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
 components:
   securitySchemes:
     oidc:
@@ -895,6 +1132,27 @@ components:
       schema:
         type: string
         pattern: ^lim_[0-9A-Z]{26}$
+    LookupId:
+      name: lookupId
+      in: path
+      required: true
+      description: Proxy lookup id, pxl_-prefixed ULID.
+      schema:
+        type: string
+    BankCode:
+      name: bankCode
+      in: path
+      required: true
+      description: Singapore FAST participant bank code.
+      schema:
+        type: string
+    BillerCode:
+      name: billerCode
+      in: path
+      required: true
+      description: Registered biller code.
+      schema:
+        type: string
     IfMatch:
       name: If-Match
       in: header
@@ -1493,3 +1751,157 @@ components:
         updatedAt:
           type: string
           format: date-time
+    ProxyLookupStatus:
+      type: string
+      enum:
+      - PENDING
+      - CONFIRMED
+      - EXPIRED
+    CreateProxyLookupRequest:
+      type: object
+      required:
+      - proxyType
+      - proxyValue
+      properties:
+        lookupId:
+          type: string
+        partyId:
+          type: string
+        proxyType:
+          type: string
+        proxyValue:
+          type: string
+        bankCode:
+          type: string
+        accountNumber:
+          type: string
+        payeeNameMasked:
+          type: string
+        onUs:
+          type: boolean
+        ttlSeconds:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 86400
+        expiresAt:
+          type: string
+          format: date-time
+    ProxyLookup:
+      type: object
+      required:
+      - lookupId
+      - proxyType
+      - proxyValue
+      - onUs
+      - status
+      - expiresAt
+      - createdAt
+      properties:
+        lookupId:
+          type: string
+        partyId:
+          type: string
+        proxyType:
+          type: string
+        proxyValue:
+          type: string
+        bankCode:
+          type: string
+        accountNumber:
+          type: string
+        payeeNameMasked:
+          type: string
+        onUs:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/ProxyLookupStatus'
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+    FastParticipant:
+      type: object
+      required:
+      - bankCode
+      - bankName
+      - bic
+      - accountFormatRegex
+      - minLength
+      - maxLength
+      - active
+      properties:
+        bankCode:
+          type: string
+        bankName:
+          type: string
+        bic:
+          type: string
+        accountFormatRegex:
+          type: string
+        minLength:
+          type: integer
+          format: int32
+        maxLength:
+          type: integer
+          format: int32
+        active:
+          type: boolean
+    FastParticipantList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FastParticipant'
+    SettlementMode:
+      type: string
+      enum:
+      - ONUS
+      - FAST
+    BillerStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - INACTIVE
+    Biller:
+      type: object
+      required:
+      - billerCode
+      - billerName
+      - settlementMode
+      - settlementAccountId
+      - settlementBankCode
+      - referenceRegex
+      - status
+      properties:
+        billerCode:
+          type: string
+        billerName:
+          type: string
+        settlementMode:
+          $ref: '#/components/schemas/SettlementMode'
+        settlementAccountId:
+          type: string
+        settlementBankCode:
+          type: string
+        referenceRegex:
+          type: string
+        status:
+          $ref: '#/components/schemas/BillerStatus'
+    BillerList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Biller'
