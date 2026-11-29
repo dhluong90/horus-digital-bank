@@ -225,7 +225,21 @@ class CustomerApiTest {
         mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000000003/facts").with(reader("bank-a")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.proxyType").value("PAYNOW_MOBILE"))
-                .andExpect(jsonPath("$.thirdParty").value(true));
+                .andExpect(jsonPath("$.thirdParty").value(true))
+                .andExpect(jsonPath("$.addedAt").value("2026-11-28T00:00:00Z"));
+
+        mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000000002/facts").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.thirdParty").value(false))
+                .andExpect(jsonPath("$.addedAt").value("2026-10-01T00:00:00Z"));
+
+        mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000000003/facts").with(reader("bank-b")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PAYEE_NOT_FOUND"));
+
+        mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000000003/facts")
+                        .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a"))))
+                .andExpect(status().isForbidden());
 
         mvc.perform(get("/api/v1/payees/pye_01JD0000000000000000999999/facts").with(reader("bank-a")))
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
