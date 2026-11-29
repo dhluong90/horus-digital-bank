@@ -68,7 +68,7 @@ public abstract class ContractBase {
     @BeforeEach
     void givenState() throws Exception {
         core.reset();
-        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold, led_idempotency, led_outbox").update();
+        jdbc.sql("TRUNCATE led_journal_line, led_journal, led_hold_audit, led_hold, led_idempotency, led_outbox").update();
         var service = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
                 new SimpleGrantedAuthority("SCOPE_svc:ledger.write"), new SimpleGrantedAuthority("SCOPE_svc:ledger.read"));
         var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())

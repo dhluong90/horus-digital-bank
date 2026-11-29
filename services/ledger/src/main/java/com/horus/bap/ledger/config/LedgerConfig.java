@@ -55,7 +55,8 @@ class LedgerConfig {
 
     @Bean
     LedgerService ledgerService(LedgerStore store, CorePort core, EventPublisher events, Clock clock) {
-        return new LedgerService(store, core, events, () -> Ulid.prefixed("hld"), () -> Ulid.prefixed("jnl"), clock);
+        return new LedgerService(store, core, events, () -> Ulid.prefixed("hld"),
+                () -> Ulid.prefixed("jnl"), () -> Ulid.prefixed("aud"), clock);
     }
 
     @Bean

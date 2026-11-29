@@ -5,6 +5,7 @@ import com.horus.bap.ledger.application.port.in.AccountQuery.AccountView;
 import com.horus.bap.ledger.application.port.in.HoldUseCase.ReleaseByKeyResult;
 import com.horus.bap.ledger.domain.model.Account;
 import com.horus.bap.ledger.domain.model.Hold;
+import com.horus.bap.ledger.domain.model.HoldAuditEntry;
 import com.horus.bap.ledger.domain.model.Journal;
 import com.horus.bap.ledger.domain.model.PostingScheme;
 import com.horus.bap.ledger.domain.model.TenantPolicy;
@@ -51,15 +52,30 @@ final class Dtos {
         }
     }
 
-    record HoldRequest(String paymentId, String accountId, MoneyDto amount, Instant expiresAt) {
+    record HoldRequest(String paymentId, String accountId, MoneyDto amount, Instant expiresAt, String holdType,
+                       String reason) {
     }
 
-    record HoldDto(String holdId, String paymentId, String accountId, MoneyDto amount, String status, Instant createdAt,
-                   Instant expiresAt) {
+    record HoldDto(String holdId, String paymentId, String accountId, MoneyDto amount, String status, String holdType,
+                   Instant createdAt, Instant expiresAt, String reason, String reviewedBy, Instant reviewedAt) {
         static HoldDto of(Hold h) {
             return new HoldDto(h.holdId(), h.paymentId(), h.accountId(), MoneyDto.of(h.amount()), h.status().name(),
-                    h.createdAt(), h.expiresAt());
+                    h.holdType().name(), h.createdAt(), h.expiresAt(), h.freezeReason(), h.reviewedBy(), h.reviewedAt());
         }
+    }
+
+    record ReviewedReleaseRequest(String reviewReference, String reason, String makerActor) {
+    }
+
+    record HoldAuditDto(String auditId, String holdId, String holdType, String action, String actor, String reason,
+                        Instant occurredAt) {
+        static HoldAuditDto of(HoldAuditEntry e) {
+            return new HoldAuditDto(e.auditId(), e.holdId(), e.holdType().name(), e.action(), e.actor(), e.reason(),
+                    e.occurredAt());
+        }
+    }
+
+    record HoldAuditListDto(String holdId, List<HoldAuditDto> data) {
     }
 
     record ExtendHoldRequest(Instant expiresAt) {

@@ -7,14 +7,18 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.ledger.adapter.in.web.Dtos.CaptureRequest;
 import com.horus.bap.ledger.adapter.in.web.Dtos.ExtendHoldRequest;
+import com.horus.bap.ledger.adapter.in.web.Dtos.HoldAuditDto;
+import com.horus.bap.ledger.adapter.in.web.Dtos.HoldAuditListDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.HoldDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.HoldRequest;
 import com.horus.bap.ledger.adapter.in.web.Dtos.JournalDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.ReleaseByKeyDto;
 import com.horus.bap.ledger.adapter.in.web.Dtos.ReleaseByKeyRequest;
+import com.horus.bap.ledger.adapter.in.web.Dtos.ReviewedReleaseRequest;
 import com.horus.bap.ledger.adapter.in.web.Dtos.SweepExpiredDto;
 import com.horus.bap.ledger.application.port.in.AccountQuery;
 import com.horus.bap.ledger.application.port.in.HoldUseCase;
+import com.horus.bap.ledger.domain.model.HoldType;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -50,12 +54,17 @@ class HoldController {
         if (body.amount().amountMinor() <= 0) {
             throw ProblemException.validation("amount.amountMinor", "must be greater than zero");
         }
+        HoldType holdType = parseHoldType(body.holdType());
         Caller caller = Caller.current();
         String text = "place|" + body.paymentId() + "|" + body.accountId() + "|" + body.amount().currency() + "|"
-                + body.amount().amountMinor() + (body.expiresAt() == null ? "" : "|" + body.expiresAt());
+                + body.amount().amountMinor()
+                + (body.expiresAt() == null ? "" : "|" + body.expiresAt())
+                + (holdType == HoldType.PAYMENT ? "" : "|" + holdType.name())
+                + (body.reason() == null || body.reason().isBlank() ? "" : "|" + body.reason());
         return answer(idempotent.execute(caller.tenantId(), "placeHold", key, text, 201, HoldDto.class,
-                () -> HoldDto.of(holds.place(new HoldUseCase.PlaceHold(caller.tenantId(), key, body.paymentId(), body.accountId(),
-                        body.amount().toMoney(), body.expiresAt(), Correlation.current())))));
+                () -> HoldDto.of(holds.place(new HoldUseCase.PlaceHold(caller.tenantId(), key, body.paymentId(),
+                        body.accountId(), body.amount().toMoney(), body.expiresAt(), holdType, body.reason(),
+                        caller.subject(), Correlation.current())))));
     }
 
     @PostMapping("/holds/{holdId}:capture")
@@ -80,6 +89,22 @@ class HoldController {
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "releaseHold", key, "release|" + holdId, 200, HoldDto.class,
                 () -> HoldDto.of(holds.release(new HoldUseCase.ReleaseHold(caller.tenantId(), key, holdId, Correlation.current())))));
+    }
+
+    @PostMapping("/holds/{holdId}:reviewed-release")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.write')")
+    ResponseEntity<HoldDto> reviewedRelease(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key,
+                                            @RequestBody(required = false) ReviewedReleaseRequest body) {
+        if (body == null || body.reason() == null || body.reason().isBlank()) {
+            throw ProblemException.validation("reason", "is required");
+        }
+        Caller caller = Caller.current();
+        String fingerprint = "reviewedRelease|" + holdId + "|" + String.valueOf(body.reviewReference()) + "|"
+                + body.reason() + "|" + String.valueOf(body.makerActor());
+        return answer(idempotent.execute(caller.tenantId(), "reviewedReleaseHold", key, fingerprint, 200, HoldDto.class,
+                () -> HoldDto.of(holds.reviewedRelease(new HoldUseCase.ReviewedReleaseHold(
+                        caller.tenantId(), key, holdId, body.reviewReference(), body.reason(), body.makerActor(),
+                        caller.subject(), Correlation.current())))));
     }
 
     @PostMapping("/holds/{holdId}:extend")
@@ -119,10 +144,30 @@ class HoldController {
                 }));
     }
 
+    @GetMapping("/holds/{holdId}/audits")
+    @PreAuthorize("hasAuthority('SCOPE_svc:ledger.read')")
+    HoldAuditListDto audits(@PathVariable String holdId) {
+        List<HoldAuditDto> entries = holds.holdAudits(Caller.current().tenantId(), holdId).stream()
+                .map(HoldAuditDto::of)
+                .toList();
+        return new HoldAuditListDto(holdId, entries);
+    }
+
     @GetMapping("/journals/{journalId}")
     @PreAuthorize("hasAuthority('SCOPE_svc:ledger.read')")
     JournalDto journal(@PathVariable String journalId) {
         return JournalDto.of(query.journal(Caller.current().tenantId(), journalId));
+    }
+
+    private static HoldType parseHoldType(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return HoldType.PAYMENT;
+        }
+        try {
+            return HoldType.valueOf(raw.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw ProblemException.validation("holdType", "must be PAYMENT or FREEZE");
+        }
     }
 
     private static <T> ResponseEntity<T> answer(Result<T> result) {

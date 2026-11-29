@@ -241,6 +241,7 @@ paths:
       x-horus-error-codes:
       - HOLD_NOT_FOUND
       - HOLD_STATE_CONFLICT
+      - FREEZE_HOLD_REQUIRES_REVIEW
       - ACCOUNT_NOT_FOUND
       - POSTING_SCHEME_UNMAPPED
       - VALIDATION_FAILED
@@ -253,7 +254,7 @@ paths:
       tags:
       - holds
       summary: Release a hold
-      description: Frees the reserved amount at the core. Releasing a RELEASED hold is a replay; releasing a CAPTURED hold answers `409`. Emits
+      description: Frees the reserved amount at the core. Releasing a RELEASED hold is a replay; releasing a CAPTURED hold or a FREEZE hold answers `409`. Emits
         `ledger.hold.released.v1`.
       security:
       - oidc:
@@ -282,8 +283,90 @@ paths:
       x-horus-error-codes:
       - HOLD_NOT_FOUND
       - HOLD_STATE_CONFLICT
+      - FREEZE_HOLD_REQUIRES_REVIEW
       - CORE_UNAVAILABLE
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/holds/{holdId}:reviewed-release:
+    post:
+      operationId: reviewedReleaseHold
+      tags:
+      - holds
+      summary: Lift a sanctions freeze hold after four-eyes review
+      description: Transitions a PLACED FREEZE hold to RELEASED after enforcing reviewer separation from the freeze creator/maker, releases the hold at the core, records a FREEZE_RELEASED audit row, and emits `ledger.hold.freeze-released.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/HoldId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewedReleaseRequest'
+      responses:
+        '200':
+          description: The released freeze hold.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hold'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - HOLD_NOT_FOUND
+      - HOLD_STATE_CONFLICT
+      - FOUR_EYES_REQUIRED
+      - VALIDATION_FAILED
+      - CORE_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/holds/{holdId}/audits:
+    get:
+      operationId: listHoldAudits
+      tags:
+      - holds
+      summary: List audit entries for a hold
+      description: Returns chronological immutable audit entries recorded for a hold (such as FREEZE_PLACED and FREEZE_RELEASED).
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/HoldId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Hold audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HoldAuditList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - HOLD_NOT_FOUND
   /api/v1/holds/{holdId}:extend:
     post:
       operationId: extendHold
@@ -324,6 +407,7 @@ paths:
       x-horus-error-codes:
       - HOLD_NOT_FOUND
       - HOLD_STATE_CONFLICT
+      - FREEZE_HOLD_REQUIRES_REVIEW
       - VALIDATION_FAILED
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/holds:release-by-key:
@@ -332,7 +416,7 @@ paths:
       tags:
       - holds
       summary: Idempotently release a hold by its placement key
-      description: Looks up the hold by the placement Idempotency-Key (`holdKey`). Safe no-op when unplaced or already released/expired.
+      description: Looks up the hold by the placement Idempotency-Key (`holdKey`). Safe no-op when unplaced or already released/expired; refuses FREEZE holds with `409`.
       security:
       - oidc:
         - payments:write
@@ -364,6 +448,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - HOLD_STATE_CONFLICT
+      - FREEZE_HOLD_REQUIRES_REVIEW
       - CORE_UNAVAILABLE
       - VALIDATION_FAILED
   /api/v1/holds:sweep-expired:
@@ -801,6 +886,11 @@ components:
           $ref: '#/components/schemas/Money'
         perTxLimit:
           $ref: '#/components/schemas/Money'
+    HoldType:
+      type: string
+      enum:
+      - PAYMENT
+      - FREEZE
     HoldRequest:
       type: object
       required:
@@ -819,6 +909,11 @@ components:
         expiresAt:
           type: string
           format: date-time
+        holdType:
+          $ref: '#/components/schemas/HoldType'
+        reason:
+          type: string
+          maxLength: 500
     HoldState:
       type: string
       enum:
@@ -846,12 +941,73 @@ components:
           $ref: '#/components/schemas/Money'
         status:
           $ref: '#/components/schemas/HoldState'
+        holdType:
+          $ref: '#/components/schemas/HoldType'
         createdAt:
           type: string
           format: date-time
         expiresAt:
           type: string
           format: date-time
+        reason:
+          type: string
+        reviewedBy:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+    ReviewedReleaseRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reviewReference:
+          type: string
+          maxLength: 128
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        makerActor:
+          type: string
+          maxLength: 128
+    HoldAuditEntry:
+      type: object
+      required:
+      - auditId
+      - holdId
+      - holdType
+      - action
+      - actor
+      - occurredAt
+      properties:
+        auditId:
+          type: string
+        holdId:
+          type: string
+        holdType:
+          $ref: '#/components/schemas/HoldType'
+        action:
+          type: string
+        actor:
+          type: string
+        reason:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    HoldAuditList:
+      type: object
+      required:
+      - holdId
+      - data
+      properties:
+        holdId:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HoldAuditEntry'
     ExtendHoldRequest:
       type: object
       required:
