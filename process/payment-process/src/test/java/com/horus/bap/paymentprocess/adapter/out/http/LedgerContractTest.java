@@ -33,8 +33,8 @@ class LedgerContractTest {
     @StubRunnerPort("com.horus.bap:ledger") int ledgerPort;
 
     private RestLedgerGateway gateway() {
-        DownstreamProperties props = new DownstreamProperties("http://unused", "http://localhost:" + ledgerPort, null, "services", null,
-                Duration.ofSeconds(2), Duration.ofSeconds(5));
+        DownstreamProperties props = new DownstreamProperties("http://unused", "http://localhost:" + ledgerPort,
+                "http://unused", null, "services", null, Duration.ofSeconds(2), Duration.ofSeconds(5));
         return new RestLedgerGateway(RestClient.builder(), props,
                 new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC()));
     }

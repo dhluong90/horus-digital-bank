@@ -47,6 +47,9 @@ class OutboundAuthTenantContractTest {
             String reply;
             if ("/api/v1/accounts".equals(path)) {
                 reply = "{\"data\":[{\"accountId\":\"acc_01JD00000000000000000000B1\",\"currency\":\"SGD\"}]}";
+            } else if (path.endsWith("/payment-facts")) {
+                reply = "{\"partyId\":\"C-2001\",\"fullName\":\"Bob\",\"status\":\"ACTIVE\",\"kycState\":\"CURRENT\","
+                        + "\"segment\":\"RETAIL\",\"restricted\":false,\"channel\":\"PWA\"}";
             } else if ("/api/v1/holds".equals(path)) {
                 reply = "{\"holdId\":\"hld_01JD0000000000000000000H01\"}";
             } else if (path.endsWith(":capture")) {
@@ -64,18 +67,20 @@ class OutboundAuthTenantContractTest {
         server.start();
         try {
             String base = "http://localhost:" + server.getAddress().getPort();
-            DownstreamProperties props = new DownstreamProperties(base, base, base + "/token", "payment-process-svc",
+            DownstreamProperties props = new DownstreamProperties(base, base, base, base + "/token", "payment-process-svc",
                     "secret", Duration.ofSeconds(2), Duration.ofSeconds(5));
             ServiceTokenProvider tokens = new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(),
                     RestClient.builder(), Clock.systemUTC());
             var accounts = new RestAccountDirectory(RestClient.builder(), props, tokens);
+            var customers = new RestCustomerGateway(RestClient.builder(), props, tokens);
             var payments = new RestPaymentsGateway(RestClient.builder(), props, tokens);
             var ledger = new RestLedgerGateway(RestClient.builder(), props, tokens);
             var steps = new PaymentService(null, null, accounts, payments, ledger, null,
                     () -> "pmt_1", Clock.systemUTC(), ZoneId.of("Asia/Singapore"));
 
-            // 1. Account lookup carries token + X-Tenant-Id + X-Customer-Id
+            // 1. Account & customer lookups carry token + X-Tenant-Id
             assertThat(accounts.accountsOf("bank-b", "C-2001")).hasSize(1);
+            assertThat(customers.partyFacts("bank-b", "C-2001")).isPresent();
 
             // 2. Every step adapter propagates process instance tenantId (from AdapterCall or tenantId variable)
             PaymentProcessSteps.createOrder(steps).execute(new AdapterCall(
@@ -101,12 +106,12 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "reject-order", "pmt_1", "job-5", "att-5", "tok-5", 1, Instant.now(),
                     Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit")));
 
-            assertThat(captured).hasSize(6);
+            assertThat(captured).hasSize(7);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
-            assertThat(captured.subList(0, 5)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(captured.subList(0, 6)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             assertThat(captured.get(0).customer()).isEqualTo("C-2001");
-            assertThat(captured.get(5).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(1, 6)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
+            assertThat(captured.get(6).tenant()).isEqualTo("bank-c");
+            assertThat(captured.subList(2, 7)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }

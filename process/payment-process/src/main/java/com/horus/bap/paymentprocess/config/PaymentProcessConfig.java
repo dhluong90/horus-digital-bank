@@ -4,21 +4,26 @@ import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
+import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
 import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
 import com.horus.bap.paymentprocess.adapter.out.http.RestAccountDirectory;
+import com.horus.bap.paymentprocess.adapter.out.http.RestCustomerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestLedgerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
+import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
@@ -68,6 +73,16 @@ class PaymentProcessConfig {
     @Bean
     AccountDirectory accountDirectory(DownstreamProperties props, ServiceTokenProvider tokens) {
         return new RestAccountDirectory(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    CustomerGateway customerGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestCustomerGateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    EligibilitySteps eligibilitySteps(CustomerGateway customers, LimitDecisionLookup decisions) {
+        return new EligibilityService(customers, decisions);
     }
 
     @Bean
@@ -130,5 +145,20 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler buildReservationsStep() {
         return PaymentProcessSteps.buildReservations();
+    }
+
+    @Bean
+    ServiceTaskHandler skippedStep() {
+        return SubprocessProcessSteps.skipped();
+    }
+
+    @Bean
+    ServiceAdapter customerPartyFactsStep(EligibilitySteps steps) {
+        return SubprocessProcessSteps.partyFacts(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler eligibilityBuildResultStep(EligibilitySteps steps) {
+        return SubprocessProcessSteps.eligibilityResult(steps);
     }
 }
