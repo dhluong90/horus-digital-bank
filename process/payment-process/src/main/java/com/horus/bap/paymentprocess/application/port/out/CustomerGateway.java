@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
+import com.horus.bap.commons.money.Money;
 import java.util.Optional;
 
 /** Customer service port: party payment facts, account relationships, payees, and alerts. */
@@ -15,6 +16,15 @@ public interface CustomerGateway {
                                       String relationshipType, String mandateType, boolean canDebit) {
     }
 
+    /** Command payload sent to {@code POST /api/v1/alerts}. */
+    record AlertCommand(String partyId, String channel, String event, String template, String message,
+                        Money amount, String payeeNameMasked, String reference) {
+    }
+
+    /** Outcome of an alert dispatch returned by customer alerts. */
+    record SentAlert(String alertId, String status) {
+    }
+
     /**
      * Fetches payment eligibility facts for a party.
      *
@@ -24,4 +34,7 @@ public interface CustomerGateway {
 
     /** Fetches party ownership and debit mandate for an account. */
     AccountRelationship accountRelationship(String tenantId, String partyId, String accountId);
+
+    /** Dispatches a payer notification alert idempotently using {@code Idempotency-Key}. */
+    SentAlert sendAlert(String tenantId, String key, AlertCommand command);
 }

@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
+import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
 import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
 import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
@@ -254,6 +255,57 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "postingScheme"),
                         ProcessStepSupport.str(in, "creditorAccountId"));
                 return AdapterResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Remote step dispatching a payer alert for {@code pay-notify-v1}. */
+    public static ServiceAdapter sendAlert(NotifySteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "customer.sendAlert";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                String key = ProcessStepSupport.stepKey(call, "pay-notify-v1", "alert");
+                Map<String, Object> in = call.inputs();
+                String alertId = steps.sendAlert(
+                        ProcessStepSupport.tenantId(call),
+                        key,
+                        ProcessStepSupport.str(in, "partyId"),
+                        ProcessStepSupport.str(in, "channel"),
+                        ProcessStepSupport.str(in, "event"),
+                        ProcessStepSupport.str(in, "template"),
+                        ProcessStepSupport.str(in, "message"),
+                        ProcessStepSupport.money(in, "currency", "amountMinor"),
+                        ProcessStepSupport.str(in, "payeeNameMasked"),
+                        ProcessStepSupport.str(in, "paymentId"));
+                return AdapterResult.completed(Map.of("alertId", alertId == null ? "" : alertId));
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for {@code pay-notify-v1}. */
+    public static ServiceTaskHandler notifyResult(NotifySteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "notify.buildResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildResult(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.bool(in, "sent", false),
+                        ProcessStepSupport.str(in, "decisionId"),
+                        ProcessStepSupport.str(in, "alertId"),
+                        ProcessStepSupport.str(in, "channel"),
+                        ProcessStepSupport.str(in, "template"));
+                return HandlerResult.completed(result.toMap());
             }
         };
     }

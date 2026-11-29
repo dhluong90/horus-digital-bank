@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xmlns:horus="urn:horus-bpm:bpmn:extensions:v1"
+                  id="Definitions_pay-notify-v1"
+                  targetNamespace="urn:horus-bank:payments"
+                  expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:process id="pay-notify-v1" name="Customer payment notification" isExecutable="true">
+    <bpmn:startEvent id="start" name="Start notify"/>
+
+    <bpmn:exclusiveGateway id="stage-enabled-gw" name="Stage enabled?" default="flow-enabled"/>
+    <bpmn:serviceTask id="mark-skipped" name="Stage disabled" horus:handler="subprocess.skipped" horus:resultVariable="result"/>
+    <bpmn:endEvent id="end-skipped" name="Notify skipped"/>
+
+    <bpmn:businessRuleTask id="eval-notify-rules" name="Evaluate pay-notification" horus:ruleSet="pay-notification" horus:resultVariable="notifyRule">
+      <bpmn:extensionElements>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="event" value="${instance.event}"/>
+        <horus:input name="aboveThreshold" value="${instance.aboveThreshold}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+
+    <bpmn:exclusiveGateway id="should-notify-gw" name="Send notification?" default="flow-suppressed"/>
+
+    <bpmn:serviceTask id="build-suppressed-result" name="Notification suppressed by rule" horus:handler="notify.buildResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="sent" value="false"/>
+        <horus:input name="decisionId" value="${instance.notifyRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-suppressed" name="Notification suppressed"/>
+
+    <bpmn:serviceTask id="send-alert" name="Send payer alert" horus:mode="remote" horus:handler="customer.sendAlert" horus:resultVariable="alertReply">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="occurrence" value="${instance.occurrence}"/>
+        <horus:input name="partyId" value="${instance.partyId}"/>
+        <horus:input name="channel" value="${instance.notifyRule.channel}"/>
+        <horus:input name="event" value="${instance.event}"/>
+        <horus:input name="template" value="${instance.notifyRule.template}"/>
+        <horus:input name="message" value="${instance.notifyRule.message}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="payeeNameMasked" value="${instance.payeeNameMasked}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="build-sent-result" name="Build notify sent result" horus:handler="notify.buildResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="sent" value="true"/>
+        <horus:input name="decisionId" value="${instance.notifyRule.decisionId}"/>
+        <horus:input name="alertId" value="${instance.alertReply.alertId}"/>
+        <horus:input name="channel" value="${instance.notifyRule.channel}"/>
+        <horus:input name="template" value="${instance.notifyRule.template}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-sent" name="Notification sent"/>
+
+    <bpmn:sequenceFlow id="f-start" sourceRef="start" targetRef="stage-enabled-gw"/>
+    <bpmn:sequenceFlow id="flow-disabled" sourceRef="stage-enabled-gw" targetRef="mark-skipped">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stageEnabled == false</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-skipped-end" sourceRef="mark-skipped" targetRef="end-skipped"/>
+    <bpmn:sequenceFlow id="flow-enabled" sourceRef="stage-enabled-gw" targetRef="eval-notify-rules"/>
+
+    <bpmn:sequenceFlow id="f-rules-gw" sourceRef="eval-notify-rules" targetRef="should-notify-gw"/>
+    <bpmn:sequenceFlow id="flow-send-alert" sourceRef="should-notify-gw" targetRef="send-alert">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">notifyRule.notify == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-suppressed" sourceRef="should-notify-gw" targetRef="build-suppressed-result"/>
+    <bpmn:sequenceFlow id="f-suppressed-end" sourceRef="build-suppressed-result" targetRef="end-suppressed"/>
+
+    <bpmn:sequenceFlow id="f-sent-result" sourceRef="send-alert" targetRef="build-sent-result"/>
+    <bpmn:sequenceFlow id="f-sent-end" sourceRef="build-sent-result" targetRef="end-sent"/>
+  </bpmn:process>
+</bpmn:definitions>
