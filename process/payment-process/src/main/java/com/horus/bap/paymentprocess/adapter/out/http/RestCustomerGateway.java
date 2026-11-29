@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import java.util.Optional;
@@ -61,11 +62,44 @@ public class RestCustomerGateway implements CustomerGateway {
         }
     }
 
+    @Override
+    public SentAlert sendAlert(String tenantId, String key, AlertCommand command) {
+        try {
+            AlertDto reply = http.post()
+                    .uri("/api/v1/alerts")
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key))
+                    .body(new AlertBody(
+                            command.partyId(),
+                            command.channel(),
+                            command.event(),
+                            command.template(),
+                            command.message(),
+                            MoneyDto.of(command.amount()),
+                            command.payeeNameMasked(),
+                            command.reference()))
+                    .retrieve()
+                    .body(AlertDto.class);
+            if (reply == null) {
+                return new SentAlert("", "SENT");
+            }
+            return new SentAlert(reply.alertId(), reply.status());
+        } catch (RestClientException e) {
+            throw new DownstreamUnavailableException("customer alert send failed: " + e.getMessage(), e);
+        }
+    }
+
     private record PartyFactsDto(String partyId, String fullName, String status, String kycState,
                                 String segment, boolean restricted, String channel) {
     }
 
     private record AccountRelationshipDto(String partyId, String accountId, boolean linked,
                                           String relationshipType, String mandateType, boolean canDebit) {
+    }
+
+    private record AlertBody(String partyId, String channel, String event, String template, String message,
+                             MoneyDto amount, String payeeNameMasked, String reference) {
+    }
+
+    private record AlertDto(String alertId, String status) {
     }
 }

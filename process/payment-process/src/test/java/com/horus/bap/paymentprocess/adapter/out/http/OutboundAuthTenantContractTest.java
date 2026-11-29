@@ -2,8 +2,10 @@ package com.horus.bap.paymentprocess.adapter.out.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.AlertCommand;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import com.sun.net.httpserver.HttpServer;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
@@ -56,6 +58,8 @@ class OutboundAuthTenantContractTest {
             } else if (path.contains("/account-relationships/")) {
                 reply = "{\"partyId\":\"C-2001\",\"accountId\":\"acc_B1\",\"linked\":true,"
                         + "\"relationshipType\":\"OWNER\",\"mandateType\":\"SINGLE\",\"canDebit\":true}";
+            } else if ("/api/v1/alerts".equals(path)) {
+                reply = "{\"alertId\":\"alt_1\",\"status\":\"SENT\"}";
             } else if ("/api/v1/holds".equals(path)) {
                 reply = "{\"holdId\":\"hld_01JD0000000000000000000H01\"}";
             } else if (path.endsWith(":capture")) {
@@ -89,6 +93,9 @@ class OutboundAuthTenantContractTest {
             assertThat(customers.partyFacts("bank-b", "C-2001")).isPresent();
             assertThat(customers.accountRelationship("bank-b", "C-2001", "acc_B1").linked()).isTrue();
             assertThat(ledger.accountFacts("bank-b", "acc_B1")).isPresent();
+            assertThat(customers.sendAlert("bank-b", "pmt_1:pay-notify-v1:alert:1",
+                    new AlertCommand("C-2001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Sent",
+                            Money.ofMinor("SGD", 20000L), "R***", "pmt_1")).alertId()).isEqualTo("alt_1");
 
             // 2. Every step adapter propagates process instance tenantId (from AdapterCall or tenantId variable)
             PaymentProcessSteps.createOrder(steps).execute(new AdapterCall(
@@ -114,12 +121,12 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "reject-order", "pmt_1", "job-5", "att-5", "tok-5", 1, Instant.now(),
                     Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit")));
 
-            assertThat(captured).hasSize(9);
+            assertThat(captured).hasSize(10);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
-            assertThat(captured.subList(0, 8)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(captured.subList(0, 9)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             assertThat(captured.get(0).customer()).isEqualTo("C-2001");
-            assertThat(captured.get(8).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(4, 9)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
+            assertThat(captured.get(9).tenant()).isEqualTo("bank-c");
+            assertThat(captured.subList(4, 10)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }

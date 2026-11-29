@@ -17,6 +17,7 @@ import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
+import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
 import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
@@ -30,6 +31,7 @@ import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.service.AccountValidationService;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.FundsReservationService;
+import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.PostingService;
 import com.horus.bap.paymentprocess.application.service.RailOnUsService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
@@ -112,6 +114,11 @@ class PaymentProcessConfig {
     @Bean
     PostingSteps postingSteps(LedgerGateway ledger) {
         return new PostingService(ledger);
+    }
+
+    @Bean
+    NotifySteps notifySteps(CustomerGateway customers, LimitDecisionLookup decisions) {
+        return new NotifyService(customers, decisions);
     }
 
     @Bean
@@ -229,5 +236,15 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter ledgerPostPaymentStep(PostingSteps steps) {
         return SubprocessProcessSteps.postPayment(steps);
+    }
+
+    @Bean
+    ServiceAdapter customerSendAlertStep(NotifySteps steps) {
+        return SubprocessProcessSteps.sendAlert(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler notifyBuildResultStep(NotifySteps steps) {
+        return SubprocessProcessSteps.notifyResult(steps);
     }
 }
