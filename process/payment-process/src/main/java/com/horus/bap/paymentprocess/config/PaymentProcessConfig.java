@@ -13,6 +13,7 @@ import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
+import com.horus.bap.paymentprocess.adapter.out.process.StageToggleProperties;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
@@ -54,7 +55,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
 @Configuration
-@EnableConfigurationProperties({DownstreamProperties.class, LimitProperties.class})
+@EnableConfigurationProperties({DownstreamProperties.class, LimitProperties.class, StageToggleProperties.class})
 class PaymentProcessConfig {
 
     @Bean
@@ -129,8 +130,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ProcessLauncher processLauncher(@Lazy ProcessEngine engine) {
-        return new EngineProcessLauncher(engine);
+    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages) {
+        return new EngineProcessLauncher(engine, stages);
     }
 
     @Bean
@@ -188,6 +189,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler buildReservationsStep() {
         return PaymentProcessSteps.buildReservations();
+    }
+
+    @Bean
+    ServiceTaskHandler resolvePayeeNameStep() {
+        return PaymentProcessSteps.resolvePayeeName();
     }
 
     @Bean

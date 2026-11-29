@@ -75,6 +75,10 @@ horus:
           ROLE_PAYMENT_OPS: [rules:read, rules:log:read]
 
 payment-process:
+  stages:
+    eligibility-enabled: ${STAGE_ELIGIBILITY_ENABLED:true}
+    validation-enabled: ${STAGE_VALIDATION_ENABLED:true}
+    notify-enabled: ${STAGE_NOTIFY_ENABLED:true}
   limit:
     # A day ends at the next midnight in this zone; the over-limit message says when the limit resets.
     zone: ${LIMIT_ZONE:Asia/Singapore}

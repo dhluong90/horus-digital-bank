@@ -43,6 +43,7 @@ j_mock_notify() { (cd libs/adapter-sdk/mock-servers/notify && node --test); }
 j_mock_screening() { (cd libs/adapter-sdk/mock-servers/screening && node --test); }
 j_compose()   { docker compose -f deploy/compose.yml config -q; }
 j_contracts() { api/check-contracts.sh "$base"; }
+j_profile()   { tools/apply-profile.sh --check profiles/bank-a/profile.yaml; }
 
 job java           "java mvn curl jq" j_java
 job mock-core      "node"             j_mock_core
@@ -50,4 +51,5 @@ job mock-notify    "node"             j_mock_notify
 job mock-screening "node"             j_mock_screening
 job compose        "docker"           j_compose
 job contracts      "node npx oasdiff git" j_contracts
+job profile        "python3"          j_profile
 summary

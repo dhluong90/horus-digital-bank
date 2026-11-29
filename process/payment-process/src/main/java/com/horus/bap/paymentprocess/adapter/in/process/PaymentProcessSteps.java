@@ -157,6 +157,24 @@ public final class PaymentProcessSteps {
         });
     }
 
+    /** Resolves an optional masked payee name from {@code validation.facts}, falling back cleanly when validation was skipped. */
+    public static ServiceTaskHandler resolvePayeeName() {
+        return new Local("case.resolvePayeeName", call -> {
+            String masked = null;
+            Object validation = call.inputs().get("validation");
+            if (validation instanceof Map<?, ?> m && m.get("facts") instanceof Map<?, ?> facts) {
+                Object raw = facts.get("payeeNameMasked");
+                if (raw != null && !raw.toString().isEmpty()) {
+                    masked = raw.toString();
+                }
+            }
+            if (masked == null) {
+                masked = text(call.inputs(), "fallback");
+            }
+            return HandlerResult.completed(Map.of("payeeNameMasked", masked == null ? "" : masked));
+        });
+    }
+
     private static void collectReservationIds(Object rawMap, Map<String, Object> target) {
         if (rawMap instanceof Map<?, ?> map) {
             map.forEach((k, v) -> {

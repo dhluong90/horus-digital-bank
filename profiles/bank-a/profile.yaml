@@ -1,0 +1,55 @@
+profile: bank-a
+version: 3
+market: SG
+currency: SGD
+timeZone: Asia/Singapore
+calendar: sg-banking
+stages:
+  pay-eligibility-v1:        { enabled: true }
+  pay-account-validation-v1: { enabled: true }
+  pay-anti-scam-v1:          { enabled: true }
+  pay-limit-check-v1:        { enabled: true }
+  pay-screening-v1:          { enabled: true }
+  pay-authentication-v1:     { enabled: true }
+  pay-funds-reservation-v1:  { enabled: true }   # mandatory
+  pay-route-and-execute-v1:  { enabled: true }   # mandatory
+  pay-posting-v1:            { enabled: true }   # mandatory
+  pay-core-sync-v1:          { enabled: true }
+  pay-notify-v1:             { enabled: true }
+features:
+  duplicateCheck: true
+  coolingOff: true
+  scamSignals: true
+  moneyLock: true
+  standInCob: true
+  amlMonitoringFeed: true
+  inboundReturns: true
+  recalls: true
+paymentTypes:
+  SG_INTERNAL_OWN: { family: payment-order, methods: [ACCOUNT_SG], disabledStages: [pay-screening-v1] }
+  SG_P2P:          { family: payment-order, methods: [ACCOUNT_SG, PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR] }
+  SG_BILL:         { family: payment-order, methods: [BILLER_REF] }
+  SG_INBOUND_CREDIT: { family: payment-inbound-credit }
+methods:
+  PAYNOW_MOBILE:  { directory: paynow-cas }        # served by rail-fast
+  SGQR:           { decoder: sgqr, directory: paynow-cas }
+rails:
+  ONUS:           { enabled: true,  currencies: [SGD], hours: always, nameEnquiry: true }
+  FAST:           { enabled: true,  currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 },
+                    hours: always, nameEnquiry: false, statusEnquiry: true, timeout: PT20S, adapter: rail-fast }
+ledger:
+  operatingModel: E
+  closeOfBusiness: { policy: STAND_IN, standInLimit: { currency: SGD, amountMinor: 20000000 } }
+  holdExpiry: { instant: PT24H }
+adapters:
+  core: core-mock
+  screening: screening-mock
+  fraud: fraud-mock
+  notification: notify-mock
+  partySource: customer-local
+  billerDirectory: local
+processes:
+  historyLevel: audit
+  retentionDays: 30
+  repairSla: P1D
+  coreSyncWait: PT5M
