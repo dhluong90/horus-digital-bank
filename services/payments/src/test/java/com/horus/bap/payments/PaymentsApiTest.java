@@ -68,7 +68,7 @@ class PaymentsApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_idempotency, pay_outbox").update();
+        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_proxy_lookup, pay_idempotency, pay_outbox").update();
     }
 
     static RequestPostProcessor service(String tenant) {
@@ -499,5 +499,140 @@ class PaymentsApiTest {
                         .header("Idempotency-Key", "auth-on-rejected").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ORDER_STATE_CONFLICT"));
+    }
+
+    @Test
+    void proxyLookupStoresConfirmsOnceAndRejectsRepeatExpiryOrUnknown() throws Exception {
+        String createBody = """
+                {"partyId":"C-1001","proxyType":"PAYNOW_MOBILE","proxyValue":"+6591112222",
+                 "bankCode":"DBSSSGSG","accountNumber":"7171-998877-01","payeeNameMasked":"TAN W** M***","onUs":false,"ttlSeconds":300}""";
+
+        var created = mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.proxyType").value("PAYNOW_MOBILE"))
+                .andExpect(jsonPath("$.payeeNameMasked").value("TAN W** M***"))
+                .andReturn();
+        String lookupId = com.jayway.jsonpath.JsonPath.read(created.getResponse().getContentAsString(), "$.lookupId");
+
+        // Idempotent replay on create returns 200 with Idempotency-Replayed
+        mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.lookupId").value(lookupId));
+
+        // Read by id and check tenant isolation
+        mvc.perform(get("/api/v1/proxy-lookups/" + lookupId).with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get("/api/v1/proxy-lookups/" + lookupId).with(service("bank-b")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_NOT_FOUND"));
+
+        // Confirm once succeeds
+        mvc.perform(post("/api/v1/proxy-lookups/" + lookupId + ":confirm").with(service("bank-a"))
+                        .header("Idempotency-Key", "pxl-confirm-1"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedAt").isNotEmpty());
+
+        // Same key replays; new key returns 409 PROXY_LOOKUP_ALREADY_CONFIRMED
+        mvc.perform(post("/api/v1/proxy-lookups/" + lookupId + ":confirm").with(service("bank-a"))
+                        .header("Idempotency-Key", "pxl-confirm-1"))
+                .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(openApi().isValid(SPEC));
+
+        mvc.perform(post("/api/v1/proxy-lookups/" + lookupId + ":confirm").with(service("bank-a"))
+                        .header("Idempotency-Key", "pxl-confirm-2"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_ALREADY_CONFIRMED"));
+
+        // Unknown id or wrong tenant returns 404 PROXY_LOOKUP_NOT_FOUND
+        mvc.perform(post("/api/v1/proxy-lookups/" + lookupId + ":confirm").with(service("bank-b"))
+                        .header("Idempotency-Key", "pxl-confirm-other"))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_NOT_FOUND"));
+
+        mvc.perform(post("/api/v1/proxy-lookups/pxl_01JD0000000000000000999999:confirm").with(service("bank-a"))
+                        .header("Idempotency-Key", "pxl-confirm-missing"))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_NOT_FOUND"));
+
+        // Expired lookup returns 409 PROXY_LOOKUP_EXPIRED
+        var expiring = mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-2")
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andReturn();
+        String expiredId = com.jayway.jsonpath.JsonPath.read(expiring.getResponse().getContentAsString(), "$.lookupId");
+        jdbc.sql("UPDATE pay_proxy_lookup SET expires_at = now() - interval '1 second' WHERE tenant_id = 'bank-a' AND lookup_id = ?")
+                .param(expiredId).update();
+
+        mvc.perform(get("/api/v1/proxy-lookups/" + expiredId).with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
+
+        mvc.perform(post("/api/v1/proxy-lookups/" + expiredId + ":confirm").with(service("bank-a"))
+                        .header("Idempotency-Key", "pxl-confirm-expired"))
+                .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_EXPIRED"));
+    }
+
+    @Test
+    void fastParticipantsExposeSeededSingaporeBanksAndRejectUnknownBankCode() throws Exception {
+        mvc.perform(get("/api/v1/fast-participants").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(8))
+                .andExpect(jsonPath("$.data[*].bankCode").value(org.hamcrest.Matchers.containsInAnyOrder(
+                        "DBSSSGSG", "OCBCSGSG", "UOVBSGSG", "SCBLSGSG", "HSBCSGSG", "CITISGSG", "MBBESGSG", "HORUSSGSG")));
+
+        mvc.perform(get("/api/v1/fast-participants/DBSSSGSG").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.bankCode").value("DBSSSGSG"))
+                .andExpect(jsonPath("$.bic").value("DBSSSGSG"))
+                .andExpect(jsonPath("$.accountFormatRegex").isNotEmpty())
+                .andExpect(jsonPath("$.minLength").value(9))
+                .andExpect(jsonPath("$.maxLength").value(16))
+                .andExpect(jsonPath("$.active").value(true));
+
+        mvc.perform(get("/api/v1/fast-participants/UNKNOWN1").with(service("bank-a")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FAST_PARTICIPANT_NOT_FOUND"));
+    }
+
+    @Test
+    void billersExposeSeededOnusAndFastSettlementModesAndRejectUnknownBiller() throws Exception {
+        mvc.perform(get("/api/v1/billers").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(3));
+
+        mvc.perform(get("/api/v1/billers/SP-SERVICES").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.billerCode").value("SP-SERVICES"))
+                .andExpect(jsonPath("$.settlementMode").value("ONUS"))
+                .andExpect(jsonPath("$.settlementBankCode").value("HORUSSGSG"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        mvc.perform(get("/api/v1/billers/SINGTEL").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.billerCode").value("SINGTEL"))
+                .andExpect(jsonPath("$.settlementMode").value("FAST"))
+                .andExpect(jsonPath("$.settlementBankCode").value("DBSSSGSG"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        mvc.perform(get("/api/v1/billers/IRAS").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.billerCode").value("IRAS"))
+                .andExpect(jsonPath("$.settlementMode").value("FAST"))
+                .andExpect(jsonPath("$.settlementBankCode").value("OCBCSGSG"));
+
+        mvc.perform(get("/api/v1/billers/UNKNOWN").with(service("bank-a")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("BILLER_NOT_FOUND"));
+
+        mvc.perform(get("/api/v1/billers/SP-SERVICES").with(service("bank-b")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("BILLER_NOT_FOUND"));
     }
 }

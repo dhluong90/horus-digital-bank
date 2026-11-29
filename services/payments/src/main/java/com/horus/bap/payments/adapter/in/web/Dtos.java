@@ -4,13 +4,16 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
+import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlEvaluation;
+import com.horus.bap.payments.domain.model.FastParticipant;
 import com.horus.bap.payments.domain.model.LimitCounter;
 import com.horus.bap.payments.domain.model.LimitReservation;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import com.horus.bap.payments.domain.model.PaymentOrder;
+import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -136,5 +139,45 @@ final class Dtos {
         static LimitCounterDto of(LimitCounter c) {
             return new LimitCounterDto(c.partyId(), c.limitType(), c.businessDate(), MoneyDto.of(c.reserved()), c.updatedAt());
         }
+    }
+
+    record CreateProxyLookupRequest(String lookupId, String partyId, String proxyType, String proxyValue,
+                                    String bankCode, String accountNumber, String payeeNameMasked,
+                                    Boolean onUs, Long ttlSeconds, Instant expiresAt) {
+    }
+
+    record ProxyLookupDto(String lookupId, String partyId, String proxyType, String proxyValue,
+                          String bankCode, String accountNumber, String payeeNameMasked,
+                          boolean onUs, String status, Instant expiresAt, Instant createdAt, Instant confirmedAt) {
+        static ProxyLookupDto of(ProxyLookup l) {
+            return new ProxyLookupDto(
+                l.lookupId(), l.partyId(), l.proxyType(), l.proxyValue(),
+                l.bankCode(), l.accountNumber(), l.payeeNameMasked(),
+                l.onUs(), l.status().name(), l.expiresAt(), l.createdAt(), l.confirmedAt());
+        }
+    }
+
+    record FastParticipantDto(String bankCode, String bankName, String bic, String accountFormatRegex,
+                              int minLength, int maxLength, boolean active) {
+        static FastParticipantDto of(FastParticipant p) {
+            return new FastParticipantDto(
+                p.bankCode(), p.bankName(), p.bic(), p.accountFormatRegex(),
+                p.minLength(), p.maxLength(), p.active());
+        }
+    }
+
+    record FastParticipantListDto(List<FastParticipantDto> data) {
+    }
+
+    record BillerDto(String billerCode, String billerName, String settlementMode, String settlementAccountId,
+                     String settlementBankCode, String referenceRegex, String status) {
+        static BillerDto of(Biller b) {
+            return new BillerDto(
+                b.billerCode(), b.billerName(), b.settlementMode().name(), b.settlementAccountId(),
+                b.settlementBankCode(), b.referenceRegex(), b.status().name());
+        }
+    }
+
+    record BillerListDto(List<BillerDto> data) {
     }
 }

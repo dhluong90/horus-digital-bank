@@ -3,14 +3,19 @@ package com.horus.bap.payments.adapter.in.web;
 import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.application.service.BillerNotFound;
 import com.horus.bap.payments.application.service.BlockNotFound;
 import com.horus.bap.payments.application.service.BlockStateConflict;
 import com.horus.bap.payments.application.service.ControlVersionConflict;
+import com.horus.bap.payments.application.service.FastParticipantNotFound;
 import com.horus.bap.payments.application.service.FourEyesViolation;
 import com.horus.bap.payments.application.service.LimitExceeded;
 import com.horus.bap.payments.application.service.LimitReservationNotFound;
 import com.horus.bap.payments.application.service.OrderNotFound;
 import com.horus.bap.payments.application.service.OrderStateConflict;
+import com.horus.bap.payments.application.service.ProxyLookupAlreadyConfirmed;
+import com.horus.bap.payments.application.service.ProxyLookupExpired;
+import com.horus.bap.payments.application.service.ProxyLookupNotFound;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -63,6 +68,31 @@ class OrderErrors {
     @ExceptionHandler(LimitReservationNotFound.class)
     ResponseEntity<ProblemBody> limitReservationNotFound(LimitReservationNotFound e, HttpServletRequest r) {
         return problems.problem(ProblemException.notFound("LIMIT_RESERVATION_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(ProxyLookupNotFound.class)
+    ResponseEntity<ProblemBody> proxyLookupNotFound(ProxyLookupNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("PROXY_LOOKUP_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(ProxyLookupAlreadyConfirmed.class)
+    ResponseEntity<ProblemBody> proxyLookupAlreadyConfirmed(ProxyLookupAlreadyConfirmed e, HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("PROXY_LOOKUP_ALREADY_CONFIRMED", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(ProxyLookupExpired.class)
+    ResponseEntity<ProblemBody> proxyLookupExpired(ProxyLookupExpired e, HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("PROXY_LOOKUP_EXPIRED", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(FastParticipantNotFound.class)
+    ResponseEntity<ProblemBody> fastParticipantNotFound(FastParticipantNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("FAST_PARTICIPANT_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(BillerNotFound.class)
+    ResponseEntity<ProblemBody> billerNotFound(BillerNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("BILLER_NOT_FOUND", e.getMessage()), r);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -5,18 +5,30 @@ import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.adapter.out.outbox.OutboxEventPublisher;
+import com.horus.bap.payments.adapter.out.persistence.JdbcBillerStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcControlStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcFastParticipantStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcLimitStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupStore;
+import com.horus.bap.payments.application.port.in.BillerUseCase;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
+import com.horus.bap.payments.application.port.in.FastParticipantUseCase;
 import com.horus.bap.payments.application.port.in.LimitUseCase;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
+import com.horus.bap.payments.application.port.out.BillerStore;
 import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.EventPublisher;
+import com.horus.bap.payments.application.port.out.FastParticipantStore;
 import com.horus.bap.payments.application.port.out.LimitStore;
 import com.horus.bap.payments.application.port.out.OrderStore;
+import com.horus.bap.payments.application.port.out.ProxyLookupStore;
+import com.horus.bap.payments.application.service.BillerService;
 import com.horus.bap.payments.application.service.ControlService;
+import com.horus.bap.payments.application.service.FastParticipantService;
 import com.horus.bap.payments.application.service.LimitService;
 import com.horus.bap.payments.application.service.OrderService;
+import com.horus.bap.payments.application.service.ProxyLookupService;
 import java.time.Clock;
 import java.time.ZoneId;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -69,6 +81,36 @@ class PaymentsConfig {
     @Bean
     LimitUseCase limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
         return new LimitService(store, events, clock, ZoneId.of(props.businessZone()), Ulid::next);
+    }
+
+    @Bean
+    ProxyLookupStore proxyLookupStore(JdbcClient jdbc) {
+        return new JdbcProxyLookupStore(jdbc);
+    }
+
+    @Bean
+    ProxyLookupUseCase proxyLookupUseCase(ProxyLookupStore store, Clock clock) {
+        return new ProxyLookupService(store, clock, Ulid::next);
+    }
+
+    @Bean
+    FastParticipantStore fastParticipantStore(JdbcClient jdbc) {
+        return new JdbcFastParticipantStore(jdbc);
+    }
+
+    @Bean
+    FastParticipantUseCase fastParticipantUseCase(FastParticipantStore store) {
+        return new FastParticipantService(store);
+    }
+
+    @Bean
+    BillerStore billerStore(JdbcClient jdbc) {
+        return new JdbcBillerStore(jdbc);
+    }
+
+    @Bean
+    BillerUseCase billerUseCase(BillerStore store) {
+        return new BillerService(store);
     }
 
     @Bean
