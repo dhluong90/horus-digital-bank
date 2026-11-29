@@ -57,6 +57,7 @@ horus:
       definitions:
         locations:
           - classpath:processes/payment-order.bpmn
+          - classpath:processes/pay-eligibility-v1.bpmn
       security:
         role-permissions:
           # A service token with svc:payment.start (payments-bff-svc only) may start a process and read it.
@@ -75,6 +76,7 @@ payment-process:
   downstream:
     payments-url: ${PAYMENTS_URL:http://localhost:8082}
     ledger-url: ${LEDGER_URL:http://localhost:8083}
+    customer-url: ${CUSTOMER_URL:http://localhost:8086}
     # The client-credentials call of this service to payments and ledger. Blank turns service sign-in off.
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:payment-process-svc}
