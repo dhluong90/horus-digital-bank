@@ -40,7 +40,32 @@ public class RestCustomerGateway implements CustomerGateway {
         }
     }
 
+    @Override
+    public AccountRelationship accountRelationship(String tenantId, String partyId, String accountId) {
+        try {
+            AccountRelationshipDto dto = http.get()
+                    .uri("/api/v1/parties/{partyId}/account-relationships/{accountId}", partyId, accountId)
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                    .retrieve()
+                    .body(AccountRelationshipDto.class);
+            if (dto == null) {
+                return new AccountRelationship(partyId, accountId, false, "NONE", "NONE", false);
+            }
+            return new AccountRelationship(
+                    dto.partyId(), dto.accountId(), dto.linked(),
+                    dto.relationshipType(), dto.mandateType(), dto.canDebit());
+        } catch (HttpClientErrorException.NotFound e) {
+            return new AccountRelationship(partyId, accountId, false, "NONE", "NONE", false);
+        } catch (RestClientException e) {
+            throw new DownstreamUnavailableException("customer account relationship unavailable: " + e.getMessage(), e);
+        }
+    }
+
     private record PartyFactsDto(String partyId, String fullName, String status, String kycState,
                                 String segment, boolean restricted, String channel) {
+    }
+
+    private record AccountRelationshipDto(String partyId, String accountId, boolean linked,
+                                          String relationshipType, String mandateType, boolean canDebit) {
     }
 }

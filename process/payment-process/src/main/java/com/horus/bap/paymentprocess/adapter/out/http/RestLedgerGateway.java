@@ -6,6 +6,9 @@ import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
@@ -26,6 +29,29 @@ public class RestLedgerGateway implements LedgerGateway {
     }
 
     record CaptureBody(String creditAccountId) {
+    }
+
+    record AccountFactsReply(String accountId, String partyId, String currency, String status,
+                             String productCode, List<String> restrictions) {
+    }
+
+    @Override
+    public Optional<AccountFacts> accountFacts(String tenantId, String accountId) {
+        try {
+            AccountFactsReply r = HttpSupport.call("ledger", () -> client.get()
+                    .uri("/api/v1/accounts/{accountId}/facts", accountId)
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                    .retrieve()
+                    .body(AccountFactsReply.class));
+            if (r == null) {
+                return Optional.empty();
+            }
+            List<String> restrictions = r.restrictions() == null ? List.of() : List.copyOf(r.restrictions());
+            return Optional.of(new AccountFacts(
+                    r.accountId(), r.partyId(), r.currency(), r.status(), r.productCode(), restrictions));
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        }
     }
 
     record JournalReply(String journalId) {

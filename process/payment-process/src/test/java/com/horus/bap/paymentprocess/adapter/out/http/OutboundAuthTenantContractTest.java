@@ -47,9 +47,15 @@ class OutboundAuthTenantContractTest {
             String reply;
             if ("/api/v1/accounts".equals(path)) {
                 reply = "{\"data\":[{\"accountId\":\"acc_01JD00000000000000000000B1\",\"currency\":\"SGD\"}]}";
+            } else if (path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
+                reply = "{\"accountId\":\"acc_B1\",\"partyId\":\"C-2001\",\"currency\":\"SGD\",\"status\":\"ACTIVE\","
+                        + "\"productCode\":\"SAVINGS\",\"restrictions\":[]}";
             } else if (path.endsWith("/payment-facts")) {
                 reply = "{\"partyId\":\"C-2001\",\"fullName\":\"Bob\",\"status\":\"ACTIVE\",\"kycState\":\"CURRENT\","
                         + "\"segment\":\"RETAIL\",\"restricted\":false,\"channel\":\"PWA\"}";
+            } else if (path.contains("/account-relationships/")) {
+                reply = "{\"partyId\":\"C-2001\",\"accountId\":\"acc_B1\",\"linked\":true,"
+                        + "\"relationshipType\":\"OWNER\",\"mandateType\":\"SINGLE\",\"canDebit\":true}";
             } else if ("/api/v1/holds".equals(path)) {
                 reply = "{\"holdId\":\"hld_01JD0000000000000000000H01\"}";
             } else if (path.endsWith(":capture")) {
@@ -81,6 +87,8 @@ class OutboundAuthTenantContractTest {
             // 1. Account & customer lookups carry token + X-Tenant-Id
             assertThat(accounts.accountsOf("bank-b", "C-2001")).hasSize(1);
             assertThat(customers.partyFacts("bank-b", "C-2001")).isPresent();
+            assertThat(customers.accountRelationship("bank-b", "C-2001", "acc_B1").linked()).isTrue();
+            assertThat(ledger.accountFacts("bank-b", "acc_B1")).isPresent();
 
             // 2. Every step adapter propagates process instance tenantId (from AdapterCall or tenantId variable)
             PaymentProcessSteps.createOrder(steps).execute(new AdapterCall(
@@ -106,12 +114,12 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "reject-order", "pmt_1", "job-5", "att-5", "tok-5", 1, Instant.now(),
                     Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit")));
 
-            assertThat(captured).hasSize(7);
+            assertThat(captured).hasSize(9);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
-            assertThat(captured.subList(0, 6)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(captured.subList(0, 8)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             assertThat(captured.get(0).customer()).isEqualTo("C-2001");
-            assertThat(captured.get(6).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(2, 7)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
+            assertThat(captured.get(8).tenant()).isEqualTo("bank-c");
+            assertThat(captured.subList(4, 9)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }

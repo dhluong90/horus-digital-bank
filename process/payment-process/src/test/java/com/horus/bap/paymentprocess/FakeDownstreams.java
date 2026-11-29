@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /** Stands in for the payments and ledger services: in memory, idempotent on the key, and it records every call. */
 class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirectory {
@@ -63,6 +64,18 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
                 : new HoldResult.Held("hld_" + paymentId);
         byKey.put(key, r);
         return r;
+    }
+
+    @Override
+    public synchronized Optional<AccountFacts> accountFacts(String tenantId, String accountId) {
+        calls.add("accountFacts");
+        if ("acc_01JD00000000000000000000X1".equals(accountId)) {
+            return Optional.of(new AccountFacts(accountId, "C-1004", "SGD", "FROZEN", "EVERYDAY", List.of("LEGAL_HOLD")));
+        }
+        if (SAVINGS.equals(accountId)) {
+            return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", "ACTIVE", "SAVINGS", List.of()));
+        }
+        return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", "ACTIVE", "EVERYDAY", List.of()));
     }
 
     @Override
