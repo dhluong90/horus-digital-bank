@@ -5,22 +5,34 @@ import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.AccountFacts;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.Biller;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.FastParticipant;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyConfirmResult;
 import com.horus.bap.paymentprocess.domain.model.StageDecision;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
-/** Coordinates ledger/customer lookups, hard validation checks, and rule result assembly for {@code pay-account-validation-v1}. */
+/** Coordinates ledger/customer/payments lookups, hard validation checks, and rule result assembly for {@code pay-account-validation-v1}. */
 public class AccountValidationService implements AccountValidationSteps {
+
+    private static final String ON_US_BANK_CODE = "HORUSSGSG";
 
     private final LedgerGateway ledger;
     private final CustomerGateway customers;
+    private final PaymentsGateway payments;
     private final LimitDecisionLookup decisions;
 
-    public AccountValidationService(LedgerGateway ledger, CustomerGateway customers, LimitDecisionLookup decisions) {
+    public AccountValidationService(LedgerGateway ledger, CustomerGateway customers, PaymentsGateway payments,
+                                    LimitDecisionLookup decisions) {
         this.ledger = ledger;
         this.customers = customers;
+        this.payments = payments;
         this.decisions = decisions;
     }
 
@@ -63,6 +75,71 @@ public class AccountValidationService implements AccountValidationSteps {
     }
 
     @Override
+    public ProxyValidationView confirmProxyLookup(String tenantId, String key, String lookupId, String paymentId) {
+        if (isBlank(lookupId)) {
+            return ProxyValidationView.refused("PROXY_LOOKUP_NOT_FOUND");
+        }
+        return switch (payments.confirmProxyLookup(tenantId, key, lookupId.trim(), paymentId)) {
+            case ProxyConfirmResult.Confirmed confirmed -> {
+                var lookup = confirmed.lookup();
+                if ("EXPIRED".equalsIgnoreCase(lookup.status())) {
+                    yield ProxyValidationView.refused("PROXY_LOOKUP_EXPIRED");
+                }
+                yield new ProxyValidationView(
+                        true,
+                        "OK",
+                        nonNull(lookup.accountNumber()),
+                        nonNull(lookup.bankCode()),
+                        nonNull(lookup.payeeNameMasked()),
+                        lookup.onUs());
+            }
+            case ProxyConfirmResult.Refused refused ->
+                    ProxyValidationView.refused(defaultCode(refused.reasonCode(), "PROXY_LOOKUP_NOT_FOUND"));
+        };
+    }
+
+    @Override
+    public FastValidationView validateFastParticipant(String tenantId, String bankCode, String accountNumber) {
+        if (isBlank(bankCode)) {
+            return FastValidationView.refused("BANK_CODE_INVALID");
+        }
+        FastParticipant participant = payments.fastParticipant(tenantId, bankCode.trim()).orElse(null);
+        if (participant == null || !participant.active()) {
+            return FastValidationView.refused("BANK_CODE_INVALID");
+        }
+        if (!matchesAccountFormat(participant, accountNumber)) {
+            return FastValidationView.refused("ACCOUNT_FORMAT_INVALID");
+        }
+        return new FastValidationView(
+                true,
+                "OK",
+                participant.bankCode(),
+                ON_US_BANK_CODE.equalsIgnoreCase(participant.bankCode()));
+    }
+
+    @Override
+    public BillerValidationView validateBiller(String tenantId, String billerCode, String billRef) {
+        if (isBlank(billerCode)) {
+            return BillerValidationView.refused("BILLER_NOT_FOUND");
+        }
+        Biller biller = payments.biller(tenantId, billerCode.trim()).orElse(null);
+        if (biller == null || !"ACTIVE".equalsIgnoreCase(biller.status())) {
+            return BillerValidationView.refused("BILLER_NOT_FOUND");
+        }
+        if (isBlank(billRef) || !matchesRegex(biller.referenceRegex(), billRef.trim())) {
+            return BillerValidationView.refused("BILL_REF_INVALID");
+        }
+        return new BillerValidationView(
+                true,
+                "OK",
+                nonNull(biller.billerCode()),
+                nonNull(biller.billerName()),
+                nonNull(biller.settlementMode()),
+                nonNull(biller.settlementAccountId()),
+                nonNull(biller.settlementBankCode()));
+    }
+
+    @Override
     public SubprocessResult buildResult(String tenantId, String stage, String hardReasonCode,
                                         String accountDecisionId, String accountOutcome, String accountReasonCode,
                                         String payeeDecisionId, String payeeOutcome, String payeeReasonCode,
@@ -71,9 +148,7 @@ public class AccountValidationService implements AccountValidationSteps {
                                         boolean creditFound, String creditStatus, String creditRestrictions,
                                         String creditCurrency, String creditorAccountId, String creditorName) {
         List<StageDecision> applied = collectDecisions(tenantId, accountDecisionId, payeeDecisionId);
-        Map<String, Object> baseFacts = isNotBlank(debitCurrency)
-                ? Map.of("debitAccountCurrency", debitCurrency)
-                : Map.of();
+        Map<String, Object> baseFacts = baseFacts(debitCurrency);
 
         if ("DEBIT_NOT_FOUND".equals(stage)) {
             return SubprocessResult.refused("REJECTED", "ACCOUNT_NOT_FOUND", List.of(), Map.of());
@@ -94,15 +169,133 @@ public class AccountValidationService implements AccountValidationSteps {
 
         Map<String, Object> creditorResolved = Map.of(
                 "accountId", nonNull(creditorAccountId),
-                "bankCode", "HORUSSGSG",
+                "bankCode", ON_US_BANK_CODE,
                 "onUs", true,
                 "currency", isNotBlank(creditCurrency) ? creditCurrency : nonNull(debitCurrency));
         String maskedName = resolveMaskedName(payeeConfirmationMode, creditorName, creditorAccountId);
+        return validResult(applied, creditorResolved, maskedName, debitCurrency);
+    }
+
+    @Override
+    public SubprocessResult buildProxyResult(String tenantId, RuleOutcomes rules, String debitCurrency,
+                                             boolean proxyPassed, String proxyReasonCode, String accountNumber,
+                                             String bankCode, String payeeNameMasked, boolean onUs) {
+        List<StageDecision> applied = collectRuleDecisions(tenantId, rules);
+        if (!proxyPassed) {
+            return SubprocessResult.refused("REJECTED", defaultCode(proxyReasonCode, "PROXY_LOOKUP_NOT_FOUND"),
+                    applied, baseFacts(debitCurrency));
+        }
+        String resolvedBank = isNotBlank(bankCode) ? bankCode : (onUs ? ON_US_BANK_CODE : "");
+        Map<String, Object> creditorResolved = Map.of(
+                "accountId", nonNull(accountNumber),
+                "bankCode", resolvedBank,
+                "onUs", onUs,
+                "currency", nonNull(debitCurrency));
+        return validResult(applied, creditorResolved, nonNull(payeeNameMasked), debitCurrency);
+    }
+
+    @Override
+    public SubprocessResult buildFastResult(String tenantId, RuleOutcomes rules, String debitCurrency,
+                                            boolean fastPassed, String fastReasonCode, String bankCode, boolean onUs,
+                                            String creditorAccountId, String creditorName) {
+        List<StageDecision> applied = collectRuleDecisions(tenantId, rules);
+        if (!fastPassed) {
+            return SubprocessResult.refused("REJECTED", defaultCode(fastReasonCode, "BANK_CODE_INVALID"),
+                    applied, baseFacts(debitCurrency));
+        }
+        Map<String, Object> creditorResolved = Map.of(
+                "accountId", nonNull(creditorAccountId),
+                "bankCode", nonNull(bankCode),
+                "onUs", onUs,
+                "currency", nonNull(debitCurrency));
+        String maskedName = resolveMaskedName(rules.payeeConfirmationMode(), creditorName, creditorAccountId);
+        return validResult(applied, creditorResolved, maskedName, debitCurrency);
+    }
+
+    @Override
+    public SubprocessResult buildBillerResult(String tenantId, RuleOutcomes rules, String debitCurrency,
+                                              boolean billerPassed, String billerReasonCode, String billerCode,
+                                              String billerName, String settlementMode,
+                                              String settlementAccountId, String settlementBankCode) {
+        List<StageDecision> applied = collectRuleDecisions(tenantId, rules);
+        if (!billerPassed) {
+            return SubprocessResult.refused("REJECTED", defaultCode(billerReasonCode, "BILLER_NOT_FOUND"),
+                    applied, baseFacts(debitCurrency));
+        }
+        boolean onUs = "ONUS".equalsIgnoreCase(settlementMode);
+        Map<String, Object> creditorResolved = new LinkedHashMap<>();
+        creditorResolved.put("accountId", nonNull(settlementAccountId));
+        creditorResolved.put("bankCode", nonNull(settlementBankCode));
+        creditorResolved.put("onUs", onUs);
+        creditorResolved.put("settlementMode", nonNull(settlementMode));
+        creditorResolved.put("billerCode", nonNull(billerCode));
+        creditorResolved.put("currency", nonNull(debitCurrency));
+        String maskedName = resolveMaskedName(rules.payeeConfirmationMode(), billerName, settlementAccountId);
+        return validResult(applied, Map.copyOf(creditorResolved), maskedName, debitCurrency);
+    }
+
+    @Override
+    public SubprocessResult buildRecheckResult(String tenantId, String accountDecisionId, String debitCurrency,
+                                               boolean checkCredit, boolean creditFound, String creditStatus,
+                                               String creditRestrictions, String creditCurrency,
+                                               String creditorAccountId, String methodKind) {
+        List<StageDecision> applied = collectDecisions(tenantId, accountDecisionId);
+        Map<String, Object> baseFacts = baseFacts(debitCurrency);
+        if (checkCredit) {
+            String creditFailure = creditorFailure(creditFound, creditStatus, creditRestrictions, creditCurrency, debitCurrency);
+            if (creditFailure != null) {
+                return SubprocessResult.refused("REJECTED", creditFailure, applied, baseFacts);
+            }
+        }
+        Map<String, Object> creditorResolved = Map.of(
+                "accountId", nonNull(creditorAccountId),
+                "bankCode", checkCredit ? ON_US_BANK_CODE : "",
+                "onUs", checkCredit,
+                "currency", checkCredit && isNotBlank(creditCurrency) ? creditCurrency : nonNull(debitCurrency));
+        return validResult(applied, creditorResolved, "", debitCurrency);
+    }
+
+    private List<StageDecision> collectRuleDecisions(String tenantId, RuleOutcomes rules) {
+        return collectDecisions(tenantId, rules.accountDecisionId(), rules.payeeDecisionId());
+    }
+
+    private static Map<String, Object> baseFacts(String debitCurrency) {
+        return isNotBlank(debitCurrency) ? Map.of("debitAccountCurrency", debitCurrency) : Map.of();
+    }
+
+    private static SubprocessResult validResult(List<StageDecision> applied, Map<String, Object> creditorResolved,
+                                              String maskedName, String debitCurrency) {
         Map<String, Object> facts = Map.of(
                 "creditorResolved", creditorResolved,
-                "payeeNameMasked", maskedName,
+                "payeeNameMasked", nonNull(maskedName),
                 "debitAccountCurrency", nonNull(debitCurrency));
         return SubprocessResult.ok("VALID", applied, facts);
+    }
+
+    private static boolean matchesAccountFormat(FastParticipant participant, String accountNumber) {
+        if (isBlank(accountNumber)) {
+            return false;
+        }
+        String trimmed = accountNumber.trim();
+        int len = trimmed.length();
+        if (participant.minLength() > 0 && len < participant.minLength()) {
+            return false;
+        }
+        if (participant.maxLength() > 0 && len > participant.maxLength()) {
+            return false;
+        }
+        return matchesRegex(participant.accountFormatRegex(), trimmed);
+    }
+
+    private static boolean matchesRegex(String regex, String value) {
+        if (isBlank(regex)) {
+            return true;
+        }
+        try {
+            return Pattern.compile(regex).matcher(value).matches();
+        } catch (PatternSyntaxException e) {
+            return false;
+        }
     }
 
     private List<StageDecision> collectDecisions(String tenantId, String... decisionIds) {

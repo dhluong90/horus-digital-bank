@@ -5,7 +5,7 @@
                   id="Definitions_pay-account-validation-v1"
                   targetNamespace="urn:horus-bank:payments"
                   expressionLanguage="urn:horus-bpm:expr:v1">
-  <bpmn:process id="pay-account-validation-v1" name="On-us account validation" isExecutable="true">
+  <bpmn:process id="pay-account-validation-v1" name="Account validation" isExecutable="true">
     <bpmn:startEvent id="start" name="Start account validation"/>
 
     <bpmn:exclusiveGateway id="stage-enabled-gw" name="Stage enabled?" default="flow-enabled"/>
@@ -80,6 +80,39 @@
     </bpmn:serviceTask>
     <bpmn:endEvent id="end-account-rule-rejected" name="Account rule rejected"/>
 
+    <bpmn:exclusiveGateway id="scope-gw" name="Validation scope?" default="flow-scope-full"/>
+
+    <bpmn:exclusiveGateway id="recheck-method-gw" name="Recheck creditor in ledger?" default="flow-recheck-non-ledger"/>
+    <bpmn:serviceTask id="fetch-recheck-credit-facts" name="Re-fetch creditor account facts" horus:mode="remote" horus:handler="ledger.creditAccountFacts" horus:resultVariable="creditFacts">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="occurrence" value="${instance.occurrence}"/>
+        <horus:input name="accountId" value="${instance.creditorAccountId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="build-recheck-onus-result" name="Build on-us recheck validation result" horus:handler="validation.buildRecheckResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="accountDecisionId" value="${instance.accountRule.decisionId}"/>
+        <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
+        <horus:input name="checkCredit" value="true"/>
+        <horus:input name="creditFound" value="${instance.creditFacts.found}"/>
+        <horus:input name="creditStatus" value="${instance.creditFacts.status}"/>
+        <horus:input name="creditRestrictions" value="${instance.creditFacts.restrictions}"/>
+        <horus:input name="creditCurrency" value="${instance.creditFacts.currency}"/>
+        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+        <horus:input name="methodKind" value="${instance.methodKind}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="build-recheck-external-result" name="Build non-ledger recheck validation result" horus:handler="validation.buildRecheckResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="accountDecisionId" value="${instance.accountRule.decisionId}"/>
+        <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
+        <horus:input name="checkCredit" value="false"/>
+        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+        <horus:input name="methodKind" value="${instance.methodKind}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
     <bpmn:businessRuleTask id="eval-payee-confirm" name="Evaluate pay-payee-confirmation" horus:ruleSet="pay-payee-confirmation" horus:resultVariable="payeeRule">
       <bpmn:extensionElements>
         <horus:input name="method" value="${instance.methodKind}"/>
@@ -101,6 +134,88 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:endEvent id="end-payee-rule-rejected" name="Payee confirmation rejected"/>
+
+    <bpmn:exclusiveGateway id="creditor-method-gw" name="Creditor validation method?" default="flow-method-onus"/>
+
+    <bpmn:serviceTask id="confirm-proxy" name="Confirm PayNow proxy lookup" horus:mode="remote" horus:handler="payments.confirmProxyLookup" horus:resultVariable="proxyResult">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="occurrence" value="${instance.occurrence}"/>
+        <horus:input name="lookupId" value="${instance.lookupId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="build-proxy-result" name="Build proxy validation result" horus:handler="validation.buildProxyResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="accountDecisionId" value="${instance.accountRule.decisionId}"/>
+        <horus:input name="accountOutcome" value="${instance.accountRule.outcome}"/>
+        <horus:input name="accountReasonCode" value="${instance.accountRule.reasonCode}"/>
+        <horus:input name="payeeDecisionId" value="${instance.payeeRule.decisionId}"/>
+        <horus:input name="payeeOutcome" value="${instance.payeeRule.outcome}"/>
+        <horus:input name="payeeReasonCode" value="${instance.payeeRule.reasonCode}"/>
+        <horus:input name="payeeConfirmationMode" value="${instance.payeeRule.confirmationMode}"/>
+        <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
+        <horus:input name="proxyPassed" value="${instance.proxyResult.passed}"/>
+        <horus:input name="proxyReasonCode" value="${instance.proxyResult.reasonCode}"/>
+        <horus:input name="proxyAccountNumber" value="${instance.proxyResult.accountNumber}"/>
+        <horus:input name="proxyBankCode" value="${instance.proxyResult.bankCode}"/>
+        <horus:input name="proxyPayeeNameMasked" value="${instance.proxyResult.payeeNameMasked}"/>
+        <horus:input name="proxyOnUs" value="${instance.proxyResult.onUs}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="check-fast-participant" name="Validate FAST participant and account format" horus:mode="remote" horus:handler="payments.fastParticipant" horus:resultVariable="fastResult">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="occurrence" value="${instance.occurrence}"/>
+        <horus:input name="bankCode" value="${instance.bankCode}"/>
+        <horus:input name="accountNumber" value="${instance.creditorAccountId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="build-fast-result" name="Build FAST validation result" horus:handler="validation.buildFastResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="accountDecisionId" value="${instance.accountRule.decisionId}"/>
+        <horus:input name="accountOutcome" value="${instance.accountRule.outcome}"/>
+        <horus:input name="accountReasonCode" value="${instance.accountRule.reasonCode}"/>
+        <horus:input name="payeeDecisionId" value="${instance.payeeRule.decisionId}"/>
+        <horus:input name="payeeOutcome" value="${instance.payeeRule.outcome}"/>
+        <horus:input name="payeeReasonCode" value="${instance.payeeRule.reasonCode}"/>
+        <horus:input name="payeeConfirmationMode" value="${instance.payeeRule.confirmationMode}"/>
+        <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
+        <horus:input name="fastPassed" value="${instance.fastResult.passed}"/>
+        <horus:input name="fastReasonCode" value="${instance.fastResult.reasonCode}"/>
+        <horus:input name="fastBankCode" value="${instance.fastResult.bankCode}"/>
+        <horus:input name="fastOnUs" value="${instance.fastResult.onUs}"/>
+        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="check-biller" name="Validate registered biller and reference" horus:mode="remote" horus:handler="payments.biller" horus:resultVariable="billerResult">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="occurrence" value="${instance.occurrence}"/>
+        <horus:input name="billerCode" value="${instance.billerCode}"/>
+        <horus:input name="billRef" value="${instance.billRef}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="build-biller-result" name="Build biller validation result" horus:handler="validation.buildBillerResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="accountDecisionId" value="${instance.accountRule.decisionId}"/>
+        <horus:input name="accountOutcome" value="${instance.accountRule.outcome}"/>
+        <horus:input name="accountReasonCode" value="${instance.accountRule.reasonCode}"/>
+        <horus:input name="payeeDecisionId" value="${instance.payeeRule.decisionId}"/>
+        <horus:input name="payeeOutcome" value="${instance.payeeRule.outcome}"/>
+        <horus:input name="payeeReasonCode" value="${instance.payeeRule.reasonCode}"/>
+        <horus:input name="payeeConfirmationMode" value="${instance.payeeRule.confirmationMode}"/>
+        <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
+        <horus:input name="billerPassed" value="${instance.billerResult.passed}"/>
+        <horus:input name="billerReasonCode" value="${instance.billerResult.reasonCode}"/>
+        <horus:input name="billerCode" value="${instance.billerResult.billerCode}"/>
+        <horus:input name="billerName" value="${instance.billerResult.billerName}"/>
+        <horus:input name="settlementMode" value="${instance.billerResult.settlementMode}"/>
+        <horus:input name="settlementAccountId" value="${instance.billerResult.settlementAccountId}"/>
+        <horus:input name="settlementBankCode" value="${instance.billerResult.settlementBankCode}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:serviceTask id="fetch-credit-facts" name="Fetch creditor account facts" horus:mode="remote" horus:handler="ledger.creditAccountFacts" horus:resultVariable="creditFacts">
       <bpmn:extensionElements>
@@ -153,18 +268,49 @@
     <bpmn:sequenceFlow id="f-hard-failed-end" sourceRef="build-hard-failed" targetRef="end-hard-failed"/>
 
     <bpmn:sequenceFlow id="f-acct-rule-gw" sourceRef="eval-account-rules" targetRef="account-rule-gw"/>
-    <bpmn:sequenceFlow id="flow-account-rule-valid" sourceRef="account-rule-gw" targetRef="eval-payee-confirm">
+    <bpmn:sequenceFlow id="flow-account-rule-valid" sourceRef="account-rule-gw" targetRef="scope-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">accountRule.outcome == 'VALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="flow-account-rule-rejected" sourceRef="account-rule-gw" targetRef="build-account-rule-rejected"/>
     <bpmn:sequenceFlow id="f-acct-rule-end" sourceRef="build-account-rule-rejected" targetRef="end-account-rule-rejected"/>
 
+    <bpmn:sequenceFlow id="flow-scope-recheck" sourceRef="scope-gw" targetRef="recheck-method-gw">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">scope == 'RECHECK'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-scope-full" sourceRef="scope-gw" targetRef="eval-payee-confirm"/>
+
+    <bpmn:sequenceFlow id="flow-recheck-onus" sourceRef="recheck-method-gw" targetRef="fetch-recheck-credit-facts">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind in ['OWN_ACCOUNT', 'ON_US_ACCOUNT']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-recheck-non-ledger" sourceRef="recheck-method-gw" targetRef="build-recheck-external-result"/>
+    <bpmn:sequenceFlow id="f-recheck-credit-build" sourceRef="fetch-recheck-credit-facts" targetRef="build-recheck-onus-result"/>
+    <bpmn:sequenceFlow id="f-recheck-onus-end" sourceRef="build-recheck-onus-result" targetRef="end-decided"/>
+    <bpmn:sequenceFlow id="f-recheck-external-end" sourceRef="build-recheck-external-result" targetRef="end-decided"/>
+
     <bpmn:sequenceFlow id="f-payee-gw" sourceRef="eval-payee-confirm" targetRef="payee-rule-gw"/>
-    <bpmn:sequenceFlow id="flow-payee-rule-valid" sourceRef="payee-rule-gw" targetRef="fetch-credit-facts">
+    <bpmn:sequenceFlow id="flow-payee-rule-valid" sourceRef="payee-rule-gw" targetRef="creditor-method-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">payeeRule.outcome == 'VALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="flow-payee-rule-rejected" sourceRef="payee-rule-gw" targetRef="build-payee-rule-rejected"/>
     <bpmn:sequenceFlow id="f-payee-end" sourceRef="build-payee-rule-rejected" targetRef="end-payee-rule-rejected"/>
+
+    <bpmn:sequenceFlow id="flow-method-proxy" sourceRef="creditor-method-gw" targetRef="confirm-proxy">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind in ['PAYNOW_MOBILE', 'PAYNOW_NRIC', 'PAYNOW_UEN']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-method-fast" sourceRef="creditor-method-gw" targetRef="check-fast-participant">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'FAST_ACCOUNT'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-method-biller" sourceRef="creditor-method-gw" targetRef="check-biller">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'BILLER'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-method-onus" sourceRef="creditor-method-gw" targetRef="fetch-credit-facts"/>
+
+    <bpmn:sequenceFlow id="f-proxy-build" sourceRef="confirm-proxy" targetRef="build-proxy-result"/>
+    <bpmn:sequenceFlow id="f-proxy-end" sourceRef="build-proxy-result" targetRef="end-decided"/>
+    <bpmn:sequenceFlow id="f-fast-build" sourceRef="check-fast-participant" targetRef="build-fast-result"/>
+    <bpmn:sequenceFlow id="f-fast-end" sourceRef="build-fast-result" targetRef="end-decided"/>
+    <bpmn:sequenceFlow id="f-biller-build" sourceRef="check-biller" targetRef="build-biller-result"/>
+    <bpmn:sequenceFlow id="f-biller-end" sourceRef="build-biller-result" targetRef="end-decided"/>
 
     <bpmn:sequenceFlow id="f-credit-result" sourceRef="fetch-credit-facts" targetRef="build-final-result"/>
     <bpmn:sequenceFlow id="f-final-end" sourceRef="build-final-result" targetRef="end-decided"/>

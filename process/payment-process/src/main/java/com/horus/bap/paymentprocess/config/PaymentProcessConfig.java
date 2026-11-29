@@ -118,8 +118,8 @@ class PaymentProcessConfig {
 
     @Bean
     AccountValidationSteps accountValidationSteps(LedgerGateway ledger, CustomerGateway customers,
-                                                  LimitDecisionLookup decisions) {
-        return new AccountValidationService(ledger, customers, decisions);
+                                                  PaymentsGateway payments, LimitDecisionLookup decisions) {
+        return new AccountValidationService(ledger, customers, payments, decisions);
     }
 
     @Bean
@@ -269,6 +269,41 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler validationBuildResultStep(AccountValidationSteps steps) {
         return SubprocessProcessSteps.validationResult(steps);
+    }
+
+    @Bean
+    ServiceAdapter confirmProxyLookupStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.confirmProxyLookup(steps);
+    }
+
+    @Bean
+    ServiceAdapter fastParticipantStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.fastParticipant(steps);
+    }
+
+    @Bean
+    ServiceAdapter billerStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.biller(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationProxyResultStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.validationProxyResult(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationFastResultStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.validationFastResult(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationBillerResultStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.validationBillerResult(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationRecheckResultStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.validationRecheckResult(steps);
     }
 
     @Bean

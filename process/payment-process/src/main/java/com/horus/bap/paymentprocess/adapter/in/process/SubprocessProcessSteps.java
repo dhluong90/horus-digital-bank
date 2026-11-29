@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.in.process;
 
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
+import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps.RuleOutcomes;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
@@ -187,6 +188,187 @@ public final class SubprocessProcessSteps {
                 return HandlerResult.completed(result.toMap());
             }
         };
+    }
+
+    /** Remote step confirming a PayNow proxy lookup once in {@code payments} for {@code pay-account-validation-v1}. */
+    public static ServiceAdapter confirmProxyLookup(AccountValidationSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "payments.confirmProxyLookup";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                String key = ProcessStepSupport.stepKey(call, "pay-account-validation-v1", "proxy");
+                Map<String, Object> in = call.inputs();
+                var view = steps.confirmProxyLookup(
+                        ProcessStepSupport.tenantId(call),
+                        key,
+                        ProcessStepSupport.str(in, "lookupId"),
+                        ProcessStepSupport.str(in, "paymentId"));
+                return AdapterResult.completed(view.toMap());
+            }
+        };
+    }
+
+    /** Remote step validating a FAST participant bank code and account format for {@code pay-account-validation-v1}. */
+    public static ServiceAdapter fastParticipant(AccountValidationSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "payments.fastParticipant";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                ProcessStepSupport.stepKey(call, "pay-account-validation-v1", "bank-code");
+                Map<String, Object> in = call.inputs();
+                var view = steps.validateFastParticipant(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "bankCode"),
+                        ProcessStepSupport.str(in, "accountNumber"));
+                return AdapterResult.completed(view.toMap());
+            }
+        };
+    }
+
+    /** Remote step validating a registered biller and bill reference for {@code pay-account-validation-v1}. */
+    public static ServiceAdapter biller(AccountValidationSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "payments.biller";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                ProcessStepSupport.stepKey(call, "pay-account-validation-v1", "biller");
+                Map<String, Object> in = call.inputs();
+                var view = steps.validateBiller(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "billerCode"),
+                        ProcessStepSupport.str(in, "billRef"));
+                return AdapterResult.completed(view.toMap());
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for proxy-based validation. */
+    public static ServiceTaskHandler validationProxyResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildProxyResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildProxyResult(
+                        ProcessStepSupport.tenantId(call),
+                        ruleOutcomes(in),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.bool(in, "proxyPassed", false),
+                        ProcessStepSupport.str(in, "proxyReasonCode"),
+                        ProcessStepSupport.str(in, "proxyAccountNumber"),
+                        ProcessStepSupport.str(in, "proxyBankCode"),
+                        ProcessStepSupport.str(in, "proxyPayeeNameMasked"),
+                        ProcessStepSupport.bool(in, "proxyOnUs", false));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for FAST bank-code validation. */
+    public static ServiceTaskHandler validationFastResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildFastResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildFastResult(
+                        ProcessStepSupport.tenantId(call),
+                        ruleOutcomes(in),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.bool(in, "fastPassed", false),
+                        ProcessStepSupport.str(in, "fastReasonCode"),
+                        ProcessStepSupport.str(in, "fastBankCode"),
+                        ProcessStepSupport.bool(in, "fastOnUs", false),
+                        ProcessStepSupport.str(in, "creditorAccountId"),
+                        ProcessStepSupport.str(in, "creditorName"));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for biller validation. */
+    public static ServiceTaskHandler validationBillerResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildBillerResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildBillerResult(
+                        ProcessStepSupport.tenantId(call),
+                        ruleOutcomes(in),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.bool(in, "billerPassed", false),
+                        ProcessStepSupport.str(in, "billerReasonCode"),
+                        ProcessStepSupport.str(in, "billerCode"),
+                        ProcessStepSupport.str(in, "billerName"),
+                        ProcessStepSupport.str(in, "settlementMode"),
+                        ProcessStepSupport.str(in, "settlementAccountId"),
+                        ProcessStepSupport.str(in, "settlementBankCode"));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for {@code scope == RECHECK}. */
+    public static ServiceTaskHandler validationRecheckResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildRecheckResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildRecheckResult(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "accountDecisionId"),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.bool(in, "checkCredit", false),
+                        ProcessStepSupport.bool(in, "creditFound", false),
+                        ProcessStepSupport.str(in, "creditStatus"),
+                        ProcessStepSupport.str(in, "creditRestrictions"),
+                        ProcessStepSupport.str(in, "creditCurrency"),
+                        ProcessStepSupport.str(in, "creditorAccountId"),
+                        ProcessStepSupport.str(in, "methodKind"));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    private static RuleOutcomes ruleOutcomes(Map<String, Object> in) {
+        return new RuleOutcomes(
+                ProcessStepSupport.str(in, "accountDecisionId"),
+                ProcessStepSupport.str(in, "accountOutcome"),
+                ProcessStepSupport.str(in, "accountReasonCode"),
+                ProcessStepSupport.str(in, "payeeDecisionId"),
+                ProcessStepSupport.str(in, "payeeOutcome"),
+                ProcessStepSupport.str(in, "payeeReasonCode"),
+                ProcessStepSupport.str(in, "payeeConfirmationMode"));
     }
 
     /** Remote step placing a ledger hold for {@code pay-funds-reservation-v1}. */

@@ -49,6 +49,65 @@ public interface AccountValidationSteps {
         }
     }
 
+    /** Result of confirming a PayNow proxy lookup in {@code payments}. */
+    record ProxyValidationView(boolean passed, String reasonCode, String accountNumber, String bankCode,
+                               String payeeNameMasked, boolean onUs) {
+
+        public static ProxyValidationView refused(String reasonCode) {
+            return new ProxyValidationView(false, reasonCode == null ? "" : reasonCode, "", "", "", false);
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("passed", passed);
+            out.put("reasonCode", reasonCode);
+            out.put("accountNumber", accountNumber);
+            out.put("bankCode", bankCode);
+            out.put("payeeNameMasked", payeeNameMasked);
+            out.put("onUs", onUs);
+            return Map.copyOf(out);
+        }
+    }
+
+    /** Result of validating a FAST participant bank code and creditor account number format. */
+    record FastValidationView(boolean passed, String reasonCode, String bankCode, boolean onUs) {
+
+        public static FastValidationView refused(String reasonCode) {
+            return new FastValidationView(false, reasonCode == null ? "" : reasonCode, "", false);
+        }
+
+        public Map<String, Object> toMap() {
+            return Map.of("passed", passed, "reasonCode", reasonCode, "bankCode", bankCode, "onUs", onUs);
+        }
+    }
+
+    /** Result of validating a biller code and customer bill reference. */
+    record BillerValidationView(boolean passed, String reasonCode, String billerCode, String billerName,
+                                String settlementMode, String settlementAccountId, String settlementBankCode) {
+
+        public static BillerValidationView refused(String reasonCode) {
+            return new BillerValidationView(false, reasonCode == null ? "" : reasonCode, "", "", "", "", "");
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("passed", passed);
+            out.put("reasonCode", reasonCode);
+            out.put("billerCode", billerCode);
+            out.put("billerName", billerName);
+            out.put("settlementMode", settlementMode);
+            out.put("settlementAccountId", settlementAccountId);
+            out.put("settlementBankCode", settlementBankCode);
+            return Map.copyOf(out);
+        }
+    }
+
+    /** Rule evaluation outputs carried into result assembly. */
+    record RuleOutcomes(String accountDecisionId, String accountOutcome, String accountReasonCode,
+                        String payeeDecisionId, String payeeOutcome, String payeeReasonCode,
+                        String payeeConfirmationMode) {
+    }
+
     AccountFactsView fetchAccountFacts(String tenantId, String accountId);
 
     AccountRelationshipView fetchAccountRelationship(String tenantId, String partyId, String accountId);
@@ -57,6 +116,12 @@ public interface AccountValidationSteps {
                                       String accountCurrency, String requestedCurrency,
                                       String debtorAccountId, String creditorAccountId);
 
+    ProxyValidationView confirmProxyLookup(String tenantId, String key, String lookupId, String paymentId);
+
+    FastValidationView validateFastParticipant(String tenantId, String bankCode, String accountNumber);
+
+    BillerValidationView validateBiller(String tenantId, String billerCode, String billRef);
+
     SubprocessResult buildResult(String tenantId, String stage, String hardReasonCode,
                                  String accountDecisionId, String accountOutcome, String accountReasonCode,
                                  String payeeDecisionId, String payeeOutcome, String payeeReasonCode,
@@ -64,6 +129,24 @@ public interface AccountValidationSteps {
                                  String debitCurrency,
                                  boolean creditFound, String creditStatus, String creditRestrictions,
                                  String creditCurrency, String creditorAccountId, String creditorName);
+
+    SubprocessResult buildProxyResult(String tenantId, RuleOutcomes rules, String debitCurrency,
+                                      boolean proxyPassed, String proxyReasonCode, String accountNumber,
+                                      String bankCode, String payeeNameMasked, boolean onUs);
+
+    SubprocessResult buildFastResult(String tenantId, RuleOutcomes rules, String debitCurrency,
+                                     boolean fastPassed, String fastReasonCode, String bankCode, boolean onUs,
+                                     String creditorAccountId, String creditorName);
+
+    SubprocessResult buildBillerResult(String tenantId, RuleOutcomes rules, String debitCurrency,
+                                       boolean billerPassed, String billerReasonCode, String billerCode,
+                                       String billerName, String settlementMode,
+                                       String settlementAccountId, String settlementBankCode);
+
+    SubprocessResult buildRecheckResult(String tenantId, String accountDecisionId, String debitCurrency,
+                                        boolean checkCredit, boolean creditFound, String creditStatus,
+                                        String creditRestrictions, String creditCurrency,
+                                        String creditorAccountId, String methodKind);
 
     static String joinRestrictions(List<String> list) {
         return list == null || list.isEmpty() ? "" : String.join(",", list);
