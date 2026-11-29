@@ -1,0 +1,2 @@
+-- Empty baseline for schema iam. Flyway is mandatory for every service (D-030).
+-- Every key and index leads with tenant_id (T-04).

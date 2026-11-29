@@ -1,0 +1,97 @@
+asyncapi: 3.0.0
+info:
+  title: iam events
+  version: 0.1.0
+  description: Domain events published by the iam service on topic `iam.events.v1`.
+defaultContentType: application/json
+channels:
+  iam_events_v1:
+    address: iam.events.v1
+    description: One topic per producer (D-031). Kafka key is tenantId:aggregateId (AP-20).
+    messages:
+      DeviceActivated:
+        $ref: '#/components/messages/DeviceActivated'
+operations:
+  publishIamEvents:
+    action: send
+    channel:
+      $ref: '#/channels/iam_events_v1'
+    summary: iam publishes identity and device binding events
+components:
+  messages:
+    DeviceActivated:
+      name: iam.device.activated.v1
+      title: A customer device was activated and enters cooling-off
+      summary: A customer device was activated and enters cooling-off
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeDeviceActivated'
+      examples:
+      - name: example
+        payload:
+          specversion: '1.0'
+          id: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+          source: iam
+          type: iam.device.activated.v1
+          subject: dev_01JD00000000000000000002
+          time: '2026-11-29T06:00:00Z'
+          datacontenttype: application/json
+          tenantid: bank-a
+          correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFE
+          data:
+            deviceId: dev_01JD00000000000000000002
+            partyId: C-1001
+            deviceLabel: Satish New Phone
+            activatedAt: '2026-11-29T06:00:00Z'
+  schemas:
+    EnvelopeDeviceActivated:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          const: iam.device.activated.v1
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/DeviceActivatedData'
+    DeviceActivatedData:
+      type: object
+      required:
+      - deviceId
+      - partyId
+      - activatedAt
+      properties:
+        deviceId:
+          type: string
+        partyId:
+          type: string
+        deviceLabel:
+          type: string
+        activatedAt:
+          type: string
+          format: date-time

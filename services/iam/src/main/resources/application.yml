@@ -1,0 +1,46 @@
+server:
+  port: ${PORT:8087}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+spring:
+  application:
+    name: iam
+  jackson:
+    default-property-inclusion: non_null
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/iam}?currentSchema=iam
+    username: ${DB_USER:iam}
+    password: ${DB_PASSWORD:horus-demo}
+  flyway:
+    schemas: iam
+    default-schema: iam
+    create-schemas: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+
+horus:
+  security:
+    enabled: ${HORUS_SECURITY_ENABLED:true}
+    issuer: ${OIDC_ISSUER:}
+    jwks-uri: ${OIDC_JWKS_URI:}
+    audience: ${OIDC_AUDIENCE:iam}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-bff-svc,payment-process-svc}
+  events:
+    topic: iam.events.v1
+    source: iam
+    outbox-table: iam_outbox
+    relay-enabled: ${EVENTS_RELAY_ENABLED:true}

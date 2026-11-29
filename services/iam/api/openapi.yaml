@@ -1,0 +1,152 @@
+openapi: 3.1.0
+info:
+  title: iam
+  version: 0.1.0
+  description: 'System domain service: device binding facts for cooling-off checks and party step-up authentication.'
+tags:
+- name: devices
+  description: Registered party devices and activation timestamps.
+paths:
+  /api/v1/parties/{partyId}/devices/{deviceId}/facts:
+    get:
+      operationId: getDeviceFacts
+      tags:
+      - devices
+      summary: Read device binding and activation facts for a party
+      description: Returns when the device was activated and its binding status for cooling-off policy evaluation.
+      security:
+      - oidc:
+        - svc:iam.read
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+      - name: deviceId
+        in: path
+        required: true
+        description: Enrolled device id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Device binding facts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceFacts'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - DEVICE_NOT_FOUND
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            svc:iam.read: Read device binding facts
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Set by the edge, passed unchanged (AP-15).
+      schema:
+        type: string
+  responses:
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope this operation needs.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Device not found, or not owned by tenant/party.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    DeviceStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - REVOKED
+    DeviceFacts:
+      type: object
+      required:
+      - deviceId
+      - partyId
+      - deviceLabel
+      - status
+      - activatedAt
+      properties:
+        deviceId:
+          type: string
+        partyId:
+          type: string
+        deviceLabel:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeviceStatus'
+        activatedAt:
+          type: string
+          format: date-time
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
