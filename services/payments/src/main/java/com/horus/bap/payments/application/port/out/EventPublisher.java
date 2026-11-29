@@ -9,4 +9,6 @@ public interface EventPublisher {
     void orderChanged(String type, PaymentOrder order, String correlationId);
 
     void controlChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data);
+
+    void limitChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data);
 }

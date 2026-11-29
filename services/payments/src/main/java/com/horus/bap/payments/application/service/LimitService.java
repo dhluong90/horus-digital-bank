@@ -1,0 +1,163 @@
+package com.horus.bap.payments.application.service;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.LimitUseCase;
+import com.horus.bap.payments.application.port.out.EventPublisher;
+import com.horus.bap.payments.application.port.out.LimitStore;
+import com.horus.bap.payments.domain.model.LimitCounter;
+import com.horus.bap.payments.domain.model.LimitReservation;
+import com.horus.bap.payments.domain.model.ReservationStatus;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/** Atomic daily limit counter reservation and idempotent release by key (W22). */
+public class LimitService implements LimitUseCase {
+
+    private final LimitStore store;
+    private final EventPublisher events;
+    private final Clock clock;
+    private final ZoneId businessZone;
+    private final Supplier<String> ids;
+
+    public LimitService(LimitStore store, EventPublisher events, Clock clock, ZoneId businessZone, Supplier<String> ids) {
+        this.store = store;
+        this.events = events;
+        this.clock = clock;
+        this.businessZone = businessZone;
+        this.ids = ids;
+    }
+
+    @Override
+    public ReservationView reserve(Reserve c) {
+        Instant now = clock.instant();
+        LocalDate businessDate = c.businessDate() != null ? c.businessDate() : now.atZone(businessZone).toLocalDate();
+        String currency = c.amount().currency().getCurrencyCode();
+        if (!c.amount().currency().equals(c.limit().currency())) {
+            throw new IllegalArgumentException("amount and limit currencies must match");
+        }
+        if (!c.expiresAt().isAfter(now)) {
+            throw new IllegalArgumentException("expiresAt must be in the future");
+        }
+
+        store.ensureCounter(c.tenantId(), c.partyId(), c.limitType(), businessDate, currency, now);
+        LimitCounter counter = store.findCounterForUpdate(c.tenantId(), c.partyId(), c.limitType(), businessDate, currency)
+            .orElseThrow(() -> new IllegalStateException("Limit counter missing after ensure"));
+
+        counter = expireForCounter(counter, now, c.correlationId());
+        if (!counter.canReserve(c.amount(), c.limit())) {
+            throw new LimitExceeded(
+                "Limit exceeded for " + c.limitType() + ": reserved " + counter.reserved().minorUnits()
+                    + " + requested " + c.amount().minorUnits() + " > limit " + c.limit().minorUnits());
+        }
+
+        LimitCounter updated = counter.add(c.amount(), now);
+        store.updateCounter(updated);
+
+        String reservationId = "lim_" + ids.get();
+        LimitReservation reservation = new LimitReservation(
+            c.tenantId(),
+            reservationId,
+            c.reservationKey(),
+            c.paymentId(),
+            c.partyId(),
+            c.limitType(),
+            businessDate,
+            c.amount(),
+            c.limit(),
+            ReservationStatus.RESERVED,
+            c.expiresAt(),
+            now,
+            null
+        );
+        store.insertReservation(reservation);
+        events.limitChanged("payments.limit.reserved.v1", reservation.tenantId(), reservation.reservationId(),
+            c.correlationId(), eventPayload(reservation, updated.reserved()));
+        return new ReservationView(reservation, updated.reserved());
+    }
+
+    @Override
+    public ReleaseResult releaseByKey(ReleaseByKey c) {
+        Instant now = clock.instant();
+        LimitReservation existing = store.findReservationByKeyForUpdate(c.tenantId(), c.reservationKey()).orElse(null);
+        if (existing == null) {
+            return new ReleaseResult(c.reservationKey(), null, "NOOP", null);
+        }
+        return releaseLockedReservation(existing, now, c.correlationId());
+    }
+
+    @Override
+    public LimitCounter getCounter(String tenantId, String partyId, String limitType, LocalDate businessDate, String currency) {
+        Instant now = clock.instant();
+        LocalDate day = businessDate != null ? businessDate : now.atZone(businessZone).toLocalDate();
+        return store.findCounter(tenantId, partyId, limitType, day, currency)
+            .orElseGet(() -> new LimitCounter(tenantId, partyId, limitType, day, Money.zero(currency), now));
+    }
+
+    protected ReleaseResult releaseLockedReservation(LimitReservation existing, Instant now, String correlationId) {
+        String currency = existing.amount().currency().getCurrencyCode();
+        store.ensureCounter(existing.tenantId(), existing.partyId(), existing.limitType(), existing.businessDate(), currency, now);
+        LimitCounter counter = store.findCounterForUpdate(
+                existing.tenantId(), existing.partyId(), existing.limitType(), existing.businessDate(), currency)
+            .orElseThrow();
+
+        if (existing.status() != ReservationStatus.RESERVED) {
+            return new ReleaseResult(existing.reservationKey(), existing.reservationId(),
+                existing.status().name(), counter.reserved());
+        }
+        LimitReservation next = existing.isExpiredAt(now) ? existing.expire(now) : existing.release(now);
+        LimitCounter updated = counter.subtract(existing.amount(), now);
+        store.updateReservation(next);
+        store.updateCounter(updated);
+        String eventType = next.status() == ReservationStatus.EXPIRED
+            ? "payments.limit.expired.v1"
+            : "payments.limit.released.v1";
+        events.limitChanged(eventType, next.tenantId(), next.reservationId(), correlationId,
+            eventPayload(next, updated.reserved()));
+        return new ReleaseResult(next.reservationKey(), next.reservationId(), next.status().name(), updated.reserved());
+    }
+
+    private LimitCounter expireForCounter(LimitCounter counter, Instant now, String correlationId) {
+        String currency = counter.reserved().currency().getCurrencyCode();
+        List<LimitReservation> expired = store.findExpiredForCounterForUpdate(
+            counter.tenantId(), counter.partyId(), counter.limitType(), counter.businessDate(), currency, now);
+        LimitCounter current = counter;
+        for (LimitReservation res : expired) {
+            if (!res.isExpiredAt(now)) {
+                continue;
+            }
+            LimitReservation marked = res.expire(now);
+            current = current.subtract(res.amount(), now);
+            store.updateReservation(marked);
+            events.limitChanged("payments.limit.expired.v1", marked.tenantId(), marked.reservationId(),
+                correlationId, eventPayload(marked, current.reserved()));
+        }
+        if (!expired.isEmpty()) {
+            store.updateCounter(current);
+        }
+        return current;
+    }
+
+    private static Map<String, Object> eventPayload(LimitReservation r, Money reservedTotal) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("reservationId", r.reservationId());
+        data.put("reservationKey", r.reservationKey());
+        if (r.paymentId() != null) {
+            data.put("paymentId", r.paymentId());
+        }
+        data.put("partyId", r.partyId());
+        data.put("limitType", r.limitType());
+        data.put("businessDate", r.businessDate().toString());
+        data.put("status", r.status().name());
+        data.put("amount", Map.of("currency", r.amount().currency().getCurrencyCode(), "amountMinor", r.amount().minorUnits()));
+        data.put("limit", Map.of("currency", r.limit().currency().getCurrencyCode(), "amountMinor", r.limit().minorUnits()));
+        data.put("reservedTotal", Map.of("currency", reservedTotal.currency().getCurrencyCode(), "amountMinor", reservedTotal.minorUnits()));
+        data.put("expiresAt", r.expiresAt().toString());
+        return data;
+    }
+}

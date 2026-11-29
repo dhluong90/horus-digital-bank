@@ -152,6 +152,10 @@ class ControlServiceTest {
         public void controlChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data) {
             types.add(type);
         }
+
+        @Override
+        public void limitChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data) {
+        }
     }
 
     @Test

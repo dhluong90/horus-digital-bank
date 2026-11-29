@@ -6,12 +6,16 @@ import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.adapter.out.outbox.OutboxEventPublisher;
 import com.horus.bap.payments.adapter.out.persistence.JdbcControlStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcLimitStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
+import com.horus.bap.payments.application.port.in.LimitUseCase;
 import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.EventPublisher;
+import com.horus.bap.payments.application.port.out.LimitStore;
 import com.horus.bap.payments.application.port.out.OrderStore;
 import com.horus.bap.payments.application.service.ControlService;
+import com.horus.bap.payments.application.service.LimitService;
 import com.horus.bap.payments.application.service.OrderService;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -55,6 +59,16 @@ class PaymentsConfig {
     @Bean
     ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock) {
         return new ControlService(store, events, clock, Ulid::next);
+    }
+
+    @Bean
+    LimitStore limitStore(JdbcClient jdbc) {
+        return new JdbcLimitStore(jdbc);
+    }
+
+    @Bean
+    LimitUseCase limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
+        return new LimitService(store, events, clock, ZoneId.of(props.businessZone()), Ulid::next);
     }
 
     @Bean

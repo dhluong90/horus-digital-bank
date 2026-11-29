@@ -41,4 +41,9 @@ public class OutboxEventPublisher implements EventPublisher {
     public void controlChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data) {
         outbox.append(tenantId, type, subjectId, correlationId, null, data);
     }
+
+    @Override
+    public void limitChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data) {
+        outbox.append(tenantId, type, subjectId, correlationId, null, data);
+    }
 }

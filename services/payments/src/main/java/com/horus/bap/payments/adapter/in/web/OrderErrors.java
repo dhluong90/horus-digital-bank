@@ -7,6 +7,7 @@ import com.horus.bap.payments.application.service.BlockNotFound;
 import com.horus.bap.payments.application.service.BlockStateConflict;
 import com.horus.bap.payments.application.service.ControlVersionConflict;
 import com.horus.bap.payments.application.service.FourEyesViolation;
+import com.horus.bap.payments.application.service.LimitExceeded;
 import com.horus.bap.payments.application.service.OrderNotFound;
 import com.horus.bap.payments.application.service.OrderStateConflict;
 import jakarta.servlet.http.HttpServletRequest;
@@ -51,6 +52,11 @@ class OrderErrors {
     @ExceptionHandler(FourEyesViolation.class)
     ResponseEntity<ProblemBody> fourEyes(FourEyesViolation e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("FOUR_EYES_REQUIRED", "Four-eyes approval required", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(LimitExceeded.class)
+    ResponseEntity<ProblemBody> limitExceeded(LimitExceeded e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("LIMIT_EXCEEDED", "Daily limit exceeded", e.getMessage()), r);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
