@@ -14,6 +14,10 @@ info:
 tags:
 - name: payment-orders
   description: Create an order and record its outcome.
+- name: payment-controls
+  description: Per-party kill switch, payment control evaluation, and control audit entries.
+- name: payment-blocks
+  description: Immediate operator payment blocks with lapse expiry, four-eyes approval, and lift.
 paths:
   /api/v1/payment-orders:
     post:
@@ -190,6 +194,371 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-controls/{partyId}:
+    get:
+      operationId: getPaymentControls
+      tags:
+      - payment-controls
+      summary: Read effective kill-switch and operator block controls for a party
+      description: Sweeps lapsed unapproved blocks and returns effective kill-switch and active block controls for the party.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PartyId'
+      - name: paymentType
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/PaymentType'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Current payment controls with ETag.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentControls'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+    put:
+      operationId: updatePaymentControls
+      tags:
+      - payment-controls
+      summary: Activate or lift the customer kill switch
+      description: Updates the customer kill switch with optimistic locking via If-Match and emits an audit entry and control event.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PartyId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateKillSwitchRequest'
+      responses:
+        '200':
+          description: Updated controls with new ETag.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentControls'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+  /api/v1/payment-controls/{partyId}:evaluate:
+    post:
+      operationId: evaluatePaymentControls
+      tags:
+      - payment-controls
+      summary: Evaluate whether a payment is permitted under kill-switch and operator blocks
+      description: Returns 200 if allowed or 422 DIGITAL_PAYMENTS_FROZEN / PAYMENT_BLOCKED when a kill switch or active block refuses the payment.
+      x-horus-query: true
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PartyId'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluateControlRequest'
+      responses:
+        '200':
+          description: Payment allowed under active controls.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentControls'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - DIGITAL_PAYMENTS_FROZEN
+      - PAYMENT_BLOCKED
+  /api/v1/payment-blocks:
+    get:
+      operationId: listPaymentBlocks
+      tags:
+      - payment-blocks
+      summary: List operator payment blocks
+      description: Lists operator payment blocks for the tenant, optionally filtered by partyId.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Payment blocks for the tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlockList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+    post:
+      operationId: createPaymentBlock
+      tags:
+      - payment-blocks
+      summary: Apply an operator payment block immediately with a lapse time
+      description: Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBlockRequest'
+      responses:
+        '201':
+          description: Block created and effective immediately.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '200':
+          description: Idempotent replay of a previously created block.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-blocks/{blockId}:
+    get:
+      operationId: getPaymentBlock
+      tags:
+      - payment-blocks
+      summary: Read an operator payment block
+      description: Returns an operator payment block by id within the caller's tenant.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BlockId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Operator payment block.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - BLOCK_NOT_FOUND
+  /api/v1/payment-blocks/{blockId}:approve:
+    post:
+      operationId: approvePaymentBlock
+      tags:
+      - payment-blocks
+      summary: Second-person approval for an immediate operator payment block
+      description: Approves a pending block by a second operator so it remains active beyond the initial lapse window.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/BlockId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Approved block with updated ETag.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - BLOCK_NOT_FOUND
+      - BLOCK_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-blocks/{blockId}:lift:
+    post:
+      operationId: liftPaymentBlock
+      tags:
+      - payment-blocks
+      summary: Lift an active operator payment block
+      description: Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/BlockId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LiftBlockRequest'
+      responses:
+        '200':
+          description: Lifted block with updated ETag.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentBlock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - BLOCK_NOT_FOUND
+      - BLOCK_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-control-audits:
+    get:
+      operationId: listControlAudits
+      tags:
+      - payment-controls
+      summary: Read immutable audit entries for kill switch and operator block changes
+      description: Returns control audit entries ordered newest-first for the caller's tenant.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 50
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Control audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControlAuditList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
 components:
   securitySchemes:
     oidc:
@@ -211,6 +580,28 @@ components:
       schema:
         type: string
         pattern: ^pmt_[0-9A-Z]{26}$
+    PartyId:
+      name: partyId
+      in: path
+      required: true
+      description: Customer party id.
+      schema:
+        type: string
+    BlockId:
+      name: blockId
+      in: path
+      required: true
+      description: Operator block id, blk_-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^blk_[0-9A-Z]{26}$
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: ETag version of the resource being modified (AP-09).
+      schema:
+        type: string
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -267,6 +658,18 @@ components:
     Problem422:
       description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or a business
         rule refused the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem412:
+      description: Version precondition failed (VERSION_CONFLICT).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem428:
+      description: Missing If-Match header (PRECONDITION_REQUIRED).
       content:
         application/problem+json:
           schema:
@@ -469,3 +872,182 @@ components:
                 type: string
               message:
                 type: string
+    BlockStatus:
+      type: string
+      enum:
+      - PENDING_APPROVAL
+      - APPROVED
+      - LAPSED
+      - LIFTED
+    ControlKind:
+      type: string
+      enum:
+      - KILL_SWITCH
+      - OPERATOR_BLOCK
+    UpdateKillSwitchRequest:
+      type: object
+      required:
+      - killSwitch
+      properties:
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+          maxLength: 200
+    EvaluateControlRequest:
+      type: object
+      properties:
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+    CreateBlockRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        partyId:
+          type: string
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+        reason:
+          type: string
+          maxLength: 200
+        lapseAfterSeconds:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 2592000
+        expiresAt:
+          type: string
+          format: date-time
+    LiftBlockRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 200
+    PaymentBlock:
+      type: object
+      required:
+      - blockId
+      - status
+      - reason
+      - createdBy
+      - createdAt
+      - expiresAt
+      - version
+      properties:
+        blockId:
+          type: string
+        partyId:
+          type: string
+        paymentType:
+          $ref: '#/components/schemas/PaymentType'
+        status:
+          $ref: '#/components/schemas/BlockStatus'
+        reason:
+          type: string
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
+        liftedBy:
+          type: string
+        liftedAt:
+          type: string
+          format: date-time
+        liftedReason:
+          type: string
+        version:
+          type: integer
+          format: int64
+    PaymentBlockList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentBlock'
+    PaymentControls:
+      type: object
+      required:
+      - partyId
+      - killSwitch
+      - blocked
+      - allowed
+      - activeBlocks
+      - version
+      properties:
+        partyId:
+          type: string
+        killSwitch:
+          type: boolean
+        killSwitchReason:
+          type: string
+        killSwitchActivatedAt:
+          type: string
+          format: date-time
+        blocked:
+          type: boolean
+        allowed:
+          type: boolean
+        reasonCode:
+          type: string
+        reasonMessage:
+          type: string
+        activeBlocks:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentBlock'
+        version:
+          type: integer
+          format: int64
+        updatedAt:
+          type: string
+          format: date-time
+    ControlAuditEntry:
+      type: object
+      required:
+      - auditId
+      - controlKind
+      - subjectId
+      - action
+      - actor
+      - occurredAt
+      properties:
+        auditId:
+          type: string
+        controlKind:
+          $ref: '#/components/schemas/ControlKind'
+        subjectId:
+          type: string
+        partyId:
+          type: string
+        action:
+          type: string
+        actor:
+          type: string
+        reason:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    ControlAuditList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ControlAuditEntry'

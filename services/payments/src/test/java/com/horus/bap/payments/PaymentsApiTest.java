@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -63,7 +64,7 @@ class PaymentsApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox").update();
+        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_idempotency, pay_outbox").update();
     }
 
     static RequestPostProcessor service(String tenant) {
@@ -194,5 +195,126 @@ class PaymentsApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content(completeBody))
                 .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ORDER_STATE_CONFLICT"));
+    }
+
+    @Test
+    void killSwitchRefusesAllAndEnforcesEtagWithFullAudit() throws Exception {
+        mvc.perform(get("/api/v1/payment-controls/C-1001").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"0\""))
+                .andExpect(jsonPath("$.killSwitch").value(false))
+                .andExpect(jsonPath("$.allowed").value(true));
+
+        mvc.perform(put("/api/v1/payment-controls/C-1001").with(service("bank-a"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"killSwitch\":true,\"reason\":\"Fraud report\"}"))
+                .andExpect(status().isPreconditionRequired())
+                .andExpect(jsonPath("$.code").value("PRECONDITION_REQUIRED"));
+
+        mvc.perform(put("/api/v1/payment-controls/C-1001").with(service("bank-a")).header("If-Match", "\"9\"")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"killSwitch\":true,\"reason\":\"Fraud report\"}"))
+                .andExpect(status().isPreconditionFailed()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+
+        mvc.perform(put("/api/v1/payment-controls/C-1001").with(service("bank-a")).header("If-Match", "\"0\"")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"killSwitch\":true,\"reason\":\"Fraud report\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"1\""))
+                .andExpect(jsonPath("$.killSwitch").value(true))
+                .andExpect(jsonPath("$.allowed").value(false))
+                .andExpect(jsonPath("$.reasonCode").value("DIGITAL_PAYMENTS_FROZEN"));
+
+        mvc.perform(post("/api/v1/payment-controls/C-1001:evaluate").with(service("bank-a"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentType\":\"INTERNAL_TRANSFER\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("DIGITAL_PAYMENTS_FROZEN"));
+
+        mvc.perform(post("/api/v1/payment-controls/C-1001:evaluate").with(service("bank-a"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentType\":\"SG_FAST\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("DIGITAL_PAYMENTS_FROZEN"));
+
+        mvc.perform(put("/api/v1/payment-controls/C-1001").with(service("bank-a")).header("If-Match", "\"1\"")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"killSwitch\":false,\"reason\":\"Verified customer\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"2\""))
+                .andExpect(jsonPath("$.killSwitch").value(false))
+                .andExpect(jsonPath("$.allowed").value(true));
+
+        mvc.perform(get("/api/v1/payment-control-audits").with(service("bank-a")).param("partyId", "C-1001"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].action").value("KILL_SWITCH_LIFTED"))
+                .andExpect(jsonPath("$.data[1].action").value("KILL_SWITCH_ACTIVATED"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type LIKE 'payments.control.%'").query(Integer.class).single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    void operatorBlockAppliesUntilLapseOrLiftAndRequiresFourEyesApproval() throws Exception {
+        var maker = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("op-maker"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
+                        new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        var checker = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("op-checker"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
+                        new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+
+        var created = mvc.perform(post("/api/v1/payment-blocks").with(maker).header("Idempotency-Key", "blk-k1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"partyId\":\"C-1002\",\"paymentType\":\"SG_P2P\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":300}"))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"1\""))
+                .andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
+                .andReturn();
+        String blockId = com.jayway.jsonpath.JsonPath.read(created.getResponse().getContentAsString(), "$.blockId");
+
+        // Applies immediately to target payment type, leaves others allowed
+        mvc.perform(post("/api/v1/payment-controls/C-1002:evaluate").with(maker)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentType\":\"SG_P2P\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PAYMENT_BLOCKED"));
+        mvc.perform(post("/api/v1/payment-controls/C-1002:evaluate").with(maker)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentType\":\"INTERNAL_TRANSFER\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.allowed").value(true));
+
+        // Self-approval refused; four-eyes checker approval succeeds
+        mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(maker)
+                        .header("Idempotency-Key", "blk-app-self").header("If-Match", "\"1\""))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        mvc.perform(post("/api/v1/payment-blocks/" + blockId + ":approve").with(checker)
+                        .header("Idempotency-Key", "blk-app-1").header("If-Match", "\"1\""))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"2\""))
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+
+        // Lapsing an unapproved block frees the party automatically
+        var shortBlock = mvc.perform(post("/api/v1/payment-blocks").with(maker).header("Idempotency-Key", "blk-k2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"partyId\":\"C-1003\",\"reason\":\"Temporary freeze\",\"lapseAfterSeconds\":60}"))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andReturn();
+        String shortId = com.jayway.jsonpath.JsonPath.read(shortBlock.getResponse().getContentAsString(), "$.blockId");
+
+        mvc.perform(post("/api/v1/payment-controls/C-1003:evaluate").with(maker)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentType\":\"SG_FAST\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PAYMENT_BLOCKED"));
+
+        jdbc.sql("UPDATE pay_payment_block SET expires_at = now() - interval '1 second' WHERE tenant_id = 'bank-a' AND block_id = ?")
+                .param(shortId).update();
+
+        mvc.perform(post("/api/v1/payment-controls/C-1003:evaluate").with(maker)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentType\":\"SG_FAST\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.allowed").value(true));
+        mvc.perform(get("/api/v1/payment-blocks/" + shortId).with(maker))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("LAPSED"));
+
+        // Audit entries capture block creation, approval, and lapse
+        mvc.perform(get("/api/v1/payment-control-audits").with(maker))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(4));
     }
 }

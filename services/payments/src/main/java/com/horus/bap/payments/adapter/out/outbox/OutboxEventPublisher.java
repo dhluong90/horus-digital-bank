@@ -36,4 +36,9 @@ public class OutboxEventPublisher implements EventPublisher {
         }
         outbox.append(o.tenantId(), type, o.paymentId(), correlationId, o.uetr(), data);
     }
+
+    @Override
+    public void controlChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data) {
+        outbox.append(tenantId, type, subjectId, correlationId, null, data);
+    }
 }
