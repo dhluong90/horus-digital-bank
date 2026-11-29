@@ -16,6 +16,7 @@ import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
+import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
@@ -26,6 +27,7 @@ import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.service.AccountValidationService;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
+import com.horus.bap.paymentprocess.application.service.FundsReservationService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
@@ -91,6 +93,11 @@ class PaymentProcessConfig {
     AccountValidationSteps accountValidationSteps(LedgerGateway ledger, CustomerGateway customers,
                                                   LimitDecisionLookup decisions) {
         return new AccountValidationService(ledger, customers, decisions);
+    }
+
+    @Bean
+    FundsReservationSteps fundsReservationSteps(LedgerGateway ledger) {
+        return new FundsReservationService(ledger);
     }
 
     @Bean
@@ -193,5 +200,10 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler validationBuildResultStep(AccountValidationSteps steps) {
         return SubprocessProcessSteps.validationResult(steps);
+    }
+
+    @Bean
+    ServiceAdapter reserveFundsStep(FundsReservationSteps steps) {
+        return SubprocessProcessSteps.reserveFunds(steps);
     }
 }

@@ -1,8 +1,10 @@
 package com.horus.bap.paymentprocess.adapter.in.process;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
+import java.math.BigDecimal;
 import java.util.Map;
 
 /** Shared input extraction and tenant resolution helpers for process step adapters and handlers. */
@@ -66,6 +68,20 @@ final class ProcessStepSupport {
             return Integer.parseInt(s.trim());
         }
         return fallback;
+    }
+
+    static Money money(Map<String, Object> inputs, String currencyField, String minorField) {
+        String currency = str(inputs, currencyField);
+        Object raw = inputs == null ? null : inputs.get(minorField);
+        long minor;
+        if (raw instanceof Number n) {
+            minor = n instanceof BigDecimal b ? b.longValueExact() : n.longValue();
+        } else if (raw instanceof String s && !s.isBlank()) {
+            minor = Long.parseLong(s.trim());
+        } else {
+            throw new IllegalArgumentException(minorField + " is not a number");
+        }
+        return Money.ofMinor(currency, minor);
     }
 
     private static boolean isBlank(String value) {

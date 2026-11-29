@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
+import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
@@ -180,6 +181,29 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "creditorAccountId"),
                         ProcessStepSupport.str(in, "creditorName"));
                 return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Remote step placing a ledger hold for {@code pay-funds-reservation-v1}. */
+    public static ServiceAdapter reserveFunds(FundsReservationSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "ledger.reserveFunds";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                Map<String, Object> in = call.inputs();
+                String key = ProcessStepSupport.stepKey(call, "pay-funds-reservation-v1", "hold");
+                SubprocessResult result = steps.reserveFunds(
+                        ProcessStepSupport.tenantId(call),
+                        key,
+                        ProcessStepSupport.str(in, "paymentId"),
+                        ProcessStepSupport.str(in, "debtorAccountId"),
+                        ProcessStepSupport.money(in, "currency", "amountMinor"));
+                return AdapterResult.completed(result.toMap());
             }
         };
     }

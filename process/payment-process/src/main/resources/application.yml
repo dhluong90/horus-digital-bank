@@ -59,6 +59,7 @@ horus:
           - classpath:processes/payment-order.bpmn
           - classpath:processes/pay-eligibility-v1.bpmn
           - classpath:processes/pay-account-validation-v1.bpmn
+          - classpath:processes/pay-funds-reservation-v1.bpmn
       security:
         role-permissions:
           # A service token with svc:payment.start (payments-bff-svc only) may start a process and read it.
