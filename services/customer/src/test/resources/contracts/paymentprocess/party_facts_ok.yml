@@ -1,0 +1,22 @@
+# Edge payment-process -> customer (W07, W75). Consumer: RestCustomerGateway.partyFacts.
+name: party_facts_ok
+description: Returns party payment facts for Satish Kumar (C-1001)
+request:
+  method: GET
+  url: /api/v1/parties/C-1001/payment-facts
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    partyId: C-1001
+    fullName: Satish Kumar
+    status: ACTIVE
+    kycState: CURRENT
+    segment: PRESTIGE
+    restricted: false
+    channel: PWA
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

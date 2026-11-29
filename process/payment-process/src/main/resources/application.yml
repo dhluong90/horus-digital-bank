@@ -35,6 +35,16 @@ spring:
     schemas: payment_process
     default-schema: payment_process
     create-schemas: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    admin:
+      fail-fast: false
+      auto-create: false
+    listener:
+      missing-topics-fatal: false
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 horus:
   security:
@@ -68,6 +78,7 @@ horus:
           # A service token with svc:payment.start (payments-bff-svc only) may start a process and read it.
           ROLE_PAYMENT_CHANNEL: [processes:start, processes:read]
           ROLE_PAYMENT_OPS: [processes:read, processes:incident:manage]
+          ROLE_PAYMENT_CORRELATOR: [processes:message:correlate]
     rules:
       security:
         role-permissions:
@@ -82,7 +93,13 @@ payment-process:
     payments-url: ${PAYMENTS_URL:http://localhost:8082}
     ledger-url: ${LEDGER_URL:http://localhost:8083}
     customer-url: ${CUSTOMER_URL:http://localhost:8086}
+    screening-url: ${SCREENING_URL:http://localhost:9092}
     # The client-credentials call of this service to payments and ledger. Blank turns service sign-in off.
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:payment-process-svc}
     client-secret: ${SERVICES_CLIENT_SECRET:}
+  events:
+    consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
+    topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}
+    group-id: ${ORDER_EVENTS_GROUP_ID:payment-process}
+    retry-backoffs: [500ms, 1500ms, 3000ms]

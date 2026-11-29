@@ -1,0 +1,24 @@
+# Edge payment-process -> customer (W18, W75). Consumer: payee cooling-off lookup.
+name: payee_facts_new
+description: Returns third-party PayNow payee cooling-off facts
+request:
+  method: GET
+  url: /api/v1/payees/pye_01JD0000000000000000000003/facts
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    payeeId: pye_01JD0000000000000000000003
+    partyId: C-1001
+    name: Tan Wei Ming (PayNow)
+    accountId: 7171-998877-01
+    bankCode: DBSSSGSG
+    proxyType: PAYNOW_MOBILE
+    proxyValue: "+6591112222"
+    thirdParty: true
+    addedAt: "2026-11-28T00:00:00Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
