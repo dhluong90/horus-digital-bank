@@ -6,6 +6,7 @@ import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.web.client.HttpClientErrorException;
@@ -25,7 +26,7 @@ public class RestLedgerGateway implements LedgerGateway {
     record HoldBody(String paymentId, String accountId, MoneyDto amount) {
     }
 
-    record HoldReply(String holdId) {
+    record HoldReply(String holdId, String status, Instant expiresAt) {
     }
 
     record CaptureBody(String creditAccountId) {
@@ -63,7 +64,8 @@ public class RestLedgerGateway implements LedgerGateway {
             HoldReply r = HttpSupport.call("ledger", () -> client.post().uri("/api/v1/holds")
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key))
                     .body(new HoldBody(paymentId, accountId, MoneyDto.of(amount))).retrieve().body(HoldReply.class));
-            return new HoldResult.Held(r.holdId());
+            boolean standIn = "STAND_IN".equalsIgnoreCase(r.status()) || "STAND_IN_HELD".equalsIgnoreCase(r.status());
+            return new HoldResult.Held(r.holdId(), r.expiresAt(), standIn);
         } catch (DownstreamUnavailableException e) {
             if (e.getCause() instanceof RestClientResponseException re && re.getStatusCode().value() == 503) {
                 Problem p = re.getResponseBodyAs(Problem.class);

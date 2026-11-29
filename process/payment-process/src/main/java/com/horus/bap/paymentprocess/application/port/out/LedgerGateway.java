@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
 import com.horus.bap.commons.money.Money;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -14,7 +15,10 @@ public interface LedgerGateway {
 
     /** A hold, or the reason the ledger refused it. Technical failures throw {@link DownstreamUnavailableException}. */
     sealed interface HoldResult {
-        record Held(String holdId) implements HoldResult {
+        record Held(String holdId, Instant expiresAt, boolean standIn) implements HoldResult {
+            public Held(String holdId) {
+                this(holdId, null, false);
+            }
         }
 
         record Refused(String reasonCode, String reasonMessage) implements HoldResult {
