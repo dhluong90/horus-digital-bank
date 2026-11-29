@@ -1,0 +1,67 @@
+schemaVersion: 1
+ruleSet: pay-cooling-off
+description: Anti-scam cooling-off window and new-payee cap rules by payment type, device age, and payee age (W20)
+hitPolicy: first
+
+inputs:
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: deviceAgeHours, type: integer, description: "Hours elapsed since current device binding activation" }
+  - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
+  - { name: amount, type: money, description: "Instructed payment amount" }
+
+outputs:
+  - { name: outcome, type: string }
+  - { name: reasonCode, type: string }
+  - { name: reasonMessage, type: string }
+  - { name: coolingOffCap, type: money }
+  - { name: stepUpHint, type: string }
+
+rules:
+  - id: CO-OWN-TRANSFER-ALLOW
+    when: { paymentType: "== 'OWN_TRANSFER'" }
+    then:
+      outcome: "'ALLOW'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Own-account transfers are exempt from cooling-off limits.'"
+      coolingOffCap: "200000 SGD"
+      stepUpHint: "'NONE'"
+  - id: CO-NEW-DEVICE-HIGH-RISK-BLOCK
+    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST']", amount: "> 1000 SGD" }
+    then:
+      outcome: "'BLOCK'"
+      reasonCode: "'COOLING_OFF_ACTIVE'"
+      reasonMessage: "'Payments above SGD 1,000 are blocked during the 12-hour cooling-off period after device activation.'"
+      coolingOffCap: "1000 SGD"
+      stepUpHint: "'NEW_DEVICE'"
+  - id: CO-NEW-DEVICE-COOLING-STEP-UP
+    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT', 'INTERNAL_TRANSFER']" }
+    then:
+      outcome: "'STEP_UP'"
+      reasonCode: "'COOLING_OFF_STEP_UP'"
+      reasonMessage: "'Step-up authentication is required during the 12-hour cooling-off period.'"
+      coolingOffCap: "1000 SGD"
+      stepUpHint: "'NEW_DEVICE'"
+  - id: CO-NEW-PAYEE-CAP-EXCEEDED
+    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST']", amount: "> 5000 SGD" }
+    then:
+      outcome: "'BLOCK'"
+      reasonCode: "'NEW_PAYEE_CAP_EXCEEDED'"
+      reasonMessage: "'Payments above SGD 5,000 to a newly added payee are blocked for 24 hours.'"
+      coolingOffCap: "5000 SGD"
+      stepUpHint: "'NEW_PAYEE'"
+  - id: CO-NEW-PAYEE-STEP-UP
+    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST']" }
+    then:
+      outcome: "'STEP_UP'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Additional verification required for a newly added payee.'"
+      coolingOffCap: "5000 SGD"
+      stepUpHint: "'NEW_PAYEE'"
+  - id: CO-DEFAULT-ALLOW
+    when: {}
+    then:
+      outcome: "'ALLOW'"
+      reasonCode: "'OK'"
+      reasonMessage: "'No cooling-off restrictions apply.'"
+      coolingOffCap: "200000 SGD"
+      stepUpHint: "'NONE'"

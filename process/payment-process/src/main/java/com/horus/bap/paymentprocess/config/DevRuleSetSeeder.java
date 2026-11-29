@@ -36,7 +36,11 @@ class DevRuleSetSeeder {
             "pay-eligibility",
             "pay-account-validation",
             "pay-payee-confirmation",
-            "pay-notification");
+            "pay-notification",
+            "pay-cooling-off",
+            "pay-scam-signals",
+            "pay-screening",
+            "pay-step-up");
 
     private final VersionService versions;
 
