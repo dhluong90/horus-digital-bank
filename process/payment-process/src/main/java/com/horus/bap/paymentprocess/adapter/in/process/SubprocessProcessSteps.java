@@ -6,6 +6,7 @@ import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
 import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
 import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
+import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
@@ -306,6 +307,26 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "channel"),
                         ProcessStepSupport.str(in, "template"));
                 return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Local step parking an unexpected subprocess outcome in the repair stub. */
+    public static ServiceTaskHandler repairStub(RepairStubSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "case.repairStub";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                Map<String, Object> out = steps.parkForRepair(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "paymentId"),
+                        ProcessStepSupport.str(in, "stage"));
+                return HandlerResult.completed(out);
             }
         };
     }
