@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.config;
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
+import com.horus.bap.paymentprocess.adapter.in.kafka.OrderEventConsumer;
 import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
 import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
 import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
@@ -10,8 +11,10 @@ import com.horus.bap.paymentprocess.adapter.out.http.RestAccountDirectory;
 import com.horus.bap.paymentprocess.adapter.out.http.RestCustomerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestLedgerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
+import com.horus.bap.paymentprocess.adapter.out.http.RestScreeningGateway;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
+import com.horus.bap.paymentprocess.adapter.out.process.EngineMessageCorrelator;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
 import com.horus.bap.paymentprocess.adapter.out.process.StageToggleProperties;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
@@ -30,19 +33,24 @@ import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator;
+import com.horus.bap.paymentprocess.application.port.out.ScreeningPort;
 import com.horus.bap.paymentprocess.application.service.AccountValidationService;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.FundsReservationService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
+import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import com.horus.bap.paymentprocess.application.service.PostingService;
 import com.horus.bap.paymentprocess.application.service.RailOnUsService;
 import com.horus.bap.paymentprocess.application.service.RepairStubService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
+import io.github.dhluong90.bpm.process.api.MessageService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import io.github.dhluong90.bpm.rules.api.DecisionLogService;
 import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -55,7 +63,12 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
 @Configuration
-@EnableConfigurationProperties({DownstreamProperties.class, LimitProperties.class, StageToggleProperties.class})
+@EnableConfigurationProperties({
+    DownstreamProperties.class,
+    LimitProperties.class,
+    OrderEventsProperties.class,
+    StageToggleProperties.class
+})
 class PaymentProcessConfig {
 
     @Bean
@@ -91,6 +104,11 @@ class PaymentProcessConfig {
     @Bean
     CustomerGateway customerGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
         return new RestCustomerGateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    ScreeningPort screeningPort(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestScreeningGateway(RestClient.builder(), props, tokens);
     }
 
     @Bean
@@ -132,6 +150,23 @@ class PaymentProcessConfig {
     @Bean
     ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages) {
         return new EngineProcessLauncher(engine, stages);
+    }
+
+    @Bean
+    ProcessMessageCorrelator processMessageCorrelator(@Lazy MessageService messages) {
+        return new EngineMessageCorrelator(messages);
+    }
+
+    @Bean
+    OrderEventCorrelator orderEventCorrelator(
+            ProcessMessageCorrelator correlator, ObjectMapper json, OrderEventsProperties props) {
+        return new OrderEventCorrelator(correlator, json, props.retryBackoffs(), d -> Thread.sleep(d.toMillis()));
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
+    OrderEventConsumer orderEventConsumer(OrderEventCorrelator correlator) {
+        return new OrderEventConsumer(correlator);
     }
 
     @Bean

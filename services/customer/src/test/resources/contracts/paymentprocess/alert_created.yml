@@ -1,0 +1,39 @@
+# Edge payment-process -> customer (W51, W75). Consumer: RestCustomerGateway.sendAlert.
+name: alert_created
+description: Dispatches a real-time payment alert idempotently and returns SENT status
+request:
+  method: POST
+  url: /api/v1/alerts
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-alert-1
+  body:
+    partyId: C-1001
+    channel: PUSH
+    event: COMPLETED
+    template: PAYMENT_COMPLETED
+    message: Paid S$200.00 to Rohan
+    amount:
+      currency: SGD
+      amountMinor: 20000
+    payeeNameMasked: "ROHAN **"
+    reference: pmt_01JD00000000000000000000P1
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+response:
+  status: 201
+  headers:
+    Content-Type: application/json
+  body:
+    alertId: alt_01JD0000000000000000000001
+    status: SENT
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.alertId
+        type: by_regex
+        value: "alt_[0-9A-Z]{26}"
