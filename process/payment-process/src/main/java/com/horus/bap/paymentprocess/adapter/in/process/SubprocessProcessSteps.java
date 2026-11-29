@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.adapter.in.process;
 
+import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
@@ -71,6 +72,113 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "reasonCode"),
                         ProcessStepSupport.str(in, "segment"),
                         ProcessStepSupport.str(in, "kycState"));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Remote step fetching debit account facts for {@code pay-account-validation-v1}. */
+    public static ServiceAdapter debitAccountFacts(AccountValidationSteps steps) {
+        return accountFactsAdapter("ledger.debitAccountFacts", "debit-facts", steps);
+    }
+
+    /** Remote step fetching creditor account facts for {@code pay-account-validation-v1}. */
+    public static ServiceAdapter creditAccountFacts(AccountValidationSteps steps) {
+        return accountFactsAdapter("ledger.creditAccountFacts", "credit-facts", steps);
+    }
+
+    private static ServiceAdapter accountFactsAdapter(String adapterName, String stepName, AccountValidationSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return adapterName;
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                ProcessStepSupport.stepKey(call, "pay-account-validation-v1", stepName);
+                var view = steps.fetchAccountFacts(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(call.inputs(), "accountId"));
+                return AdapterResult.completed(view.toMap());
+            }
+        };
+    }
+
+    /** Remote step fetching party-to-account relationship and mandate for {@code pay-account-validation-v1}. */
+    public static ServiceAdapter accountRelationship(AccountValidationSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "customer.accountRelationship";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                ProcessStepSupport.stepKey(call, "pay-account-validation-v1", "mandate");
+                Map<String, Object> in = call.inputs();
+                var view = steps.fetchAccountRelationship(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "partyId"),
+                        ProcessStepSupport.str(in, "accountId"));
+                return AdapterResult.completed(view.toMap());
+            }
+        };
+    }
+
+    /** Local step evaluating synchronous debit hard validation checks. */
+    public static ServiceTaskHandler checkDebitHardRules(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.checkDebitHardRules";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                var view = steps.checkDebitHardRules(
+                        ProcessStepSupport.bool(in, "linked", false),
+                        ProcessStepSupport.str(in, "status"),
+                        ProcessStepSupport.str(in, "restrictions"),
+                        ProcessStepSupport.str(in, "accountCurrency"),
+                        ProcessStepSupport.str(in, "requestedCurrency"),
+                        ProcessStepSupport.str(in, "debtorAccountId"),
+                        ProcessStepSupport.str(in, "creditorAccountId"));
+                return HandlerResult.completed(view.toMap());
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for {@code pay-account-validation-v1}. */
+    public static ServiceTaskHandler validationResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildResult(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "stage"),
+                        ProcessStepSupport.str(in, "hardReasonCode"),
+                        ProcessStepSupport.str(in, "accountDecisionId"),
+                        ProcessStepSupport.str(in, "accountOutcome"),
+                        ProcessStepSupport.str(in, "accountReasonCode"),
+                        ProcessStepSupport.str(in, "payeeDecisionId"),
+                        ProcessStepSupport.str(in, "payeeOutcome"),
+                        ProcessStepSupport.str(in, "payeeReasonCode"),
+                        ProcessStepSupport.str(in, "payeeConfirmationMode"),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.bool(in, "creditFound", false),
+                        ProcessStepSupport.str(in, "creditStatus"),
+                        ProcessStepSupport.str(in, "creditRestrictions"),
+                        ProcessStepSupport.str(in, "creditCurrency"),
+                        ProcessStepSupport.str(in, "creditorAccountId"),
+                        ProcessStepSupport.str(in, "creditorName"));
                 return HandlerResult.completed(result.toMap());
             }
         };

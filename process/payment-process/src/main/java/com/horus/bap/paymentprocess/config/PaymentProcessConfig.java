@@ -14,6 +14,7 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
+import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
@@ -23,6 +24,7 @@ import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.application.service.AccountValidationService;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
@@ -83,6 +85,12 @@ class PaymentProcessConfig {
     @Bean
     EligibilitySteps eligibilitySteps(CustomerGateway customers, LimitDecisionLookup decisions) {
         return new EligibilityService(customers, decisions);
+    }
+
+    @Bean
+    AccountValidationSteps accountValidationSteps(LedgerGateway ledger, CustomerGateway customers,
+                                                  LimitDecisionLookup decisions) {
+        return new AccountValidationService(ledger, customers, decisions);
     }
 
     @Bean
@@ -160,5 +168,30 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler eligibilityBuildResultStep(EligibilitySteps steps) {
         return SubprocessProcessSteps.eligibilityResult(steps);
+    }
+
+    @Bean
+    ServiceAdapter debitAccountFactsStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.debitAccountFacts(steps);
+    }
+
+    @Bean
+    ServiceAdapter creditAccountFactsStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.creditAccountFacts(steps);
+    }
+
+    @Bean
+    ServiceAdapter accountRelationshipStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.accountRelationship(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationCheckDebitHardRulesStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.checkDebitHardRules(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationBuildResultStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.validationResult(steps);
     }
 }

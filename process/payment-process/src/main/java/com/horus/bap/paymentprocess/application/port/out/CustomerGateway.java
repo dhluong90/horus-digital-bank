@@ -10,10 +10,18 @@ public interface CustomerGateway {
                       String segment, boolean restricted, String channel) {
     }
 
+    /** Party-to-account relationship and signing mandate snapshot. */
+    record AccountRelationship(String partyId, String accountId, boolean linked,
+                                      String relationshipType, String mandateType, boolean canDebit) {
+    }
+
     /**
      * Fetches payment eligibility facts for a party.
      *
      * @return party facts, or empty if the customer returns 404 ({@code PARTY_NOT_FOUND})
      */
     Optional<PartyFacts> partyFacts(String tenantId, String partyId);
+
+    /** Fetches party ownership and debit mandate for an account. */
+    AccountRelationship accountRelationship(String tenantId, String partyId, String accountId);
 }
