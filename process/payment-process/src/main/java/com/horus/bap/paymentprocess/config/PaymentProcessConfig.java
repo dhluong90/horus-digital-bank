@@ -21,6 +21,7 @@ import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
 import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
+import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
@@ -34,6 +35,7 @@ import com.horus.bap.paymentprocess.application.service.FundsReservationService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.PostingService;
 import com.horus.bap.paymentprocess.application.service.RailOnUsService;
+import com.horus.bap.paymentprocess.application.service.RepairStubService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
@@ -119,6 +121,11 @@ class PaymentProcessConfig {
     @Bean
     NotifySteps notifySteps(CustomerGateway customers, LimitDecisionLookup decisions) {
         return new NotifyService(customers, decisions);
+    }
+
+    @Bean
+    RepairStubSteps repairStubSteps(CaseStore cases) {
+        return new RepairStubService(cases);
     }
 
     @Bean
@@ -246,5 +253,10 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler notifyBuildResultStep(NotifySteps steps) {
         return SubprocessProcessSteps.notifyResult(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler repairStubStep(RepairStubSteps steps) {
+        return SubprocessProcessSteps.repairStub(steps);
     }
 }

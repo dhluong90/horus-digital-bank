@@ -32,14 +32,43 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("remittance", c.remittanceInformation() == null ? "" : c.remittanceInformation());
         vars.put("endToEndId", c.endToEndId() == null ? "" : c.endToEndId());
         vars.put("uetr", c.uetr());
+        vars.put("channel", "PWA");
+        vars.put("tenantProfileVersion", c.profileVersion());
+        vars.put("occurrence", 1);
+        vars.put("stageEnabled", true);
+        vars.put("methodKind", methodKind(c.paymentType()));
+        vars.put("nameConfirmed", true);
+        vars.put("scope", "FULL");
+        vars.put("postingScheme", postingScheme(c.paymentType()));
+        vars.put("aboveThreshold", true);
+        vars.put("payeeNameMasked", "");
         vars.put("stage", c.stage());
         vars.put("profileVersion", c.profileVersion());
         vars.put("attempts", c.attempts());
         vars.put("reservations", c.reservations());
+        vars.put("eligibility", Map.of());
+        vars.put("validation", Map.of());
         vars.put("limit", c.limit());
         vars.put("reserve", c.reserve());
         vars.put("screen", c.screen());
+        vars.put("rail", Map.of());
+        vars.put("posting", Map.of());
+        vars.put("notify", Map.of());
         return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(vars)
                 .withIdempotencyKey("pay:" + c.paymentId())).id();
+    }
+
+    private static String methodKind(String paymentType) {
+        if ("OWN_TRANSFER".equals(paymentType) || "SG_INTERNAL_OWN".equals(paymentType)) {
+            return "OWN_ACCOUNT";
+        }
+        return "ON_US_ACCOUNT";
+    }
+
+    private static String postingScheme(String paymentType) {
+        if ("SG_BILL".equals(paymentType) || "BILL_PAYMENT".equals(paymentType)) {
+            return "ONUS_BILL";
+        }
+        return "ONUS_TRANSFER";
     }
 }

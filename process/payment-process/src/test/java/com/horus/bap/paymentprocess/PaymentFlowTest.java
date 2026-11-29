@@ -119,6 +119,14 @@ class PaymentFlowTest {
     }
 
     @Test
+    void parentBpmnPassesLinter() throws Exception {
+        String xml = new org.springframework.core.io.ClassPathResource("processes/payment-order.bpmn")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(new com.horus.bap.paymentprocess.application.service.BpmnSubprocessLinter().lintParent(xml))
+                .isEmpty();
+    }
+
+    @Test
     void aTransferWithinTheLimitCompletes() throws Exception {
         MvcResult accepted = start("k-200", body(20_000, FakeDownstreams.SAVINGS));
         assertThat(accepted.getResponse().getStatus()).isEqualTo(202);
@@ -130,7 +138,9 @@ class PaymentFlowTest {
         assertThat(done.at("/limitDecision/outcome").asString()).isEqualTo("ALLOW");
         assertThat(done.at("/limitDecision/ruleSet").asString()).isEqualTo("pay-limits");
         assertThat(done.at("/limitDecision/ruleSetVersion").asInt()).isEqualTo(1);
-        assertThat(downstream.calls).containsExactly("createOrder", "placeHold", "capture", "completeOrder");
+        assertThat(downstream.calls).containsExactly(
+                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "placeHold", "accountFacts", "capture", "completeOrder", "sendAlert");
         mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
     }
 
@@ -144,7 +154,9 @@ class PaymentFlowTest {
         assertThat(done.get("reasonCode").asString()).isEqualTo("LIMIT_EXCEEDED");
         assertThat(done.at("/limitDecision/outcome").asString()).isEqualTo("DECLINE");
         assertThat(done.at("/limitDecision/ruleId").asString()).isEqualTo("LIM-INT-DAILY");
-        assertThat(downstream.calls).containsExactly("createOrder", "rejectOrder");
+        assertThat(downstream.calls).containsExactly(
+                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "rejectOrder", "sendAlert");
         // The S$3,500 order is the day's only one: S$0 used, the whole S$3,000 left, reset at the next Singapore midnight.
         assertThat(done.at("/limit/daily/currency").asString()).isEqualTo("SGD");
         assertThat(done.at("/limit/daily/amountMinor").asLong()).isEqualTo(300_000);
@@ -166,7 +178,50 @@ class PaymentFlowTest {
         JsonNode done = awaitFinished(id);
         assertThat(done.get("status").asString()).isEqualTo("REJECTED");
         assertThat(done.get("reasonCode").asString()).isEqualTo("INSUFFICIENT_FUNDS");
-        assertThat(downstream.calls).containsExactly("createOrder", "placeHold", "rejectOrder");
+        assertThat(downstream.calls).containsExactly(
+                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "placeHold", "rejectOrder", "sendAlert");
+    }
+
+    @Test
+    void suspendedPartyAndClosedRailCreditorAreRejected() throws Exception {
+        downstream.forcePartySuspended = true;
+        MvcResult suspended = start("k-susp", body(10_000, FakeDownstreams.SAVINGS));
+        String suspId = json.readTree(suspended.getResponse().getContentAsString()).get("paymentId").asString();
+        JsonNode suspDone = awaitFinished(suspId);
+        assertThat(suspDone.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(suspDone.get("reasonCode").asString()).isEqualTo("CUSTOMER_NOT_ELIGIBLE");
+        assertThat(downstream.calls).containsExactly("createOrder", "partyFacts", "rejectOrder", "sendAlert");
+
+        downstream.reset();
+        downstream.forceCreditorClosedOnRail = true;
+        MvcResult railFail = start("k-rail-closed", body(10_000, FakeDownstreams.SAVINGS));
+        String railId = json.readTree(railFail.getResponse().getContentAsString()).get("paymentId").asString();
+        JsonNode railDone = awaitFinished(railId);
+        assertThat(railDone.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(railDone.get("reasonCode").asString()).isEqualTo("CREDITOR_CANNOT_RECEIVE");
+        assertThat(downstream.calls).containsExactly(
+                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "placeHold", "accountFacts", "rejectOrder", "sendAlert");
+    }
+
+    @Test
+    void forcedFailureAtGatewayRoutesToRepairStub() throws Exception {
+        downstream.forcePostingSyncPending = true;
+        MvcResult accepted = start("k-repair", body(10_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+
+        long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        String stage = "";
+        while (System.nanoTime() < end) {
+            stage = jdbc.sql("SELECT stage FROM prc_payment_case WHERE payment_id = ?").param(id).query(String.class).single();
+            if ("REPAIR".equals(stage)) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertThat(stage).isEqualTo("REPAIR");
+        assertThat(downstream.calls).doesNotContain("completeOrder", "rejectOrder");
     }
 
     @Test

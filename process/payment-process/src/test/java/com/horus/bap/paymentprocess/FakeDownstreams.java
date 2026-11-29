@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import java.util.ArrayList;
@@ -10,8 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** Stands in for the payments and ledger services: in memory, idempotent on the key, and it records every call. */
-class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirectory {
+/** Stands in for payments, ledger, and customer services: in memory, idempotent on the key, and records every call. */
+class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirectory, CustomerGateway {
 
     static final String EVERYDAY = "acc_01JD00000000000000000000A1";
     static final String SAVINGS = "acc_01JD00000000000000000000A2";
@@ -21,6 +22,9 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     final Map<String, Money> orderAmount = new HashMap<>();
     long everydayBalanceMinor = 500_000;
     boolean coreDown;
+    boolean forcePartySuspended;
+    boolean forceCreditorClosedOnRail;
+    boolean forcePostingSyncPending;
 
     synchronized void reset() {
         calls.clear();
@@ -28,6 +32,9 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
         orderAmount.clear();
         everydayBalanceMinor = 500_000;
         coreDown = false;
+        forcePartySuspended = false;
+        forceCreditorClosedOnRail = false;
+        forcePostingSyncPending = false;
     }
 
     @Override
@@ -69,6 +76,9 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     @Override
     public synchronized Optional<AccountFacts> accountFacts(String tenantId, String accountId) {
         calls.add("accountFacts");
+        if (forceCreditorClosedOnRail && calls.contains("placeHold")) {
+            return Optional.of(new AccountFacts(accountId, "C-1002", "SGD", "CLOSED", "SAVINGS", List.of()));
+        }
         if ("acc_01JD00000000000000000000X1".equals(accountId)) {
             return Optional.of(new AccountFacts(accountId, "C-1004", "SGD", "FROZEN", "EVERYDAY", List.of("LEGAL_HOLD")));
         }
@@ -80,9 +90,49 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
 
     @Override
     public synchronized String capture(String tenantId, String key, String holdId, String creditAccountId) {
+        if (byKey.containsKey(key)) {
+            return (String) byKey.get(key);
+        }
         calls.add("capture");
         everydayBalanceMinor -= 1;
-        return "jnl_" + holdId;
+        String jnl = "jnl_" + holdId;
+        byKey.put(key, jnl);
+        return jnl;
+    }
+
+    @Override
+    public synchronized PostingResult captureWithScheme(String tenantId, String key, String holdId,
+                                                          String creditAccountId, String scheme) {
+        if (forcePostingSyncPending) {
+            calls.add("capture");
+            return new PostingResult("SYNC_PENDING", "jnl_pending_" + holdId, "", scheme);
+        }
+        String journalId = capture(tenantId, key, holdId, creditAccountId);
+        return new PostingResult("POSTED", journalId, "core_" + journalId, scheme);
+    }
+
+    @Override
+    public synchronized Optional<PartyFacts> partyFacts(String tenantId, String partyId) {
+        calls.add("partyFacts");
+        String status = forcePartySuspended ? "SUSPENDED" : "ACTIVE";
+        return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", "PRESTIGE", false, "PWA"));
+    }
+
+    @Override
+    public synchronized AccountRelationship accountRelationship(String tenantId, String partyId, String accountId) {
+        calls.add("accountRelationship");
+        return new AccountRelationship(partyId, accountId, true, "OWNER", "SINGLE", true);
+    }
+
+    @Override
+    public synchronized SentAlert sendAlert(String tenantId, String key, AlertCommand command) {
+        if (byKey.containsKey(key)) {
+            return (SentAlert) byKey.get(key);
+        }
+        calls.add("sendAlert");
+        SentAlert alert = new SentAlert("alt_" + command.reference(), "SENT");
+        byKey.put(key, alert);
+        return alert;
     }
 
     @Override
