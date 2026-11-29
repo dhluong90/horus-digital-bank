@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
@@ -29,7 +30,8 @@ public class RestLedgerGateway implements LedgerGateway {
     record HoldReply(String holdId, String status, Instant expiresAt) {
     }
 
-    record CaptureBody(String creditAccountId) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record CaptureBody(String creditAccountId, String scheme) {
     }
 
     record AccountFactsReply(String accountId, String partyId, String currency, String status,
@@ -55,7 +57,7 @@ public class RestLedgerGateway implements LedgerGateway {
         }
     }
 
-    record JournalReply(String journalId) {
+    record JournalReply(String journalId, String postingScheme, String status, String coreSyncStatus, String coreReference) {
     }
 
     @Override
@@ -89,11 +91,22 @@ public class RestLedgerGateway implements LedgerGateway {
 
     @Override
     public String capture(String tenantId, String key, String holdId, String creditAccountId) {
+        return captureWithScheme(tenantId, key, holdId, creditAccountId, null).journalId();
+    }
+
+    @Override
+    public PostingResult captureWithScheme(String tenantId, String key, String holdId,
+                                           String creditAccountId, String scheme) {
         try {
             JournalReply r = HttpSupport.call("ledger", () -> client.post().uri("/api/v1/holds/" + holdId + ":capture")
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key))
-                    .body(new CaptureBody(creditAccountId)).retrieve().body(JournalReply.class));
-            return r.journalId();
+                    .body(new CaptureBody(creditAccountId, scheme)).retrieve().body(JournalReply.class));
+            String outcome = resolvePostingOutcome(r.status(), r.coreSyncStatus());
+            return new PostingResult(
+                    outcome,
+                    r.journalId(),
+                    r.coreReference() == null ? "" : r.coreReference(),
+                    r.postingScheme() == null ? (scheme == null ? "" : scheme) : r.postingScheme());
         } catch (RestClientResponseException e) {
             Problem p = e.getResponseBodyAs(Problem.class);
             if (e.getStatusCode().value() == 409 && p != null && "IDEMPOTENCY_IN_FLIGHT".equals(p.code())) {
@@ -101,5 +114,18 @@ public class RestLedgerGateway implements LedgerGateway {
             }
             throw e;
         }
+    }
+
+    private static String resolvePostingOutcome(String status, String coreSyncStatus) {
+        if ("STAND_IN_PENDING".equalsIgnoreCase(status) || "STAND_IN_PENDING".equalsIgnoreCase(coreSyncStatus)) {
+            return "STAND_IN_PENDING";
+        }
+        if ("SYNC_PENDING".equalsIgnoreCase(status) || "PENDING".equalsIgnoreCase(coreSyncStatus)) {
+            return "SYNC_PENDING";
+        }
+        if ("SUSPENSE".equalsIgnoreCase(status)) {
+            return "SUSPENSE";
+        }
+        return "POSTED";
     }
 }

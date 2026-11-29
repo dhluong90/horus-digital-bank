@@ -25,10 +25,20 @@ public interface LedgerGateway {
         }
     }
 
+    /** Result of capturing a hold or posting a journal against a posting scheme. */
+    record PostingResult(String outcome, String journalId, String coreJournalId, String postingScheme) {
+    }
+
     Optional<AccountFacts> accountFacts(String tenantId, String accountId);
 
     HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount);
 
     /** @return the journal id */
     String capture(String tenantId, String key, String holdId, String creditAccountId);
+
+    default PostingResult captureWithScheme(String tenantId, String key, String holdId,
+                                             String creditAccountId, String scheme) {
+        String journalId = capture(tenantId, key, holdId, creditAccountId);
+        return new PostingResult("POSTED", journalId, "", scheme == null ? "" : scheme);
+    }
 }

@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
+import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
 import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
@@ -228,6 +229,30 @@ public final class SubprocessProcessSteps {
                         occurrence,
                         ProcessStepSupport.str(in, "creditorAccountId"),
                         ProcessStepSupport.str(in, "currency"));
+                return AdapterResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Remote step capturing/posting funds against a posting scheme for {@code pay-posting-v1}. */
+    public static ServiceAdapter postPayment(PostingSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "ledger.postPayment";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                String key = ProcessStepSupport.stepKey(call, "pay-posting-v1", "post");
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.post(
+                        ProcessStepSupport.tenantId(call),
+                        key,
+                        ProcessStepSupport.str(in, "paymentType"),
+                        ProcessStepSupport.str(in, "holdId"),
+                        ProcessStepSupport.str(in, "postingScheme"),
+                        ProcessStepSupport.str(in, "creditorAccountId"));
                 return AdapterResult.completed(result.toMap());
             }
         };

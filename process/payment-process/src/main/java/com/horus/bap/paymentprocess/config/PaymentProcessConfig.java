@@ -18,6 +18,7 @@ import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
+import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
 import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
@@ -29,6 +30,7 @@ import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.service.AccountValidationService;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.FundsReservationService;
+import com.horus.bap.paymentprocess.application.service.PostingService;
 import com.horus.bap.paymentprocess.application.service.RailOnUsService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
@@ -105,6 +107,11 @@ class PaymentProcessConfig {
     @Bean
     RailOnUsSteps railOnUsSteps(LedgerGateway ledger) {
         return new RailOnUsService(ledger);
+    }
+
+    @Bean
+    PostingSteps postingSteps(LedgerGateway ledger) {
+        return new PostingService(ledger);
     }
 
     @Bean
@@ -217,5 +224,10 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter onusCreditRecheckStep(RailOnUsSteps steps) {
         return SubprocessProcessSteps.onUsCreditRecheck(steps);
+    }
+
+    @Bean
+    ServiceAdapter ledgerPostPaymentStep(PostingSteps steps) {
+        return SubprocessProcessSteps.postPayment(steps);
     }
 }
