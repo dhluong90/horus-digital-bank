@@ -610,6 +610,73 @@ paths:
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/limit-reservations/{reservationId}:
+    get:
+      operationId: getLimitReservation
+      tags:
+      - limit-counters
+      summary: Read a limit counter reservation by id
+      description: Returns a limit reservation and the current reserved daily total in the caller's tenant.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/ReservationId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The limit reservation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LimitReservation'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - LIMIT_RESERVATION_NOT_FOUND
+  /api/v1/limit-reservations/{reservationId}:release:
+    post:
+      operationId: releaseLimitById
+      tags:
+      - limit-counters
+      summary: Release a limit reservation by id
+      description: Releases an active limit reservation once by reservationId; repeated calls change nothing.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/ReservationId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Release outcome.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleaseLimitResult'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - LIMIT_RESERVATION_NOT_FOUND
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
   /api/v1/limit-reservations:release-by-key:
     post:
       operationId: releaseLimitByKey
@@ -734,6 +801,14 @@ components:
       schema:
         type: string
         pattern: ^blk_[0-9A-Z]{26}$
+    ReservationId:
+      name: reservationId
+      in: path
+      required: true
+      description: Limit reservation id, lim_-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^lim_[0-9A-Z]{26}$
     IfMatch:
       name: If-Match
       in: header

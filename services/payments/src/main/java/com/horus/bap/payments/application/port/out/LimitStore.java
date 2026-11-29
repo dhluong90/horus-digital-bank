@@ -19,6 +19,10 @@ public interface LimitStore {
 
     void insertReservation(LimitReservation reservation);
 
+    Optional<LimitReservation> findReservation(String tenantId, String reservationId);
+
+    Optional<LimitReservation> findReservationForUpdate(String tenantId, String reservationId);
+
     Optional<LimitReservation> findReservationByKeyForUpdate(String tenantId, String reservationKey);
 
     List<LimitReservation> findExpiredForCounterForUpdate(

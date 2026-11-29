@@ -28,6 +28,12 @@ public interface LimitUseCase {
         String correlationId
     ) {}
 
+    record ReleaseById(
+        String tenantId,
+        String reservationId,
+        String correlationId
+    ) {}
+
     record ReleaseResult(
         String reservationKey,
         String reservationId,
@@ -42,7 +48,11 @@ public interface LimitUseCase {
 
     ReservationView reserve(Reserve command);
 
+    ReleaseResult releaseById(ReleaseById command);
+
     ReleaseResult releaseByKey(ReleaseByKey command);
+
+    ReservationView getReservation(String tenantId, String reservationId);
 
     LimitCounter getCounter(String tenantId, String partyId, String limitType, LocalDate businessDate, String currency);
 }
