@@ -1,0 +1,82 @@
+schemaVersion: 1
+ruleSet: pay-screening
+description: Sanctions and compliance screening disposition by payment type, direction, and screening answer; fails closed on instant payments (W28)
+hitPolicy: first
+
+inputs:
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, BILL_PAYMENT, INBOUND_CREDIT or GIRO_BATCH" }
+  - { name: direction, type: string, description: "OUTBOUND or INBOUND" }
+  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR or NONE" }
+
+outputs:
+  - { name: outcome, type: string }
+  - { name: action, type: string }
+  - { name: reasonCode, type: string }
+  - { name: reasonMessage, type: string }
+  - { name: failClosed, type: boolean }
+
+rules:
+  - id: SCR-OWN-TRANSFER-SKIP
+    when: { paymentType: "== 'OWN_TRANSFER'" }
+    then:
+      outcome: "'SKIP'"
+      action: "'PROCEED'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Own-account transfers do not require sanctions screening.'"
+      failClosed: false
+  - id: SCR-TRUE-HIT
+    when: { screeningStatus: "== 'TRUE_HIT'" }
+    then:
+      outcome: "'BLOCK'"
+      action: "'FREEZE_AND_BLOCK'"
+      reasonCode: "'SANCTIONS_HIT'"
+      reasonMessage: "'Payment blocked due to compliance screening.'"
+      failClosed: true
+  - id: SCR-POSSIBLE-HIT
+    when: { screeningStatus: "== 'POSSIBLE_HIT'" }
+    then:
+      outcome: "'REVIEW'"
+      action: "'COMPLIANCE_FOUR_EYES'"
+      reasonCode: "'SCREENING_REVIEW_REQUIRED'"
+      reasonMessage: "'Payment held for four-eyes compliance review.'"
+      failClosed: true
+  - id: SCR-INSTANT-UNAVAILABLE-REJECT
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'INTERNAL_TRANSFER', 'BILL_PAYMENT', 'INBOUND_CREDIT']", screeningStatus: "in ['UNAVAILABLE', 'ERROR']" }
+    then:
+      outcome: "'REJECT'"
+      action: "'FAIL_CLOSED_REJECT'"
+      reasonCode: "'SCREENING_UNAVAILABLE'"
+      reasonMessage: "'Screening service is unavailable; instant payment cannot proceed.'"
+      failClosed: true
+  - id: SCR-BATCH-UNAVAILABLE-WAIT
+    when: { paymentType: "== 'GIRO_BATCH'", screeningStatus: "in ['UNAVAILABLE', 'ERROR']" }
+    then:
+      outcome: "'WAIT'"
+      action: "'QUEUE_RETRY'"
+      reasonCode: "'SCREENING_UNAVAILABLE'"
+      reasonMessage: "'Screening service is unavailable; batch payment queued for retry.'"
+      failClosed: false
+  - id: SCR-CLEAR-INBOUND
+    when: { direction: "== 'INBOUND'", screeningStatus: "== 'CLEAR'" }
+    then:
+      outcome: "'CLEAR'"
+      action: "'PROCEED'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Inbound screening cleared.'"
+      failClosed: true
+  - id: SCR-CLEAR-OUTBOUND
+    when: { screeningStatus: "== 'CLEAR'" }
+    then:
+      outcome: "'CLEAR'"
+      action: "'PROCEED'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Outbound screening cleared.'"
+      failClosed: true
+  - id: SCR-DEFAULT-FAIL-CLOSED
+    when: {}
+    then:
+      outcome: "'REJECT'"
+      action: "'FAIL_CLOSED_REJECT'"
+      reasonCode: "'SCREENING_UNAVAILABLE'"
+      reasonMessage: "'Screening did not return a clear decision; failing closed.'"
+      failClosed: true

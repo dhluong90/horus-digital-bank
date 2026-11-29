@@ -1,0 +1,75 @@
+schemaVersion: 1
+ruleSet: pay-step-up
+description: Extra authentication trigger rules by payment type, amount, payee newness, and scam hint (W30)
+hitPolicy: first
+
+inputs:
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: amount, type: money, description: "Instructed payment amount" }
+  - { name: payeeNew, type: boolean, description: "Whether payee has not been paid before" }
+  - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
+  - { name: scamHint, type: string, description: "NONE or hint raised by anti-scam rules (NEW_DEVICE, NEW_PAYEE, RAPID_DRAIN, HIGH_VELOCITY, OFF_HOURS_NEW_PAYEE, HIGH_AMOUNT_NEW_PAYEE)" }
+
+outputs:
+  - { name: outcome, type: string }
+  - { name: authMethod, type: string }
+  - { name: reasonCode, type: string }
+  - { name: reasonMessage, type: string }
+
+rules:
+  - id: SU-OWN-TRANSFER-SKIP
+    when: { paymentType: "== 'OWN_TRANSFER'" }
+    then:
+      outcome: "'NOT_REQUIRED'"
+      authMethod: "'NONE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Own-account transfer does not require step-up authentication.'"
+  - id: SU-SCAM-HINT
+    when: { scamHint: "!= 'NONE'" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'SCAM_HINT'"
+      reasonMessage: "'Step-up authentication required due to risk signal.'"
+  - id: SU-NEW-PAYEE-FLAG
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT']", payeeNew: "== true" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'NEW_PAYEE'"
+      reasonMessage: "'Step-up authentication required for a new payee.'"
+  - id: SU-NEW-PAYEE-AGE
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", payeeAgeHours: "< 24" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'NEW_PAYEE'"
+      reasonMessage: "'Step-up authentication required within 24 hours of adding payee.'"
+  - id: SU-P2P-FAST-THRESHOLD
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", amount: ">= 1000 SGD" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'AMOUNT_THRESHOLD'"
+      reasonMessage: "'Step-up authentication required for transfers of SGD 1,000 or more.'"
+  - id: SU-BILL-THRESHOLD
+    when: { paymentType: "== 'BILL_PAYMENT'", amount: ">= 1000 SGD" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'AMOUNT_THRESHOLD'"
+      reasonMessage: "'Step-up authentication required for bill payments of SGD 1,000 or more.'"
+  - id: SU-INTERNAL-HIGH-AMOUNT
+    when: { paymentType: "== 'INTERNAL_TRANSFER'", amount: ">= 5000 SGD" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'AMOUNT_THRESHOLD'"
+      reasonMessage: "'Step-up authentication required for high-value internal transfers.'"
+  - id: SU-DEFAULT-NOT-REQUIRED
+    when: {}
+    then:
+      outcome: "'NOT_REQUIRED'"
+      authMethod: "'NONE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Step-up authentication is not required.'"
