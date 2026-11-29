@@ -321,6 +321,48 @@
       ]
     },
     {
+      "name": "svc:iam.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#101). Held by service clients only; the audience limits it to iam.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-iam",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "iam",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:iam.write",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#101). Held by service clients only; the audience limits it to iam.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-iam-write",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "iam",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:on-behalf",
       "protocol": "openid-connect",
       "description": "A service may name the customer it acts for in X-Customer-Id and X-Tenant-Id (#48). Carries no audience.",
@@ -496,6 +538,8 @@
         "svc:ledger.write",
         "svc:customer.read",
         "svc:customer.write",
+        "svc:iam.read",
+        "svc:iam.write",
         "svc:on-behalf"
       ],
       "optionalClientScopes": []
