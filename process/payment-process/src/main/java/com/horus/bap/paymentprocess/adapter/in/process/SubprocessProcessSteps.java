@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
 import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
+import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import io.github.dhluong90.bpm.process.spi.AdapterResult;
@@ -203,6 +204,30 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "paymentId"),
                         ProcessStepSupport.str(in, "debtorAccountId"),
                         ProcessStepSupport.money(in, "currency", "amountMinor"));
+                return AdapterResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Remote step re-checking creditor status in ledger for {@code pay-rail-onus-v1}. */
+    public static ServiceAdapter onUsCreditRecheck(RailOnUsSteps steps) {
+        return new ServiceAdapter() {
+            @Override
+            public String name() {
+                return "ledger.onusCreditRecheck";
+            }
+
+            @Override
+            public AdapterResult execute(AdapterCall call) {
+                ProcessStepSupport.stepKey(call, "pay-rail-onus-v1", "credit-recheck");
+                Map<String, Object> in = call.inputs();
+                int occurrence = ProcessStepSupport.integer(in, "occurrence", 1);
+                SubprocessResult result = steps.executeOnUs(
+                        ProcessStepSupport.tenantId(call),
+                        ProcessStepSupport.str(in, "uetr"),
+                        occurrence,
+                        ProcessStepSupport.str(in, "creditorAccountId"),
+                        ProcessStepSupport.str(in, "currency"));
                 return AdapterResult.completed(result.toMap());
             }
         };
