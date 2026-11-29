@@ -147,4 +147,29 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
         orderAmount.remove(paymentId);
         return new Order(paymentId, "REJECTED", null);
     }
+
+    @Override
+    public synchronized ProxyConfirmResult confirmProxyLookup(String tenantId, String key, String lookupId, String paymentId) {
+        calls.add("confirmProxyLookup");
+        return new ProxyConfirmResult.Confirmed(new ProxyLookup(
+                lookupId, "C-1001", "MOBILE", "+6591234567", "HORUSSGSG", SAVINGS, "S***", true, "CONFIRMED"));
+    }
+
+    @Override
+    public synchronized Optional<FastParticipant> fastParticipant(String tenantId, String bankCode) {
+        calls.add("fastParticipant");
+        if ("DBSSSGSG".equals(bankCode)) {
+            return Optional.of(new FastParticipant("DBSSSGSG", "DBS Bank Ltd", "DBSSSGSG", "^[0-9]{10}$", 10, 10, true));
+        }
+        return Optional.empty();
+    }
+
+    @Override
+    public synchronized Optional<Biller> biller(String tenantId, String billerCode) {
+        calls.add("biller");
+        if ("SP-SERVICES".equals(billerCode)) {
+            return Optional.of(new Biller("SP-SERVICES", "SP Services Ltd", "ONUS", SAVINGS, "HORUSSGSG", "^[0-9]{10}$", "ACTIVE"));
+        }
+        return Optional.empty();
+    }
 }

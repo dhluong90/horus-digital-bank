@@ -64,6 +64,17 @@ class OutboundAuthTenantContractTest {
                 reply = "{\"holdId\":\"hld_01JD0000000000000000000H01\"}";
             } else if (path.endsWith(":capture")) {
                 reply = "{\"journalId\":\"jnl_01JD0000000000000000000J01\"}";
+            } else if (path.startsWith("/api/v1/proxy-lookups/") && path.endsWith(":confirm")) {
+                reply = "{\"lookupId\":\"pxl_1\",\"partyId\":\"C-2001\",\"proxyType\":\"MOBILE\","
+                        + "\"proxyValue\":\"+6591234567\",\"bankCode\":\"HORUSSGSG\",\"accountNumber\":\"acc_B2\","
+                        + "\"payeeNameMasked\":\"B***\",\"onUs\":true,\"status\":\"CONFIRMED\"}";
+            } else if (path.startsWith("/api/v1/fast-participants/")) {
+                reply = "{\"bankCode\":\"DBSSSGSG\",\"bankName\":\"DBS Bank Ltd\",\"bic\":\"DBSSSGSG\","
+                        + "\"accountFormatRegex\":\"^[0-9]{10}$\",\"minLength\":10,\"maxLength\":10,\"active\":true}";
+            } else if (path.startsWith("/api/v1/billers/")) {
+                reply = "{\"billerCode\":\"SP-SERVICES\",\"billerName\":\"SP Services Ltd\",\"settlementMode\":\"ONUS\","
+                        + "\"settlementAccountId\":\"acc_SP01\",\"settlementBankCode\":\"HORUSSGSG\","
+                        + "\"referenceRegex\":\"^[0-9]{10}$\",\"status\":\"ACTIVE\"}";
             } else {
                 reply = "{\"paymentId\":\"pmt_1\",\"status\":\"CREATED\",\"projectedDailyTotal\":{\"currency\":\"SGD\",\"amountMinor\":20000}}";
             }
@@ -121,12 +132,18 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "reject-order", "pmt_1", "job-5", "att-5", "tok-5", 1, Instant.now(),
                     Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit")));
 
-            assertThat(captured).hasSize(10);
+            assertThat(payments.confirmProxyLookup("bank-b", "pmt_1:pay-account-validation-v1:proxy:1", "pxl_1", "pmt_1"))
+                    .isNotNull();
+            assertThat(payments.fastParticipant("bank-b", "DBSSSGSG")).isPresent();
+            assertThat(payments.biller("bank-b", "SP-SERVICES")).isPresent();
+
+            assertThat(captured).hasSize(13);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
             assertThat(captured.subList(0, 9)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             assertThat(captured.get(0).customer()).isEqualTo("C-2001");
             assertThat(captured.get(9).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(4, 10)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
+            assertThat(captured.subList(10, 13)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(captured.subList(4, 11)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }
