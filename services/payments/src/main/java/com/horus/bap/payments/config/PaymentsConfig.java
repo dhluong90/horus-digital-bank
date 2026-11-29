@@ -3,10 +3,15 @@ package com.horus.bap.payments.config;
 import com.horus.bap.commons.events.Outbox;
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
+import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.adapter.out.outbox.OutboxEventPublisher;
+import com.horus.bap.payments.adapter.out.persistence.JdbcControlStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
+import com.horus.bap.payments.application.port.in.ControlUseCase;
+import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderStore;
+import com.horus.bap.payments.application.service.ControlService;
 import com.horus.bap.payments.application.service.OrderService;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -43,7 +48,22 @@ class PaymentsConfig {
     }
 
     @Bean
-    IdempotentExecutor idempotentExecutor(JdbcClient jdbc, PlatformTransactionManager tm, ObjectMapper json) {
-        return new IdempotentExecutor(new Idempotency(jdbc, "pay_idempotency"), new TransactionTemplate(tm), json);
+    ControlStore controlStore(JdbcClient jdbc) {
+        return new JdbcControlStore(jdbc);
+    }
+
+    @Bean
+    ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock) {
+        return new ControlService(store, events, clock, Ulid::next);
+    }
+
+    @Bean
+    TransactionTemplate transactionTemplate(PlatformTransactionManager tm) {
+        return new TransactionTemplate(tm);
+    }
+
+    @Bean
+    IdempotentExecutor idempotentExecutor(JdbcClient jdbc, TransactionTemplate tx, ObjectMapper json) {
+        return new IdempotentExecutor(new Idempotency(jdbc, "pay_idempotency"), tx, json);
     }
 }

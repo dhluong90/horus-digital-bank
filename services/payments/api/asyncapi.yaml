@@ -17,6 +17,8 @@ channels:
         $ref: '#/components/messages/OrderCompleted'
       OrderRejected:
         $ref: '#/components/messages/OrderRejected'
+      ControlChanged:
+        $ref: '#/components/messages/ControlChanged'
 operations:
   publishPaymentsEvents:
     action: send
@@ -106,6 +108,13 @@ components:
             amount:
               currency: SGD
               amountMinor: 20000
+    ControlChanged:
+      name: payments.control.changed.v1
+      title: Kill switch or operator payment block state changed
+      summary: Published on kill switch activation/lift and operator block creation, approval, lapse, or lift (payments.control.*.v1)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeControlChanged'
   schemas:
     Money:
       type: object
@@ -315,3 +324,75 @@ components:
           format: uuid
         data:
           $ref: '#/components/schemas/Order'
+    ControlEvent:
+      type: object
+      required:
+      - controlKind
+      properties:
+        controlKind:
+          type: string
+          enum:
+          - KILL_SWITCH
+          - OPERATOR_BLOCK
+        partyId:
+          type: string
+        blockId:
+          type: string
+        paymentType:
+          type: string
+        status:
+          type: string
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+        actor:
+          type: string
+        version:
+          type: integer
+          format: int64
+    EnvelopeControlChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.control.kill-switch-activated.v1
+          - payments.control.kill-switch-lifted.v1
+          - payments.control.block-created.v1
+          - payments.control.block-approved.v1
+          - payments.control.block-lapsed.v1
+          - payments.control.block-lifted.v1
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/ControlEvent'
