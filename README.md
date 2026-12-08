@@ -23,6 +23,12 @@ flowchart LR
   classDef external fill:#F3E5F5,stroke:#6A1B9A,color:#16231F
 ```
 
+## Architecture
+
+![Microservices architecture, MVP](docs/architecture/diagrams/microservices-mvp.svg)
+
+Ten MVP services in four layers: edge, BFFs, the payment process, and the domain services and adapters. Each stateful service has its own PostgreSQL database; events go through Kafka. Details: [architecture overview](docs/architecture/overview.md) and [service catalogue](docs/architecture/service-catalogue.md).
+
 ## Status
 
 Planning, with the POC skeleton in place: the build, CI and a local stack that starts with one command. Features arrive per the [roadmap](docs/roadmap.md).

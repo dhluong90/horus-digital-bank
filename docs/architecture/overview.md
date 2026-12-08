@@ -13,7 +13,7 @@ _Status: accepted for the points recorded in [decisions](../decisions.md) (produ
 | 1. Edge | Thin reactive gateway: correlation id, trace, route allow-list, rate limit, optional envelope decryption, idempotency pre-check, breaker, deterministic rollout. No business logic | `platform/edge-gateway` (D-019) | None (cache only) | `/v1/**` per channel host |
 | 2. Experience | One shell BFF per channel plus one BFF per isolated journey (D-049). Web and PWA first: `customer-bff` serves the PWA bundle, the session, accounts, payees, activity and Home; `payments-bff` serves money movement under `/v1/payments/**`, on the same origin through the edge. Shapes data for one channel, keeps short-lived state, no business rule, no database, never calls another BFF | `experience/<channel>-bff`, `experience/<journey>-bff` | Key-value session, step state and projections with a TTL | `POST /v1/payments`, `GET /v1/home` |
 | 3. Process | Process services: every stateful or multi-step journey, payments first, as BPMN definitions on the Horus Process Engine, with Rule Engine decisions at every variation point, saga compensation (Process Engine compensation) and async wait states (Process Engine wait states). **This is where Horus BPM is proven in production** | `process/<area>-process`, e.g. `process/payment-process` | Process instances (`pre_*`), decisions (`rle_*`), case read model | `POST /process/v1/payments` |
-| 4. System | Domain services that own banking state (Payments, the Ledger as sub-ledger, Customer, IAM, Notification, Consent, Reconciliation) and adapters: core adapters (one anti-corruption layer per core family) and rail adapters | `services/*`, `adapters/*`, platform products | Own schema; system of record for its aggregates; the core stays the book of record for accounts and the GL | `POST /api/v1/holds`, `POST /api/v1/payment-orders` |
+| 4. System | Domain services that own banking state (MVP: Payments, the Ledger as sub-ledger, Customer, IAM; later, D-013: Notification, Consent, Reconciliation) and adapters: core adapters (one anti-corruption layer per core family; the MVP uses the mock core simulator) and rail adapters | `services/*`, `adapters/*`, platform products | Own schema; system of record for its aggregates; the core stays the book of record for accounts and the GL | `POST /api/v1/holds`, `POST /api/v1/payment-orders` |
 
 ### 1.1 Rules
 
@@ -35,6 +35,12 @@ _Status: accepted for the points recorded in [decisions](../decisions.md) (produ
 
 ### 2.1 Containers
 
+The MVP is ten services (see the [service catalogue](service-catalogue.md)). Dashed borders mark services not yet built. Notification, reconciliation, real core adapters and the other rails (GIRO, MEPS+) are later (D-013) and are not drawn as MVP containers. The back office reaches `backoffice-bff` through the internal ingress, not the public edge (T-02).
+
+![HORUS Digital Bank microservices architecture, MVP](diagrams/microservices-mvp.svg)
+
+The Mermaid source below is the same topology in text form.
+
 ```mermaid
 flowchart TB
   subgraph L1 ["1. Edge"]
@@ -52,10 +58,9 @@ flowchart TB
   subgraph L4 ["4. System"]
     PAY["payments<br/>order, execution, payment types"]
     LED["Ledger as sub-ledger<br/>holds, journals, core sync"]
-    DOM["IAM, Customer, Notification"]
-    REC["reconciliation"]
-    RA["rail adapters<br/>FAST and PayNow, GIRO"]
-    CA["core adapters<br/>one per core family"]
+    DOM["iam, customer"]
+    RA["rail-fast<br/>FAST and PayNow"]
+    CA["mock core /core/v1<br/>simulator"]
     SDB[("PostgreSQL per service")]
   end
   K[("Kafka KRaft<br/>topic per product")]
@@ -64,6 +69,7 @@ flowchart TB
   PB -- "2. payment commands" --> PP
   CB -- "3a. queries" --> DOM
   PB -- "3b. step-up" --> DOM
+  BO["back-office web<br/>internal ingress"] --> BB
   BB -- "4. approvals, cases" --> PP
   PP -- "5. TX per step" --> PDB
   PP -- "6. step calls, key = job id" --> PAY & LED
@@ -72,14 +78,13 @@ flowchart TB
   PAY & LED -- "9. own schema" --> SDB
   PAY & LED -. "10. outbox events" .-> K
   K -. "11. correlate wait states" .-> PP
-  REC -. "12. rail and core feeds" .-> RA & CA
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
   classDef engine fill:#E0F2F1,stroke:#00796B,stroke-width:2px,color:#16231F
   classDef db fill:#FFF8E1,stroke:#F9A825,color:#16231F
   classDef external fill:#F3E5F5,stroke:#6A1B9A,color:#16231F
   class GW,CB,PB,BB client
-  class PAY,LED,DOM,REC host
+  class PAY,LED,DOM host
   class PP engine
   class RA,CA external
   class PDB,SDB,K db
