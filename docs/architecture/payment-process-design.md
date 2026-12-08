@@ -36,12 +36,12 @@ A payment is described on three independent axes. Any valid combination is confi
 flowchart LR
   T["Payment type<br/>internal, P2P, bill, inbound"]
   M["Method<br/>account, PayNow proxy, SGQR, biller ref"]
-  DIR["ProxyDirectoryPort<br/>through the hub adapter"]
+  DIR["ProxyDirectoryPort<br/>through payment-hub-acl"]
   C["Canonical PaymentInstruction<br/>pain.001 based"]
   RS["pay-hub-routing<br/>type, method, amount, currency,<br/>destination, availability, cut-off"]
   CAP[("Service-level capability record<br/>limits, hours, currencies, name check")]
   R["Hub submission stage<br/>pay-hub-submit-v1, on-us until Q2"]
-  AD["payment-hub-adapter /hub/v1<br/>ISO 20022 stays in the bank hub"]
+  AD["payment-hub-acl /hub/v1<br/>ISO 20022 stays in the bank hub"]
   T -- "1. allowed methods" --> M
   M -- "2. resolve" --> DIR
   DIR -- "3. creditor account, bank, masked name" --> C
@@ -162,7 +162,7 @@ The bank's hub answers the scheme, credits the account through the core, and ret
 ```mermaid
 flowchart LR
   HUB(["Bank payment hub<br/>credit applied by the core"])
-  HA["payment-hub-adapter<br/>payment-hub.credit.received.v1"]
+  HA["payment-hub-acl<br/>payment-hub.credit.received.v1"]
   PAY["payments<br/>inbound advice record, idempotent on hub reference"]
   NT[["pay-notify-v1<br/>event INBOUND_CREDITED"]]
   CB["customer-bff<br/>Home projection"]
@@ -327,10 +327,10 @@ sequenceDiagram
   participant PB as payments-bff
   participant PP as payment-process
   participant PAY as payments
-  participant HA as payment-hub-adapter
-  participant HUB as Bank payment hub (simulator)
+  participant HA as payment-hub-acl
+  participant HUB as Bank payment hub (simulated backend)
   participant LED as ledger (paused, Q1)
-  participant CORE as mock core
+  participant CORE as mock core (core-acl, simulated)
   PB->>PP: POST /process/v1/payments, SG_P2P, PAYNOW_MOBILE, lookupId, key k1
   rect rgb(232,245,233)
     Note over PP: TX1: case, uetr, profile version, start payment-order, start pay-eligibility-v1 in the same TX
@@ -398,18 +398,18 @@ flowchart LR
   RA["serviceLevels<br/>enabled flag, capability record (was rails)"]
   RU["rules/<br/>rows per rule set"]
   LE["ledger (paused, D-077)<br/>hold expiry; COB policy and GL mapping<br/>move to the bank (ADR-0008)"]
-  AD["adapters<br/>one choice per port"]
+  AD["acl and adapters<br/>ACL backend per bank system, adapter per port"]
   PR["processes/<br/>generated dispatcher, optional overrides"]
   TOOL["tools/apply-profile.sh<br/>validate, then submit through APIs"]
   PAYS["payments<br/>types, methods, rail capabilities"]
   ENG["payment-process<br/>rule sets, definitions"]
   LEDS["ledger<br/>tenant settings"]
-  HELM["Helm values<br/>adapter endpoints and secrets refs"]
+  HELM["Helm values<br/>ACL backend and adapter endpoints, secrets refs"]
   P --> TY & ME & RA & RU & LE & AD & PR
   TOOL -- "1. maker submits, checker approves" --> PAYS
   TOOL -- "2. rule and definition versions" --> ENG
   TOOL -- "3. tenant settings" --> LEDS
-  TOOL -- "4. adapter selection" --> HELM
+  TOOL -- "4. ACL backend and adapter selection" --> HELM
   TY & ME & RA -. "read by" .-> TOOL
   RU & PR & LE & AD -. "read by" .-> TOOL
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
@@ -470,21 +470,22 @@ paymentTypes:
   SG_XB_PAYNOW:   { family: payment-order, methods: [XB_PROXY], limits: { daily: { currency: SGD, amountMinor: 100000 } } }  # D-078, cap VERIFY per corridor
   SG_SWIFT_OUT:   { family: payment-order, methods: [IBAN_BIC], fxQuote: required }  # D-078
 methods:
-  PAYNOW_MOBILE:  { directory: hub }               # proxy lookup through payment-hub-adapter
+  PAYNOW_MOBILE:  { directory: hub }               # proxy lookup through payment-hub-acl
   SGQR:           { decoder: sgqr, directory: hub }  # decode in payments
 serviceLevels:          # ADR-0008: the hub chooses the scheme; was rails
   ONUS:           { enabled: true,  currencies: [SGD], hours: always, nameCheck: true }
   INSTANT:        { enabled: true,  currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 },
-                    hours: always, statusQuery: true, hubStatusTimeout: PT20S, adapter: payment-hub-mock }
-  XB_PAYNOW:      { enabled: true,  currencies: [SGD], hours: always, statusQuery: true, adapter: payment-hub-mock }
-  SWIFT:          { enabled: true,  currencies: [SGD, USD], hours: sg-banking, statusQuery: true, adapter: payment-hub-mock }
+                    hours: always, statusQuery: true, hubStatusTimeout: PT20S }
+  XB_PAYNOW:      { enabled: true,  currencies: [SGD], hours: always, statusQuery: true }
+  SWIFT:          { enabled: true,  currencies: [SGD, USD], hours: sg-banking, statusQuery: true }
 ledger:
   operatingModel: E
   closeOfBusiness: { policy: REJECT }   # ADR-0008 Q3: hub availability answer, REJECT or QUEUE; stand-in is the bank's
   holdExpiry: { instant: PT24H }
+acl:                    # D-079: one ACL per bank system, backend chosen here
+  core:       { service: core-acl,        backend: simulated }   # later: t24, finacle, ...
+  paymentHub: { service: payment-hub-acl, backend: simulated }   # later: aci, ...
 adapters:
-  core: core-mock
-  paymentHub: payment-hub-mock
   screening: screening-mock
   fraud: fraud-mock
   notification: notify-mock
@@ -522,8 +523,8 @@ processes:
 
 Bank B is a second Singapore bank on a different core, with lower limits and a real screening provider. Onboarding it takes these steps:
 
-1. Create `profiles/bank-b/` from `bank-a`. Change the rule rows (limits, step-up threshold, cooling-off window), set `adapters.core: core-<family>`, `adapters.screening: screening-<provider>` and the GL mapping.
-2. Deploy the adapters it needs as Helm releases: the core adapter service and the screening adapter.
+1. Create `profiles/bank-b/` from `bank-a`. Change the rule rows (limits, step-up threshold, cooling-off window), set `acl.core.backend` to its core's backend (for example `finacle`), `adapters.screening: screening-<provider>` and the GL mapping.
+2. Deploy what it needs as Helm releases: `core-acl` with that backend enabled, and the screening adapter.
 3. Run `tools/apply-profile.sh bank-b`. It creates the tenant's payment types, rail capabilities and rule set versions, deploys the same `payment-order`, `payment-inbound-credit` and sixteen subprocess definitions into tenant `bank-b`, and generates the dispatcher for its enabled rails.
 4. Run the acceptance pack with `TENANT=bank-b`. The test `SecondBankZeroChangeTest` asserts that the deployed parent definitions are byte-identical to bank-a's.
 
@@ -540,7 +541,7 @@ Bank B is a second Singapore bank on a different core, with lower limits and a r
 | Rule rows | Yes | Profile `rules/`, Rule Engine maker-checker |
 | Payment types, methods, service-level capabilities | Yes | Profile, `payments` maker-checker |
 | Ledger settings (paused, D-077); GL mapping is the bank's (ADR-0008) | Under review | Profile, `ledger` tenant API |
-| Adapters (core, payment hub, screening, fraud, notification) | Yes: choose one, or add a new adapter service | Helm values; new adapters implement the HORUS adapter APIs |
+| ACL backends (core, payment hub) and adapters (screening, fraud, notification) | Yes: choose one, or add a new ACL backend or adapter service | Profile `acl.*.backend` and Helm values; a new ACL backend implements the HORUS contract (`/core/v1`, `/hub/v1`) and declares its capability matrix (ADR-0008) |
 | Service code (`payments`, `ledger`, `customer`, `iam`, BFFs) | **No** | Only through new HORUS versions, available to every bank |
 
 ## 8. Plugging in a method, a service level or a hub
@@ -549,13 +550,13 @@ Rails are not plug-ins of the digital bank any more (ADR-0008); the bank's hub c
 
 | Part | What it is | Owner | Deployed |
 |---|---|---|---|
-| Payment-hub adapter | One service per hub family under `adapters/payment-hub-<family>` (the MVP has `payment-hub-mock`). It implements `/hub/v1` (submit, status, cancel, recall request, proxy lookup, FX quote, availability, events), maps the canonical model to the hub's API, keeps a message log keyed by `paymentId` and UETR, maps hub reason codes to canonical codes, and passes the hub adapter test kit in `libs/adapter-sdk`. A remittance partner can implement the same API (D-078) | Adapter team | Its own image and Helm chart, egress zone and mTLS identity |
+| `payment-hub-acl` backend | One ACL service, `adapters/payment-hub-acl`, with one backend per hub family selected by `acl.paymentHub.backend` (the MVP has `simulated`; for example `aci` later). The ACL implements `/hub/v1` (submit, status, cancel, recall request, proxy lookup, FX quote, availability, events), each backend maps the canonical model to the hub's API and hub reason codes to canonical codes, declares its capability matrix (ADR-0008), and passes the hub ACL test kit in `libs/adapter-sdk`; the ACL keeps a message log keyed by `paymentId` and UETR. A remittance partner can be another backend (D-078) | ACL team | Its own image and Helm chart, egress zone and mTLS identity |
 | Service level | A profile entry `serviceLevels.<code>` (for example `INSTANT`, `GIRO`, `HIGH_VALUE`, `XB_PAYNOW`, `SWIFT`) with its capability record, plus rule rows for `pay-hub-routing` and `pay-limits` | Bank configuration | `apply-profile.sh` |
 | Method | A profile entry `methods.<code>` with its decoder (in `payments`) and directory (the hub's proxy lookup) | Bank configuration | `apply-profile.sh` |
 
-`payments` reaches the hub adapter through one `PaymentHubPort` HTTP client. Because every hub adapter speaks `/hub/v1`, a new hub needs no `payments` code.
+`payments` reaches `payment-hub-acl` through one `PaymentHubPort` HTTP client. Because the ACL speaks `/hub/v1` whatever its backend, a new hub needs no `payments` code.
 
-**Worked example: VietQR for a Vietnamese bank (bank C).** The bank's hub connects to NAPAS 247 [VERIFY]. HORUS adds a VietQR decoder module in `payments` (EMVCo payload with the VietQR tags), a profile `profiles/bank-c/` (`currency: VND`, methods `ACCOUNT_VN` and `VIETQR` with `directory: hub`, service levels `ONUS` and `INSTANT`), rule rows in VND and Vietnamese wording, and, if bank C's hub is a family HORUS does not yet support, one `payment-hub-<family>` adapter. No rail adapter and no rail subprocess are written.
+**Worked example: VietQR for a Vietnamese bank (bank C).** The bank's hub connects to NAPAS 247 [VERIFY]. HORUS adds a VietQR decoder module in `payments` (EMVCo payload with the VietQR tags), a profile `profiles/bank-c/` (`currency: VND`, methods `ACCOUNT_VN` and `VIETQR` with `directory: hub`, service levels `ONUS` and `INSTANT`), rule rows in VND and Vietnamese wording, and, if bank C's hub is a family HORUS does not yet support, one new backend in `payment-hub-acl`. No rail adapter and no rail subprocess are written.
 
 **Overseas payments for bank-a (D-078).** Two payment types over one `payment-order` definition: `SG_XB_PAYNOW` (PayNow links to UPI, DuitNow and PromptPay; instant; daily corridor cap default S$1,000 in the profile [VERIFY per corridor]; foreign proxy lookup through the hub) and `SG_SWIFT_OUT` (beneficiary name, structured address, account or IBAN, BIC or local clearing code, charge bearer, purpose). Both take a firm FX quote through `POST /hub/v1/fx-quotes` before the customer confirms, carry the quote id into the order, re-quote on expiry, and supply originator data from KYC. The hub prices, screens, routes, settles and tracks. No FX posting legs are booked in the digital bank.
 
@@ -603,11 +604,11 @@ flowchart LR
     NOTP["NotificationPort, PartySourcePort"]
   end
   IAMS["iam<br/>step-up, device facts"]
-  RF["payment-hub-adapter<br/>/hub/v1 to the bank hub"]
+  RF["payment-hub-acl<br/>/hub/v1 to the bank hub"]
   RN["rail-napas, rail-xb<br/>later, same /rail/v1"]
   SCR["screening adapter API<br/>mock server"]
   NOTM["notify adapter API<br/>mock server"]
-  CORE["core adapter API<br/>mock core"]
+  CORE["core-acl /core/v1<br/>simulated backend (mock core)"]
   IN --> ENGB --> STEPS --> OUTP
   OUTP -- "1. orders, counters, controls, proxy confirm" --> PAYC
   OUTP -- "2. facts, holds, posting" --> LEDC
@@ -633,7 +634,7 @@ Every port model is a capability, not a technology (ADR-0002, HEX rules). No arr
 
 ### 10.2 Service catalogue impact
 
-**No new service. The MVP stays at ten** (after ADR-0008: `payment-hub-adapter` replaces `rail-fast`) (the ops-floor decision of 28 Nov 2026 confirms this). The screening and notification mock servers are simulators in `libs/adapter-sdk/mock-servers/`, like the mock core.
+**No new service. The MVP stays at ten** (after ADR-0008: `payment-hub-acl` replaces `rail-fast`) (the ops-floor decision of 28 Nov 2026 confirms this). The screening and notification mock servers are test systems in `libs/adapter-sdk/mock-servers/`, like the mock core behind the `simulated` backend of `core-acl` (D-079).
 
 | Service | New modules or capabilities | New or changed APIs | New events |
 |---|---|---|---|
@@ -642,7 +643,7 @@ Every port model is a capability, not a technology (ADR-0002, HEX rules). No arr
 | `ledger` (**paused, under review, D-077**; posting schemes, suspense, core sync, stand-in and `camt.053` leave the digital bank per ADR-0008) | Hold expiry with sweep and extend; freeze hold type; Money Lock tranches; posting schemes per rail (`RETURN_CLEARING`); suspense (A-1910, L-2910); core sync state and `queryPosting`; close-of-business policy per tenant (`REJECT` or `STAND_IN` with catch-up sync); minimal and `camt.053` statement recon (sub-ledger to core, hold and suspense ageing) | `GET /api/v1/accounts/{id}/facts` (status, product, restrictions, masked name, money-lock exclusion); `POST /api/v1/accounts/{id}/money-locks` and four-eyes release; `POST /api/v1/holds/{id}:extend`; release by key; `POST /api/v1/postings` with `postingScheme`; `POST /api/v1/recon/statements`; `GET /api/v1/recon/breaks` | `ledger.hold.expired.v1`, `ledger.posting.suspended.v1` |
 | `customer` | Party eligibility facts (status, KYC, restriction flag, segment); account relationships and mandates; payee facts (added at, third party); alerts module with `NotificationPort`; high-risk activity alerts to old and new contacts; 24x7 scam and dispute report case store with 21-business-day SLA timer | `GET /api/v1/parties/{id}/payment-facts`; `GET /api/v1/parties/{id}/account-relationships/{accountId}`; `GET /api/v1/payees/{id}/facts`; `POST /api/v1/alerts`; `POST /api/v1/disputes` | `customer.alert.{sent,failed}.v1`, `customer.contact.changed.v1`, `customer.dispute.opened.v1` |
 | `iam` | Device binding facts for cooling-off | `GET /api/v1/parties/{id}/devices/{deviceId}/facts` (activated at) | `iam.device.activated.v1` (alerts) |
-| `payment-hub-adapter` (replaces `rail-fast`, ADR-0008) | Submit, status query, cancel, recall request, proxy lookup and name, FX quote, availability; hub events for accepted, sent, settled, rejected, returned, recall answered and credit received. No scheme messages: `pacs.*` and `camt.*` stay in the bank's hub | `POST /hub/v1/payment-orders`, `GET /hub/v1/payment-orders/{endToEndId}`, `:cancel`, `:recall`, `POST /hub/v1/proxy-lookups`, `POST /hub/v1/fx-quotes`, `GET /hub/v1/availability` | `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1` |
+| `payment-hub-acl` (replaces `rail-fast`, ADR-0008) | Submit, status query, cancel, recall request, proxy lookup and name, FX quote, availability; hub events for accepted, sent, settled, rejected, returned, recall answered and credit received. No scheme messages: `pacs.*` and `camt.*` stay in the bank's hub | `POST /hub/v1/payment-orders`, `GET /hub/v1/payment-orders/{endToEndId}`, `:cancel`, `:recall`, `POST /hub/v1/proxy-lookups`, `POST /hub/v1/fx-quotes`, `GET /hub/v1/availability` | `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1` |
 | `customer-bff` | Money Lock self-service proxy and status | `GET`, `POST /v1/accounts/{id}/money-locks` | none |
 | `payments-bff` | Method list per tenant; kill switch; scheduled payment proxy | `GET /v1/payments/methods`; `PUT /v1/payments/controls` (exists) | none |
 | `backoffice-bff` | Repair queue with four-eyes actions; operator blocks; recon breaks view; dispute and scam report queue | `GET /v1/payments/{id}/trace`; `GET /v1/repairs`, `POST /v1/repairs/{taskId}:propose` and `:approve`; `GET /v1/recon/breaks`; `GET /v1/disputes` | none |
@@ -656,9 +657,9 @@ Every port model is a capability, not a technology (ADR-0002, HEX rules). No arr
 | `payment-process` to `payments` | Spring Cloud Contract (HTTP) | Order lifecycle (listed in contract-testing.md as left for the MVP), `limit_reserve_ok`, `limit_reserve_exceeded`, `limit_release`, `controls_frozen`, `proxy_lookup_confirmed`, `execute_sent`, `status_enquiry`, `inbound_accept` |
 | `payment-process` to `ledger` | Spring Cloud Contract (HTTP) | `account_facts_dormant`, `account_facts_restricted`, `place_hold_with_expiry`, `place_hold_core_closed`, `extend_hold`, `release_hold`, `post_fast_out`, `post_sync_pending`, `post_suspense` |
 | `payment-process` to screening adapter API | Adapter test kit against the mock, with WireMock in CI | `clear`, `possible_hit`, `true_hit`, `unavailable` |
-| `payments` to `payment-hub-adapter` | Hub adapter test kit (`/hub/v1`), run by every hub adapter (replaces the rail adapter test kit, ADR-0008) | `order_accepted`, `order_rejected_at_submit`, `status_settled`, `status_not_found`, `proxy_lookup_masked`, `fx_quote_valid`, `recall_requested` |
+| `payments` to `payment-hub-acl` | Hub ACL test kit (`/hub/v1`), run against every backend of `payment-hub-acl` (replaces the rail adapter test kit, ADR-0008) | `order_accepted`, `order_rejected_at_submit`, `status_settled`, `status_not_found`, `proxy_lookup_masked`, `fx_quote_valid`, `recall_requested` |
 | `customer` to notification adapter API | Adapter test kit against the mock | `sms_sent`, `email_sent`, `delivery_failed` |
-| `payment-hub-adapter` to `payments`, `payments` to `payment-process`, `ledger` to `payment-process` (under review, D-077) | Spring Cloud Contract messaging (Kafka) | `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.credit.received.v1`, `payments.order.*.v1`, `ledger.core-sync.*.v1` (under review) |
+| `payment-hub-acl` to `payments`, `payments` to `payment-process`, `ledger` to `payment-process` (under review, D-077) | Spring Cloud Contract messaging (Kafka) | `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.credit.received.v1`, `payments.order.*.v1`, `ledger.core-sync.*.v1` (under review) |
 | Parent to each subprocess | Subprocess contract kit (engine test kit in `payment-process`) | One test per outcome value in section 4; it also runs against tenant overrides |
 | Profile bundle | `apply-profile.sh --check` in CI | Schema valid; combination check; parent unchanged across profiles |
 
@@ -666,7 +667,7 @@ All provider-side contracts run in the one slim Java leg per pull request (fast 
 
 ## 11. Work breakdown for the delivery lead
 
-> **Re-plan after ADR-0008 (8 Dec 2026).** Obsolete for the digital bank (the bank's hub does them): W38a, W38b, W40, W41a, W41b, W41c, W42 (SGQR decode moves to `payments`; PayNow lookup goes through the hub), W44, W57, W63, W64, W66, W67a, W67b, W67c, W78a, W81a, W81b, W107a, W108a, W109. Paused with the Ledger (D-077): W45, W46, W47, W48b, W48c, W49, W65, W68, W78c, W99, W103a, W106a, W106b. Changed: W05 (canonical order in `payment-hub-adapter.yaml`), W35a, W35b, W88 (service-level capability record instead of the rail registry), W36 (`PaymentHubPort` instead of `RailPort`), W37 (`pay-hub-routing`), W43 (submit command and hub outcome events), W61b and W61c (repair retry is a new hub submission after a known reject; no pacs.004 or suspense actions), W69 (status matching with the hub instead of the FAST cycle report), W107b (apply the hub's return event; no return-clearing posting), W108b (recall request to the hub). New items for the delivery lead to create: the hub adapter contract and test kit, the hub simulator, `pay-hub-submit-v1`, the hub event consumer in `payments`, and the status matching job. The table below is kept as written on 28 Nov 2026 for traceability.
+> **Re-plan after ADR-0008 (8 Dec 2026).** Obsolete for the digital bank (the bank's hub does them): W38a, W38b, W40, W41a, W41b, W41c, W42 (SGQR decode moves to `payments`; PayNow lookup goes through the hub), W44, W57, W63, W64, W66, W67a, W67b, W67c, W78a, W81a, W81b, W107a, W108a, W109. Paused with the Ledger (D-077): W45, W46, W47, W48b, W48c, W49, W65, W68, W78c, W99, W103a, W106a, W106b. Changed: W05 (canonical order in `payment-hub-acl.yaml`), W35a, W35b, W88 (service-level capability record instead of the rail registry), W36 (`PaymentHubPort` instead of `RailPort`), W37 (`pay-hub-routing`), W43 (submit command and hub outcome events), W61b and W61c (repair retry is a new hub submission after a known reject; no pacs.004 or suspense actions), W69 (status matching with the hub instead of the FAST cycle report), W107b (apply the hub's return event; no return-clearing posting), W108b (recall request to the hub). New items for the delivery lead to create: the hub ACL contract and test kit, the hub simulator, `pay-hub-submit-v1`, the hub event consumer in `payments`, and the status matching job. The table below is kept as written on 28 Nov 2026 for traceability.
 
 Each id is one issue, sized for about one day of one engineer. "Needs" lists the ids that must merge first. An id with a letter (`W16a`) was split so that each part touches one service. The last column is the slice. Slices are built in order, and the work inside a slice runs in parallel.
 
@@ -693,7 +694,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W05 | Canonical PaymentInstruction in rail-adapter.yaml | libs/adapter-sdk | none | 2 |
 | W79 | Spike S-1 (done): message arming. Result: no buffering, so fork-then-arm is required and the consumer retries (section 3.4) | payment-process | W01 | 0 |
 | W80 | Spike S-2 (done): `reservations` input mapping. Result: object expressions arrive as text, so a local `build-reservations` step builds the map (section 4) | payment-process | W01, W03a | 0 |
-| W81a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter and hub simulator: inbound credit advice event only.** Was: Spike S-3, rail side: the inbound Kafka event and the outbox write that publishes it, with a latency probe | payment-hub-adapter (was rail-fast) | W04 | 4 |
+| W81a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl and its `simulated` backend: inbound credit advice event only.** Was: Spike S-3, rail side: the inbound Kafka event and the outbox write that publishes it, with a latency probe | payment-hub-acl (was rail-fast) | W04 | 4 |
 | W81b | Spike S-3, process side: from the outbox event to a started parent and its answer. Writes the measured inbound latency | payment-process | W04, W81a | 4 |
 | W82 | Step handlers `create-order`, `reject-order`, `complete-order` (the parent's own service tasks) | payments | W03b | 0 |
 | W83 | `payment.authorised` correlation endpoint and event, bound to the order | payments | W82 | 1 |
@@ -772,10 +773,10 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W38b | Deploy the generated dispatcher per tenant through maker-checker, with a regenerate-on-rail-change check | payment-process | W38a, W39, W44 | 2 |
 | W39 | Subprocess pay-rail-onus-v1 (ledger creditor re-check, booking is the posting) | payment-process | W01, W10 | 0 |
 | W40 | Rail adapter test kit for /rail/v1 | libs/adapter-sdk | W05 | 2 |
-| W41a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: `POST /hub/v1/payment-orders` returns 202 ROUTED.** Was: rail-fast: pacs.008 out, `POST /rail/v1/credit-transfers` returns 202 SENT | payment-hub-adapter (was rail-fast) | W05, W40 | 2 |
-| W41b | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: hub status events (accepted, sent, settled, rejected).** Was: rail-fast: pacs.002 in, accepted and rejected events | payment-hub-adapter (was rail-fast) | W41a | 2 |
-| W41c | **Superseded by ADR-0008 / D-076; replaced by: hub simulator modes: accept, settle, reject, silence, return.** Was: FAST simulator modes: immediate answer, delayed answer, no answer, reject | payment-hub-adapter (was rail-fast) | W41a | 2 |
-| W42 | **Superseded by ADR-0008 / D-076; replaced by: SGQR decode in `payments`; PayNow lookup through `POST /hub/v1/proxy-lookups`.** Was: rail-fast: SGQR decode and PayNow CAS lookup | payment-hub-adapter (was rail-fast) | W40 | 2 |
+| W41a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: `POST /hub/v1/payment-orders` returns 202 ROUTED.** Was: rail-fast: pacs.008 out, `POST /rail/v1/credit-transfers` returns 202 SENT | payment-hub-acl (was rail-fast) | W05, W40 | 2 |
+| W41b | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: hub status events (accepted, sent, settled, rejected).** Was: rail-fast: pacs.002 in, accepted and rejected events | payment-hub-acl (was rail-fast) | W41a | 2 |
+| W41c | **Superseded by ADR-0008 / D-076; replaced by: `simulated` backend modes of payment-hub-acl: accept, reject with reason codes, timeout, late accept, settle, return, recall.** Was: FAST simulator modes: immediate answer, delayed answer, no answer, reject | payment-hub-acl (was rail-fast) | W41a | 2 |
+| W42 | **Superseded by ADR-0008 / D-076; replaced by: SGQR decode in `payments`; PayNow lookup through `POST /hub/v1/proxy-lookups`.** Was: rail-fast: SGQR decode and PayNow CAS lookup | payment-hub-acl (was rail-fast) | W40 | 2 |
 | W43 | Execute command and rail outcome events | payments | W36, W41b | 2 |
 | W44 | Subprocess pay-rail-fast-v1 with rail timer, wait pattern of section 3.4 | payment-process | W01, W43, W79, W98 | 2 |
 
@@ -804,7 +805,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 |---|---|---|---|---|
 | W55 | Release limit counter by reservation id or by key | payments | W22 |1 |
 | W56 | Subprocess pay-compensation-v1, reverse order, ids from the `reservations` map or keys derived for each stage that may have started | payment-process | W01, W32, W55 |1 |
-| W57 | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: status query `GET /hub/v1/payment-orders/{endToEndId}`.** Was: rail-fast: pacs.028 status enquiry | payment-hub-adapter (was rail-fast) | W41a | 3 |
+| W57 | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: status query `GET /hub/v1/payment-orders/{endToEndId}`.** Was: rail-fast: pacs.028 status enquiry | payment-hub-acl (was rail-fast) | W41a | 3 |
 | W58 | Status enquiry command and UNKNOWN state | payments | W43, W57 | 3 |
 | W59 | Subprocess pay-unknown-outcome-v1 | payment-process | W01, W32, W58 | 3 |
 | W60 | Rule sets pay-unknown-resolution and repair actions | payment-process | none | 3 |
@@ -827,10 +828,10 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 ### 11.14 Inbound credits
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
-| W63 | **Superseded by ADR-0008 / D-076; replaced by: none in the digital bank; the hub answers the scheme.** Was: rail-fast: inbound pacs.008 and pacs.002 answer | payment-hub-adapter (was rail-fast) | W41b, W81b | 4 |
+| W63 | **Superseded by ADR-0008 / D-076; replaced by: none in the digital bank; the hub answers the scheme.** Was: rail-fast: inbound pacs.008 and pacs.002 answer | payment-hub-acl (was rail-fast) | W41b, W81b | 4 |
 | W64 | Inbound credit record, accept and reject | payments | W63 | 4 |
 | W65 | Inbound and unapplied posting schemes | ledger | W45 | 4 |
-| W66 | **Superseded by ADR-0008 / D-076; replaced by: none in the digital bank; the hub returns unapplied credits.** Was: rail-fast: pacs.004 return for unapplied credit | payment-hub-adapter (was rail-fast) | W63 | 4 |
+| W66 | **Superseded by ADR-0008 / D-076; replaced by: none in the digital bank; the hub returns unapplied credits.** Was: rail-fast: pacs.004 return for unapplied credit | payment-hub-acl (was rail-fast) | W63 | 4 |
 | W67a | Parent payment-inbound-credit: validation, screening, accept or reject | payment-process | W16a, W29, W64, W81b | 4 |
 | W67b | Inbound parent: posting, unapplied and the repair return | payment-process | W67a, W48a, W65, W61a, W66 | 4 |
 | W67c | Inbound answer budget gate: measured p99 under the receiving-bank timeout | payment-process | W67b | 4 |
@@ -871,7 +872,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W75 | Contracts: process to customer and iam | payment-process | W07, W11, W17, W18 | 1 |
 | W76 | Contracts: process to payments, new operations | payment-process | W22, W43, W82 | 2 |
 | W77 | Contracts: process to ledger, new operations | payment-process | W10, W32, W45 | 2 |
-| W78a | **Superseded by ADR-0008 / D-076; replaced by: event contracts for `payment-hub.*.v1` events.** Was: Event contracts for rail events (accepted, rejected, received) | payment-hub-adapter (was rail-fast) | W41b, W63 | 4 |
+| W78a | **Superseded by ADR-0008 / D-076; replaced by: event contracts for `payment-hub.*.v1` events.** Was: Event contracts for rail events (accepted, rejected, received) | payment-hub-acl (was rail-fast) | W41b, W63 | 4 |
 | W78b | Event contracts for order events and the capability event | payments | W43, W35b | 2 |
 | W78c | Event contracts for core sync events | ledger | W47 | 2 |
 
@@ -889,9 +890,9 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W105b | Dispute and scam report queue and investigation status in back office | backoffice-bff | W105a | 6 |
 | W106a | 24x7 Stand-In mode during Core Close-of-Business (`policy: STAND_IN`, `standInLimit` reservation against sub-ledger shadow balance, and automatic catch-up core sync when COB ends) | ledger | W33, W47 | 6 |
 | W106b | Route `STAND_IN_HELD` in `pay-funds-reservation-v1` and `pay-posting-v1` to `pay-core-sync-v1` catch-up when core reopens | payment-process | W34, W49, W106a | 6 |
-| W107a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: `payment-hub.payment.returned.v1` event.** Was: Inbound `pacs.004` return message ingestion and `rail.credit-transfer.returned.v1` event | payment-hub-adapter (was rail-fast) | W41b | 6 |
+| W107a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: `payment-hub.payment.returned.v1` event.** Was: Inbound `pacs.004` return message ingestion and `rail.credit-transfer.returned.v1` event | payment-hub-acl (was rail-fast) | W41b | 6 |
 | W107b | Apply inbound `pacs.004` return (`COMPLETED` to `RETURNED`), trigger return-clearing posting (`L-2930` to `L-2020`) and customer notification | payments | W45, W107a | 6 |
-| W108a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: `:recall` request and `payment-hub.recall.answered.v1`.** Was: Outbound `camt.056` recall request and `camt.029` recall answer endpoint and events | payment-hub-adapter (was rail-fast) | W41a | 6 |
+| W108a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: `:recall` request and `payment-hub.recall.answered.v1`.** Was: Outbound `camt.056` recall request and `camt.029` recall answer endpoint and events | payment-hub-acl (was rail-fast) | W41a | 6 |
 | W108b | Four-eyes recall initiation from a completed order or dispute and handling of `camt.029` and `pacs.004` recall outcomes | payments | W107b, W108a | 6 |
 | W109 | Third reconciliation match: ingest `camt.053` settlement statement and reconcile against `A-1110` FAST settlement cycle totals | ledger | W68, W69 | 6 |
 | W110 | Per-subprocess history level (`audit` vs `full` from profile) and daily PostgreSQL partition plus 30-day archive migration for instance and history tables | payment-process | W70 | 6 |

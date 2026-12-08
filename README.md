@@ -1,13 +1,13 @@
 # HORUS Digital Bank
 
-A digital banking channel for a licensed bank, decoupled from the bank's core and payment hub. The bank keeps its core as the book of record and its payment hub for scheme connectivity, settlement and GL posting. HORUS adds the channels, the customer's payment orders and controls, and the payment processes, and talks to the core and the hub through one adapter each ([ADR-0008](docs/adr/0008-channel-stops-at-payment-hub.md)).
+A digital banking channel for a licensed bank, decoupled from the bank's core and payment hub. The bank keeps its core as the book of record and its payment hub for scheme connectivity, settlement and GL posting. HORUS adds the channels, the customer's payment orders and controls, and the payment processes, and talks to the core and the hub through one anti-corruption layer (ACL) each, `core-acl` and `payment-hub-acl` ([ADR-0008](docs/adr/0008-channel-stops-at-payment-hub.md)).
 
 ## What it is
 
-- **Four layers.** Edge (thin gateway), Experience (one BFF per channel, web and PWA first), Process (stateful journeys as BPMN on the HORUS Process Engine, decisions in the HORUS Rule Engine) and System (domain services, a core adapter and a payment-hub adapter; the Ledger is paused and under review). Calls go downward only.
+- **Four layers.** Edge (thin gateway), Experience (one BFF per channel, web and PWA first), Process (stateful journeys as BPMN on the HORUS Process Engine, decisions in the HORUS Rule Engine) and System (domain services and the two ACLs, `core-acl` and `payment-hub-acl`; the Ledger is paused and under review). Calls go downward only.
 - **One configurable payment process.** Every payment runs the same `payment-order` process. Differences between payment types are rule sets, changed by bank staff under maker-checker with no release.
-- **Singapore payments first.** The MVP covers an own-account transfer, PayNow over FAST, and bill payment, on a mock core, a mock payment hub (with PayNow lookup) and a mock biller registry. The demo bank is Harbour Bank.
-- **Decoupled from the core and the hub.** Payments go to the bank's payment hub through one adapter; balances and earmarks come from the core through another. A different core or hub means a different adapter, not a different process.
+- **Singapore payments first.** The MVP covers an own-account transfer, PayNow over FAST, and bill payment, on the `simulated` backends of the two ACLs (a stateful test core and payment hub, with PayNow lookup) and a mock biller registry. The demo bank is Harbour Bank.
+- **Decoupled from the core and the hub.** Payments go to the bank's payment hub through `payment-hub-acl`; balances and earmarks come from the core through `core-acl`. Each ACL speaks the HORUS contract inside and has one backend per bank system outside (`simulated` for dev, tests and demos; for example `t24` or `aci` when a bank arrives). A different core or hub means a different backend, not a different process.
 
 ```mermaid
 flowchart LR
@@ -15,9 +15,9 @@ flowchart LR
   E --> X["Experience<br/>BFF per channel"]:::host
   X --> P["Process<br/>payment-order, rules"]:::engine
   P --> S["System<br/>payments, customer, iam"]:::host
-  S --> C["Core adapter"]:::external
+  S --> C["core-acl"]:::external
   C --> CORE["Bank core<br/>book of record"]:::external
-  S --> H["Payment-hub adapter"]:::external
+  S --> H["payment-hub-acl"]:::external
   H --> HUB["Bank payment hub<br/>schemes, settlement, GL"]:::external
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
@@ -29,7 +29,7 @@ flowchart LR
 
 ![Microservices architecture, MVP](docs/architecture/diagrams/microservices-mvp.svg)
 
-Ten MVP services in four layers: edge, BFFs, the payment process, and the domain services and adapters. Each stateful service has its own PostgreSQL database; events go through Kafka. Details: [architecture overview](docs/architecture/overview.md) and [service catalogue](docs/architecture/service-catalogue.md).
+Ten MVP services in four layers: edge, BFFs, the payment process, and the domain services and ACLs. Each stateful service has its own PostgreSQL database; events go through Kafka. Details: [architecture overview](docs/architecture/overview.md) and [service catalogue](docs/architecture/service-catalogue.md).
 
 ## Status
 
@@ -73,7 +73,7 @@ Only the edge (`http://localhost:8080`, PWA and API on one origin) and Keycloak 
 | `libs/horus-commons` | BOM, `common-money`, `common-archrules` (one version, D-034) |
 | `platform/edge-gateway` | Spring Cloud Gateway: path routing, rate limit, correlation id (not hexagonal, D-019) |
 | `experience/customer-bff`, `experience/payments-bff`, `process/payment-process`, `services/payments`, `services/ledger` | Hexagonal services (ADR-0002), each with a health endpoint. The three database services have their own schema and an empty Flyway baseline; the two BFFs keep session and step state in the same Redis and never call each other |
-| `libs/adapter-sdk/mock-servers/core` | Mock bank core, Node 22, no dependencies, seeded with the demo accounts |
+| `libs/adapter-sdk/mock-servers/core` | Mock bank core, Node 22, no dependencies, seeded with the demo accounts; becomes the `simulated` backend of `core-acl` (D-079) |
 | `deploy/` | `compose.yml`, `Dockerfile.service`, database init script |
 | `tools/new-service.sh` | `tools/new-service.sh <domain\|process\|bff\|edge\|adapter> <name> [--downstream name:/path]` scaffolds a service |
 | `tools/install-engines.sh` | Installs the engines into `~/.m2` |
@@ -93,7 +93,7 @@ Compose uses demo passwords for a laptop. Set `POSTGRES_PASSWORD` and `SERVICE_D
 | [docs/roadmap.md](docs/roadmap.md) | What the POC and MVP contain, the demos, the day-based plan, the gates and the kill criteria |
 | [docs/features.md](docs/features.md) | The 25 features DBK-F-001 to 025, with stage, layers, rule sets and acceptance criteria |
 | [docs/business-flows.md](docs/business-flows.md) | The three payment use cases step by step, with postings, rule cards and demo seed data |
-| [docs/architecture/overview.md](docs/architecture/overview.md) | Layers, call rules, the payment process, the hub boundary, core adapter, channels, stack, repository layout |
+| [docs/architecture/overview.md](docs/architecture/overview.md) | Layers, call rules, the payment process, the hub boundary, the ACLs, channels, stack, repository layout |
 | [docs/architecture/payments-singapore.md](docs/architecture/payments-singapore.md) | Singapore schemes, regulatory notes, variation matrix; posting scheme kept as reference for a later Payment Hub accelerator |
 | [docs/adr/](docs/adr/) | Architecture decision records ADR-0001 to ADR-0008 |
 | [docs/decisions.md](docs/decisions.md) | Decision log D-001 onward |

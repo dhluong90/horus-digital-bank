@@ -28,7 +28,7 @@
 <text x="38" y="507" font-size="12" fill="#3C4F46">orchestration, sagas</text>
 <rect x="20" y="612" width="1560" height="635" rx="10" fill="#E2EFE7" stroke="#B7D3C2" stroke-width="1"/>
 <text x="38" y="642" font-size="19" font-weight="700" fill="#1B5E3A">4  System</text>
-<text x="38" y="662" font-size="12" fill="#3C4F46">domain services, adapters</text>
+<text x="38" y="662" font-size="12" fill="#3C4F46">domain services, ACLs, adapters</text>
 <rect x="390" y="92" width="250" height="52" rx="8" fill="#FFFFFF" stroke="#4F8267" stroke-width="1.5"/>
 <text x="515.0" y="114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Customer PWA</text>
 <text x="515.0" y="132.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">React, same origin</text>
@@ -143,8 +143,8 @@
 <path d="M700,690 V625" fill="none" stroke="#1B5E3A" stroke-width="2" stroke-dasharray="7 5"/>
 <text x="1000" y="619" text-anchor="start" font-size="13" font-weight="700" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">10. outbox events</text>
 <rect x="190" y="925" width="250" height="76" rx="8" fill="#FFFFFF" stroke="#1B5E3A" stroke-width="2" stroke-dasharray="7 5"/>
-<text x="315.0" y="950.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">payment-hub adapter</text>
-<text x="315.0" y="968.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">one ACL to the bank's hub</text>
+<text x="315.0" y="950.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">payment-hub-acl</text>
+<text x="315.0" y="968.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">backend: simulated, later aci</text>
 <text x="315.0" y="986.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">not yet built</text>
 <path d="M470,944 a70.0,9 0 0 1 140,0 v34 a70.0,9 0 0 1 -140,0 z" fill="#F6FAF7" stroke="#4F8267" stroke-width="1.6" stroke-dasharray="6 4"/>
 <path d="M470,944 a70.0,9 0 0 0 140,0" fill="none" stroke="#4F8267" stroke-width="1.6" stroke-dasharray="6 4"/>
@@ -155,15 +155,15 @@
 <path d="M400,780 V925" fill="none" stroke="#1B5E3A" stroke-width="2" marker-end="url(#ah)"/>
 <text x="408" y="903" text-anchor="start" font-size="12.5" font-weight="700" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">7. payment order, status query</text>
 <rect x="180" y="1035" width="1210" height="145" rx="10" fill="#FBFDFB" stroke="#7A9A86" stroke-width="1.6" stroke-dasharray="8 5"/>
-<text x="770" y="1058" font-size="14" font-weight="700" fill="#1B5E3A">Simulators (libs/adapter-sdk, Node 22 mock servers)</text>
+<text x="770" y="1058" font-size="14" font-weight="700" fill="#1B5E3A">Simulated backends and test systems (Node 22 mock servers)</text>
 <rect x="200" y="1080" width="230" height="76" rx="8" fill="#FFFFFF" stroke="#4F8267" stroke-width="1.5"/>
-<text x="315.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Payment hub sim</text>
-<text x="315.0" y="1132.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">status, returns, proxy</text>
+<text x="315.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Hub: simulated</text>
+<text x="315.0" y="1132.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">payment-hub-acl backend</text>
 <rect x="560" y="1080" width="250" height="76" rx="8" fill="#FFFFFF" stroke="#4F8267" stroke-width="1.5"/>
-<text x="685.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Mock core</text>
-<text x="685.0" y="1132.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">implements /core/v1</text>
+<text x="685.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Core: simulated</text>
+<text x="685.0" y="1132.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">core-acl backend, /core/v1</text>
 <rect x="840" y="1080" width="160" height="76" rx="8" fill="#FFFFFF" stroke="#4F8267" stroke-width="1.5"/>
-<text x="920.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Biller sim</text>
+<text x="920.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Biller mock</text>
 <text x="920.0" y="1132.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">biller registry</text>
 <rect x="1020" y="1080" width="160" height="76" rx="8" fill="#FFFFFF" stroke="#4F8267" stroke-width="1.5"/>
 <text x="1100.0" y="1114.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">Screening mock</text>
@@ -179,11 +179,11 @@
 <path d="M690,780 V1080" fill="none" stroke="#1B5E3A" stroke-width="2" marker-end="url(#ah)"/>
 <text x="698" y="910" text-anchor="start" font-size="12.5" font-weight="700" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">9. balances, holds (/core/v1)</text>
 <path d="M690,1156 V1212 H1492 V1158" fill="none" stroke="#1B5E3A" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ah)"/>
-<text x="1100" y="1230" text-anchor="middle" font-size="12.5" font-weight="400" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">later: a real core adapter replaces the mock</text>
+<text x="1100" y="1230" text-anchor="middle" font-size="12.5" font-weight="400" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">later: core-acl gets a real backend (t24, finacle, ...)</text>
 <rect x="1425" y="925" width="135" height="76" rx="8" fill="#FFFFFF" stroke="#7A8A80" stroke-width="1.5"/>
 <text x="1492.5" y="950.0" text-anchor="middle" font-size="14" font-weight="700" fill="#16231F">Bank payment hub</text>
 <text x="1492.5" y="968.0" text-anchor="middle" font-size="12" fill="#3C4F46">external: FAST, GIRO,</text>
 <text x="1492.5" y="984.0" text-anchor="middle" font-size="12" fill="#3C4F46">MEPS+, SWIFT, GL</text>
 <path d="M440,992 H1425" fill="none" stroke="#1B5E3A" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ah)"/>
-<text x="1060" y="1014" text-anchor="middle" font-size="12.5" font-weight="400" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">later: the bank's own hub replaces the sim (rails, settlement, GL posting stay there)</text>
+<text x="1060" y="1014" text-anchor="middle" font-size="12.5" font-weight="400" fill="#16231F" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">later: a real payment-hub-acl backend reaches the bank's hub (rails, settlement, GL stay there)</text>
 </svg>
