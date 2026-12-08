@@ -693,7 +693,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W05 | Canonical PaymentInstruction in rail-adapter.yaml | libs/adapter-sdk | none | 2 |
 | W79 | Spike S-1 (done): message arming. Result: no buffering, so fork-then-arm is required and the consumer retries (section 3.4) | payment-process | W01 | 0 |
 | W80 | Spike S-2 (done): `reservations` input mapping. Result: object expressions arrive as text, so a local `build-reservations` step builds the map (section 4) | payment-process | W01, W03a | 0 |
-| W81a | Spike S-3, rail side: the inbound Kafka event and the outbox write that publishes it, with a latency probe | rail-fast | W04 | 4 |
+| W81a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter and hub simulator: inbound credit advice event only.** Was: Spike S-3, rail side: the inbound Kafka event and the outbox write that publishes it, with a latency probe | payment-hub-adapter (was rail-fast) | W04 | 4 |
 | W81b | Spike S-3, process side: from the outbox event to a started parent and its answer. Writes the measured inbound latency | payment-process | W04, W81a | 4 |
 | W82 | Step handlers `create-order`, `reject-order`, `complete-order` (the parent's own service tasks) | payments | W03b | 0 |
 | W83 | `payment.authorised` correlation endpoint and event, bound to the order | payments | W82 | 1 |
@@ -772,10 +772,10 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W38b | Deploy the generated dispatcher per tenant through maker-checker, with a regenerate-on-rail-change check | payment-process | W38a, W39, W44 | 2 |
 | W39 | Subprocess pay-rail-onus-v1 (ledger creditor re-check, booking is the posting) | payment-process | W01, W10 | 0 |
 | W40 | Rail adapter test kit for /rail/v1 | libs/adapter-sdk | W05 | 2 |
-| W41a | rail-fast: pacs.008 out, `POST /rail/v1/credit-transfers` returns 202 SENT | rail-fast | W05, W40 | 2 |
-| W41b | rail-fast: pacs.002 in, accepted and rejected events | rail-fast | W41a | 2 |
-| W41c | FAST simulator modes: immediate answer, delayed answer, no answer, reject | rail-fast | W41a | 2 |
-| W42 | rail-fast: SGQR decode and PayNow CAS lookup | rail-fast | W40 | 2 |
+| W41a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: `POST /hub/v1/payment-orders` returns 202 ROUTED.** Was: rail-fast: pacs.008 out, `POST /rail/v1/credit-transfers` returns 202 SENT | payment-hub-adapter (was rail-fast) | W05, W40 | 2 |
+| W41b | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: hub status events (accepted, sent, settled, rejected).** Was: rail-fast: pacs.002 in, accepted and rejected events | payment-hub-adapter (was rail-fast) | W41a | 2 |
+| W41c | **Superseded by ADR-0008 / D-076; replaced by: hub simulator modes: accept, settle, reject, silence, return.** Was: FAST simulator modes: immediate answer, delayed answer, no answer, reject | payment-hub-adapter (was rail-fast) | W41a | 2 |
+| W42 | **Superseded by ADR-0008 / D-076; replaced by: SGQR decode in `payments`; PayNow lookup through `POST /hub/v1/proxy-lookups`.** Was: rail-fast: SGQR decode and PayNow CAS lookup | payment-hub-adapter (was rail-fast) | W40 | 2 |
 | W43 | Execute command and rail outcome events | payments | W36, W41b | 2 |
 | W44 | Subprocess pay-rail-fast-v1 with rail timer, wait pattern of section 3.4 | payment-process | W01, W43, W79, W98 | 2 |
 
@@ -804,7 +804,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 |---|---|---|---|---|
 | W55 | Release limit counter by reservation id or by key | payments | W22 |1 |
 | W56 | Subprocess pay-compensation-v1, reverse order, ids from the `reservations` map or keys derived for each stage that may have started | payment-process | W01, W32, W55 |1 |
-| W57 | rail-fast: pacs.028 status enquiry | rail-fast | W41a | 3 |
+| W57 | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: status query `GET /hub/v1/payment-orders/{endToEndId}`.** Was: rail-fast: pacs.028 status enquiry | payment-hub-adapter (was rail-fast) | W41a | 3 |
 | W58 | Status enquiry command and UNKNOWN state | payments | W43, W57 | 3 |
 | W59 | Subprocess pay-unknown-outcome-v1 | payment-process | W01, W32, W58 | 3 |
 | W60 | Rule sets pay-unknown-resolution and repair actions | payment-process | none | 3 |
@@ -827,10 +827,10 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 ### 11.14 Inbound credits
 | Id | Item | Service | Needs | Slice |
 |---|---|---|---|---|
-| W63 | rail-fast: inbound pacs.008 and pacs.002 answer | rail-fast | W41b, W81b | 4 |
+| W63 | **Superseded by ADR-0008 / D-076; replaced by: none in the digital bank; the hub answers the scheme.** Was: rail-fast: inbound pacs.008 and pacs.002 answer | payment-hub-adapter (was rail-fast) | W41b, W81b | 4 |
 | W64 | Inbound credit record, accept and reject | payments | W63 | 4 |
 | W65 | Inbound and unapplied posting schemes | ledger | W45 | 4 |
-| W66 | rail-fast: pacs.004 return for unapplied credit | rail-fast | W63 | 4 |
+| W66 | **Superseded by ADR-0008 / D-076; replaced by: none in the digital bank; the hub returns unapplied credits.** Was: rail-fast: pacs.004 return for unapplied credit | payment-hub-adapter (was rail-fast) | W63 | 4 |
 | W67a | Parent payment-inbound-credit: validation, screening, accept or reject | payment-process | W16a, W29, W64, W81b | 4 |
 | W67b | Inbound parent: posting, unapplied and the repair return | payment-process | W67a, W48a, W65, W61a, W66 | 4 |
 | W67c | Inbound answer budget gate: measured p99 under the receiving-bank timeout | payment-process | W67b | 4 |
@@ -871,7 +871,7 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W75 | Contracts: process to customer and iam | payment-process | W07, W11, W17, W18 | 1 |
 | W76 | Contracts: process to payments, new operations | payment-process | W22, W43, W82 | 2 |
 | W77 | Contracts: process to ledger, new operations | payment-process | W10, W32, W45 | 2 |
-| W78a | Event contracts for rail events (accepted, rejected, received) | rail-fast | W41b, W63 | 4 |
+| W78a | **Superseded by ADR-0008 / D-076; replaced by: event contracts for `payment-hub.*.v1` events.** Was: Event contracts for rail events (accepted, rejected, received) | payment-hub-adapter (was rail-fast) | W41b, W63 | 4 |
 | W78b | Event contracts for order events and the capability event | payments | W43, W35b | 2 |
 | W78c | Event contracts for core sync events | ledger | W47 | 2 |
 
@@ -889,9 +889,9 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W105b | Dispute and scam report queue and investigation status in back office | backoffice-bff | W105a | 6 |
 | W106a | 24x7 Stand-In mode during Core Close-of-Business (`policy: STAND_IN`, `standInLimit` reservation against sub-ledger shadow balance, and automatic catch-up core sync when COB ends) | ledger | W33, W47 | 6 |
 | W106b | Route `STAND_IN_HELD` in `pay-funds-reservation-v1` and `pay-posting-v1` to `pay-core-sync-v1` catch-up when core reopens | payment-process | W34, W49, W106a | 6 |
-| W107a | Inbound `pacs.004` return message ingestion and `rail.credit-transfer.returned.v1` event | rail-fast | W41b | 6 |
+| W107a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: `payment-hub.payment.returned.v1` event.** Was: Inbound `pacs.004` return message ingestion and `rail.credit-transfer.returned.v1` event | payment-hub-adapter (was rail-fast) | W41b | 6 |
 | W107b | Apply inbound `pacs.004` return (`COMPLETED` to `RETURNED`), trigger return-clearing posting (`L-2930` to `L-2020`) and customer notification | payments | W45, W107a | 6 |
-| W108a | Outbound `camt.056` recall request and `camt.029` recall answer endpoint and events | rail-fast | W41a | 6 |
+| W108a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-adapter: `:recall` request and `payment-hub.recall.answered.v1`.** Was: Outbound `camt.056` recall request and `camt.029` recall answer endpoint and events | payment-hub-adapter (was rail-fast) | W41a | 6 |
 | W108b | Four-eyes recall initiation from a completed order or dispute and handling of `camt.029` and `pacs.004` recall outcomes | payments | W107b, W108a | 6 |
 | W109 | Third reconciliation match: ingest `camt.053` settlement statement and reconcile against `A-1110` FAST settlement cycle totals | ledger | W68, W69 | 6 |
 | W110 | Per-subprocess history level (`audit` vs `full` from profile) and daily PostgreSQL partition plus 30-day archive migration for instance and history tables | payment-process | W70 | 6 |
