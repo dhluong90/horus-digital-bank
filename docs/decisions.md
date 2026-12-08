@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, and D-057 to D-075 on 28 Nov 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, and D-076 to D-078 on 8 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -13,6 +13,7 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 t
 
 - Decision: HORUS does not build core banking. It integrates with the bank's core. A sub-ledger sits beside the core GL and syncs to it. Different cores are supported through adapters.
 - Consequence: the Ledger is a sub-ledger with a sync and reconciliation path to the core; the core stays the GL and system of record. A core adapter contract is part of the System layer. See [ADR-0004](adr/0004-sub-ledger-and-core-adapter.md).
+- **Amended by D-076 and D-077 (8 Dec 2026):** settlement, GL posting and reconciliation belong to the bank's payment hub and core; the sub-ledger is paused and under review ([ADR-0008](adr/0008-channel-stops-at-payment-hub.md)). "Adapters per core" stands; a payment-hub adapter is added.
 
 ### D-003: Web and progressive web app first
 
@@ -43,6 +44,7 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 t
 
 - Decision: In order: (1) Internal Funds Transfer, the POC, through all four layers on the mock core with no rail; (2) Proxy Payment through PayNow and FAST, MVP; (3) Bill Payment, MVP, added by configuration only. Minimal beneficiary management and payment control management (limits, block) ship in the MVP as supporting configuration. Scheduled Payment (a timer wait) is an MVP stretch item that the product owner has not yet confirmed. MEPS+ with two approvers, FAST failure paths beyond the basics, inbound sanctions journeys and cross-border come after the MVP.
 - Consequence: one `payment-order` definition covers all three (D-036).
+- **Amended by D-076 and D-078 (8 Dec 2026):** PayNow and FAST payments are handed to the bank's payment hub (a hub simulator in the MVP), not sent by HORUS; cross-border is designed as two journeys over one order model (D-078); scheduling stays with the roadmap.
 
 ### D-009: Licensed bank with its own core, simulated by a HORUS mock core
 
@@ -100,25 +102,25 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 t
 | D-032 | Acceptance test layer | Cucumber, Rest Assured, Swagger Request Validator at level 3, tags from rule-card ids, Serenity, generated `TEST-PLAN.md`; JUnit for levels 1 and 2; fakes over mocks |
 | D-033 | Mock stack | WireMock in CI; one zero-dependency Node 22 mock server per external system in `libs/adapter-sdk`, with control API and seed |
 | D-034 | Shared libraries | One `horus-commons` multi-module project, one version, a BOM; separate small jars; no `common-utils`; `common-money` is the only non-JDK dependency in domain code |
-| D-035 | Payment microservice granularity | `payment-process`, `payments` (order and execution as modules), Ledger, reconciliation, one adapter per rail and per core family |
+| D-035 | Payment microservice granularity | `payment-process`, `payments` (order and execution as modules), Ledger, reconciliation, one adapter per rail and per core family. **Superseded in part by D-076:** one adapter per rail and the `reconciliation` service leave the digital bank; one payment-hub adapter replaces them. `payment-process`, `payments` and the core adapter stand |
 | D-036 | Process definitions | One `payment-order` definition for the MVP, stages as reusable sub-processes; the family split is decided when batch, mandate or inbound types arrive |
 | D-037 | Payment-type configuration model | Versioned record in `payments` with maker-checker, pinning process version and naming rule sets (architecture overview, section 3.3) |
-| D-038 | Core sync pattern for the MVP | Model E: customer legs per transaction, GL legs micro-batch per FAST cycle, end-of-day control totals |
-| D-039 | Rail and core simulator ownership | Simulators are profiles in `libs/adapter-sdk` behind the adapter contracts, scenarios set by the banking domain specialists |
-| D-040 | API style for payment initiation | Simple REST at the BFF, ISO-shaped command at Process, ISO mapping inside rail adapters |
+| D-038 | Core sync pattern for the MVP | Model E: customer legs per transaction, GL legs micro-batch per FAST cycle, end-of-day control totals. **Superseded by D-076 for GL legs** (GL is the bank's hub and core); customer legs under review with D-077 |
+| D-039 | Rail and core simulator ownership | Simulators are profiles in `libs/adapter-sdk` behind the adapter contracts, scenarios set by the banking domain specialists. **Amended by D-076:** a payment-hub simulator replaces the rail simulators |
+| D-040 | API style for payment initiation | Simple REST at the BFF, ISO-shaped command at Process, ISO mapping inside rail adapters. **Amended by D-076:** ISO mapping lives in the bank's hub; the payment-hub adapter maps the canonical order to the hub's API |
 | D-041 | Production-proof criteria for Horus BPM | Moved to post-MVP planning because the MVP is not about production (D-011) |
-| D-042 | Single-domain payment sagas | Interbank moves run in `payment-process`, not in domain services |
+| D-042 | Single-domain payment sagas | Interbank moves run in `payment-process`, not in domain services. **Amended by D-076:** the interbank part ends at the hand-off to the bank's payment hub |
 | D-043 | Instance per instant payment | Yes, with history level `audit` for straight-through types (ADR-0003) |
 | D-044 | Visual direction | The product owner's two references replace direction B. Customer PWA: white and mint, forest-green accent #0F6B47, deep-green balance card, Plus Jakarta Sans, 5-tab bar Home, Pay, Activity, Payees, Profile. Back office: dashboard layout with a light sidebar, deep-green active item, KPI cards, notifications popover. Analytics, budget, goals and investments stay out of MVP scope |
 | D-045 | Design approved | The UI prototypes for the customer PWA and the back office are approved, 26 Nov 2026 (#9) |
 | D-046 | POC scope | The 8 features DBK-F-001 to DBK-F-008 are approved (#2) |
 | D-047 | Repository | `horus-digital-bank`, private, kept (#3) |
 | D-048 | Payments and commons location | The Payments service and the `horus-commons` library both live in this repository for now (#4) |
-| D-049 | Service catalogue and journey BFFs | 6 services for the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 for the MVP (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); 7 later services named, not committed. The customer channel has a shell BFF and a `payments-bff` for money movement; future journey BFFs follow the split criteria of ADR-0005 (edge prefix per journey, one session with a single writer, no BFF-to-BFF calls, projections fed by events, own bulkheads, scopes and contract). Refines D-016 and amends T-06 so BFFs may also consume events for projections (#43, [ADR-0005](adr/0005-service-catalogue.md)) |
+| D-049 | Service catalogue and journey BFFs | 6 services for the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 for the MVP (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); 7 later services named, not committed. The customer channel has a shell BFF and a `payments-bff` for money movement; future journey BFFs follow the split criteria of ADR-0005 (edge prefix per journey, one session with a single writer, no BFF-to-BFF calls, projections fed by events, own bulkheads, scopes and contract). Refines D-016 and amends T-06 so BFFs may also consume events for projections (#43, [ADR-0005](adr/0005-service-catalogue.md)). **Amended by D-076:** `rail-fast` is replaced by `payment-hub-adapter` (still 10 MVP services); `ledger` is paused, under review (D-077) |
 | D-050 | Where Ledger, Customer and IAM are built | In this repository as `services/ledger`, `services/customer`, `services/iam`, movable to their own repository later; the platform products have no code yet (#43) |
-| D-051 | Notification and reconciliation | Both come after the MVP; the MVP alert is the payment-status push from `payments-bff` (#43) |
+| D-051 | Notification and reconciliation | Both come after the MVP; the MVP alert is the payment-status push from `payments-bff` (#43). **Amended by D-076:** `reconciliation` leaves the digital bank (hub and core reconcile); the digital bank keeps status matching with the hub |
 | D-052 | Consumer-driven contracts | Spring Cloud Contract for HTTP and Kafka contracts; Pact is revisited when a consumer outside this repository appears (#43, [ADR-0006](adr/0006-api-design-and-contract-testing.md)) |
-| D-053 | Money in JSON | `{ "currency": "SGD", "amountMinor": 20000 }`: ISO 4217 code and integer minor units; no JSON number anywhere; ISO decimals only inside rail adapters (#43) |
+| D-053 | Money in JSON | `{ "currency": "SGD", "amountMinor": 20000 }`: ISO 4217 code and integer minor units; no JSON number anywhere; ISO decimals only inside rail adapters (#43). **Amended by D-076:** ISO decimals live only beyond the payment-hub adapter |
 | D-054 | API versioning | Major version in the URL (`/v1`); additive changes only within a major; breaking changes need `/v2` and a sunset date for `/v1` (#43) |
 | D-055 | Event schema registry | Apicurio Registry, JSON Schema, `FULL_TRANSITIVE`, from the MVP; client code stays registry-neutral so a bank may run another compatible registry (#43) |
 | D-056 | Spring Boot 4.2 baseline | The build moves from Spring Boot 4.1.3 to 4.2.0 (GA in Maven Central) because Spring Cloud 2026.0.0, which the edge needs, targets 4.2. The edge no longer overrides the compatibility verifier. D-029 is amended: Java 25 stays, Spring Boot is 4.2.x. `mvn clean verify` and `make demo` pass on 4.2.0 (#42) |
@@ -134,15 +136,15 @@ All decided by the product owner on 28 Nov 2026 after the POC demo and the [paym
 | D-057 | POC accepted | The POC is accepted. The MVP starts now; the full feature list gate (G1) is passed by D-058 to D-069 (#2, #18) |
 | D-058 | Internal transfer scope | Internal transfer includes third-party payees in the same bank, not only own accounts (F-026) |
 | D-059 | Anti-scam duties in the MVP | Cooling-off after a new device, a customer kill switch, real-time alerts, alerts on high-risk changes and PayNow name confirmation are in the MVP (F-028, F-035, F-036, F-037) |
-| D-060 | Ops floor | An `UNKNOWN` state, hold expiry and release, a four-eyes repair queue and minimal reconciliation are in the MVP, built as modules of `payments` and `ledger`, not new services (F-030, F-040 to F-042; service catalogue unchanged at 10) |
-| D-061 | Core close-of-business | A payment during core close-of-business is rejected; the policy is configurable per tenant (F-031) |
-| D-062 | Bill settlement | Bill payment settles over both FAST and on-us (F-013) |
-| D-063 | Inbound credits | Inbound PayNow and FAST credits are in the MVP, kept thin: credit at once, unmatched to suspense and returned (F-034) |
+| D-060 | Ops floor | An `UNKNOWN` state, hold expiry and release, a four-eyes repair queue and minimal reconciliation are in the MVP, built as modules of `payments` and `ledger`, not new services (F-030, F-040 to F-042; service catalogue unchanged at 10). **Amended by D-076 and D-077:** minimal reconciliation becomes status matching with the hub; hold expiry is under review with the Ledger |
+| D-061 | Core close-of-business | A payment during core close-of-business is rejected; the policy is configurable per tenant (F-031). **Under review (ADR-0008 Q3):** cut-offs belong to the hub; proposed to use the hub's availability answer with a tenant policy `REJECT` or `QUEUE` |
+| D-062 | Bill settlement | Bill payment settles over both FAST and on-us (F-013). **Amended by D-076:** the hub chooses the scheme; the digital bank chooses on-us or hub |
+| D-063 | Inbound credits | Inbound PayNow and FAST credits are in the MVP, kept thin: credit at once, unmatched to suspense and returned (F-034). **Amended by D-076:** the hub and core credit inbound payments and return unapplied ones; the digital bank only receives credit advices for alerts |
 | D-064 | MVP-must gaps and POC defects | All 23 MVP-must gaps of the review are in scope, plus the two POC defects: a limit per payment type (F-032) and an atomic daily total (F-033). The five should-do gaps (duplicate warning, scam scoring, monitoring feed, scheme returns, report-a-scam) stay out unless time remains |
 | D-065 | Urgent scam block | The customer's kill switch applies at once. An operator block is applied at once and approved by a second person afterwards; an unapproved block lapses after a configurable period and is reviewed. Moved out of Parked (F-019, F-035) |
 | D-066 | Scheduled payment | Stays a stretch (confirms D-008). "Split it" on the over-limit screen is hidden until Scheduled Payment ships (#5, #55); promoted into Slice 6 by D-072 |
 | D-067 | Home design and demo customer | Home direction A "Harbour hours" is approved (27 Nov; "tentatively approved" by the product owner), and the demo customer Alice Tan is renamed Satish (27 Nov) (#55) |
-| D-068 | Technical direction: reusable subprocesses, loose coupling | The standard payment process is composed of reusable BPMN subprocesses (call activities) for eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair. Components are loosely coupled so a new bank is adapted by configuration and adapters, not by code changes. Refines D-017 and D-036. See [ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md) (F-044, #127) |
+| D-068 | Technical direction: reusable subprocesses, loose coupling | The standard payment process is composed of reusable BPMN subprocesses (call activities) for eligibility, validation, controls, limits, risk, authenticate, reserve, route, execute, post and repair. Components are loosely coupled so a new bank is adapted by configuration and adapters, not by code changes. Refines D-017 and D-036. See [ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md) (F-044, #127). **Amended by D-076:** rail subprocesses give way to one hub submission stage ([ADR-0008](adr/0008-channel-stops-at-payment-hub.md)) |
 | D-069 | MVP estimate | The wider scope moves the MVP plan from 11 to 16 team days; the product owner's review time is shown separately ([roadmap](roadmap.md)) |
 
 ## Singapore production and plug-and-play scope (28 Nov 2026)
@@ -151,12 +153,49 @@ Decided by the product owner on 28 Nov 2026 to make the Singapore release produc
 
 | Id | Topic | Decision |
 |---|---|---|
-| D-070 | Remaining domain review gaps | Promote the five remaining domain review gaps (`G06` duplicate warning, `G12` rule-based scam and velocity scoring, `G14` AML transaction monitoring event feed, `G22` inbound `pacs.004` scheme returns, `G28` 24x7 in-app scam and dispute reporting) into Slice 6 (`DBK-F-045` to `DBK-F-049`; amends D-064) |
-| D-071 | Singapore production banking controls | Add Singapore production controls in Slice 6: Money Lock balance earmarking (`G09b`, `DBK-F-050`), 24x7 Stand-In mode with catch-up core sync during Core Close-of-Business (`G16b`, `DBK-F-051`; refines D-061), outbound payment recall `camt.056`/`camt.029` (`G18b`, `DBK-F-052`), and the third reconciliation match against `camt.053` settlement statements (`G25b`, `DBK-F-053`) |
+| D-070 | Remaining domain review gaps | Promote the five remaining domain review gaps (`G06` duplicate warning, `G12` rule-based scam and velocity scoring, `G14` AML transaction monitoring event feed, `G22` inbound `pacs.004` scheme returns, `G28` 24x7 in-app scam and dispute reporting) into Slice 6 (`DBK-F-045` to `DBK-F-049`; amends D-064). **Amended by D-076 for G22:** the hub processes inbound `pacs.004`; the digital bank applies the hub's return event to the order (`RETURNED`) and notifies the customer. G06, G12, G14 and G28 stand |
+| D-071 | Singapore production banking controls | Add Singapore production controls in Slice 6: Money Lock balance earmarking (`G09b`, `DBK-F-050`), 24x7 Stand-In mode with catch-up core sync during Core Close-of-Business (`G16b`, `DBK-F-051`; refines D-061), outbound payment recall `camt.056`/`camt.029` (`G18b`, `DBK-F-052`), and the third reconciliation match against `camt.053` settlement statements (`G25b`, `DBK-F-053`). **Amended by D-076 and D-077, pending the Q1 decision:** Money Lock stays as a customer journey but the lock is a core lien; Stand-In is the bank's credit risk and moves to the core or hub (the channel only behaves correctly when the bank is in stand-in); recall becomes a recall request to the hub, which sends `camt.056` and handles `camt.029`; the `camt.053` match is superseded and moves to the bank's hub (or the later Payment Hub accelerator) |
 | D-072 | Scheduled payment promoted | Promote Scheduled Payment (`DBK-F-022`) into Slice 6 so future-dated transfers and "Split it" on the over-limit screen ship as part of the complete Singapore release (supersedes D-066; refines D-008) |
-| D-073 | Plug-and-play stage and feature toggles | Every optional stage subprocess and sub-feature can be enabled, disabled (`SKIPPED` outcome at entry with zero downstream calls), or overridden per bank tenant and per payment type in `profiles/<tenant>/profile.yaml` without changing `payment-order.bpmn` or service code (`DBK-F-055`). Mandatory money-safety stages (`pay-funds-reservation-v1`, `pay-route-and-execute-v1`, `pay-posting-v1`) are guarded by `apply-profile.sh --check` ([ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)) |
+| D-073 | Plug-and-play stage and feature toggles | Every optional stage subprocess and sub-feature can be enabled, disabled (`SKIPPED` outcome at entry with zero downstream calls), or overridden per bank tenant and per payment type in `profiles/<tenant>/profile.yaml` without changing `payment-order.bpmn` or service code (`DBK-F-055`). Mandatory money-safety stages (`pay-funds-reservation-v1`, `pay-route-and-execute-v1`, `pay-posting-v1`) are guarded by `apply-profile.sh --check` ([ADR-0007](adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md)). **Amended by D-076:** the mandatory stages become the earmark stage (backing open, D-077) and the hub submission stage; `pay-posting-v1` is no longer mandatory and is under review with `pay-core-sync-v1` |
 | D-074 | Child history level and table retention | Straight-through subprocess instances use configurable history level (`audit` vs `full`) per bank profile, backed by daily PostgreSQL partitioning and a 30-day hot archive for instance and history tables (resolves `Q1`, `DBK-F-054`) |
-| D-075 | Singapore production roadmap | Add Milestone 5 ("Singapore Production & Plug-and-Play Proof", 4 team days) for Slice 6, moving the total team estimate from 16 to 20 team days ([roadmap](roadmap.md)) |
+| D-075 | Singapore production roadmap | Add Milestone 5 ("Singapore Production & Plug-and-Play Proof", 4 team days) for Slice 6, moving the total team estimate from 16 to 20 team days ([roadmap](roadmap.md)). **Affected by D-076 to D-078:** the estimate is re-planned by the product manager |
+
+## Payment hub boundary (8 Dec 2026)
+
+Decided by the product owner on 8 Dec 2026 after a brainstorm on payment domain design. Research input: the banking domain note "Payment hub boundary" (8 Dec 2026). Detail: [ADR-0008](adr/0008-channel-stops-at-payment-hub.md).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-076 | Channel stops at the payment hub | HORUS Digital Bank is a digital channel. Payment execution (scheme connectivity for FAST, MEPS+, GIRO and SWIFT, ISO 20022 messages, cut-offs, settlement, GL posting) belongs to the bank's payment hub and core. The digital bank integrates through one payment-hub adapter (anti-corruption layer, `/hub/v1`) instead of per-rail services. `rail-fast` (designed, not built) is dropped. Rails, settlement and a ledger become a separate, later HORUS "Payment Hub" accelerator for banks without a hub, built only when a bank needs it, implementing the same hub API. The digital bank keeps initiation (payees, scheduled and standing instructions, billers, QR), the Payment Order aggregate as the customer sees it (`INITIATED`, `VALIDATED`, `AUTHORISED`, `ROUTED`, `SENT`, then `SETTLED`, `FAILED` or `RETURNED`) in `payments` and `payment-process` with payment types as configuration profiles, customer-side controls (limits and counters, passkey step-up, cooling-off, Money Lock journey, payee name check, scam warnings), and status matching with the hub. Card issuing and authorisation are out; card management goes through the processor API (capability 07). Supersedes in part D-035 and D-038; amends D-002, D-008, D-039, D-040, D-042, D-049, D-051, D-053, D-060, D-062, D-063, D-068, D-070 (G22), D-071, D-073 |
+| D-077 | Pause ledger fixes | The three blocking ledger defects of the review (core call inside a database transaction, no row locks, freeze four-eyes bypass) are paused until it is confirmed whether the core's earmark or hold API replaces our own holds (ADR-0008 Q1). **Proposed resolution, not yet decided:** drop the double-entry sub-ledger; keep a thin register in `payments` with core hold references and our idempotency keys, limit usage and Money Lock request records, with no balances and no postings; the hub does the funds check by default and a channel hold is optional for orders waiting on approval or a future date; Money Lock is a core lien; stand-in during core close-of-business is the bank's risk in the core or hub; the Ledger design is parked for model F and the Payment Hub accelerator. D-071 and DBK-F-050, DBK-F-051 are amended, pending this decision |
+| D-078 | Overseas payments | Two journeys over one Payment Order model, both executed by the hub: PayNow cross-border links (UPI India, DuitNow Malaysia, PromptPay Thailand), instant, with a per-customer corridor cap defaulting to S$1,000 a day in the profile [VERIFY per corridor]; and SWIFT remittance through the bank's correspondent network with a firm FX quote taken before the customer confirms. The digital bank supplies the quote id, purpose, originator data from KYC and the beneficiary data the corridor needs; the hub prices, screens, routes, settles and tracks. A remittance partner can sit behind the same adapter for banks without a correspondent network. Amends D-008 (cross-border no longer only "after the MVP" in design; scheduling stays with the roadmap) |
+
+### Decisions superseded or amended by D-076 to D-078
+
+| Earlier decision | Effect |
+|---|---|
+| D-002 sub-ledger beside the core | Amended: settlement, GL and reconciliation leave the digital bank; sub-ledger paused (D-077) |
+| D-008 MVP use cases | Amended: PayNow and FAST go through the hub; cross-border designed (D-078) |
+| D-035 payment microservice granularity | Superseded in part: one hub adapter instead of one per rail; no `reconciliation` |
+| D-038 core sync pattern | Superseded for GL legs; customer legs under review (D-077) |
+| D-039 simulators | Amended: hub simulator |
+| D-040 ISO mapping in rail adapters | Amended: ISO mapping in the bank's hub |
+| D-042 interbank sagas | Amended: end at the hand-off to the hub |
+| D-049 service catalogue | Amended: `payment-hub-adapter` replaces `rail-fast`; `ledger` paused |
+| D-051 reconciliation after the MVP | Amended: status matching with the hub only |
+| D-053 ISO decimals in rail adapters | Amended: beyond the hub adapter |
+| D-060 ops floor | Amended: minimal reconciliation becomes status matching; hold expiry under review |
+| D-061 core close-of-business | Under review (ADR-0008 Q3) |
+| D-062 bill settlement | Amended: the hub chooses the scheme |
+| D-063 inbound credits | Amended: credited by the hub and core; the digital bank alerts only |
+| D-068 reusable subprocesses | Amended: one hub submission stage instead of rail subprocesses |
+| D-070 G22 inbound `pacs.004` returns | Amended: the hub processes returns; the digital bank applies the return event |
+| D-071 G09b Money Lock | Amended, pending Q1: core lien, journey in the digital bank |
+| D-071 G16b Stand-In | Amended, pending Q1: moves to the core or hub; the channel behaves correctly during stand-in |
+| D-071 G18b recall `camt.056`/`camt.029` | Amended: recall request to the hub; scheme messages in the hub |
+| D-071 G25b `camt.053` match | Superseded: moves to the bank's hub or the later Payment Hub accelerator |
+| D-073 mandatory stages | Amended: earmark stage and hub submission stage; posting no longer mandatory |
+| D-075 Milestone 5 estimate | To be re-planned by the product manager |
 
 ## Parked
 
@@ -166,4 +205,6 @@ Decided by the product owner on 28 Nov 2026 to make the Singapore release produc
 | Anything after the MVP, including the model bank | Deferred (D-013); Singapore production features in D-070 to D-074 are part of Slice 6 |
 | Production-proof criteria | Post-MVP planning (D-041) |
 | Real core and partner bank | No date (D-009, D-013) |
+| HORUS Payment Hub accelerator | Built only when a bank without a hub needs it (D-076) |
+| Ledger for model F (fintech on a partner bank) | Design parked, not deleted (D-077 proposed resolution) |
 | Scheduled Payment as committed MVP scope | Promoted into Slice 6 by D-072 (supersedes D-066) |

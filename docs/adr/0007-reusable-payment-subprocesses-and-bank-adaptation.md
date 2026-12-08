@@ -1,6 +1,6 @@
 # ADR-0007: Reusable payment subprocesses, plug-in rails and methods, and bank profiles
 
-- Status: Proposed. It refines ADR-0003 (how the stage subprocesses are composed, versioned and varied) and puts into practice the product owner decision of 28 Nov 2026: reusable subprocesses, loosely coupled components, and plug-and-play payment types, methods and rails.
+- Status: Proposed; amended by [ADR-0008](0008-channel-stops-at-payment-hub.md) (D-076, 8 Dec 2026): rails are no longer plug-ins of the digital bank; `pay-route-and-execute-v1` and `pay-rail-fast-v1` give way to one hub submission stage; `pay-posting-v1` and `pay-core-sync-v1` are under review with the Ledger; the inbound families shrink to applying hub events; the mandatory stages are the earmark stage and the hub submission stage. Sections below that describe rail adapters, rail plug-ins and posting are kept as history. It refines ADR-0003 (how the stage subprocesses are composed, versioned and varied) and puts into practice the product owner decision of 28 Nov 2026: reusable subprocesses, loosely coupled components, and plug-and-play payment types, methods and rails.
 - Date: 2026-11-28
 - Deciders: product owner (decides), architecture (proposes)
 - Scope: `process/payment-process` (all BPMN definitions and rule sets), `services/payments`, `services/ledger`, `services/customer`, `services/iam`, `adapters/rail-*`, `libs/adapter-sdk`, and the new `profiles/` folder

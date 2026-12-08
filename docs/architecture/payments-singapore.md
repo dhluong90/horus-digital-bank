@@ -2,6 +2,8 @@
 
 _Status: draft for review, 26 Nov 2026. Direction from the product owner: HORUS is the digital layer, not a core; a sub-ledger sits beside the core GL and syncs to it; adapters support several cores; web and PWA first; an MVP of a few Singapore payment journeys; one BIAN-aligned payment process with variations in the Rule Engine. Every number and every regulation detail is from memory and marked [VERIFY] until checked against the MAS, ABS and scheme rulebooks. Class of each rule: regulation (must), market practice (should), assumption (may). The service decomposition is in the [architecture overview](overview.md)._
 
+
+> **Amended by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (8 Dec 2026, D-076 to D-078).** HORUS Digital Bank is a digital channel that hands payments to the bank's payment hub. The landscape (section 1), the regulatory frame (section 2) and the variation matrix (section 4) remain valid domain knowledge, but in a bank with a hub the schemes, ISO 20022 messages, cut-offs, settlement, posting scheme (section 5) and reconciliation are the hub's and the core's, not HORUS's. Section 5 is kept as reference for the later HORUS Payment Hub accelerator and for model F. Stage changes are marked in section 3.
 ## 1. Singapore payment landscape for a retail digital bank
 
 | Rail | Retail use case | Value limit | Hours | Settlement model | Message standard | Who connects |
@@ -43,12 +45,12 @@ flowchart TB
   S2["2. Validate and enrich<br/>payee, proxy, IBAN or BIC, calendar"]:::host
   S3["3. Screen<br/>sanctions, AML, fraud, scam signals"]:::engine
   S4["4. Authorise<br/>limits, step-up, approval matrix"]:::engine
-  S5["5. Reserve<br/>earmark in core or sub-ledger"]:::host
-  S6["6. Route<br/>rail by rules, value date"]:::engine
-  S7["7. Execute<br/>rail adapter, message out, ack"]:::external
-  S8["8. Settle and post<br/>sub-ledger, then core GL sync"]:::db
+  S5["5. Reserve<br/>hub funds check or core earmark (Q1)"]:::host
+  S6["6. Route<br/>on-us or hub service level, value date"]:::engine
+  S7["7. Execute<br/>submit to the bank hub, hub status"]:::external
+  S8["8. Settle and post<br/>by the bank hub and core"]:::db
   S9["9. Notify<br/>customer, approvers"]:::host
-  S10["10. Reconcile and exceptions<br/>returns, recalls, investigations"]:::obs
+  S10["10. Status matching and exceptions<br/>hub returns, recall requests"]:::obs
   H["Compliance review<br/>user task"]:::client
   C["Compensate<br/>release earmark, reverse post, refund"]:::host
   R["Rejected to customer<br/>reason and rule id"]:::client
@@ -78,15 +80,15 @@ flowchart TB
 | 2 Validate and enrich | System; proxy lookup is an external service task | Sync, budget 2 s | `pay-cutoff-value-date` (calendar) | `validated` or `rejected` | Proxy not found: reject with reason; CAS timeout: retry once, then ask the customer to retry, no order kept open |
 | 3 Screen | System; human user task on possible hit | Sync for instant (budget about 1 s); async wait for review | `pay-screening`, `pay-scam-signals` | `screened`, `screening-hold`, `blocked` | Screening down: instant payments fail closed (reject, retry later); batch waits |
 | 4 Authorise | System for limits; human for step-up (customer) and approvals (business approvers) | Sync for limits; async wait for step-up (5 min) and approval (to cut-off) | `pay-limits`, `pay-step-up`, `pay-cooling-off`, `pay-approval-matrix` | `authorised`, `approval-requested`, `approval-expired` | Step-up not completed in 5 min: order expires; approval not given by cut-off: expire or roll per rule |
-| 5 Reserve | System, external to the core in model E | Sync, budget 1 s; TX1 claim, call outside any DB transaction, TX2 record | none | `funds-reserved` | Insufficient available: reject; core unavailable: model E rejects instant, queues batch; no reservation, no execution |
-| 6 Route | System (decision) | Sync, in transaction | `pay-rail-selection`, `pay-fee-fx`, `pay-cutoff-value-date` | `routed` | No eligible rail: reject and release; after cut-off: wait to next value date (timer) |
-| 7 Execute | System, external service task through the rail adapter | Async wait-state, correlated on rail reference and UETR | none | `sent`, `accepted`, `rejected`, `status-unknown` | FAST no response in the rail timeout (for example 20 s [VERIFY]): send status enquiry, never resend; still unknown: `status-unknown`, to reconciliation, earmark kept |
-| 8 Settle and post | System | Customer leg sync to the core; GL legs by sync schedule (section 5) | `pay-fee-fx` (final fee) | `posted`, `core-synced`, `core-sync-failed` | Core post fails after the rail accepted: never unwind the rail; retry with the same key, then incident, money in suspense |
+| 5 Reserve (ADR-0008: the hub checks funds by default; a channel core earmark is optional, Q1) | System, external to the core in model E | Sync, budget 1 s; TX1 claim, call outside any DB transaction, TX2 record | none | `funds-reserved` | Insufficient available: reject; core unavailable: model E rejects instant, queues batch; no reservation, no execution |
+| 6 Route | System (decision) | Sync, in transaction | `pay-hub-routing` (was `pay-rail-selection`), `pay-fee-fx`, `pay-cutoff-value-date` | `routed` | No eligible service level: reject and release; after cut-off: wait to next value date (timer). The hub chooses the scheme (ADR-0008) |
+| 7 Execute | System, external service task through the payment-hub adapter (ADR-0008) | Async wait-state, correlated on `paymentId` and UETR | none | `routed`, `sent`, `settled`, `failed`, `status-unknown` | No hub answer within the hub status timeout: query hub status, never resubmit; still unknown: `status-unknown`, to status matching, earmark kept. Scheme timeouts and `pacs.028` are the hub's |
+| 8 Settle and post | The bank's hub and core (ADR-0008); the digital bank only receives the settled status | Hub event | none | `settled` | Posting failures, suspense and retries are the hub's and core's |
 | 9 Notify | System | Async | `pay-notification` | `notified` | Delivery failure retried; SRF requires real-time outgoing alerts |
-| 10 Reconcile and exceptions | System matching; human (operations) for breaks, returns, recalls, gpi investigations | Async, long-running (days) | `pay-return-handling`, reconciliation keys | `returned`, `recall-requested`, `recall-answered`, `reconciled` | Break ageing: T+1 escalate, T+3 head of operations, T+30 write-off with four eyes |
+| 10 Status matching and exceptions | System matching of every order to one final hub status by T+1; human (operations) for breaks and recall requests; the hub runs scheme reconciliation, returns and gpi investigations (ADR-0008) | Async, long-running (days) | `pay-return-handling` | `returned`, `recall-requested`, `recall-answered` | Status break: T+1 to operations; settlement breaks and write-offs are the hub's |
 | Compensate | System; manual compensation raises an operations task | Async, LIFO over completed steps | `pay-return-handling` | `compensated`, `compensation-failed` | Each compensation is idempotent with its own key; failure raises an incident, never silently drops |
 
-Payment order lifecycle:
+Payment order lifecycle (names as of 28 Nov 2026; [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) sets the target lifecycle `INITIATED`, `VALIDATED`, `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED`, `FAILED`, `RETURNED`):
 
 ```mermaid
 stateDiagram-v2
@@ -101,13 +103,13 @@ stateDiagram-v2
   INITIATED --> RESERVED: authorised without challenge
   RESERVED --> SCHEDULED: value date later or after cut-off
   SCHEDULED --> RESERVED: value date reached, checks re-run
-  RESERVED --> SENT: rail message out
-  SENT --> COMPLETED: rail accepted, posted, core synced
-  SENT --> FAILED: rail rejected, earmark released
-  SENT --> UNKNOWN: no answer after status enquiry
-  UNKNOWN --> COMPLETED: reconciliation finds it settled
-  UNKNOWN --> FAILED: reconciliation finds it absent
-  COMPLETED --> RETURNED: pacs.004 or recall accepted, customer credited back
+  RESERVED --> SENT: handed to the hub
+  SENT --> COMPLETED: hub reports settled
+  SENT --> FAILED: hub rejected, earmark released
+  SENT --> UNKNOWN: no hub answer after status query
+  UNKNOWN --> COMPLETED: status matching finds it settled
+  UNKNOWN --> FAILED: status matching finds it absent
+  COMPLETED --> RETURNED: hub return or accepted recall, customer credited back by the hub
   REJECTED --> [*]
   EXPIRED --> [*]
   FAILED --> [*]
@@ -136,6 +138,8 @@ Stages as in section 3. "Std" means the standard step with that payment type's p
 | Inbound SWIFT | MX in | Account, name match | Full, human review common | none | none | none | Apply or return | FX to account currency; charges | Credit alert | Nostro statement; returns |
 
 ## 5. Sub-ledger beside the core GL
+
+> **Superseded for the digital bank by ADR-0008 (D-076), under review by D-077.** In a bank with a payment hub, the posting scheme, clearing accounts, suspense, FX legs, GL sync and the three reconciliation matches below belong to the hub and the core. The proposed resolution of ADR-0008 Q1 is to drop the sub-ledger from the digital bank and keep only a thin register in `payments` (core hold references with our idempotency keys, limit usage, Money Lock requests with the core lien reference). This section is kept as reference for the later Payment Hub accelerator and for model F (fintech on a partner bank).
 
 Two operating models. **Model E** (existing bank on its core): the core owns the customer balance of record, the available balance and the holds, because branch, cards and batch debit the same account; the HORUS Ledger is the payment sub-ledger: payment-level legs, rail clearing positions, suspense, fees, FX detail, reconciliation. **Model F** (fintech on a partner bank): the HORUS Ledger holds customer balances (PSA account issuance or e-money) and holds; the partner bank holds the pooled safeguarding account and sponsors the rail; the sum of customer balances must stay at or below the safeguarded amount daily.
 

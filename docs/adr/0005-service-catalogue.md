@@ -1,6 +1,6 @@
 # ADR-0005: Service catalogue: six services for the POC, ten for the MVP, journey BFFs by rule
 
-- Status: Accepted (product owner, 27 Nov 2026; D-049 to D-051, PR #43)
+- Status: Accepted (product owner, 27 Nov 2026; D-049 to D-051, PR #43); amended by [ADR-0008](0008-channel-stops-at-payment-hub.md) (D-076, 8 Dec 2026): `payment-hub-adapter` replaces `rail-fast` in the MVP list; `rail-giro`, `rail-meps` and `reconciliation` leave the later list; `ledger` is paused, under review (D-077).
 - Date: 2026-11-26, accepted 2026-11-27
 - Deciders: product owner (decides), architecture (proposes)
 - Scope: every deployable of HORUS Digital Bank
