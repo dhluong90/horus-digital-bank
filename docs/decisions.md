@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, and D-076 to D-079 on 8 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place, and D-079 names the bank boundary services ACLs; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, D-076 to D-079 on 8 Dec 2026, and D-080 and D-081 on 9 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place, D-079 names the bank boundary services ACLs, and D-080 and D-081 settle the ledger and stand-in questions it left open; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -137,7 +137,7 @@ All decided by the product owner on 28 Nov 2026 after the POC demo and the [paym
 | D-058 | Internal transfer scope | Internal transfer includes third-party payees in the same bank, not only own accounts (F-026) |
 | D-059 | Anti-scam duties in the MVP | Cooling-off after a new device, a customer kill switch, real-time alerts, alerts on high-risk changes and PayNow name confirmation are in the MVP (F-028, F-035, F-036, F-037) |
 | D-060 | Ops floor | An `UNKNOWN` state, hold expiry and release, a four-eyes repair queue and minimal reconciliation are in the MVP, built as modules of `payments` and `ledger`, not new services (F-030, F-040 to F-042; service catalogue unchanged at 10). **Amended by D-076 and D-077:** minimal reconciliation becomes status matching with the hub; hold expiry is under review with the Ledger |
-| D-061 | Core close-of-business | A payment during core close-of-business is rejected; the policy is configurable per tenant (F-031). **Under review (ADR-0008 Q3):** cut-offs belong to the hub; proposed to use the hub's availability answer with a tenant policy `REJECT` or `QUEUE` |
+| D-061 | Core close-of-business | A payment during core close-of-business is rejected; the policy is configurable per tenant (F-031). **Under review (ADR-0008 Q3):** cut-offs belong to the hub; proposed to use the hub's availability answer with a tenant policy `REJECT` or `QUEUE`. **Superseded by D-081 (9 Dec 2026):** stand-in during core end of day belongs to the bank's hub or core |
 | D-062 | Bill settlement | Bill payment settles over both FAST and on-us (F-013). **Amended by D-076:** the hub chooses the scheme; the digital bank chooses on-us or hub |
 | D-063 | Inbound credits | Inbound PayNow and FAST credits are in the MVP, kept thin: credit at once, unmatched to suspense and returned (F-034). **Amended by D-076:** the hub and core credit inbound payments and return unapplied ones; the digital bank only receives credit advices for alerts |
 | D-064 | MVP-must gaps and POC defects | All 23 MVP-must gaps of the review are in scope, plus the two POC defects: a limit per payment type (F-032) and an atomic daily total (F-033). The five should-do gaps (duplicate warning, scam scoring, monitoring feed, scheme returns, report-a-scam) stay out unless time remains |
@@ -167,7 +167,7 @@ Decided by the product owner on 8 Dec 2026 after a brainstorm on payment domain 
 | Id | Topic | Decision |
 |---|---|---|
 | D-076 | Channel stops at the payment hub | HORUS Digital Bank is a digital channel. Payment execution (scheme connectivity for FAST, MEPS+, GIRO and SWIFT, ISO 20022 messages, cut-offs, settlement, GL posting) belongs to the bank's payment hub and core. The digital bank integrates through one anti-corruption layer, `payment-hub-acl` (`/hub/v1`, named by D-079), instead of per-rail services. `rail-fast` (designed, not built) is dropped. Rails, settlement and a ledger become a separate, later HORUS "Payment Hub" accelerator for banks without a hub, built only when a bank needs it, implementing the same hub API. The digital bank keeps initiation (payees, scheduled and standing instructions, billers, QR), the Payment Order aggregate as the customer sees it (`INITIATED`, `VALIDATED`, `AUTHORISED`, `ROUTED`, `SENT`, then `SETTLED`, `FAILED` or `RETURNED`) in `payments` and `payment-process` with payment types as configuration profiles, customer-side controls (limits and counters, passkey step-up, cooling-off, Money Lock journey, payee name check, scam warnings), and status matching with the hub. Card issuing and authorisation are out; card management goes through the processor API (capability 07). Supersedes in part D-035 and D-038; amends D-002, D-008, D-039, D-040, D-042, D-049, D-051, D-053, D-060, D-062, D-063, D-068, D-070 (G22), D-071, D-073 |
-| D-077 | Pause ledger fixes | The three blocking ledger defects of the review (core call inside a database transaction, no row locks, freeze four-eyes bypass) are paused until it is confirmed whether the core's earmark or hold API replaces our own holds (ADR-0008 Q1). **Proposed resolution, not yet decided:** drop the double-entry sub-ledger; keep a thin register in `payments` with core hold references and our idempotency keys, limit usage and Money Lock request records, with no balances and no postings; the hub does the funds check by default and a channel hold is optional for orders waiting on approval or a future date; Money Lock is a core lien; stand-in during core close-of-business is the bank's risk in the core or hub; the Ledger design is parked for model F and the Payment Hub accelerator. D-071 and DBK-F-050, DBK-F-051 are amended, pending this decision |
+| D-077 | Pause ledger fixes | The three blocking ledger defects of the review (core call inside a database transaction, no row locks, freeze four-eyes bypass) are paused until it is confirmed whether the core's earmark or hold API replaces our own holds (ADR-0008 Q1). **Proposed resolution, not yet decided:** drop the double-entry sub-ledger; keep a thin register in `payments` with core hold references and our idempotency keys, limit usage and Money Lock request records, with no balances and no postings; the hub does the funds check by default and a channel hold is optional for orders waiting on approval or a future date; Money Lock is a core lien; stand-in during core close-of-business is the bank's risk in the core or hub; the Ledger design is parked for model F and the Payment Hub accelerator. D-071 and DBK-F-050, DBK-F-051 are amended, pending this decision. **Decided by D-080 (9 Dec 2026)** |
 | D-078 | Overseas payments | Two journeys over one Payment Order model, both executed by the hub: PayNow cross-border links (UPI India, DuitNow Malaysia, PromptPay Thailand), instant, with a per-customer corridor cap defaulting to S$1,000 a day in the profile [VERIFY per corridor]; and SWIFT remittance through the bank's correspondent network with a firm FX quote taken before the customer confirms. The digital bank supplies the quote id, purpose, originator data from KYC and the beneficiary data the corridor needs; the hub prices, screens, routes, settles and tracks. A remittance partner can sit behind the same adapter for banks without a correspondent network. Amends D-008 (cross-border no longer only "after the MVP" in design; scheduling stays with the roadmap) |
 | D-079 | Bank boundary services are ACLs | Boundary services are named ACLs (`payment-hub-acl`, `core-acl`); the simulated bank is an ACL backend. Each ACL speaks the HORUS contract inside (`/hub/v1`, `/core/v1`) and has pluggable backends outside, selected per bank profile: `simulated` (the stateful test bank for development, tests and demos) and one backend per real system when a bank arrives (for example `t24`, `finacle`, `aci`). A capability matrix per backend decides how the ACL compensates or which feature toggles off (D-073). Replaces the "adapter" and "sim" wording of ADR-0004 and D-076 for the bank boundary; code renames follow with the next change to the affected services ([ADR-0008](adr/0008-channel-stops-at-payment-hub.md), "ACL contract and capability matrix") |
 
@@ -186,17 +186,38 @@ Decided by the product owner on 8 Dec 2026 after a brainstorm on payment domain 
 | D-051 reconciliation after the MVP | Amended: status matching with the hub only |
 | D-053 ISO decimals in rail adapters | Amended: beyond `payment-hub-acl` |
 | D-060 ops floor | Amended: minimal reconciliation becomes status matching; hold expiry under review |
-| D-061 core close-of-business | Under review (ADR-0008 Q3) |
+| D-061 core close-of-business | Superseded by D-081 |
 | D-062 bill settlement | Amended: the hub chooses the scheme |
 | D-063 inbound credits | Amended: credited by the hub and core; the digital bank alerts only |
 | D-068 reusable subprocesses | Amended: one hub submission stage instead of rail subprocesses |
 | D-070 G22 inbound `pacs.004` returns | Amended: the hub processes returns; the digital bank applies the return event |
-| D-071 G09b Money Lock | Amended, pending Q1: core lien, journey in the digital bank |
-| D-071 G16b Stand-In | Amended, pending Q1: moves to the core or hub; the channel behaves correctly during stand-in |
+| D-071 G09b Money Lock | Amended by D-080: core lien, journey in the digital bank |
+| D-071 G16b Stand-In | Amended by D-081: belongs to the core or hub; the channel behaves correctly during stand-in |
 | D-071 G18b recall `camt.056`/`camt.029` | Amended: recall request to the hub; scheme messages in the hub |
 | D-071 G25b `camt.053` match | Superseded: moves to the bank's hub or the later Payment Hub accelerator |
 | D-073 mandatory stages | Amended: earmark stage and hub submission stage; posting no longer mandatory |
 | D-075 Milestone 5 estimate | To be re-planned by the product manager |
+
+## Ledger and stand-in (9 Dec 2026)
+
+Decided by the product owner on 9 Dec 2026. They answer ADR-0008 Q1 and Q3. Detail: [ADR-0008](adr/0008-channel-stops-at-payment-hub.md).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-080 | Drop the ledger; thin register in `payments` | `ledger` leaves the digital bank. Holds are placed in the bank's core through `core-acl`. `payments` keeps a thin register: hold references, the idempotency keys we sent, and limit counters (with Money Lock request records and their core lien references). The register holds no balances and makes no postings. Accepts the proposed resolution of D-077 (ADR-0008 Q1); the three blocking ledger defects close as obsolete; the Ledger design is parked for model F and the Payment Hub accelerator. Amends D-002, D-049, D-060, D-071 (G09b), D-073 |
+| D-081 | Stand-In belongs to the bank | Stand-In while the core is closed for end of day belongs to the bank's hub or core, not to the digital bank. The digital bank does not stand in; it submits and shows the hub's answer. Supersedes D-061; answers ADR-0008 Q3; amends D-071 (G16b) and DBK-F-051 ("the channel behaves correctly when the bank is in stand-in") |
+
+### Decisions superseded or amended by D-080 and D-081
+
+| Earlier decision | Effect |
+|---|---|
+| D-002 sub-ledger beside the core | Amended: no sub-ledger in the digital bank (D-080) |
+| D-049 service catalogue | Amended: `ledger` leaves the catalogue (D-080) |
+| D-060 ops floor | Amended: hold expiry is a sweep of the register in `payments` (D-080) |
+| D-061 core close-of-business | Superseded by D-081 |
+| D-071 G09b Money Lock, G16b Stand-In | Amended: Money Lock is a core lien (D-080); Stand-In is the bank's (D-081) |
+| D-073 mandatory stages | Amended: the earmark stage calls `payments`, which calls `core-acl` (D-080) |
+| D-077 pause ledger fixes | Decided by D-080 |
 
 ## Parked
 
@@ -207,5 +228,5 @@ Decided by the product owner on 8 Dec 2026 after a brainstorm on payment domain 
 | Production-proof criteria | Post-MVP planning (D-041) |
 | Real core and partner bank | No date (D-009, D-013) |
 | HORUS Payment Hub accelerator | Built only when a bank without a hub needs it (D-076) |
-| Ledger for model F (fintech on a partner bank) | Design parked, not deleted (D-077 proposed resolution) |
+| Ledger for model F (fintech on a partner bank) | Design parked, not deleted (D-080) |
 | Scheduled Payment as committed MVP scope | Promoted into Slice 6 by D-072 (supersedes D-066) |
