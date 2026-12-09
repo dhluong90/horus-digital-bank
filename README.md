@@ -82,6 +82,10 @@ Only the edge (`http://localhost:8080`, PWA and API on one origin) and Keycloak 
 
 The Process Engine and Rule Engine (`io.github.dhluong90.bpm` 1.0.0, project `dhluong90/horus-Agentic-BPM`) are published as jars and poms attached to the GitHub release `v1.0.0`, not to a Maven registry. `tools/install-engines.sh` downloads them into the local Maven repository; CI and `make` run it first. Only `payment-process` depends on them (`process-engine-spring-boot-starter`, `rule-engine-spring-boot-starter`).
 
+### Maven download transport
+
+`.mvn/maven.config` sets `-Dmaven.resolver.transport=wagon`. The `spring-cloud-contract-maven-plugin` bundles its own copy of the Maven resolver HTTP transport. Once that plugin loads, Maven picks the bundled transport for downloads and stops with `ClassCastException: BasicAuthCache cannot be cast to AuthCache`. The plugin does not bundle the wagon transport, so Maven keeps its own. The crash only appears when an artifact must be downloaded: a warm `~/.m2` hides it, an empty one (as in CI) shows it.
+
 ### Demo passwords
 
 Compose uses demo passwords for a laptop. Set `POSTGRES_PASSWORD` and `SERVICE_DB_PASSWORD` in a git-ignored `.env` file to change them. No secret is committed.
