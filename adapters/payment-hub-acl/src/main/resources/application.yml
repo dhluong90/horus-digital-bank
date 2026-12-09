@@ -65,6 +65,14 @@ acl:
       recall-delay: 2s
       proxy-lookup-ttl: 5m
       zone: Asia/Singapore
+      # One set of books with the simulated core (#348); simulator-only, never in a bank profile.
+      core-link:
+        enabled: ${ACL_SIMULATOR_CORE_LINK_ENABLED:false}
+        base-url: ${ACL_SIMULATOR_CORE_LINK_BASE_URL:http://localhost:8091}
+        timeout: ${ACL_SIMULATOR_CORE_LINK_TIMEOUT:2s}
+        token-uri: ${ACL_SIMULATOR_CORE_LINK_TOKEN_URI:}
+        client-id: ${ACL_SIMULATOR_CORE_LINK_CLIENT_ID:acl-demo}
+        client-secret: ${ACL_SIMULATOR_CORE_LINK_CLIENT_SECRET:}
       proxies:
         - { type: MOBILE, value: "+6591234567", masked-name: "T** M** L**", bank-code: DBSSSGSG }
         - { type: MOBILE, value: "+6598765432", masked-name: "P***** S***", bank-code: OCBCSGSG }
