@@ -32,8 +32,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -241,26 +243,33 @@ class OrderV2LimitTest {
         assertThat(events("payments.limit.released.v1")).isEqualTo(1);
     }
 
+    /**
+     * Runs each reservation on its own platform thread and releases them together at a barrier. The shared common pool is
+     * not used: on a small CI runner it may not give the second task a thread while the first one blocks at the barrier.
+     */
     private List<Object> reserveTogether(String... paymentIds) throws Exception {
         CyclicBarrier start = new CyclicBarrier(paymentIds.length);
-        List<CompletableFuture<Object>> runs = new ArrayList<>();
-        for (String id : paymentIds) {
-            runs.add(CompletableFuture.supplyAsync(() -> {
-                try {
-                    start.await(10, TimeUnit.SECONDS);
-                    return reserve(id, SGD_250, SGD_600);
-                } catch (LimitExceeded e) {
-                    return e;
-                } catch (Exception e) {
-                    throw new IllegalStateException(e);
-                }
-            }));
+        ExecutorService threads = Executors.newFixedThreadPool(paymentIds.length);
+        try {
+            List<Future<Object>> runs = new ArrayList<>();
+            for (String id : paymentIds) {
+                runs.add(threads.submit(() -> {
+                    start.await(30, TimeUnit.SECONDS);
+                    try {
+                        return reserve(id, SGD_250, SGD_600);
+                    } catch (LimitExceeded e) {
+                        return e;
+                    }
+                }));
+            }
+            List<Object> outcomes = new ArrayList<>();
+            for (Future<Object> run : runs) {
+                outcomes.add(run.get(60, TimeUnit.SECONDS));
+            }
+            return outcomes;
+        } finally {
+            threads.shutdownNow();
         }
-        List<Object> outcomes = new ArrayList<>();
-        for (CompletableFuture<Object> run : runs) {
-            outcomes.add(run.get(30, TimeUnit.SECONDS));
-        }
-        return outcomes;
     }
 
     /** A clock the test moves forward; shared with the application through a primary bean. */
