@@ -1,7 +1,6 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
 import com.horus.bap.commons.web.ServiceTokenProvider;
-import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
@@ -19,22 +18,6 @@ public class RestPaymentsGateway implements PaymentsGateway {
     public RestPaymentsGateway(RestClient.Builder builder, DownstreamProperties props, ServiceTokenProvider tokens) {
         this.client = HttpSupport.client(builder, props.paymentsUrl(), props);
         this.tokens = tokens;
-    }
-
-    record OrderBody(String paymentId, String paymentType, String partyId, String debtorAccountId, String creditorAccountId,
-                     MoneyDto instructedAmount, String remittanceInformation, String endToEndId, String uetr) {
-    }
-
-    record Complete(String holdId, String journalId) {
-    }
-
-    record Reject(String reasonCode, String reasonMessage) {
-    }
-
-    record OrderReply(String paymentId, String status, MoneyDto projectedDailyTotal) {
-        Order toOrder() {
-            return new Order(paymentId, status, projectedDailyTotal == null ? null : projectedDailyTotal.toMoney());
-        }
     }
 
     record ProxyLookupReply(String lookupId, String partyId, String proxyType, String proxyValue,
@@ -56,22 +39,6 @@ public class RestPaymentsGateway implements PaymentsGateway {
         Biller toBiller() {
             return new Biller(billerCode, billerName, settlementMode, settlementAccountId, settlementBankCode, referenceRegex, status);
         }
-    }
-
-    @Override
-    public Order createOrder(String tenantId, String key, NewOrder o) {
-        return post("/api/v1/payment-orders", tenantId, key, new OrderBody(o.paymentId(), o.paymentType(), o.partyId(), o.debtorAccountId(),
-                o.creditorAccountId(), MoneyDto.of(o.amount()), o.remittanceInformation(), o.endToEndId(), o.uetr()));
-    }
-
-    @Override
-    public Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
-        return post("/api/v1/payment-orders/" + paymentId + ":complete", tenantId, key, new Complete(holdId, journalId));
-    }
-
-    @Override
-    public Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
-        return post("/api/v1/payment-orders/" + paymentId + ":reject", tenantId, key, new Reject(reasonCode, reasonMessage));
     }
 
     @Override
@@ -134,17 +101,5 @@ public class RestPaymentsGateway implements PaymentsGateway {
         } catch (RuntimeException ignored) {
             return null;
         }
-    }
-
-    private Order post(String path, String tenantId, String key, Object body) {
-        OrderReply r = HttpSupport.call("payments", () -> client.post().uri(path)
-                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key))
-                .body(body).retrieve().onStatus(s -> s.value() == 409, (rq, rs) -> {
-                    throw new DownstreamUnavailableException("payments is busy with the same request", null);
-                }).body(OrderReply.class));
-        if (r == null) {
-            throw new DownstreamUnavailableException("payments returned no body", null);
-        }
-        return r.toOrder();
     }
 }
