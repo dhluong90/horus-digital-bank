@@ -370,6 +370,132 @@
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
       }
+    },
+    {
+      "name": "svc:payment-hub-acl.read",
+      "protocol": "openid-connect",
+      "description": "payment-hub-acl contract scope (#269): status, recalls, proxy lookups, availability.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-hub-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-hub-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payment-hub-acl.write",
+      "protocol": "openid-connect",
+      "description": "payment-hub-acl contract scope (#269): submit and recall payment orders.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-hub-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-hub-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payment-hub-acl.simulate",
+      "protocol": "openid-connect",
+      "description": "Control API of the simulated hub (#269). Demo and test clients only.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-hub-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-hub-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:core-acl.read",
+      "protocol": "openid-connect",
+      "description": "core-acl contract scope (#269): accounts and holds by reference.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-core-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "core-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:core-acl.write",
+      "protocol": "openid-connect",
+      "description": "core-acl contract scope (#269): place and release holds.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-core-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "core-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:core-acl.simulate",
+      "protocol": "openid-connect",
+      "description": "Control API of the simulated core (#269). Demo and test clients only.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-core-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "core-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -541,6 +667,42 @@
         "svc:iam.read",
         "svc:iam.write",
         "svc:on-behalf"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "acl-demo",
+      "name": "Demo script for the simulated core and hub (service token)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${ACL_DEMO_CLIENT_SECRET:horus-acl-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "svc:payment-hub-acl.read",
+        "svc:payment-hub-acl.write",
+        "svc:payment-hub-acl.simulate",
+        "svc:core-acl.read",
+        "svc:core-acl.write",
+        "svc:core-acl.simulate"
       ],
       "optionalClientScopes": []
     }

@@ -1,0 +1,48 @@
+package com.horus.bap.coreacl.adapter.out.simulated;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import java.time.LocalDate;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * The {@code simulated} core backend (D-079). Used only when {@code acl.core.backend=simulated}. Every tenant starts with
+ * the same seeded accounts; the control API changes one tenant's copy.
+ *
+ * @param controlEnabled    expose the control API under {@code /core/v1/simulator}; tests and demos only, never in a bank profile
+ * @param nativeIdempotency default capability 2: the core deduplicates on our key (false is the "old core" mode)
+ * @param businessDate      the core's business date; null follows the calendar date in the bank's time zone
+ * @param zone              the bank's time zone
+ * @param accounts          the seeded accounts, the same as the demo core's seed
+ */
+@Validated
+@ConfigurationProperties("acl.core.simulated")
+public record SimulatedCoreProperties(boolean controlEnabled, Boolean nativeIdempotency, LocalDate businessDate,
+                                      java.time.ZoneId zone, @Valid List<Account> accounts) {
+
+    public SimulatedCoreProperties {
+        nativeIdempotency = nativeIdempotency == null || nativeIdempotency;
+        zone = zone == null ? java.time.ZoneId.of("Asia/Singapore") : zone;
+        accounts = accounts == null ? List.of() : List.copyOf(accounts);
+    }
+
+    /**
+     * @param id           core account id, for example 100-200001-1
+     * @param currency     ISO 4217 code
+     * @param balanceMinor ledger balance in minor units
+     * @param status       ACTIVE, DORMANT, RESTRICTED or CLOSED
+     * @param restrictions DEBIT_BLOCKED, CREDIT_BLOCKED, DIGITAL_DEBIT_BLOCKED, LIEN_PRESENT
+     */
+    public record Account(@NotBlank String id, @NotBlank String currency, @NotNull @PositiveOrZero Long balanceMinor,
+                          String status, List<String> restrictions) {
+
+        public Account {
+            status = status == null ? "ACTIVE" : status;
+            restrictions = restrictions == null ? List.of() : List.copyOf(restrictions);
+        }
+    }
+}

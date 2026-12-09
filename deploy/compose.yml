@@ -175,6 +175,58 @@ services:
       <<: *health
       start_period: 20s
 
+  # Anti-corruption layers to the bank's core and payment hub (ADR-0008, D-079), on their simulated backends.
+  # ACL_CORE_BACKEND and ACL_PAYMENT_HUB_BACKEND mirror acl.core.backend and acl.paymentHub.backend in
+  # profiles/bank-a/profile.yaml; tools/apply-profile.sh --check rejects a backend that is not known. Change both together.
+  # The control API is on for the laptop demo only; tools/demo-acl.sh drives it.
+  core-acl:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { MODULE_DIR: adapters/core-acl }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/core_acl
+      DB_USER: core_acl
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      ACL_CORE_BACKEND: simulated
+      ACL_SIMULATOR_CONTROL_ENABLED: "true"
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
+    ports: ["127.0.0.1:8091:8091"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8091/actuator/health/readiness"]
+      <<: *health
+      start_period: 20s
+
+  payment-hub-acl:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.service
+      args: { MODULE_DIR: adapters/payment-hub-acl }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/payment_hub
+      DB_USER: payment_hub
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      KAFKA_BOOTSTRAP: kafka:9092
+      ACL_PAYMENT_HUB_BACKEND: simulated
+      ACL_SIMULATOR_CONTROL_ENABLED: "true"
+      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
+    ports: ["127.0.0.1:8092:8092"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8092/actuator/health/readiness"]
+      <<: *health
+      start_period: 20s
+
   payments:
     <<: *service
     build:

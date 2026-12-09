@@ -1,0 +1,52 @@
+package com.horus.bap.paymenthubacl.adapter.out.simulated;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * The {@code simulated} hub backend (D-079). Used only when {@code acl.payment-hub.backend=simulated}.
+ *
+ * @param controlEnabled    expose the control API under {@code /hub/v1/simulator}; tests and demos only, never in a bank profile
+ * @param statusPush        default capability: push statuses (false is poll-only mode)
+ * @param honoursValidUntil default capability: the hub refuses an order it first sees after {@code validUntil}
+ * @param consumesHold      default capability: the hub consumes the channel hold named by {@code holdReference}
+ * @param stepDelay         time between two statuses of one order (ACTC, ACCP, ACSP, ACSC)
+ * @param lateDelay         when the final status comes in the LATE_STATUS case; longer than the channel's status timer (20 s)
+ * @param recallDelay       time before the scheme answers a recall request
+ * @param proxyLookupTtl    how long a proxy lookup id stays valid
+ * @param zone              the bank's time zone, for business dates and hub references
+ * @param proxies           the seeded PayNow directory
+ */
+@Validated
+@ConfigurationProperties("acl.payment-hub.simulated")
+public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold,
+                                     Duration stepDelay, Duration lateDelay, Duration recallDelay, Duration proxyLookupTtl,
+                                     ZoneId zone, @Valid List<Proxy> proxies) {
+
+    public SimulatedHubProperties {
+        statusPush = statusPush == null || statusPush;
+        honoursValidUntil = honoursValidUntil == null || honoursValidUntil;
+        consumesHold = consumesHold == null || consumesHold;
+        stepDelay = stepDelay == null ? Duration.ofMillis(500) : stepDelay;
+        lateDelay = lateDelay == null ? Duration.ofSeconds(30) : lateDelay;
+        recallDelay = recallDelay == null ? Duration.ofSeconds(2) : recallDelay;
+        proxyLookupTtl = proxyLookupTtl == null ? Duration.ofMinutes(5) : proxyLookupTtl;
+        zone = zone == null ? ZoneId.of("Asia/Singapore") : zone;
+        proxies = proxies == null ? List.of() : List.copyOf(proxies);
+    }
+
+    /**
+     * @param type       MOBILE, NRIC, UEN, VPA or FOREIGN_MOBILE
+     * @param value      the proxy, for example +6591234567
+     * @param maskedName the name the customer sees before confirming
+     * @param bankCode   the creditor's bank
+     */
+    public record Proxy(@NotBlank String type, @NotBlank String value, @NotBlank String maskedName, @NotNull String bankCode) {
+    }
+}

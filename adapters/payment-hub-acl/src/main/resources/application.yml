@@ -1,0 +1,71 @@
+server:
+  port: ${PORT:8092}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+spring:
+  application:
+    name: payment-hub-acl
+  jackson:
+    default-property-inclusion: non_null
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payment_hub}?currentSchema=payment_hub
+    username: ${DB_USER:payment_hub}
+    password: ${DB_PASSWORD:horus-demo}
+  flyway:
+    schemas: payment_hub
+    default-schema: payment_hub
+    create-schemas: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+
+horus:
+  security:
+    enabled: ${HORUS_SECURITY_ENABLED:true}
+    issuer: ${OIDC_ISSUER:}
+    jwks-uri: ${OIDC_JWKS_URI:}
+    audience: ${OIDC_AUDIENCE:payment-hub-acl}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-svc,acl-demo}
+  events:
+    topic: payment-hub-acl.events.v1
+    source: /horus/dbk/payment-hub-acl
+    outbox-table: pha_outbox
+    relay-enabled: ${EVENTS_RELAY_ENABLED:true}
+
+# acl.paymentHub of the bank profile (D-079).
+acl:
+  payment-hub:
+    service: payment-hub-acl
+    backend: ${ACL_PAYMENT_HUB_BACKEND:simulated}
+    valid-until-grace: ${ACL_PAYMENT_HUB_VALID_UNTIL_GRACE:60s}
+    poll-interval: ${ACL_PAYMENT_HUB_POLL_INTERVAL:2s}
+    poll-max-interval: ${ACL_PAYMENT_HUB_POLL_MAX_INTERVAL:5m}
+    push-recheck: ${ACL_PAYMENT_HUB_PUSH_RECHECK:10m}
+    poll-batch: ${ACL_PAYMENT_HUB_POLL_BATCH:100}
+    simulated:
+      control-enabled: ${ACL_SIMULATOR_CONTROL_ENABLED:false}
+      status-push: true
+      honours-valid-until: true
+      consumes-hold: true
+      step-delay: ${ACL_SIMULATOR_STEP_DELAY:500ms}
+      late-delay: ${ACL_SIMULATOR_LATE_DELAY:30s}
+      recall-delay: 2s
+      proxy-lookup-ttl: 5m
+      zone: Asia/Singapore
+      proxies:
+        - { type: MOBILE, value: "+6591234567", masked-name: "T** M** L**", bank-code: DBSSSGSG }
+        - { type: MOBILE, value: "+6598765432", masked-name: "P***** S***", bank-code: OCBCSGSG }
+        - { type: UEN, value: "201912345K", masked-name: "H**** C**** P** L**", bank-code: UOVBSGSG }
