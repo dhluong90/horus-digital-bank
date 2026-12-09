@@ -54,6 +54,8 @@ OK: /process/v1/ping is 404 at the edge
 
 The scripted demo is in [docs/demo/POC-DEMO.md](docs/demo/POC-DEMO.md).
 
+`tools/smoke.sh` and the milestone scripts (`tools/demo-m0.sh`) do not start the stack; they call a stack that is already running. `make demo` starts it and runs the smoke calls, then run `tools/demo-m0.sh`. CI does the same on a fresh runner in `.github/workflows/demo.yml` for pull requests that touch payments, the payment process, adapters, profiles or `deploy/`, and keeps the logs as the `demo-logs` artifact. A new milestone adds its script to `DEMO_SCRIPTS` in that file; a manual run takes the script name (Actions, demo, Run workflow).
+
 | Command | What it does |
 |---|---|
 | `make build` | Compiles and runs every unit test (`mvn verify`) |

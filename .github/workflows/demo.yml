@@ -1,0 +1,81 @@
+name: demo
+
+# Brings the compose stack up on a fresh runner, then runs the smoke calls and the milestone demo script(s).
+# Runs only when payments, the payment process, adapters, profiles or deploy files change, so docs-only pull requests skip it.
+on:
+  pull_request:
+    paths: &paths
+      - 'services/payments/**'
+      - 'process/payment-process/**'
+      - 'adapters/**'
+      - 'profiles/**'
+      - 'deploy/**'
+      - 'tools/smoke.sh'
+      - 'tools/demo-*.sh'
+      - '.github/workflows/demo.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      demo_script:
+        description: 'Demo script to run after the smoke calls (default: the list in DEMO_SCRIPTS)'
+        required: false
+        default: ''
+
+concurrency:
+  group: demo-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Space-separated. Each milestone appends its own script here, for example "tools/demo-m0.sh tools/demo-m1.sh".
+  DEMO_SCRIPTS: tools/demo-m0.sh
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the jars and the PWA bundle
+        run: make jars web
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Start the stack and wait until every container is healthy
+        run: |
+          mkdir -p demo-logs
+          docker compose -f deploy/compose.yml up -d --build --wait --wait-timeout 300 2>&1 | tee demo-logs/up.log
+          docker compose -f deploy/compose.yml ps | tee demo-logs/ps.log
+      - name: Smoke calls
+        run: tools/smoke.sh 2>&1 | tee demo-logs/smoke.log
+      - name: Milestone demo
+        run: |
+          set -o pipefail
+          for s in ${{ inputs.demo_script || env.DEMO_SCRIPTS }}; do
+            echo "== $s"
+            "$s" 2>&1 | tee "demo-logs/$(basename "$s" .sh).log"
+          done
+      - name: Collect container logs
+        if: always()
+        run: docker compose -f deploy/compose.yml logs --no-color > demo-logs/containers.log 2>&1 || true
+      - name: Upload the demo logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-logs
+          path: demo-logs/
+          retention-days: 14
+      - name: Stop the stack
+        if: always()
+        run: docker compose -f deploy/compose.yml down -v
