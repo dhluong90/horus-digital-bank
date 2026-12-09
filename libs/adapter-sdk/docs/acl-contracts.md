@@ -26,17 +26,19 @@ Every backend maps its hub's or core's codes to one canonical HORUS code and pas
 | `CREDITOR_ADDRESS_MISSING` | `BE04` | MissingCreditorAddress | Submit `422` (SWIFT) | The recipient's address is needed |
 | `INVALID_DATE` | `DT01` | InvalidDate | Submit `422` | The payment date is not valid |
 | `INVALID_MESSAGE` | `FF01` | InvalidFileFormat | Submit `422`, `rejected` | A technical error; nothing was sent |
-| `REGULATORY_REASON` | `RR04` | RegulatoryReason | `rejected` | The payment could not be processed (no tipping-off) |
+| `REGULATORY_REASON` | `RR04` | RegulatoryReason | `rejected` | Generic `PAYMENT_BLOCKED` text only (no tipping-off) |
 | `CREDITOR_AGENT_TIMEOUT` | `AB01`, `AB05`, `AB06` | AbortedClearingTimeout, TimeoutCreditorAgent, TimeoutInstructedAgent | `rejected` | The recipient's bank did not answer in time |
 | `CREDITOR_AGENT_OFFLINE` | `AB08` | OfflineCreditorAgent | `rejected` | The recipient's bank is not available |
 | `CUT_OFF_PASSED` | none (HORUS; mapped from the vendor's cut-off codes) | | Submit `422`, `rejected` | Too late for today's cut-off |
-| `FRAUD_SUSPECTED` | `FRAD`, `FR01` | FraudulentOrigin, Fraud | `rejected`, recall reason | The payment was stopped for your protection |
+| `FRAUD_SUSPECTED` | `FRAD`, `FR01` | FraudulentOrigin, Fraud | `rejected`, recall reason | Generic `PAYMENT_BLOCKED` text only (no tipping-off) |
 | `REQUESTED_BY_CUSTOMER` | `CUST` | RequestedByCustomer | Recall reason, `returned` | Returned at the request of a customer |
 | `TECHNICAL_PROBLEM` | `TECH`, `MS03` | TechnicalProblem, NotSpecifiedReasonAgentGenerated | Recall reason, `rejected` | A technical problem at a bank |
-| `NOT_RECEIVED_BY_HUB` | none (HORUS) | | `payments.order.failed.v1` after a final `NOT_FOUND` (D-083) | Your bank never received the payment; no money moved |
+| `NOT_RECEIVED_BY_HUB` | none (HORUS) | | `payments.order.failed.v1` after a `NOT_FOUND` with `final: true`, given only where the hub honours `validUntil` or the ACL never forwarded the order (D-083) | Your bank never received the payment; no money moved |
 | `VALID_UNTIL_PASSED` | none (HORUS) | | Submit `422` | The payment reached the bank too late and was not sent |
 | `NOT_SPECIFIED` | `NARR`, `MS02` | Narrative, NotSpecifiedReasonCustomerGenerated | `rejected`, `returned` | The payment could not be completed |
 | `UNMAPPED` | any code with no row | | `rejected`, `returned` | The payment could not be completed |
+
+**No tipping-off.** Every backend table maps sanctions, regulatory and fraud codes (`RR04`, sanctions holds, `FRAD`, `FR01`, and any vendor code with that meaning) to `REGULATORY_REASON` or `FRAUD_SUSPECTED`, and the notification rule set shows both only as the generic `PAYMENT_BLOCKED` text, as `pay-screening-v1` already does. A new vendor code of that kind is never mapped to a specific text.
 
 Recall reasons sent on `POST /hub/v1/payment-orders/{endToEndId}:recall` are the camt.056 codes `DUPL`, `FRAD`, `TECH`, `CUST`, `AC03` and `AM09`; answers come back with the canonical code above.
 
@@ -47,11 +49,12 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 | # | Capability | ACL | When the backend lacks it, the ACL... | Feature toggled off when it cannot compensate | `simulated` |
 |---|---|---|---|---|---|
 | 1 | Status push (webhook or queue) | hub | Polls `GET` status on the profile's interval until a final status and emits the same events | None | Yes; a poll-only mode is a control setting |
-| 2 | Native idempotency (key or dedup on our end-to-end id) | hub, core | Writes our reference to its message log before the call and queries status before any retry; never resends blind | If there is no status query either: a timed-out submission goes to the four-eyes repair queue | Yes; an "old core" mode without it is a control setting |
+| 2 | Native idempotency (key or dedup on our end-to-end id) | hub, core | Writes our reference to its message log before the call and never resends a submission: a timeout is resolved by status query only. Only a backend with this capability may be resent to by the ACL, and never after `validUntil` | If there is no status query either: a timed-out submission goes to the four-eyes repair queue | Yes; an "old core" mode without it is a control setting |
 | 3 | Status query by our reference | hub | None; required for the MVP | The bank cannot go live on the instant path | Yes |
-| 4 | Honours `validUntil` (D-083) | hub | Refuses on the hub's behalf any submission it first sends after `validUntil`; records `validUntil` before forwarding | If neither: unresolved orders go to the four-eyes repair queue instead of failing as `NOT_RECEIVED_BY_HUB` | Yes |
-| 5 | Pending status (`PDNG`) and availability | hub | Answers availability from the bank's published windows; without `PDNG` the order stays `ROUTED` until the next status | None | Yes; an end-of-day window is a control setting |
+| 4 | Honours `validUntil` (D-083) as a receipt deadline | hub | Records `validUntil` before forwarding and never forwards (first send or resend) after it. It never answers `NOT_FOUND` as final for a submission it forwarded: a submission sent in time can still land at the hub later (a call that timed out after receipt, an inbound queue, store-and-forward) | Final "not found": unresolved orders go to the four-eyes repair queue instead of `FAILED` with `NOT_RECEIVED_BY_HUB` | Yes; a "does not honour" mode is a control setting |
+| 5 | Pending status (`PDNG`) and availability | hub | Answers availability from the bank's published windows; without `PDNG` the order stays `ROUTED` (or `UNKNOWN`) until the next status. With it, `PDNG` (acknowledgement, event or query) moves the order to `ROUTED` with `hubPending`, ranks equal to `ACCP`, and a later `ACCP`, `ACSP`, `ACSC` or `RJCT` still applies | None | Yes; an end-of-day window is a control setting |
 | 6 | Holds or earmark API | core | Leaves the funds check to the hub (pattern A) | Channel hold for approval-pending and future-dated orders (pattern B) | Yes |
+| 6a | Hub consumes a channel hold (`holdReference` on the submission) | hub | `payments` releases the channel hold once the hub accepts the order (`ACCP`), so the customer is not earmarked twice | Pattern B for that hub, if its funds check counts our hold against the same order [VERIFY per bank] | Yes; a "cannot consume" mode is a control setting |
 | 7 | Hold query by reference | core | Keeps the hold reference in the `payments` register and never retries a place blind; a `504` goes to repair | Pattern B | Yes |
 | 8 | Money Lock lien with a release restriction | core | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) | Yes (later operation) |
 | 9 | Reason codes | hub, core | Maps vendor codes in a backend table (section 1); unknown codes become `UNMAPPED` and are logged | None | ISO 20022 codes, mapped by the same table |
@@ -61,4 +64,4 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 
 ## 3. Controls of the `simulated` backends
 
-The `simulated` backends serve exactly the contracts above. A separate control API, for tests and demos only and never selected by a bank profile, scripts the cases of the payment flow design section 7.8 per `endToEndId` or per time window: late, lost, duplicate and out-of-order statuses; a submit that times out but was received; "not found" before and after `validUntil`; `PDNG` during an end-of-day window; a return after settlement. Its contract is part of the simulated backend issue (#269), not of this contract set.
+The `simulated` backends serve exactly the contracts above. A separate control API, for tests and demos only and never selected by a bank profile, scripts the cases of the payment flow design section 7 item 10 per `endToEndId` or per time window: late, lost, duplicate and out-of-order statuses; a submit that times out but was received; "not found" before and after `validUntil`, with a hub that does and does not honour `validUntil`; `PDNG` as acknowledgement, event or query answer during an end-of-day window, followed by `ACCP`, `ACSC` or `RJCT`; a return after settlement. Its contract is part of the simulated backend issue (#269), not of this contract set.

@@ -39,6 +39,8 @@ channels:
         $ref: '#/components/messages/OrderRouted'
       OrderHubPending:
         $ref: '#/components/messages/OrderHubPending'
+      OrderHubResumed:
+        $ref: '#/components/messages/OrderHubResumed'
       OrderSent:
         $ref: '#/components/messages/OrderSent'
       OrderSettled:
@@ -269,7 +271,7 @@ components:
     OrderRouted:
       name: payments.order.routed.v1
       title: The hub accepted the order
-      summary: AUTHORISED or UNKNOWN to ROUTED, from payment-hub.payment.accepted.v1 or a status query.
+      summary: AUTHORISED or UNKNOWN to ROUTED, from payment-hub.payment.accepted.v1 or pending.v1 (ACCP or PDNG) or a status query. data.hubPending is true on PDNG.
       contentType: application/json
       bindings:
         kafka:
@@ -293,7 +295,7 @@ components:
     OrderHubPending:
       name: payments.order.hub-pending.v1
       title: The hub holds the order pending
-      summary: From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). No state change; the app shows queued by your bank.
+      summary: From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). The order is ROUTED with hubPending true (after routed.v1 when it came from AUTHORISED or UNKNOWN). payment-process swaps the status timer for the stand-in deadline; the app shows queued by your bank.
       contentType: application/json
       bindings:
         kafka:
@@ -312,6 +314,30 @@ components:
               type:
                 type: string
                 const: payments.order.hub-pending.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderHubResumed:
+      name: payments.order.hub-resumed.v1
+      title: The hub released a pending order
+      summary: ACCP after PDNG. The order stays ROUTED with hubPending false; payment-process re-arms the status timer.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.hub-resumed.v1
               data:
                 $ref: '#/components/schemas/Order'
     OrderSent:
@@ -365,7 +391,7 @@ components:
     OrderFailed:
       name: payments.order.failed.v1
       title: The hub refused or rejected the order, or never received it
-      summary: AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED, with the canonical reasonCode; NOT_RECEIVED_BY_HUB when a status query finds nothing after validUntil (D-083). Compensation follows.
+      summary: AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED, with the canonical reasonCode; NOT_RECEIVED_BY_HUB when a status query answers NOT_FOUND with final true (after validUntil plus the grace, only where the hub honours validUntil, D-083). Compensation follows. A hub reject is final; a retry is a new order.
       contentType: application/json
       bindings:
         kafka:
@@ -582,6 +608,9 @@ components:
         hubStatus:
           type: string
           description: Last hub status applied (ACTC, ACCP, PDNG, ACSP, ACSC, RJCT, RETURNED, NOT_FOUND)
+        hubPending:
+          type: boolean
+          description: True while the order is ROUTED and the hub reports it pending (PDNG, stand-in); cleared by a later ACCP (hub-resumed.v1)
         isoReasonCode:
           type: string
           description: ISO 20022 code that reasonCode was mapped from, when there is one

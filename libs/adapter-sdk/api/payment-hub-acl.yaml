@@ -17,10 +17,18 @@ info:
     - Submit is "accept and acknowledge", never "wait for settlement". It answers `202` with the hub
       reference, `422` with a canonical reason, or `504 HUB_TIMEOUT`, which means the outcome is not known.
     - `Idempotency-Key` on submit is the `paymentId`. One payment is submitted once, ever. After a `504`
-      the caller queries status and never resubmits (PAY-R-020).
-    - Every submission carries `validUntil` (D-083). The hub, or the ACL on its behalf, refuses a submission
-      it first sees after that time, so a status query answering `NOT_FOUND` with `final: true` is a safe,
-      final failure (`NOT_RECEIVED_BY_HUB`).
+      the caller queries status and never resubmits (PAY-R-020). A reject (`422` or `RJCT`) is final for
+      that payment; a retry is a new payment with a new `paymentId` (clarification of D-082).
+    - Every submission carries `validUntil` (D-083), a receipt deadline, not an execution deadline. The ACL
+      never sends a submission after it, and resends to its backend only when the backend declares native
+      idempotency on our key or end-to-end id. `NOT_FOUND` is `final: true` only after `validUntil` plus the
+      clock-skew grace, and only when the backend declares that its hub honours `validUntil` or the ACL
+      never forwarded the submission (`submissionSeen: false`). Otherwise `NOT_FOUND` is `final: false` and
+      the caller sends the order to the four-eyes repair queue at its resolution deadline.
+    - `PDNG` (stand-in, store-and-forward) proves the hub has the order. It ranks equal to `ACCP`; a later
+      `ACCP`, `ACSP`, `ACSC` or `RJCT` still applies.
+    - Reason codes for sanctions, regulatory and fraud refusals (`REGULATORY_REASON`, `FRAUD_SUSPECTED`)
+      are shown to the customer only as the generic `PAYMENT_BLOCKED` text; no text may tip off.
     - Reason codes are the canonical HORUS codes, each with the ISO 20022 code it came from
       (`libs/adapter-sdk/docs/acl-contracts.md`).
     - No call is made inside an open database transaction (T-07).
@@ -44,7 +52,8 @@ paths:
         Hands one payment to the bank's hub and returns as soon as the hub acknowledges it (default ACL
         timeout 5 s). The ACL writes the submission to its message log, with `validUntil`, before it calls
         the hub. A replay with the same key and body returns the first answer: the same `202` with the same
-        hub reference, or the same `422`.
+        hub reference, or the same `422`. The ACL never forwards a submission after `validUntil` (it answers
+        `422 VALID_UNTIL_PASSED`), and never resends one to a backend without native idempotency.
       security:
         - oidc:
             - hub:write
@@ -101,11 +110,15 @@ paths:
       summary: Query the hub status of a payment order
       description: |
         The authoritative read after a timeout or a lost event. Returns the same fields as the hub events.
-        When the hub does not know the order, the answer is `200` with `hubStatus: NOT_FOUND`: `final` is
-        true once the `validUntil` the ACL recorded has passed, because the hub refuses the order after that.
-        If the ACL holds no record of the submission at all (`submissionSeen: false`), nothing was forwarded;
-        the caller may treat `NOT_FOUND` as final once its own `validUntil` has passed, because the ACL refuses
-        any submission it first sees after `validUntil`.
+        When the hub does not know the order, the answer is `200` with `hubStatus: NOT_FOUND`. `final` is
+        true only after the recorded `validUntil` plus the clock-skew grace (profile, default 60 s; the hub's
+        clock where it reports one), and only when the backend declares the capability "honours
+        `validUntil`", because only then does the hub refuse an order it first sees later. Without that
+        capability `final` stays false: a submission sent before `validUntil` can still land at the hub (a
+        call that timed out after receipt, an inbound queue, store-and-forward during core end of day), and
+        the caller sends the order to the four-eyes repair queue instead (D-083). If the ACL holds no record
+        of the submission at all (`submissionSeen: false`), nothing was forwarded, and `final` is true after
+        `validUntil` plus the grace whatever the backend, because the ACL forwards nothing after `validUntil`.
       security:
         - oidc:
             - hub:read
@@ -434,8 +447,9 @@ components:
         The hub's status, named after ISO 20022 pain.002 where one exists. ACTC technically accepted;
         ACCP accepted; PDNG pending (for example stand-in or store-and-forward during core end of day);
         ACSP in settlement; ACSC settled; RJCT rejected; RETURNED returned after settlement; NOT_FOUND the hub
-        does not know the order. Rank for out-of-order handling: ACTC < ACCP < PDNG < ACSP < ACSC; RJCT is
-        final before settlement; RETURNED only after ACSC.
+        does not know the order. Rank for out-of-order handling: ACTC < ACCP = PDNG < ACSP < ACSC; between
+        ACCP and PDNG the higher hubSequence (else the later statusAt) wins; RJCT is final before settlement;
+        RETURNED only after ACSC. PDNG proves the hub has the order.
       enum:
         - ACTC
         - ACCP
@@ -497,7 +511,7 @@ components:
         uetr:
           type: string
           format: uuid
-          description: Minted by the digital bank; carried unchanged unless the hub mints its own and returns it.
+          description: Minted by the digital bank; carried unchanged unless the hub mints its own and returns it, in which case the ACL records the hub's UETR against paymentId.
         serviceLevel:
           $ref: '#/components/schemas/ServiceLevel'
         amount:
@@ -509,7 +523,13 @@ components:
         validUntil:
           type: string
           format: date-time
-          description: The hub refuses this submission if it first sees it after this time (D-083). Profile default 15 minutes after submission for INSTANT.
+          description: |
+            Receipt deadline, not an execution deadline (D-083). A hub that honours it refuses this submission
+            if it first sees it after this time, but may execute an order it received in time later (for
+            example after store-and-forward during core end of day). The ACL never forwards after it. Profile
+            defaults: INSTANT and XB_PAYNOW 15 minutes after submission; HIGH_VALUE, GIRO and SWIFT the cut-off
+            of the requested execution date. When `fxQuoteId` is set it is never later than the quote's expiry,
+            so a late receipt never executes at a stale rate.
         debtor:
           $ref: '#/components/schemas/Debtor'
         creditor:
@@ -524,7 +544,14 @@ components:
         fxQuoteId:
           type: string
           maxLength: 64
-          description: Firm FX quote taken before the customer confirmed (D-078).
+          description: Firm FX quote taken before the customer confirmed (D-078). The hub rejects an expired quote id.
+        holdReference:
+          type: string
+          maxLength: 64
+          description: |
+            Core reference of the channel hold placed through core-acl (pattern B, D-080). A hub that can
+            consume it does so when it debits. A backend that cannot declares so in its capability matrix, and
+            `payments` releases the hold once the hub accepts the order, so the customer is not earmarked twice.
         channelContext:
           $ref: '#/components/schemas/ChannelContext'
       example:
@@ -698,7 +725,7 @@ components:
           $ref: '#/components/schemas/HubStatus'
         final:
           type: boolean
-          description: True for ACSC, RJCT, RETURNED, and NOT_FOUND once validUntil has passed. A return can still follow ACSC; it arrives as an event.
+          description: True for ACSC, RJCT and RETURNED. True for NOT_FOUND only after validUntil plus the clock-skew grace, and only when the backend honours validUntil or submissionSeen is false; otherwise false (D-083). A return can still follow ACSC; it arrives as an event.
         submissionSeen:
           type: boolean
           description: False when the ACL holds no record of a submission for this endToEndId.
@@ -728,7 +755,7 @@ components:
         submissionSeen: true
         reasonCode: NOT_RECEIVED_BY_HUB
         validUntil: '2026-12-09T09:27:45Z'
-        statusAt: '2026-12-09T09:28:10Z'
+        statusAt: '2026-12-09T09:29:10Z'
     RecallRequest:
       type: object
       required:

@@ -11,7 +11,8 @@ info:
     that does not is polled by the ACL. The ACL stores the hub's message id in its inbox, the message log
     row and the outbox row in one transaction, and only then acknowledges the hub's webhook. Delivery is
     at least once: consumers deduplicate on the CloudEvents `id` and drop a status that would go backwards
-    (rank ACTC < ACCP < PDNG < ACSP < ACSC; RJCT final before settlement; a return only after settlement).
+    (rank ACTC < ACCP = PDNG < ACSP < ACSC; between ACCP and PDNG the higher hubSequence wins; RJCT final
+    before settlement; a return only after settlement).
 
     Kafka key: `tenantId:paymentId` for every payment event, so all events of one payment stay in order on
     one partition; `tenantId:accountId` for credit advices, which have no payment. Reason codes are the
@@ -99,7 +100,7 @@ components:
     PaymentPending:
       name: payment-hub.payment.pending.v1
       title: The hub holds the order pending
-      summary: pain.002 PDNG, for example stand-in or store-and-forward during core end of day (D-081, D-082). No order state change; the app shows queued by your bank.
+      summary: pain.002 PDNG, for example stand-in or store-and-forward during core end of day (D-081, D-082). Proves the hub has the order, so payments moves AUTHORISED or UNKNOWN to ROUTED with hubPending, and pauses the status timer for the stand-in deadline. A later accepted, sent, settled or rejected event still applies.
       contentType: application/json
       bindings:
         kafka:
