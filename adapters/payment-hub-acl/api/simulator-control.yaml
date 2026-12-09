@@ -147,8 +147,21 @@ components:
           type: string
         detail:
           type: string
+        instance:
+          type: string
         correlationId:
           type: string
+        violations:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
     Script:
       type: object
       required: [endToEndId, scenario]

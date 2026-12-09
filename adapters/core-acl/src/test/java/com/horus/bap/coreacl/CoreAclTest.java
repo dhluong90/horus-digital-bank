@@ -241,4 +241,71 @@ class CoreAclTest {
         mvc.perform(put("/core/v1/simulator/mode").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
     }
+
+    // ---- the simulated hub's link (#348) ------------------------------------------------------------------------------
+
+    static final String CONTROL_SPEC = "api/simulator-control.yaml";
+
+    static String booking(String reference, String direction, long minor, String holdId) {
+        return """
+                {"reference":"%s","direction":"%s","amount":{"currency":"SGD","amountMinor":%d}%s}"""
+                .formatted(reference, direction, minor, holdId == null ? "" : ",\"holdId\":\"" + holdId + "\"");
+    }
+
+    ResultActions book(String account, String body) throws Exception {
+        return mvc.perform(post("/core/v1/simulator/accounts/" + account + "/bookings").with(operator(tenant))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(openApi().isValid(CONTROL_SPEC));
+    }
+
+    ResultActions view(String account) throws Exception {
+        return mvc.perform(get("/core/v1/simulator/accounts/" + account).with(operator(tenant)))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(CONTROL_SPEC));
+    }
+
+    @Test
+    void aSettledPaymentIsDebitedOnceByHubReferenceAndItsReturnCreditedOnce() throws Exception {
+        // Satish pays SGD 120.00; the hub settles HUB-20261209-000001 and later returns it as RTN-HUB-20261209-000001.
+        book(SATISH, booking("HUB-20261209-000001", "DEBIT", 12000, null)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.replayed").value(false)).andExpect(jsonPath("$.balanceMinor").value(488000));
+        book(SATISH, booking("HUB-20261209-000001", "DEBIT", 12000, null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.replayed").value(true)).andExpect(jsonPath("$.balanceMinor").value(488000));
+        book(SATISH, booking("HUB-20261209-000001", "DEBIT", 99900, null)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CORE_BOOKING_REFERENCE_CONFLICT"));
+        view(SATISH).andExpect(jsonPath("$.balanceMinor").value(488000)).andExpect(jsonPath("$.availableMinor").value(488000));
+        mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments(tenant)))
+                .andExpect(jsonPath("$.balance.amountMinor").value(488000)); // the product read sees the same books
+
+        book(SATISH, booking("RTN-HUB-20261209-000001", "CREDIT", 12000, null)).andExpect(status().isCreated());
+        book(SATISH, booking("RTN-HUB-20261209-000001", "CREDIT", 12000, null)).andExpect(status().isOk());
+        view(SATISH).andExpect(jsonPath("$.balanceMinor").value(500000));
+    }
+
+    @Test
+    void anInboundCreditIsBookedOnceAndADebitWithAHoldConsumesIt() throws Exception {
+        // SGD 50.00 arrives for Rohan (SGD 300.00).
+        book(ROHAN, booking("HUB-IN-000001", "CREDIT", 5000, null)).andExpect(status().isCreated());
+        book(ROHAN, booking("HUB-IN-000001", "CREDIT", 5000, null)).andExpect(status().isOk());
+        view(ROHAN).andExpect(jsonPath("$.balanceMinor").value(35000));
+
+        // Pattern B: a SGD 125.00 channel hold, consumed by the hub's settled debit, so it is not taken twice.
+        String id = holdId(place("k1", hold(SATISH, 12500, payment)).andExpect(status().isCreated()));
+        view(SATISH).andExpect(jsonPath("$.availableMinor").value(487500));
+        book(SATISH, booking("HUB-20261209-000002", "DEBIT", 12500, id)).andExpect(status().isCreated());
+        view(SATISH).andExpect(jsonPath("$.balanceMinor").value(487500)).andExpect(jsonPath("$.availableMinor").value(487500));
+        holds(payment).andExpect(jsonPath("$.data[0].status").value("CONSUMED"));
+    }
+
+    @Test
+    void theBookingCallsNeedTheSimulateScopeAndActOnTheCallersTenantOnly() throws Exception {
+        mvc.perform(post("/core/v1/simulator/accounts/" + SATISH + "/bookings").with(payments(tenant))
+                .contentType(MediaType.APPLICATION_JSON).content(booking("HUB-X", "DEBIT", 100, null))).andExpect(status().isForbidden());
+        mvc.perform(get("/core/v1/simulator/accounts/" + SATISH).with(payments(tenant))).andExpect(status().isForbidden());
+        book(SATISH, booking("HUB-X", "DEBIT", 100, null)).andExpect(status().isCreated());
+        mvc.perform(get("/core/v1/simulator/accounts/" + SATISH).with(operator("bank-other")))
+                .andExpect(jsonPath("$.balanceMinor").value(500000));
+        mvc.perform(post("/core/v1/simulator/accounts/" + SATISH + "/bookings").with(operator(tenant))
+                .contentType(MediaType.APPLICATION_JSON).content(booking("HUB-Y", "SIDEWAYS", 100, null)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        book("999-999999-9", booking("HUB-Z", "CREDIT", 100, null)).andExpect(status().isNotFound());
+    }
 }
