@@ -13,6 +13,7 @@ import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Function;
@@ -133,12 +134,33 @@ public final class OrderV2ProcessSteps {
         });
     }
 
+    /** Remote step: one read of the order (the tick), with a status query when one is due. */
     public static ServiceAdapter hubCheck(OrderV2Steps steps) {
         return new Remote("payments.hubCheck", call -> {
             Map<String, Object> in = call.inputs();
             Object q = in.get("queries");
             int queries = q instanceof Number n ? n.intValue() : q == null ? 0 : Integer.parseInt(q.toString());
-            return AdapterResult.completed(steps.hubCheck(tenantId(call), text(in, "paymentId"), queries));
+            return AdapterResult.completed(steps.hubCheck(tenantId(call), text(in, "paymentId"), queries,
+                    instant(in, "waitingSince")));
+        });
+    }
+
+    /** Local step: the wait variable at the start of the hub wait. */
+    public static ServiceTaskHandler hubWaitStart(OrderV2Steps steps) {
+        return new Local("case.hubWaitStart", call -> HandlerResult.completed(steps.hubWaitStart()));
+    }
+
+    /** Local step on each engine beat: whether the tenant's tick has come, so the order is read. Calls nothing. */
+    public static ServiceTaskHandler hubTickDue(OrderV2Steps steps) {
+        return new Local("case.hubTickDue", call -> {
+            Map<String, Object> in = call.inputs();
+            Object pending = in.get("pending");
+            boolean isPending = pending instanceof Boolean b ? b : pending != null && Boolean.parseBoolean(pending.toString());
+            String explicit = text(in, "tenantId");
+            String tenantId = explicit != null ? explicit : call.tenantId();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("due", steps.hubTickDue(tenantId, instant(in, "readAt"), isPending));
+            return HandlerResult.completed(out);
         });
     }
 
@@ -154,6 +176,11 @@ public final class OrderV2ProcessSteps {
 
     private static String key(AdapterCall call, String step, String paymentId) {
         return StepKey.fromInputs(call.inputs(), paymentId != null ? paymentId : call.idempotencyKey(), PROCESS, step).value();
+    }
+
+    private static Instant instant(Map<String, Object> in, String name) {
+        String v = text(in, name);
+        return v == null ? null : Instant.parse(v);
     }
 
     private static String text(Map<String, Object> in, String name) {

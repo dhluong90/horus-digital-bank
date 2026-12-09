@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,11 +37,12 @@ import tools.jackson.databind.ObjectMapper;
  * The payment-order process end to end: the real Process Engine and Rule Engine on a real PostgreSQL, with payments (and
  * the payment hub behind it), ledger and customer stood in by {@link FakeDownstreams}. Amounts are Satish Kumar's (C-1001)
  * from the rule card: S$200.00 goes through, S$3,500.00 is declined by the pay-limits rule set before any reservation. The
- * hub wait queries after one second here and marks the order unknown after one query.
+ * hub wait reads the order on every engine beat here, queries after one second and marks the order unknown after one query.
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms", "payment-process.hub-wait.status-timeout=PT1S",
-        "payment-process.hub-wait.max-queries=1"})
+        "payment-process.hub-wait.max-queries=1", "payment-process.hub-wait.tick=PT1S",
+        "payment-process.hub-wait.pending-tick=PT1S"})
 @ActiveProfiles("dev")
 @AutoConfigureMockMvc
 class PaymentFlowTest {
@@ -79,6 +81,7 @@ class PaymentFlowTest {
     @Autowired FakeDownstreams downstream;
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
+    @Autowired OrderEventCorrelator orderEvents;
 
     @BeforeEach
     void reset() {
@@ -231,6 +234,24 @@ class PaymentFlowTest {
         downstream.hub = FakeDownstreams.Hub.PENDING_THEN_ACCEPT;
         MvcResult accepted = start("k-pdng", body(10_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+
+        // The first read finds the order pending (PDNG), so the wait moves to the slow beat; the settled event ends it.
+        long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        boolean pending = false;
+        while (!pending && System.nanoTime() < end) {
+            pending = jdbc.sql("SELECT count(*) FROM pre_instance WHERE tenant_id = 'bank-a' AND definition_key = 'pay-hub-submit-v1' "
+                    + "AND variables->'wait'->>'pending' = 'true' AND parent_instance_id = "
+                    + "(SELECT instance_id FROM prc_payment_case WHERE payment_id = ?)")
+                    .param(id).query(Long.class).single() > 0;
+            Thread.sleep(100);
+        }
+        assertThat(pending).isTrue();
+        String settled = """
+                {"specversion":"1.0","id":"evt_%s","source":"/horus/dbk/payments","type":"payments.order.settled.v2",
+                "subject":"%s","tenantid":"bank-a","data":{"paymentId":"%s","status":"SETTLED"}}
+                """.formatted(id, id, id);
+        assertThat(orderEvents.handleMessage(settled)).isEqualTo(OrderEventCorrelator.Result.CORRELATED);
+
         JsonNode done = awaitFinished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.calls).doesNotContain("hubQuery", "markUnknown").containsOnlyOnce("submitToHub");
@@ -254,6 +275,38 @@ class PaymentFlowTest {
         assertThat(stage).isEqualTo("REPAIR");
         assertThat(downstream.calls).containsSubsequence("submitToHub", "hubQuery", "markUnknown")
                 .containsOnlyOnce("submitToHub").doesNotContain("rejectOrder", "releaseLimit");
+    }
+
+    @Test
+    void aNeverSubmittedOrderGoesToRepair() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.UNAVAILABLE;
+        MvcResult accepted = start("k-unsubmitted", body(10_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+
+        assertThat(awaitStage(id, "REPAIR")).isEqualTo("REPAIR");
+        String instanceId = jdbc.sql("SELECT instance_id FROM prc_payment_case WHERE payment_id = ?").param(id)
+                .query(String.class).single();
+        String reason = jdbc.sql("SELECT variables->'hub'->>'reasonCode' FROM pre_instance WHERE tenant_id = 'bank-a' AND id = ?")
+                .param(instanceId).query(String.class).single();
+        assertThat(reason).isEqualTo(com.horus.bap.paymentprocess.application.service.OrderV2StepsService.HUB_NOT_SUBMITTED);
+        String child = jdbc.sql("SELECT status FROM pre_instance WHERE tenant_id = 'bank-a' AND parent_instance_id = ? "
+                + "AND definition_key = 'pay-hub-submit-v1'").param(instanceId).query(String.class).single();
+        assertThat(child).isNotEqualTo("RUNNING");
+        assertThat(downstream.calls).contains("submitToHub").doesNotContain("hubQuery", "markUnknown", "rejectOrder",
+                "releaseLimit");
+    }
+
+    private String awaitStage(String paymentId, String wanted) throws Exception {
+        long end = System.nanoTime() + Duration.ofSeconds(40).toNanos();
+        String stage = "";
+        while (System.nanoTime() < end) {
+            stage = jdbc.sql("SELECT stage FROM prc_payment_case WHERE payment_id = ?").param(paymentId).query(String.class).single();
+            if (wanted.equals(stage)) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        return stage;
     }
 
     @Test
