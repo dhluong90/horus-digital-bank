@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, D-076 to D-079 on 8 Dec 2026, and D-080 to D-083 on 9 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place, D-079 names the bank boundary services ACLs, D-080 and D-081 settle the ledger and stand-in questions it left open, and D-082 and D-083 fix the payment flow style and the submission deadline; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, D-076 to D-079 on 8 Dec 2026, and D-080 to D-096 on 9 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place, D-079 names the bank boundary services ACLs, D-080 and D-081 settle the ledger and stand-in questions it left open, and D-082 and D-083 fix the payment flow style and the submission deadline; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -243,6 +243,25 @@ Confirmed by the product owner on 9 Dec 2026. Detail: [ADR-0009](adr/0009-one-pa
 | Id | Topic | Decision |
 |---|---|---|
 | D-084 | One Payment Order for every payment method | Process, API specification and data object are the same for every payment method. A method varies only by Rule Engine rule sets, bank profile configuration, or a separate plug-in component. The payment type is a bank profile code, the creditor is chosen by kind (`ACCOUNT`, `PROXY`, `BILLER`, `OVERSEAS`), and the order states are those of ADR-0008. Goal: complete every payment capability on this one contract (milestone 0: `/api/v2/payment-orders`, before #274) |
+
+## Payments goal (9 Dec 2026)
+
+Decided by the product owner on 9 Dec 2026 ("everything now"), approving the six items of the payments goal and its roadmap ([roadmap-payments.md](roadmap-payments.md)). The DB-Q numbers are the open questions of the [capability model](capabilities/capability-model.md) (PR #266); DB-Q-03, 04, 05 and 11 stay open.
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-085 | Payments goal, 8 milestones, estimate and kill criteria approved | Goal and acceptance test as written in section 1 of the roadmap. Milestones M0 to M7 in the order and dependencies shown, 14.5 AI-team days plus 1.5 for D-094 and D-095 (16 in total, range 12 to 18, about 10 to 11 working days elapsed). The three kill criteria in section 5 of the roadmap are the trigger for a re-plan. Tiến creates the issues for M0 and M1 now and for each later milestone one milestone ahead |
+| D-086 | DB-Q-01: retail only | The next releases serve retail customers only. The party model stays able to hold a business party; SME approval matrices and bulk payments are not built |
+| D-087 | DB-Q-02: cards integrated | The card processor stays the record; HORUS owns card journeys and passes controls through. Paying the bank's own card is a biller settled by the processor or core |
+| D-088 | DB-Q-06: electronic cheques dropped | Sub-capability 06.12 is dropped. "Stop a cheque" through the core only if a bank asks |
+| D-089 | DB-Q-07: deferred payment merged, VTS is an adapter | Deferred payment is merged into scheduled payment (06.7). VTS is treated as an ACL backend, not a journey. Confirming the source bank's meaning stays a follow-up, not a blocker |
+| D-090 | DB-Q-08: history read from the core | Transaction history is read from the core through `core-acl` and enriched with HORUS payment detail; it is never copied into HORUS |
+| D-091 | DB-Q-09: notification stays as D-051 | For the payments goal, alerts go out as pushes from `payments-bff` (D-051). Notification becomes a shared service before onboarding or cards start |
+| D-092 | DB-Q-10: money cases on the Process Engine | Money and scam cases (repair, recall, scam, disputes) run on the HORUS Process Engine; general service goes to the bank's CRM through an adapter |
+| D-093 | DB-Q-12: one back-office shell | One back-office app with role-based areas, one sign-in, one queue model and one audit trail for all staff |
+| D-094 | Scope addition: PayNow proxy registration | Registering and managing the customer's own PayNow proxy (receive money) is in the payments goal, as a hub or core call through the ACLs |
+| D-095 | Scope addition: GIRO direct debit set-up with eDDA | Setting up and cancelling a GIRO direct debit with eDDA consent is in the payments goal, as a hub or core call through the ACLs. D-094 and D-095 add about 1.5 days (assigned to M1 to M3 by Tiến when the issues are made) |
+| D-096 | An reviews every payments pull request | An (security reviewer) reviews and approves every payments pull request, together with Kiến. This overrides the "An only on sensitive changes" rule for payments work until the acceptance in M7 |
 
 ## Parked
 

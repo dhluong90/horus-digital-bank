@@ -2,6 +2,8 @@
 
 _Status: plan v4, 28 Nov 2026 (POC accepted, MVP + Singapore production and plug-and-play Slice 6 approved, D-057 to D-075). Plan v3 was 28 Nov 2026. The POC is the first stage, the MVP + Singapore production baseline the second. Nothing is planned past the Singapore production baseline (D-013). Inputs: [decisions](decisions.md), [features](features.md), [business flows](business-flows.md), [architecture overview](architecture/overview.md). All durations are working days of the delivery team (basis in section 2). The product owner's review time is shown separately and is never inside the team estimate._
 
+_Payments goal (9 Dec 2026, approved): see [roadmap-payments](roadmap-payments.md)._
+
 ## 1. Outcome and scope
 
 Both stages prove one design: one standard payment process across payment types, rules and stage toggles configurable by bank staff, and a digital bank decoupled from its core. The core is a HORUS mock core (D-009). Channel: PWA (D-003), served by a channel BFF with the payments journey in its own BFF (D-049). Services: 6 in the POC (`edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger`), 10 in the MVP and Singapore production baseline (plus `backoffice-bff`, `iam`, `customer`, `rail-fast`); see the [service catalogue](architecture/service-catalogue.md).
