@@ -1,0 +1,88 @@
+package com.horus.bap.payments.config;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
+import java.util.Map;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * Payment Order v2 settings (#274). The payment types, service levels and deadlines mirror the bank profile
+ * ({@code profiles/<bank>/profile.yaml}: {@code paymentTypes}, {@code serviceLevels}, {@code hubSubmission}, {@code holds}).
+ *
+ * @param paymentTypes  payment type code to its hub settings; a code not listed answers 422 PAYMENT_TYPE_UNKNOWN
+ * @param validUntil    receipt deadline sent to the hub per service level, counted from submission (D-083)
+ * @param defaultValidUntil receipt deadline for a service level not listed in {@code validUntil}
+ * @param clockSkewGrace grace after validUntil before a "not found" from the hub may be final (D-083)
+ * @param holds         channel holds through core-acl (D-080)
+ * @param hub           the payment-hub-acl endpoint
+ * @param core          the core-acl endpoint
+ * @param serviceAuth   the client-credentials sign-in of payments to the ACLs (client {@code payments-svc})
+ * @param hubEvents     the consumer of payment-hub-acl events
+ */
+@Validated
+@ConfigurationProperties("payments.v2")
+public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> paymentTypes,
+                                   @NotNull Map<String, Duration> validUntil,
+                                   @NotNull @DefaultValue("PT15M") Duration defaultValidUntil,
+                                   @NotNull @DefaultValue("PT60S") Duration clockSkewGrace,
+                                   @Valid @NotNull @DefaultValue Holds holds,
+                                   @Valid @NotNull @DefaultValue Endpoint hub,
+                                   @Valid @NotNull @DefaultValue Endpoint core,
+                                   @Valid @NotNull @DefaultValue ServiceAuth serviceAuth,
+                                   @Valid @NotNull @DefaultValue HubEvents hubEvents) {
+
+    /**
+     * @param serviceLevel the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
+     * @param active       false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     */
+    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active) {
+    }
+
+    /**
+     * @param pattern         A: the hub checks funds and no channel hold is placed (default); B: payments places a hold
+     *                        through core-acl at authorisation and releases it on failure or when the hub cannot consume it
+     * @param ttl             how long a channel hold lives in the core before it expires by itself
+     * @param releaseInterval how often holds due for release are looked for (pattern B)
+     * @param releaseBatch    how many holds one run releases at most
+     */
+    public record Holds(@NotBlank @DefaultValue("A") String pattern, @NotNull @DefaultValue("PT2H") Duration ttl,
+                        @NotNull @DefaultValue("PT5S") Duration releaseInterval, @Min(1) @DefaultValue("50") int releaseBatch) {
+        public boolean channelHolds() {
+            return "B".equalsIgnoreCase(pattern);
+        }
+    }
+
+    /**
+     * @param url            base URL; blank in a test that replaces the client
+     * @param connectTimeout time to open the connection
+     * @param readTimeout    time to wait for the answer; above the ACL's own 5 s hub timeout so its 504 arrives first
+     */
+    public record Endpoint(@DefaultValue("") String url, @NotNull @DefaultValue("PT2S") Duration connectTimeout,
+                           @NotNull @DefaultValue("PT8S") Duration readTimeout) {
+    }
+
+    /**
+     * @param tokenUri     token endpoint of the realm; blank turns service sign-in off
+     * @param clientId     the client of this service in the realm
+     * @param clientSecret its secret, from the environment only
+     */
+    public record ServiceAuth(@DefaultValue("") String tokenUri, @DefaultValue("payments-svc") String clientId,
+                              @DefaultValue("") String clientSecret) {
+    }
+
+    /**
+     * @param consumerEnabled reads payment-hub-acl events when true
+     * @param topic           the ACL's topic
+     * @param groupId         consumer group of this service
+     */
+    public record HubEvents(@DefaultValue("false") boolean consumerEnabled,
+                            @NotBlank @DefaultValue("payment-hub-acl.events.v1") String topic,
+                            @NotBlank @DefaultValue("payments") String groupId) {
+    }
+}

@@ -31,6 +31,11 @@ spring:
     create-schemas: true
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    listener:
+      missing-topics-fatal: false
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 horus:
   security:
@@ -47,3 +52,43 @@ horus:
 
 payments:
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
+  v2:
+    # Payment types of the bank profile (profiles/bank-a/profile.yaml paymentTypes) and the hub service level each is
+    # submitted with. The hub has no on-us level: own and internal transfers go as INSTANT and the hub books them on-us.
+    payment-types:
+      OWN_TRANSFER: { service-level: INSTANT }
+      INTERNAL_TRANSFER: { service-level: INSTANT }
+      SG_INTERNAL_OWN: { service-level: INSTANT }
+      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT }
+      SG_P2P: { service-level: INSTANT }
+      SG_FAST: { service-level: INSTANT }
+      SG_FAST_ACCOUNT: { service-level: INSTANT }
+      SG_BILL: { service-level: INSTANT }
+      BILL_PAYMENT: { service-level: INSTANT }
+      SG_XB_PAYNOW: { service-level: XB_PAYNOW }
+      SG_SWIFT_OUT: { service-level: SWIFT }
+    # hubSubmission.validUntil of the profile (D-083).
+    valid-until:
+      INSTANT: ${PAYMENTS_VALID_UNTIL_INSTANT:PT15M}
+      GIRO: PT24H
+      HIGH_VALUE: PT2H
+      XB_PAYNOW: PT15M
+      SWIFT: PT24H
+    default-valid-until: PT15M
+    clock-skew-grace: ${PAYMENTS_CLOCK_SKEW_GRACE:PT60S}
+    holds:
+      # holds.pattern of the profile: A (the hub checks funds) or B (channel hold through core-acl), D-080.
+      pattern: ${PAYMENTS_HOLD_PATTERN:A}
+      ttl: PT2H
+    hub:
+      url: ${PAYMENT_HUB_ACL_URL:http://localhost:8092}
+    core:
+      url: ${CORE_ACL_URL:http://localhost:8091}
+    service-auth:
+      token-uri: ${SERVICE_TOKEN_URI:}
+      client-id: ${PAYMENTS_SVC_CLIENT_ID:payments-svc}
+      client-secret: ${PAYMENTS_SVC_CLIENT_SECRET:}
+    hub-events:
+      consumer-enabled: ${HUB_EVENTS_CONSUMER_ENABLED:false}
+      topic: ${HUB_EVENTS_TOPIC:payment-hub-acl.events.v1}
+      group-id: ${HUB_EVENTS_GROUP_ID:payments}

@@ -1,0 +1,188 @@
+package com.horus.bap.payments.adapter.out.persistence;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
+import com.horus.bap.payments.domain.model.v2.HubStatus;
+import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import com.horus.bap.payments.domain.model.v2.SubmissionV2;
+import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+/** Payment Orders v2 in {@code pay_order}. A v1 row reads as a v2 order with its state mapped (ADR-0008). */
+public class JdbcOrderV2Store implements OrderV2Store {
+
+    private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() { };
+    private static final String NOT_COUNTED = "('REJECTED', 'BLOCKED', 'EXPIRED', 'FAILED', 'RETURNED')";
+
+    private final JdbcClient jdbc;
+    private final ObjectMapper json;
+
+    public JdbcOrderV2Store(JdbcClient jdbc, ObjectMapper json) {
+        this.jdbc = jdbc;
+        this.json = json;
+    }
+
+    @Override
+    public void insert(PaymentOrderV2 o, String debtorName) {
+        jdbc.sql("INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, "
+                        + "amount_minor, currency, remittance_info, end_to_end_id, uetr, status, business_date, created_at, updated_at, "
+                        + "api_version, payee_id, debtor_name, creditor, creditor_reference, requested_execution_date) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?::jsonb, ?, ?)")
+                .params(o.tenantId(), o.paymentId(), o.paymentType(), o.partyId(), o.debtorAccountId(), creditorKey(o),
+                        o.amount().minorUnits(), o.amount().currency().getCurrencyCode(), o.remittance(), o.endToEndId(), o.uetr(),
+                        o.status().name(), Date.valueOf(o.businessDate()), Timestamp.from(o.createdAt()), Timestamp.from(o.updatedAt()),
+                        o.payeeId(), debtorName, json.writeValueAsString(o.creditor()), o.creditorReference(),
+                        o.requestedExecutionDate() == null ? null : Date.valueOf(o.requestedExecutionDate()))
+                .update();
+    }
+
+    @Override
+    public Optional<PaymentOrderV2> find(String tenantId, String paymentId) {
+        return jdbc.sql("SELECT * FROM pay_order WHERE tenant_id = ? AND payment_id = ?").params(tenantId, paymentId)
+                .query(this::map).optional();
+    }
+
+    @Override
+    public Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId) {
+        return jdbc.sql("SELECT * FROM pay_order WHERE tenant_id = ? AND payment_id = ? FOR UPDATE").params(tenantId, paymentId)
+                .query(this::map).optional();
+    }
+
+    @Override
+    public void update(PaymentOrderV2 o) {
+        SubmissionV2 s = o.submission();
+        jdbc.sql("UPDATE pay_order SET status = ?, hub_pending = ?, limit_reservation_id = ?, hold_reference = ?, "
+                        + "hold_consumed_by_hub = ?, hold_released = ?, submission_state = ?, submission_key = ?, service_level = ?, "
+                        + "hub_reference = ?, hub_status = ?, hub_sequence = ?, valid_until = ?, submitted_at = ?, status_at = ?, "
+                        + "reason_code = ?, reason_message = ?, iso_reason_code = ?, creditor_display_name = ?, authorisation_ref = ?, "
+                        + "auth_method = ?, signed_at = ?, updated_at = ?, authorised_at = ?, settled_at = ?, completed_at = ? "
+                        + "WHERE tenant_id = ? AND payment_id = ?")
+                .params(o.status().name(), o.hubPending(), o.limitReservationId(), o.holdReference(), o.holdConsumedByHub(),
+                        o.holdReleased(), s == null ? null : s.state().name(), s == null ? null : s.key(),
+                        s == null ? null : s.serviceLevel(), s == null ? null : s.hubReference(),
+                        s == null || s.hubStatus() == null ? null : s.hubStatus().name(), s == null ? null : s.hubSequence(),
+                        ts(s == null ? null : s.validUntil()), ts(s == null ? null : s.submittedAt()), ts(s == null ? null : s.statusAt()),
+                        o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), o.creditorDisplayName(), o.authorisationRef(),
+                        o.authMethod(), ts(o.signedAt()), ts(o.updatedAt()), ts(o.authorisedAt()), ts(o.settledAt()),
+                        ts(o.status().isFinal() ? o.updatedAt() : null), o.tenantId(), o.paymentId())
+                .update();
+    }
+
+    @Override
+    public Optional<String> debtorName(String tenantId, String paymentId) {
+        return jdbc.sql("SELECT debtor_name FROM pay_order WHERE tenant_id = ? AND payment_id = ?").params(tenantId, paymentId)
+                .query(String.class).optional();
+    }
+
+    @Override
+    public List<PaymentOrderV2> page(String tenantId, String partyId, List<OrderStateV2> states, String afterCursor, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT * FROM pay_order WHERE tenant_id = ? AND party_id = ?");
+        List<Object> params = new ArrayList<>(List.of(tenantId, partyId));
+        if (!states.isEmpty()) {
+            sql.append(" AND status IN (").append(String.join(", ", states.stream().map(s -> "?").toList())).append(")");
+            states.forEach(s -> params.add(s.name()));
+        }
+        if (afterCursor != null) {
+            String[] parts = afterCursor.split("\\|", 2);
+            if (parts.length != 2) {
+                throw new IllegalArgumentException("cursor is not one this service issued");
+            }
+            sql.append(" AND (created_at, payment_id) < (?, ?)");
+            params.add(Timestamp.from(Instant.parse(parts[0])));
+            params.add(parts[1]);
+        }
+        sql.append(" ORDER BY created_at DESC, payment_id DESC LIMIT ?");
+        params.add(limit + 1);
+        return jdbc.sql(sql.toString()).params(params).query(this::map).list();
+    }
+
+    @Override
+    public Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency) {
+        long minor = jdbc.sql("SELECT COALESCE(SUM(amount_minor), 0) FROM pay_order WHERE tenant_id = ? AND party_id = ? "
+                        + "AND payment_type = ? AND business_date = ? AND currency = ? AND status NOT IN " + NOT_COUNTED)
+                .params(tenantId, partyId, paymentType, Date.valueOf(businessDate), currency).query(Long.class).single();
+        return Money.ofMinor(currency, minor);
+    }
+
+    @Override
+    public List<PaymentOrderV2> holdsToRelease(int limit) {
+        return jdbc.sql("SELECT * FROM pay_order WHERE hold_reference IS NOT NULL AND hold_released = false AND api_version = 2 "
+                        + "AND (status IN ('FAILED', 'REJECTED', 'EXPIRED', 'BLOCKED') "
+                        + "OR (hold_consumed_by_hub = false AND hub_status IN ('ACCP', 'ACSP', 'ACSC'))) "
+                        + "ORDER BY updated_at LIMIT ?")
+                .params(limit).query(this::map).list();
+    }
+
+    @Override
+    public boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId) {
+        return jdbc.sql("INSERT INTO pay_hub_inbox (tenant_id, event_id, event_type, payment_id) VALUES (?, ?, ?, ?) "
+                        + "ON CONFLICT DO NOTHING")
+                .params(tenantId, eventId, eventType, paymentId).update() == 1;
+    }
+
+    private PaymentOrderV2 map(ResultSet rs, int n) throws SQLException {
+        boolean v2 = rs.getInt("api_version") == 2;
+        String creditorJson = rs.getString("creditor");
+        Map<String, Object> creditor;
+        if (creditorJson != null) {
+            creditor = json.readValue(creditorJson, MAP);
+        } else {
+            creditor = new LinkedHashMap<>();
+            creditor.put("kind", "ACCOUNT");
+            creditor.put("accountNumber", rs.getString("creditor_account_id"));
+        }
+        String submissionState = rs.getString("submission_state");
+        SubmissionV2 submission = submissionState == null ? null : new SubmissionV2(SubmissionV2.State.valueOf(submissionState),
+                rs.getString("submission_key"), rs.getString("service_level"), rs.getString("hub_reference"),
+                rs.getString("hub_status") == null ? null : HubStatus.valueOf(rs.getString("hub_status")),
+                (Long) rs.getObject("hub_sequence"), instant(rs, "valid_until"), instant(rs, "submitted_at"), instant(rs, "status_at"));
+        Date red = rs.getDate("requested_execution_date");
+        Instant created = instant(rs, "created_at");
+        Instant updated = instant(rs, "updated_at");
+        Instant completed = instant(rs, "completed_at");
+        OrderStateV2 state = OrderStateV2.fromStored(rs.getString("status"));
+        return new PaymentOrderV2(rs.getString("tenant_id"), rs.getString("payment_id"), rs.getString("payment_type"),
+                rs.getString("party_id"), rs.getString("payee_id"), rs.getString("debtor_account_id"),
+                Money.ofMinor(rs.getString("currency").trim(), rs.getLong("amount_minor")), creditor, rs.getString("remittance_info"),
+                rs.getString("creditor_reference"), rs.getString("uetr"), rs.getString("end_to_end_id"),
+                red == null ? null : red.toLocalDate(), rs.getDate("business_date").toLocalDate(), state, rs.getBoolean("hub_pending"),
+                rs.getString("limit_reservation_id"), rs.getString("hold_reference"), (Boolean) rs.getObject("hold_consumed_by_hub"),
+                rs.getBoolean("hold_released"), submission, rs.getString("reason_code"), rs.getString("reason_message"),
+                rs.getString("iso_reason_code"), rs.getString("creditor_display_name"), rs.getString("authorisation_ref"),
+                rs.getString("auth_method"), instant(rs, "signed_at"), created, updated != null ? updated : completed != null ? completed : created,
+                instant(rs, "authorised_at"), v2 ? instant(rs, "settled_at") : state == OrderStateV2.SETTLED ? completed : null);
+    }
+
+    private static String creditorKey(PaymentOrderV2 o) {
+        String kind = o.creditorKind();
+        for (String field : List.of("accountNumber", "value", "billReference", "iban", "accountId")) {
+            String v = o.creditorField(field);
+            if (v != null) {
+                return "ACCOUNT".equals(kind) ? v : kind + ":" + v;
+            }
+        }
+        return kind;
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        Timestamp t = rs.getTimestamp(column);
+        return t == null ? null : t.toInstant();
+    }
+
+    private static Timestamp ts(Instant i) {
+        return i == null ? null : Timestamp.from(i);
+    }
+}

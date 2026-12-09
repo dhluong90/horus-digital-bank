@@ -1,0 +1,85 @@
+package com.horus.bap.payments.adapter.in.web;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase.View;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import com.horus.bap.payments.domain.model.v2.SubmissionV2;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+/** Wire shapes of the Payment Order v2 API (api/openapi.yaml, tag payment-orders-v2). */
+final class OrderV2Dtos {
+
+    private OrderV2Dtos() {
+    }
+
+    record MoneyV2(String currency, Long amountMinor) {
+        static MoneyV2 of(Money m) {
+            return m == null ? null : new MoneyV2(m.currency().getCurrencyCode(), m.minorUnits());
+        }
+    }
+
+    record DebtorAccountV2(String accountId, String name) {
+    }
+
+    record RemittanceV2(String unstructured, String creditorReference) {
+    }
+
+    record CreateV2(String paymentId, String paymentType, String partyId, String payeeId, DebtorAccountV2 debtorAccount,
+                    MoneyV2 amount, Map<String, Object> creditor, RemittanceV2 remittance, String uetr, String endToEndId,
+                    LocalDate requestedExecutionDate, Map<String, Object> schedule) {
+    }
+
+    record ValidateV2(String creditorDisplayName) {
+    }
+
+    record ReviewV2(String reviewCaseId) {
+    }
+
+    record BlockV2(String reasonCode, String reviewCaseId) {
+    }
+
+    record SignV2(String authorisationRef, String authMethod, Instant signedAt) {
+    }
+
+    record AuthoriseV2(String limitReservationId, String holdReference) {
+    }
+
+    record RejectV2(String reasonCode, String reasonMessage, String ruleSet) {
+    }
+
+    record ResolveV2(String outcome, String evidenceRef, String repairItemId, String makerId, String checkerId, String reasonCode) {
+    }
+
+    record SubmissionDto(String state, String serviceLevel, String hubReference, String hubStatus, Instant validUntil,
+                         Instant submittedAt, Instant statusAt) {
+        static SubmissionDto of(SubmissionV2 s) {
+            return s == null ? null : new SubmissionDto(s.state().name(), s.serviceLevel(), s.hubReference(),
+                    s.hubStatus() == null ? null : s.hubStatus().name(), s.validUntil(), s.submittedAt(), s.statusAt());
+        }
+    }
+
+    record OrderV2Dto(String paymentId, String status, String paymentType, String partyId, Map<String, String> debtorAccount,
+                      MoneyV2 amount, Map<String, Object> creditor, String creditorDisplayName, RemittanceV2 remittance, String uetr,
+                      String endToEndId, LocalDate requestedExecutionDate, MoneyV2 projectedDailyTotal, String limitReservationId,
+                      String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
+                      String isoReasonCode, SignV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
+                      Instant settledAt) {
+        static OrderV2Dto of(View v) {
+            PaymentOrderV2 o = v.order();
+            RemittanceV2 remittance = o.remittance() == null && o.creditorReference() == null ? null
+                    : new RemittanceV2(o.remittance(), o.creditorReference());
+            SignV2 auth = o.authorisationRef() == null ? null : new SignV2(o.authorisationRef(), o.authMethod(), o.signedAt());
+            return new OrderV2Dto(o.paymentId(), o.status().name(), o.paymentType(), o.partyId(), Map.of("accountId", o.debtorAccountId()),
+                    MoneyV2.of(o.amount()), o.creditor(), o.creditorDisplayName(), remittance, o.uetr(), o.endToEndId(),
+                    o.requestedExecutionDate(), MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
+                    o.hubPending(), SubmissionDto.of(o.submission()), o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), auth,
+                    o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt());
+        }
+    }
+
+    record OrderPageV2(List<OrderV2Dto> data, String nextCursor, boolean hasNext) {
+    }
+}
