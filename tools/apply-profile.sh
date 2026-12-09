@@ -332,6 +332,80 @@ for pt, text in entries("paymentTypes").items():
     elif level not in service_levels:
         config_violations.append(f"paymentTypes.{pt}: serviceLevel '{level}' is not defined in serviceLevels")
 
+# Issue #290: a QR decoder's resolveWith maps the proxy type found in the payload to the method that resolves it. Each value must be
+# a defined PROXY_DIRECTORY method whose proxyType equals the key; otherwise a typo passes the check and fails only at run time.
+def parse_flow(text, pos=0):
+    """Parse a YAML flow mapping or scalar starting at text[pos]; returns (value, next_pos)."""
+    while pos < len(text) and text[pos] == " ":
+        pos += 1
+    if pos < len(text) and text[pos] == "{":
+        out, pos = {}, pos + 1
+        while pos < len(text):
+            while pos < len(text) and text[pos] in " ,":
+                pos += 1
+            if pos < len(text) and text[pos] == "}":
+                return out, pos + 1
+            colon = text.find(":", pos)
+            if colon < 0:
+                break
+            key = text[pos:colon].strip().strip('"').strip("'")
+            value, pos = parse_flow(text, colon + 1)
+            out[key] = value
+        return out, pos
+    end = pos
+    while end < len(text) and text[end] not in ",}":
+        end += 1
+    return text[pos:end].strip().strip('"').strip("'"), end
+
+
+def block_section(section_name):
+    """A top-level block mapping as nested dicts; flow mappings on a line are parsed too, so both styles give the same result."""
+    root, stack, inside = {}, [], False
+    for _, indent, content in lines:
+        if indent == 0:
+            inside = content.split(":", 1)[0].strip() == section_name
+            stack = [(-1, root)] if inside else []
+            continue
+        if not inside or content.startswith("-") or ":" not in content:
+            continue
+        key, rest = [x.strip() for x in content.split(":", 1)]
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        parent = stack[-1][1]
+        if rest == "":
+            parent[key] = {}
+            stack.append((indent, parent[key]))
+        else:
+            parent[key] = parse_flow(rest)[0]
+    return root
+
+
+method_defs = block_section("methods")
+for code, spec in method_defs.items():
+    if not isinstance(spec, dict):
+        continue
+    resolve_with = spec.get("resolveWith")
+    if spec.get("plugin") != "QR_DECODER":
+        if resolve_with is not None:
+            config_violations.append(
+                f"methods.{code}: RESOLVE_WITH_NOT_QR_DECODER resolveWith is only for a QR_DECODER method")
+        continue
+    if not isinstance(resolve_with, dict) or not resolve_with:
+        config_violations.append(
+            f"methods.{code}: RESOLVE_WITH_MISSING a QR_DECODER needs a resolveWith map from proxy type to method")
+        continue
+    for proxy_type, target in resolve_with.items():
+        target_spec = method_defs.get(target)
+        where = f"methods.{code}.resolveWith.{proxy_type}"
+        if not isinstance(target_spec, dict):
+            config_violations.append(f"{where}: RESOLVE_WITH_METHOD_UNKNOWN '{target}' is not defined in methods")
+        elif target_spec.get("plugin") != "PROXY_DIRECTORY":
+            config_violations.append(
+                f"{where}: RESOLVE_WITH_NOT_PROXY_DIRECTORY '{target}' has plugin {target_spec.get('plugin')}, not PROXY_DIRECTORY")
+        elif target_spec.get("proxyType") != proxy_type:
+            config_violations.append(
+                f"{where}: RESOLVE_WITH_PROXY_TYPE_MISMATCH '{target}' resolves proxyType {target_spec.get('proxyType')}, not {proxy_type}")
+
 failed = False
 if config_violations:
     print(f"ERROR: Profile '{profile_path}' failed payment type configuration validation (ADR-0009):", file=sys.stderr)

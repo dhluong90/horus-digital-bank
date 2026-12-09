@@ -386,6 +386,41 @@ sequenceDiagram
   end
 ```
 
+### 4.6 Proxy and QR resolution: which code answers what
+
+Before the customer confirms a PayNow or SGQR payment, `payments` resolves what they typed or scanned and shows the registered name (`POST /api/v1/proxy-lookups`, resolve mode). The request carries a profile `method` and exactly one of `value` (a proxy) or `qrPayload`; the contract enforces this with a `oneOf` of three shapes (by value, by QR payload, and the legacy record mode), so a body with both, neither, or already resolved payee fields is a `400 VALIDATION_FAILED` before any plug-in runs. A QR payload is decoded in `payments`; the proxy type found in it picks the directory method through the decoder's `resolveWith` map (bank-a: `MOBILE` to `PAYNOW_MOBILE`, `NRIC` to `PAYNOW_NRIC`, `UEN` to `PAYNOW_UEN`). Only the directory lookup goes to `payment-hub-acl`.
+
+```mermaid
+flowchart TD
+  REQ["POST /api/v1/proxy-lookups<br/>method + value or qrPayload"]:::client --> SHAPE{"exactly one shape?"}
+  SHAPE -- no --> E400["400 VALIDATION_FAILED"]:::external
+  SHAPE -- yes --> METHOD{"method in profile?"}
+  METHOD -- no --> E1["422 PAYMENT_METHOD_UNKNOWN"]:::external
+  METHOD -- "PROXY_DIRECTORY" --> HUB["payment-hub-acl<br/>POST /hub/v1/proxy-lookups"]:::host
+  METHOD -- "QR_DECODER" --> DEC{"payload decodes?"}
+  DEC -- no --> E2["422 QR_PAYLOAD_INVALID"]:::external
+  DEC -- yes --> MAP{"proxy type in resolveWith?"}
+  MAP -- no --> E3["422 QR_PROXY_TYPE_UNSUPPORTED"]:::external
+  MAP -- yes --> HUB
+  HUB -- unknown proxy --> E4["422 PROXY_NOT_FOUND"]:::external
+  HUB -- found --> OK["201 masked name, QrDetails, expiry"]:::host
+  classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
+  classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
+  classDef external fill:#F3E5F5,stroke:#6A1B9A,color:#16231F
+```
+
+| Code | Operation | When |
+|---|---|---|
+| `422 PAYMENT_METHOD_UNKNOWN` | lookup | `method` is not a method of the tenant's profile |
+| `422 QR_PAYLOAD_INVALID` | lookup, order | The payload does not decode as EMVCo merchant-presented (format, length, CRC) |
+| `422 QR_PROXY_TYPE_UNSUPPORTED` | lookup, order | The payload decodes, but its proxy type (for example `VPA`) has no entry in the decoder's `resolveWith` map. Separate from `QR_PAYLOAD_INVALID` so the app says "this QR is not supported by your bank", not "invalid QR" |
+| `422 PROXY_NOT_FOUND` | lookup | The directory does not know the proxy |
+| `422 NAME_CHECK_REQUIRED` | order | The payment type has `nameCheck: REQUIRED` and the order has no confirmed `proxyLookupId` |
+| `422 PROXY_LOOKUP_MISMATCH` | order | The lookup was not made from the same `qrPayload` or proxy as the order |
+| `422 QR_AMOUNT_MISMATCH`, `422 QR_REFERENCE_MISMATCH` | order | The QR fixes an amount or reference and the order sends another |
+
+Every code is in `x-horus-error-codes` of the operation, so generated clients list them. A wrong `resolveWith` in a profile is caught earlier: `tools/apply-profile.sh --check` refuses a value that is not a defined `PROXY_DIRECTORY` method whose `proxyType` equals its key (`RESOLVE_WITH_METHOD_UNKNOWN`, `RESOLVE_WITH_NOT_PROXY_DIRECTORY`, `RESOLVE_WITH_PROXY_TYPE_MISMATCH`), a QR decoder without the map (`RESOLVE_WITH_MISSING`) and the map on another plug-in (`RESOLVE_WITH_NOT_QR_DECODER`). `QR_PROXY_TYPE_UNSUPPORTED` therefore means "the bank chose not to support this proxy type", never "the profile has a typo".
+
 ## 5. Event catalogue
 
 Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `uetr` (AP-20). Every payment topic uses the key `tenantId:paymentId`, so all events of one payment land on one partition in order. Hold events in the register are keyed by their payment, not by the hold id, on purpose: they must stay in order with the order events.
@@ -467,7 +502,8 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 7. **Reason codes never tip off.** Sanctions, regulatory and fraud codes (`RR04`, `FRAD`, sanctions holds) map to the generic customer text `PAYMENT_BLOCKED`, as `pay-screening-v1` already does.
 8. **The ACL has a small database:** inbox on the hub's message id, message log keyed by `paymentId` and UETR, outbox. It acknowledges a hub webhook only after that commit.
 9. **`core-acl` holds stay synchronous.** `POST /core/v1/holds` with a key, `GET /core/v1/holds?reference=` for query-before-retry, and `:release`, all keyed. No events from `core-acl` in the MVP.
-10. **The `simulated` backends get a control API for the event cases:** late, lost, duplicate and out-of-order statuses, a submit that times out but was received, "not found" before and after `validUntil`, a hub that does or does not honour `validUntil`, `PDNG` as acknowledgement, event or query answer during an end-of-day window followed by `ACCP`, `ACSC` or `RJCT`, and a return after settlement.
+10. **Proxy lookups resolve one proxy type per call.** `POST /hub/v1/proxy-lookups` receives the proxy type and value of a `PROXY_DIRECTORY` method, never a QR payload: `payments` decodes SGQR and picks the method through `resolveWith` (section 4.6), so a QR proxy type the bank does not support (`QR_PROXY_TYPE_UNSUPPORTED`) and an undecodable payload (`QR_PAYLOAD_INVALID`) never reach the ACL. An unknown proxy comes back from the ACL as `PROXY_NOT_FOUND`. The proxy value is personal data and stays in the body, never in a URL, a log line or an event.
+11. **The `simulated` backends get a control API for the event cases:** late, lost, duplicate and out-of-order statuses, a submit that times out but was received, "not found" before and after `validUntil`, a hub that does or does not honour `validUntil`, `PDNG` as acknowledgement, event or query answer during an end-of-day window followed by `ACCP`, `ACSC` or `RJCT`, and a return after settlement.
 
 ## 8. Decisions needed from the product owner
 

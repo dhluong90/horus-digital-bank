@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.2.0
+  version: 0.3.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` only, with a service token
 
     (client `services`). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -318,7 +318,9 @@ paths:
         or in `SCHEDULED` when `requestedExecutionDate` is after today's business date in the bank's time zone. With `schedule.recurrence` and no
         `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
         Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
-        `Idempotency-Replayed: true`.
+        `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
+        `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`); a `qrPayload` that does not decode answers
+        `422 QR_PAYLOAD_INVALID`, and one whose proxy type is not in the method's `resolveWith` map `422 QR_PROXY_TYPE_UNSUPPORTED`.
       security:
       - oidc:
         - payments:write
@@ -367,6 +369,12 @@ paths:
       - PAYMENT_METHOD_NOT_ALLOWED
       - SCHEDULE_NOT_ALLOWED
       - CURRENCY_NOT_ALLOWED
+      - NAME_CHECK_REQUIRED
+      - PROXY_LOOKUP_MISMATCH
+      - QR_PAYLOAD_INVALID
+      - QR_PROXY_TYPE_UNSUPPORTED
+      - QR_AMOUNT_MISMATCH
+      - QR_REFERENCE_MISMATCH
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
     get:
@@ -1576,7 +1584,8 @@ paths:
         Resolve mode: takes a profile `method` and a `value` or an SGQR `qrPayload`, resolves it through the method's plug-in and returns the
         registered name (masked) and any amount or reference the QR fixes, with an expiry, before the customer confirms. Record mode stores a
         lookup the caller already resolved. An unknown method answers `422 PAYMENT_METHOD_UNKNOWN`, a payload that does not decode
-        `422 QR_PAYLOAD_INVALID`, a proxy the directory does not know `422 PROXY_NOT_FOUND`. See `CreateProxyLookupRequest`.
+        `422 QR_PAYLOAD_INVALID`, a payload that decodes but carries a proxy type the method's `resolveWith` map has no entry for
+        `422 QR_PROXY_TYPE_UNSUPPORTED`, a proxy the directory does not know `422 PROXY_NOT_FOUND`. See `CreateProxyLookupRequest`.
       security:
       - oidc:
         - payments:write
@@ -1620,6 +1629,7 @@ paths:
       - VALIDATION_FAILED
       - PAYMENT_METHOD_UNKNOWN
       - QR_PAYLOAD_INVALID
+      - QR_PROXY_TYPE_UNSUPPORTED
       - PROXY_NOT_FOUND
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -2511,12 +2521,14 @@ components:
     CreateProxyLookupRequest:
       type: object
       description: |
-        Two modes. Resolve mode (preferred): send `method`, a profile method code, plus exactly one of `value` (a proxy) or `qrPayload` (an
-        SGQR payload). `payments` resolves through the method's plug-in (for a QR payload it decodes first, then resolves the proxy type found in
-        the payload through the profile's `resolveWith` map, for example MOBILE for a person and UEN for a merchant) and returns the registered name,
-        masked, and any amount or reference the QR fixes, before the customer confirms. In resolve mode the caller must not send `bankCode`,
-        `accountNumber`, `payeeNameMasked` or `onUs` (`422`). Record mode (legacy): send `proxyType` and `proxyValue` with the already resolved
-        fields, and `payments` stores them as given. `method` takes the same codes as `creditor.method` on an order.
+        Two modes, three shapes (`oneOf`). Resolve mode (preferred): send `method`, a profile method code, plus exactly one of `value` (a
+        proxy) or `qrPayload` (an SGQR payload). `payments` resolves through the method's plug-in (for a QR payload it decodes first, then
+        resolves the proxy type found in the payload through the profile's `resolveWith` map, for example MOBILE for a person and UEN for a
+        merchant) and returns the registered name, masked, and any amount or reference the QR fixes, before the customer confirms. A proxy type
+        with no entry in the map answers `422 QR_PROXY_TYPE_UNSUPPORTED`. In resolve mode the caller must not send `proxyType`, `proxyValue`,
+        `bankCode`, `accountNumber`, `payeeNameMasked` or `onUs`. Record mode (legacy): send `proxyType` and `proxyValue` with the already
+        resolved fields and no `method`, `value` or `qrPayload`, and `payments` stores them as given. A body that matches no shape, or more
+        than one, answers `400 VALIDATION_FAILED`. `method` takes the same codes as `creditor.method` on an order.
       properties:
         lookupId:
           type: string
@@ -2558,6 +2570,42 @@ components:
         expiresAt:
           type: string
           format: date-time
+      oneOf:
+      - title: ResolveByValue
+        required:
+        - method
+        - value
+        not:
+          anyOf:
+          - required: [qrPayload]
+          - required: [proxyType]
+          - required: [proxyValue]
+          - required: [bankCode]
+          - required: [accountNumber]
+          - required: [payeeNameMasked]
+          - required: [onUs]
+      - title: ResolveByQrPayload
+        required:
+        - method
+        - qrPayload
+        not:
+          anyOf:
+          - required: [value]
+          - required: [proxyType]
+          - required: [proxyValue]
+          - required: [bankCode]
+          - required: [accountNumber]
+          - required: [payeeNameMasked]
+          - required: [onUs]
+      - title: RecordResolved
+        required:
+        - proxyType
+        - proxyValue
+        not:
+          anyOf:
+          - required: [method]
+          - required: [value]
+          - required: [qrPayload]
     ProxyLookup:
       type: object
       required:
@@ -2605,7 +2653,8 @@ components:
       description: |
         What `payments` decoded from an SGQR payload, shown to the customer before they confirm. Present only for a lookup made from a
         `qrPayload`. `resolvedMethod` is the profile method that resolved the proxy found in the payload (for example `PAYNOW_UEN` for a merchant);
-        it follows the payload, not a fixed method. A fixed `amount` or `reference` cannot be edited: an order with another value is refused
+        it follows the payload, not a fixed method; a proxy type with no `resolveWith` entry is refused before any lookup
+        (`422 QR_PROXY_TYPE_UNSUPPORTED`). A fixed `amount` or `reference` cannot be edited: an order with another value is refused
         (`422 QR_AMOUNT_MISMATCH`, `422 QR_REFERENCE_MISMATCH`).
       required:
       - resolvedMethod
