@@ -5,7 +5,7 @@ info:
   description: |
     Control API of the `simulated` core backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.core.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the caller's
-    tenant (from the token) and needs the scope `core:simulate`. The core's state is in memory, seeded with the
+    tenant (from the token) and needs the scope `svc:core-acl.simulate`. The core's state is in memory, seeded with the
     demo accounts: a restart resets the test bank.
 
     Test tooling, not a product contract: it is outside the contract gate (`api/check-contracts.sh`), and its
@@ -17,7 +17,7 @@ paths:
       tags: [simulator]
       summary: Take the core down or up, or switch to the old-core mode
       security:
-        - oidc: [core:simulate]
+        - oidc: [svc:core-acl.simulate]
       requestBody:
         required: true
         content:
@@ -45,7 +45,7 @@ paths:
       tags: [simulator]
       summary: Make the next place call time out
       security:
-        - oidc: [core:simulate]
+        - oidc: [svc:core-acl.simulate]
       requestBody:
         required: true
         content:
@@ -67,7 +67,7 @@ paths:
       tags: [simulator]
       summary: The core's own debit consumes an active hold
       security:
-        - oidc: [core:simulate]
+        - oidc: [svc:core-acl.simulate]
       parameters:
         - name: holdId
           in: path
@@ -95,7 +95,7 @@ paths:
       tags: [simulator]
       summary: Set an account's status, restrictions or balance
       security:
-        - oidc: [core:simulate]
+        - oidc: [svc:core-acl.simulate]
       parameters:
         - name: accountId
           in: path
@@ -137,7 +137,7 @@ paths:
       tags: [simulator]
       summary: The core's settings and hold count
       security:
-        - oidc: [core:simulate]
+        - oidc: [svc:core-acl.simulate]
       responses:
         '200':
           description: The core's settings.
@@ -151,7 +151,7 @@ paths:
       tags: [simulator]
       summary: Restore the seeded accounts and forget every hold of the tenant
       security:
-        - oidc: [core:simulate]
+        - oidc: [svc:core-acl.simulate]
       responses:
         '204':
           description: Reset.
@@ -163,7 +163,7 @@ components:
         clientCredentials:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            core:simulate: Drive the simulated core
+            svc:core-acl.simulate: Drive the simulated core
   schemas:
     Problem:
       type: object

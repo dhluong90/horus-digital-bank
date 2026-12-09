@@ -31,7 +31,7 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
 
 The seeded accounts and the default capabilities are in `acl.core.simulated.*` in `application.yml`.
 
-Scopes: `core:read`, `core:write` (contract), `core:simulate` (control API).
+Scopes: `svc:core-acl.read`, `svc:core-acl.write` (contract), `svc:core-acl.simulate` (control API).
 
 ## Sample requests
 

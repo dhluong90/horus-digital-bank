@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Control API of the {@code simulated} core, for tests and the demo script. It is not part of the {@code /core/v1}
- * contract; it exists only when {@code acl.core.simulated.control-enabled=true} and needs {@code core:simulate}. Each call
+ * contract; it exists only when {@code acl.core.simulated.control-enabled=true} and needs {@code svc:core-acl.simulate}. Each call
  * acts on the caller's tenant only.
  */
 @RestController
@@ -39,7 +39,7 @@ class CoreSimulatorController {
     }
 
     @PutMapping("/core/v1/simulator/mode")
-    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     Map<String, String> mode(@RequestBody ModeDto body) {
         String tenant = Caller.current().tenantId();
         control.mode(tenant, body.available(), body.nativeIdempotency());
@@ -47,34 +47,34 @@ class CoreSimulatorController {
     }
 
     @PostMapping("/core/v1/simulator/next-place-timeout")
-    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     ResponseEntity<Void> nextPlaceTimesOut(@RequestBody TimeoutDto body) {
         control.nextPlaceTimesOut(Caller.current().tenantId(), body.when());
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/core/v1/simulator/holds/{holdId}:consume")
-    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     ResponseEntity<Void> consume(@PathVariable String holdId) {
         control.consume(Caller.current().tenantId(), holdId);
         return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/core/v1/simulator/accounts/{accountId}")
-    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     ResponseEntity<Void> account(@PathVariable String accountId, @RequestBody AccountDto body) {
         control.account(Caller.current().tenantId(), accountId, body.status(), body.restrictions(), body.balanceMinor());
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/core/v1/simulator")
-    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     Map<String, String> describe() {
         return Map.of("core", control.describe(Caller.current().tenantId()));
     }
 
     @PostMapping("/core/v1/simulator:reset")
-    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     ResponseEntity<Void> reset() {
         control.reset(Caller.current().tenantId());
         return ResponseEntity.noContent().build();

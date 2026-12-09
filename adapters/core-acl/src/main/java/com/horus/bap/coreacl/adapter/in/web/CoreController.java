@@ -65,13 +65,13 @@ class CoreController {
     }
 
     @GetMapping("/core/v1/accounts/{accountId}")
-    @PreAuthorize("hasAuthority('SCOPE_core:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
     CoreAccountDto account(@PathVariable String accountId) {
         return CoreAccountDto.of(core.account(Caller.current().tenantId(), accountId));
     }
 
     @PostMapping("/core/v1/holds")
-    @PreAuthorize("hasAuthority('SCOPE_core:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.write')")
     ResponseEntity<CoreHoldDto> place(@RequestHeader("Idempotency-Key") String key, @RequestBody CoreHoldRequestDto body) {
         List<ProblemBody.Violation> v = new ArrayList<>();
         if (body == null || body.accountId() == null || body.accountId().isBlank() || body.accountId().length() > 34) {
@@ -102,7 +102,7 @@ class CoreController {
     }
 
     @GetMapping("/core/v1/holds")
-    @PreAuthorize("hasAuthority('SCOPE_core:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
     CoreHoldListDto find(@RequestParam String reference, @RequestParam(defaultValue = "20") int limit) {
         if (reference.isBlank() || reference.length() > 64 || limit < 1 || limit > 20) {
             throw new ProblemException(422, "VALIDATION_FAILED", "Validation failed", "reference is 1 to 64 characters; limit is 1 to 20.");
@@ -111,7 +111,7 @@ class CoreController {
     }
 
     @PostMapping("/core/v1/holds/{holdId}:release")
-    @PreAuthorize("hasAuthority('SCOPE_core:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.write')")
     ResponseEntity<CoreHoldDto> release(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key) {
         HoldAnswer answer = core.release(Caller.current().tenantId(), key, holdId);
         return ResponseEntity.ok().header("Idempotency-Replayed", String.valueOf(answer.replayed())).body(CoreHoldDto.of(answer.hold()));

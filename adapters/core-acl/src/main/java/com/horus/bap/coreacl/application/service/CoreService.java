@@ -19,6 +19,7 @@ import com.horus.bap.coreacl.application.port.out.MessageLog;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
+import com.horus.bap.coreacl.domain.model.HoldStatus;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
 import java.util.List;
 import java.util.Optional;
@@ -124,7 +125,7 @@ public final class CoreService implements CoreUseCase {
                     "The earlier call's outcome is not known and this core can neither deduplicate nor be queried; send it to repair.");
         }
         Optional<Hold> earlier = guarded(() -> backend.findHolds(tenantId, request.reference(), 20)).stream()
-                .filter(h -> key.equals(h.requestKey()))
+                .filter(h -> sameRequest(h, key, request))
                 .findFirst();
         if (earlier.isPresent()) {
             Hold hold = earlier.get();
@@ -135,6 +136,19 @@ public final class CoreService implements CoreUseCase {
             return new HoldAnswer(200, hold, true);
         }
         return send(tenantId, key, request, "PLACE"); // the core never had it: placing now is the first placement
+    }
+
+    /**
+     * The hold this request placed. A core that stores our key is matched on it; an old core that does not is matched on
+     * reference, account and amount, and only on a hold that still earmarks or has been consumed (review of #273, N2).
+     */
+    static boolean sameRequest(Hold h, String key, PlaceHold request) {
+        if (h.requestKey() != null) {
+            return key.equals(h.requestKey());
+        }
+        return request.reference().equals(h.reference()) && request.accountId().equals(h.accountId())
+                && request.amount().currency().equals(h.amount().currency())
+                && request.amount().compareTo(h.amount()) == 0 && h.status() != HoldStatus.RELEASED;
     }
 
     private static HoldAnswer replay(StoredAnswer a) {

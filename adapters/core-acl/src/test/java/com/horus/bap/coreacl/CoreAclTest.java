@@ -9,7 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.coreacl.application.port.out.CoreBackend;
+import com.horus.bap.coreacl.domain.model.PlaceHold;
 import com.jayway.jsonpath.JsonPath;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +23,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -65,6 +70,8 @@ class CoreAclTest {
     static final String RESTRICTED = "100-300004-9";
 
     @Autowired MockMvc mvc;
+    @Autowired CoreBackend core;
+    @Autowired JdbcClient jdbc;
 
     String tenant;
     String payment;
@@ -76,12 +83,12 @@ class CoreAclTest {
     }
 
     static RequestPostProcessor payments(String tenant) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_core:write"),
-                new SimpleGrantedAuthority("SCOPE_core:read"));
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:core-acl.write"),
+                new SimpleGrantedAuthority("SCOPE_svc:core-acl.read"));
     }
 
     static RequestPostProcessor operator(String tenant) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_core:simulate"));
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:core-acl.simulate"));
     }
 
     static String hold(String account, long minor, String reference) {
@@ -159,6 +166,21 @@ class CoreAclTest {
         String found = holdId(place("k1", hold(SATISH, 12500, payment)).andExpect(status().isOk())
                 .andExpect(header().string("Idempotency-Replayed", "true")));
         holds(payment).andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].holdId").value(found));
+    }
+
+    @Test
+    void aCrashAfterThePlaceIsLoggedNeverPlacesASecondHoldOnAnOldCore() throws Exception {
+        control("/core/v1/simulator/mode", "{\"nativeIdempotency\":false}");
+        // The ACL wrote PLACE and committed, the core placed the hold, and the ACL stopped before it wrote the answer.
+        jdbc.sql("INSERT INTO cac_message_log (tenant_id, reference, idem_key, kind, detail) VALUES (?, ?, 'k1', 'PLACE', 'then a crash')")
+                .params(tenant, payment).update();
+        core.place(tenant, "k1", new PlaceHold(SATISH, Money.ofMinor("SGD", 12500), payment, "PAYMENT",
+                Instant.parse("2099-12-10T09:12:45Z")));
+        String found = holdId(place("k1", hold(SATISH, 12500, payment)).andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Replayed", "true")));
+        holds(payment).andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].holdId").value(found));
+        mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments(tenant)))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(487500)); // earmarked once, not twice
     }
 
     @Test
