@@ -100,7 +100,7 @@ components:
     PaymentPending:
       name: payment-hub.payment.pending.v1
       title: The hub holds the order pending
-      summary: pain.002 PDNG, for example stand-in or store-and-forward during core end of day (D-081, D-082). Proves the hub has the order, so payments moves AUTHORISED or UNKNOWN to ROUTED with hubPending, and pauses the status timer for the stand-in deadline. A later accepted, sent, settled or rejected event still applies.
+      summary: pain.002 PDNG, for example stand-in or store-and-forward during core end of day (D-081, D-082). Proves the hub has the order, so payments moves AUTHORISED or UNKNOWN to ROUTED with hubPending, and pauses the status timer for the stand-in deadline. If the deadline passes with the hub still PDNG, the order stays ROUTED and operations raise it to the bank. A later accepted, sent, settled or rejected event still applies.
       contentType: application/json
       bindings:
         kafka:

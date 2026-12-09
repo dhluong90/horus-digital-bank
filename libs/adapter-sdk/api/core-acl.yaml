@@ -376,7 +376,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: When the core releases the hold by itself. Set later than the payment's resolution deadline.
+          description: When the core releases the hold by itself. Set later than both the payment's resolution deadline and twice the stand-in deadline (hubPendingDeadline).
       example:
         accountId: 100-200001-1
         amount:

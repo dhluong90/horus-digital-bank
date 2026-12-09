@@ -108,7 +108,7 @@ The customer-facing lifecycle is `INITIATED → VALIDATED → AUTHORISED → ROU
 | `ROUTED` | hub reports sent to the scheme or correspondent (`ACSP`) | `SENT` | `sent` |
 | `ROUTED`, `SENT` | hub reports settled | `SETTLED` | `settled` |
 | `ROUTED`, `SENT` | hub reports rejected; optional hold and limit counter released by compensation | `FAILED` | `failed` |
-| `ROUTED`, `SENT` | no hub answer within the status timeout, or within the stand-in deadline while `hubPending` | `UNKNOWN` | `status-unknown` |
+| `ROUTED`, `SENT` | no hub answer within the status timeout (not while `hubPending`: a pending order that outlives the stand-in deadline stays `ROUTED` and a repair case `ESCALATED` opens) | `UNKNOWN` | `status-unknown` |
 | `UNKNOWN` | hub says accepted (`ACCP`) or pending (`PDNG`) | `ROUTED` (`hubPending` set on `PDNG`) | `routed` (and `hub-pending`) |
 | `UNKNOWN` | hub says in settlement (`ACSP`) | `SENT` | `sent` |
 | `UNKNOWN` | status matching: hub says settled, or rejected, or not found after `validUntil` plus the clock-skew grace where the backend declares "honours `validUntil`" (D-083, reason `NOT_RECEIVED_BY_HUB`) | `SETTLED`, `FAILED` | `settled`, `failed` |
@@ -131,7 +131,7 @@ stateDiagram-v2
   SENT --> SETTLED: hub settled
   ROUTED --> FAILED: hub rejected
   SENT --> FAILED: hub rejected
-  ROUTED --> UNKNOWN: no answer by timer or stand-in deadline
+  ROUTED --> UNKNOWN: no answer by the status timer
   SENT --> UNKNOWN: no answer
   UNKNOWN --> ROUTED: hub accepted or pending
   UNKNOWN --> SENT: hub in settlement

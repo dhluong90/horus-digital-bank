@@ -295,7 +295,7 @@ components:
     OrderHubPending:
       name: payments.order.hub-pending.v1
       title: The hub holds the order pending
-      summary: From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). The order is ROUTED with hubPending true (after routed.v1 when it came from AUTHORISED or UNKNOWN). payment-process swaps the status timer for the stand-in deadline; the app shows queued by your bank.
+      summary: From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). The order is ROUTED with hubPending true (after routed.v1 when it came from AUTHORISED or UNKNOWN). payment-process swaps the status timer for the stand-in deadline; if that deadline passes (after one re-arm) with the hub still PDNG, the order stays ROUTED with hubPending and operations raise it to the bank; no status-unknown.v1 is published. The app shows queued by your bank.
       contentType: application/json
       bindings:
         kafka:
