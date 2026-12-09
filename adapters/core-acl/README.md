@@ -12,6 +12,9 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
   - If the core has native idempotency (capability 2), the ACL resends the call with the same key.
   - If it does not (the "old core"), the ACL first looks the hold up by reference (capability 7), and places it only if the core never received the first call.
 - Releasing a hold that is already released is a `200` no-op. A consumed or expired hold is `409 CORE_HOLD_STATE_CONFLICT`.
+- **The simulated hub shares this core's books (#348).** When the hub's core link is on, the hub reads `GET /core/v1/simulator/accounts/{id}` for its funds check and books settled payments, returns and inbound credits with `POST /core/v1/simulator/accounts/{id}/bookings`. Both calls are on the control API, need `svc:core-acl.simulate` and act on the caller's tenant.
+  - Each booking reference is booked once: a replay answers `200` with `replayed: true`, and the same reference with another body is `409 CORE_BOOKING_REFERENCE_CONFLICT`.
+  - A debit that names an active hold consumes it.
 
 ## Run locally
 
@@ -43,4 +46,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H
   -d '{"accountId":"100-200001-1","amount":{"currency":"SGD","amountMinor":12500},"reference":"pmt_DEMO1"}' \
   http://localhost:8091/core/v1/holds
 curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8091/core/v1/holds?reference=pmt_DEMO1'
+# Control API (ACL_SIMULATOR_CONTROL_ENABLED=true): what the linked hub books when HUB-20261209-000001 settles
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"reference":"HUB-20261209-000001","direction":"DEBIT","amount":{"currency":"SGD","amountMinor":12000}}' \
+  http://localhost:8091/core/v1/simulator/accounts/100-200001-1/bookings
 ```
