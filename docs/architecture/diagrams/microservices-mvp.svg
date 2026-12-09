@@ -2,7 +2,7 @@
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1B5E3A"/></marker><marker id="ahs" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1B5E3A"/></marker></defs>
 <rect width="1600" height="1255" fill="#FFFFFF"/>
 <text x="40" y="44" font-size="27" font-weight="700" fill="#1B5E3A">HORUS Digital Bank — Microservices architecture (MVP)</text>
-<text x="40" y="70" font-size="15" fill="#3C4F46">As of 8 Dec 2026 · C4 container view · 10 MVP services, 8 built, 2 not yet built · ADR-0008: the channel stops at the bank's payment hub</text>
+<text x="40" y="70" font-size="15" fill="#3C4F46">As of 9 Dec 2026 · C4 container view · 9 MVP services once ledger is removed (D-080) · ADR-0008: the channel stops at the bank's payment hub</text>
 <rect x="1010" y="22" width="26" height="16" rx="3" fill="#fff" stroke="#1B5E3A" stroke-width="2"/>
 <text x="1044" y="35" font-size="13" fill="#16231F">built</text>
 <rect x="1010" y="48" width="26" height="16" rx="3" fill="#fff" stroke="#1B5E3A" stroke-width="2" stroke-dasharray="5 3"/>
@@ -16,7 +16,7 @@
 <rect x="1370" y="48" width="30" height="16" rx="3" fill="#E8F4EC" stroke="#1B5E3A" stroke-width="3"/>
 <text x="1408" y="61" font-size="13" fill="#16231F">embedded engines</text>
 <rect x="1370" y="74" width="30" height="16" rx="3" fill="#FFF8EC" stroke="#A66300" stroke-width="2" stroke-dasharray="2 3"/>
-<text x="1408" y="87" font-size="13" fill="#16231F">paused, under review</text>
+<text x="1408" y="87" font-size="13" fill="#16231F">paused or retiring</text>
 <rect x="20" y="160" width="1560" height="90" rx="10" fill="#EEF6F1" stroke="#B7D3C2" stroke-width="1"/>
 <text x="38" y="190" font-size="19" font-weight="700" fill="#1B5E3A">1  Edge</text>
 <text x="38" y="210" font-size="12" fill="#3C4F46">transport only</text>
@@ -95,7 +95,7 @@
 <rect x="490" y="690" width="250" height="90" rx="8" fill="#FFF8EC" stroke="#A66300" stroke-width="2" stroke-dasharray="2 3"/>
 <text x="615.0" y="722.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">ledger</text>
 <text x="615.0" y="740.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">holds, Money Lock</text>
-<text x="615.0" y="758.0" text-anchor="middle" font-size="12.5" fill="#A66300">paused, under review (D-077)</text>
+<text x="615.0" y="758.0" text-anchor="middle" font-size="12.5" fill="#A66300">retiring: dropped by D-080</text>
 <rect x="800" y="690" width="250" height="90" rx="8" fill="#FFFFFF" stroke="#1B5E3A" stroke-width="2"/>
 <text x="925.0" y="731.0" text-anchor="middle" font-size="16" font-weight="700" fill="#16231F">customer</text>
 <text x="925.0" y="749.0" text-anchor="middle" font-size="12.5" fill="#3C4F46">party, payees, alerts</text>

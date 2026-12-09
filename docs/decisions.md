@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, D-076 to D-079 on 8 Dec 2026, and D-080 and D-081 on 9 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place, D-079 names the bank boundary services ACLs, and D-080 and D-081 settle the ledger and stand-in questions it left open; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
+Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 to D-058 on 27 Nov 2026, D-057 to D-075 on 28 Nov 2026, D-076 to D-079 on 8 Dec 2026, and D-080 to D-083 on 9 Dec 2026. D-001 to D-015 are product and scope decisions. D-016 to D-043 are architecture decisions; D-044 to D-048 are design, scope and repository decisions; D-049 to D-058 are the service catalogue, API and demo decisions; D-057 to D-075 cover MVP acceptance, Singapore production controls and plug-and-play stage toggles; D-076 to D-078 set the payment hub boundary (the channel stops at the bank's payment hub) and amend or supersede several earlier decisions, each marked in place, D-079 names the bank boundary services ACLs, D-080 and D-081 settle the ledger and stand-in questions it left open, and D-082 and D-083 fix the payment flow style and the submission deadline; the reasoning is in the [ADRs](adr/) and the [architecture overview](architecture/overview.md). Parked items are listed at the end.
 
 ## Product and scope
 
@@ -204,7 +204,7 @@ Decided by the product owner on 9 Dec 2026. They answer ADR-0008 Q1 and Q3. Deta
 
 | Id | Topic | Decision |
 |---|---|---|
-| D-080 | Drop the ledger; thin register in `payments` | `ledger` leaves the digital bank. Holds are placed in the bank's core through `core-acl`. `payments` keeps a thin register: hold references, the idempotency keys we sent, and limit counters (with Money Lock request records and their core lien references). The register holds no balances and makes no postings. Accepts the proposed resolution of D-077 (ADR-0008 Q1); the three blocking ledger defects close as obsolete; the Ledger design is parked for model F and the Payment Hub accelerator. Amends D-002, D-049, D-060, D-071 (G09b), D-073 |
+| D-080 | Drop the ledger; thin register in `payments` | `ledger` leaves the digital bank. Holds are placed in the bank's core through `core-acl`. `payments` keeps a thin register: hold references, the idempotency keys we sent, and limit counters (with Money Lock request records and their core lien references). The register holds no balances and makes no postings. Accepts the proposed resolution of D-077 (ADR-0008 Q1); the three blocking ledger defects close as obsolete; the Ledger design is parked for model F and the Payment Hub accelerator. **Reading confirmed by the product owner on 9 Dec 2026:** the hub checks funds by default (pattern A); a channel hold placed through `core-acl` is an optional tenant setting, used for orders that wait (approval pending or future-dated) (pattern B). Amends D-002, D-049, D-060, D-071 (G09b), D-073 |
 | D-081 | Stand-In belongs to the bank | Stand-In while the core is closed for end of day belongs to the bank's hub or core, not to the digital bank. The digital bank does not stand in; it submits and shows the hub's answer. Supersedes D-061; answers ADR-0008 Q3; amends D-071 (G16b) and DBK-F-051 ("the channel behaves correctly when the bank is in stand-in") |
 
 ### Decisions superseded or amended by D-080 and D-081
@@ -218,6 +218,15 @@ Decided by the product owner on 9 Dec 2026. They answer ADR-0008 Q1 and Q3. Deta
 | D-071 G09b Money Lock, G16b Stand-In | Amended: Money Lock is a core lien (D-080); Stand-In is the bank's (D-081) |
 | D-073 mandatory stages | Amended: the earmark stage calls `payments`, which calls `core-acl` (D-080) |
 | D-077 pause ledger fixes | Decided by D-080 |
+
+## Payment flow (9 Dec 2026)
+
+Decided by the product owner on 9 Dec 2026, approving the [payment flow design](architecture/payment-flow-design.md) section 8. Detail: [ADR-0008](adr/0008-channel-stops-at-payment-hub.md).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-082 | Hybrid flow: orchestrated core, event-driven edges | Calls that need an answer before the next step are synchronous, short and keyed: app to `payments-bff`, `payments-bff` to `payment-process`, `payment-process` to `payments`, `iam` and `customer`, and `payments` to `payment-hub-acl` and `core-acl` up to the hub's acknowledgement (submit, status query, holds, proxy lookup). Everything after the acknowledgement is an event: the hub's statuses (hub to `payment-hub-acl` to Kafka, consumed by `payments` only) and every Payment Order change from `payments` outward, keyed `tenantId:paymentId`. The BPMN waits on order events with a timer that always ends in a status query, never a resubmit. Pure choreography is allowed only for side effects with no money and no compensation (alerts, projections, AML feed). Adds the hub `pending` status (`PDNG`) and the `AUTHORISED` to `UNKNOWN` transition to the Payment Order |
+| D-083 | `validUntil` on every hub submission | Every `POST /hub/v1/payment-orders` carries `validUntil` (profile default 15 minutes for `INSTANT`). The hub, or `payment-hub-acl` on its behalf, refuses a submission it first sees after that time, so a status query that answers "not found" after `validUntil` is final: the order goes to `FAILED` with reason `NOT_RECEIVED_BY_HUB` and compensation runs. A backend that cannot honour it declares so in its capability matrix, and every such order goes to the four-eyes repair queue instead |
 
 ## Parked
 

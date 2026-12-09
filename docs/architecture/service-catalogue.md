@@ -1,18 +1,18 @@
 # Service catalogue
 
-_Status: accepted by the product owner, 27 Nov 2026 (D-049 to D-051, [ADR-0005](../adr/0005-service-catalogue.md)). This page is the one list of deployable services; the table in [overview.md](overview.md) section 6 points here. API and event rules: [api-design-principles.md](api-design-principles.md) and [ADR-0006](../adr/0006-api-design-and-contract-testing.md). Amended on 8 Dec 2026 by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (D-076, D-077): `payment-hub-acl` replaces `rail-fast`; `ledger` is paused, under review. The bank boundary services are named ACLs, with the simulated bank as an ACL backend (D-079)._
+_Status: accepted by the product owner, 27 Nov 2026 (D-049 to D-051, [ADR-0005](../adr/0005-service-catalogue.md)). This page is the one list of deployable services; the table in [overview.md](overview.md) section 6 points here. API and event rules: [api-design-principles.md](api-design-principles.md) and [ADR-0006](../adr/0006-api-design-and-contract-testing.md). Amended on 8 Dec 2026 by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (D-076, D-077): `payment-hub-acl` replaces `rail-fast`. The bank boundary services are named ACLs, with the simulated bank as an ACL backend (D-079). Amended on 9 Dec 2026 by D-080 (`ledger` leaves the digital bank; `payments` keeps a thin register and calls `core-acl`), D-081 (stand-in is the bank's), and D-082 and D-083 ([payment flow design](payment-flow-design.md): sync up to the hub's acknowledgement, events after it, `validUntil` on every submission)._
 
 ## 1. The count
 
 | Stage | New services | Running services | Names |
 |---|---:|---:|---|
 | POC | 6 | **6** | `edge-gateway`, `customer-bff`, `payments-bff`, `payment-process`, `payments`, `ledger` |
-| MVP | 4 | **10** | POC plus `backoffice-bff`, `iam`, `customer`, `payment-hub-acl` (`simulated` backend; replaces `rail-fast`, ADR-0008, D-079) |
-| Later (not committed, D-013) | 4 | 14 | `notification`, `core-acl` as a Java service with the first real core backend (until then the mock core is its `simulated` backend), `screening-<provider>`, `onboarding-process`. The first real hub is a new backend of `payment-hub-acl`, not a new service (D-079) |
+| MVP | 4 | **9** (10 until `ledger` is removed, D-080) | POC without `ledger`, plus `backoffice-bff`, `iam`, `customer`, `payment-hub-acl` (`simulated` backend; replaces `rail-fast`, ADR-0008, D-079) |
+| Later (not committed, D-013) | 4 | 13 | `notification`, `core-acl` as a Java service with the first real core backend (until then the mock core is its `simulated` backend), `screening-<provider>`, `onboarding-process`. The first real hub is a new backend of `payment-hub-acl`, not a new service (D-079) |
 
-`ledger` is counted in the POC and MVP but is paused and under review (D-077): the proposed resolution of ADR-0008 Q1 retires it from the digital bank in favour of a thin hold and limit register inside `payments`. `rail-giro`, `rail-meps` and `reconciliation` are no longer digital-bank services; rails, settlement and reconciliation belong to the bank's payment hub or to a later, separate HORUS Payment Hub accelerator (D-076).
+`ledger` is counted in the POC, which runs it today, but leaves the digital bank by D-080: its code is removed by a follow-up issue and the MVP runs nine services. A thin register inside `payments` (hold references, the idempotency keys we sent, limit counters, Money Lock requests with their lien references; no balances, no postings) takes its remaining jobs, and `payments` calls `core-acl` directly. The hub checks funds by default (pattern A); a channel hold is an optional tenant setting (pattern B). `rail-giro`, `rail-meps` and `reconciliation` are no longer digital-bank services; rails, settlement and reconciliation belong to the bank's payment hub or to a later, separate HORUS Payment Hub accelerator (D-076).
 
-A **service** here is a deployable with its own container image, Helm chart, semver version, API contract and, if it keeps state, its own database. Ten services carry the MVP. The customer channel has two BFFs, split by journey (section 2.2.1). The later five are named so the design leaves room for them; none is built before the product owner decides what comes after the MVP.
+A **service** here is a deployable with its own container image, Helm chart, semver version, API contract and, if it keeps state, its own database. Nine services carry the MVP (D-080 removes `ledger`). The customer channel has two BFFs, split by journey (section 2.2.1). The later five are named so the design leaves room for them; none is built before the product owner decides what comes after the MVP.
 
 ### 1.1 What is not a separate service
 
@@ -23,7 +23,7 @@ A **service** here is a deployable with its own container image, Helm chart, sem
 | `customer-web` (PWA) and the back-office web app | Static bundles served by `customer-bff` and `backoffice-bff`; `payments-bff` serves API only, on the same origin through the edge | One origin per channel: no CORS, same-site cookies, one CSP (overview section 5) |
 | Payment execution | Module of `payments` | One aggregate, one transaction (D-035) |
 | Limits, limit counters, payment controls (customer limit, kill switch, operator block) | Rule sets in `payment-process` (`pay-limits`, per payment type); atomic counters per type and business day, and controls, are modules of `payments` ([payment-process-design.md](payment-process-design.md) section 4) | A limit check and the counter reservation must commit together; a separate service would need a saga for every payment |
-| Ops floor: `UNKNOWN` resolution, hold expiry, four-eyes repair, status matching | Subprocesses in `payment-process` (`pay-unknown-outcome-v1`, `pay-repair-v1`); status matching with the hub (every order has one final hub status by T+1) in `payments`; hold expiry under review with the Ledger (D-077) | Product owner decisions, 28 Nov and 8 Dec 2026: modules, not new services ([ADR-0007](../adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md), [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md)). The sub-ledger-to-core and FAST cycle report matches are superseded |
+| Ops floor: `UNKNOWN` resolution, hold expiry, four-eyes repair, status matching | Subprocesses in `payment-process` (`pay-unknown-outcome-v1`, `pay-repair-v1`); status matching with the hub (every order has one final hub status by T+1) in `payments`; hold expiry is a sweep of the register in `payments` (D-080) | Product owner decisions, 28 Nov and 8 Dec 2026: modules, not new services ([ADR-0007](../adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md), [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md)). The sub-ledger-to-core and FAST cycle report matches are superseded |
 | Customer alerts (SMS, email) | Alerts module of `customer` behind a `NotificationPort`, with a mock notification server in `libs/adapter-sdk/mock-servers/`; the payment-status Web Push stays in `payments-bff` | `customer` already holds the contact data; keeping alerts there keeps personal data out of the money services |
 | Sanctions screening provider | `ScreeningPort` in `payment-process` calling the HORUS screening adapter API (`/screening/v1`), implemented by a mock server in the MVP | Same pattern as the mock core (AP-24); `screening-<provider>` stays a later adapter service |
 | Bank profile (tenant configuration pack) | Versioned bundle in `profiles/<tenant>/`, applied by `tools/apply-profile.sh` through the owning services' APIs with maker-checker | A runtime configuration service would duplicate data that `payments`, `ledger` and the Rule Engine own (ADR-0007 option 6) |
@@ -121,8 +121,8 @@ There is no edge between the two BFFs, by design.
 
 | Service | Stage | Bounded context, BIAN | Owns data | Sync API exposed | Events |
 |---|---|---|---|---|---|
-| `payments` (`services/payments`) | POC | Payment order and execution; BIAN Payment Order, Payment Execution, Party Reference Data Directory (proxy lookup facade) | Database `payments`: `pay_payment_order`, `pay_execution`, `pay_payment_type` (overview 3.3), `pay_biller` (MVP), `pay_limit_counter`, `pay_payment_control` (MVP), `pay_idempotency`, `pay_outbox` | `POST /api/v1/payment-orders`, `GET /api/v1/payment-orders/{paymentId}`, `POST /api/v1/payment-orders/{paymentId}:execute` (MVP), `:complete`, `:fail`. MVP: `POST /api/v1/proxy-lookups` (query), `GET`, `POST /api/v1/billers` and `:submit`, `:approve`, `:reject`, `GET`, `POST /api/v1/payment-types/{code}/versions` with the same transitions, `GET`, `PUT /api/v1/payment-controls/{partyId}`, `POST /api/v1/payment-blocks` with `:approve` | Publishes `payments.events.v1`: `payments.order.*.v1` (overview 3.4, plus terminal `completed` and `failed`), `payments.payment-type.*.v1`, `payments.biller.*.v1`, `payments.control.*.v1`. Consumes `payment-hub-acl.events.v1` (MVP; replaces `rail-fast.events.v1`, ADR-0008) |
-| `ledger` (`services/ledger`) | POC; **paused, under review (D-077)** | Sub-ledger of the digital layer (scope cut by ADR-0008: no settlement, GL or reconciliation; proposed to be replaced by a thin register in `payments`); BIAN Position Keeping, Customer Position, Financial Accounting (sub-ledger part) | Database `ledger`: `led_account` (mirror and GL mapping), `led_hold`, `led_journal`, `led_journal_line`, `led_core_sync`, `led_idempotency`, `led_outbox` | `GET /api/v1/accounts` (accounts of the caller's party), `GET /api/v1/accounts/{accountId}/balance`, `POST /api/v1/holds`, `POST /api/v1/holds/{holdId}:capture`, `:release`, `GET /api/v1/journals/{journalId}` | Publishes `ledger.events.v1`: `ledger.hold.{placed,captured,released}.v1`, `ledger.journal.posted.v1`, `ledger.core-sync.{confirmed,failed}.v1`. Consumes none |
+| `payments` (`services/payments`) | POC | Payment order and execution; BIAN Payment Order, Payment Execution, Party Reference Data Directory (proxy lookup facade) | Database `payments`: `pay_payment_order`, `pay_execution`, `pay_payment_type` (overview 3.3), `pay_biller` (MVP), `pay_limit_counter`, `pay_hold_register` (D-080: core hold reference, amount, account, expiry, state, the key we sent), `pay_payment_control` (MVP), `pay_idempotency`, `pay_inbox`, `pay_outbox` | `POST /api/v1/payment-orders`, `GET /api/v1/payment-orders/{paymentId}`, `POST /api/v1/payment-orders/{paymentId}:execute` (MVP), `:complete`, `:fail`. MVP: `POST /api/v1/proxy-lookups` (query), `GET`, `POST /api/v1/billers` and `:submit`, `:approve`, `:reject`, `GET`, `POST /api/v1/payment-types/{code}/versions` with the same transitions, `GET`, `PUT /api/v1/payment-controls/{partyId}`, `POST /api/v1/payment-blocks` with `:approve` | Publishes `payments.events.v1`: `payments.order.*.v1` (overview 3.4, plus terminal `completed` and `failed`), `payments.payment-type.*.v1`, `payments.biller.*.v1`, `payments.control.*.v1`, `payments.hold.{placed,released,consumed}.v1` (D-080, replacing `ledger.hold.*`); every payment event keyed `tenantId:paymentId` (D-082). Consumes `payment-hub-acl.events.v1` (MVP; replaces `rail-fast.events.v1`, ADR-0008). Calls `payment-hub-acl` and `core-acl` |
+| `ledger` (`services/ledger`) | POC; **leaves the digital bank (D-080)**, code removed by a follow-up issue; the design is parked for model F | Sub-ledger of the digital layer as built for the POC (replaced by the thin register in `payments` and core holds through `core-acl`); BIAN Position Keeping, Customer Position, Financial Accounting (sub-ledger part) | Database `ledger`: `led_account` (mirror and GL mapping), `led_hold`, `led_journal`, `led_journal_line`, `led_core_sync`, `led_idempotency`, `led_outbox` | `GET /api/v1/accounts` (accounts of the caller's party), `GET /api/v1/accounts/{accountId}/balance`, `POST /api/v1/holds`, `POST /api/v1/holds/{holdId}:capture`, `:release`, `GET /api/v1/journals/{journalId}` | Publishes `ledger.events.v1`: `ledger.hold.{placed,captured,released}.v1`, `ledger.journal.posted.v1`, `ledger.core-sync.{confirmed,failed}.v1`. Consumes none |
 | `iam` (`services/iam`) | MVP | Party authentication over Keycloak; BIAN Party Authentication | Database `iam`: `iam_step_up_challenge`, `iam_outbox`. Users, passkeys and sessions stay in Keycloak's own database | `POST /api/v1/step-up-challenges` (bound to amount and payee hash), `POST /api/v1/step-up-challenges/{challengeId}:verify` (passkey assertion, returns a signed step-up token), `GET /api/v1/.well-known/jwks.json` for step-up tokens | Publishes `iam.events.v1`: `iam.step-up.{verified,failed,expired}.v1` (audit). Consumes none |
 | `customer` (`services/customer`) | MVP | Party and payees; BIAN Party Reference Data Management (party view), Customer Product and Service Directory (payees) | Database `customer`: `cus_party`, `cus_payee`, `cus_outbox`. JPA allowed (no money, D-030) | `GET /api/v1/parties/me`, `GET`, `POST /api/v1/payees`, `DELETE /api/v1/payees/{payeeId}`, `GET /api/v1/payees/{payeeId}` (with the `new` flag) | Publishes `customer.events.v1`: `customer.payee.{added,removed,first-paid}.v1`. Consumes `payments.order.completed.v1` to clear the `new` flag on the first payment |
 
@@ -130,8 +130,8 @@ There is no edge between the two BFFs, by design.
 
 | Service | Stage | Bounded context, BIAN | Owns data | Sync API exposed | Events |
 |---|---|---|---|---|---|
-| `payment-hub-acl` (`adapters/payment-hub-acl`; backend `simulated`, later one backend per hub family such as `aci`, chosen in the bank profile) | MVP | Anti-corruption layer to the bank's payment hub (D-079); BIAN Payment Rail Operations stays in the bank (ADR-0008) | Database `payment_hub`: `pha_message_log` (every submission, status, recall request and hub event, keyed by `paymentId` and UETR), `pha_outbox` | Called by `payments` only: `POST /hub/v1/payment-orders` (202, `Idempotency-Key` = `paymentId`), `GET /hub/v1/payment-orders/{endToEndId}`, `:cancel`, `:recall`, `POST /hub/v1/proxy-lookups` (query), `POST /hub/v1/fx-quotes`, `GET /hub/v1/availability` | Publishes `payment-hub-acl.events.v1`: `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1`. Hub mapping lives in the backend only; scheme messages stay in the bank's hub |
-| `core-acl` (`/core/v1`), implemented today by the mock core as its `simulated` backend | POC (simulated) | Core banking anti-corruption layer (D-079); ADR-0004 `CorePort` over HTTP | The mock keeps state in memory from its seed | Called by `ledger` only: `/core/v1/accounts/{accountId}`, `/core/v1/holds`, `/core/v1/postings`, `/core/v1/postings/{key}`, `/core/v1/availability`, `/core/v1/gl-batches` | None. When a real core arrives, `core-acl` becomes a service with the same API and a backend for that core (for example `t24`, `finacle`) |
+| `payment-hub-acl` (`adapters/payment-hub-acl`; backend `simulated`, later one backend per hub family such as `aci`, chosen in the bank profile) | MVP | Anti-corruption layer to the bank's payment hub (D-079); BIAN Payment Rail Operations stays in the bank (ADR-0008) | Database `payment_hub`: `pha_inbox` (hub message id), `pha_message_log` (every submission, status, recall request and hub event, keyed by `paymentId` and UETR), `pha_outbox`; a hub webhook is acknowledged only after that commit | Called by `payments` only: `POST /hub/v1/payment-orders` (`202` acknowledged, `422` refused with a canonical reason, `504 HUB_TIMEOUT` outcome not known; `Idempotency-Key` = `paymentId`; `validUntil`, D-083), `GET /hub/v1/payment-orders/{endToEndId}`, `:cancel`, `:recall`, `POST /hub/v1/proxy-lookups` (query), `POST /hub/v1/fx-quotes`, `GET /hub/v1/availability` | Publishes `payment-hub-acl.events.v1`, keyed `tenantId:paymentId`: `payment-hub.payment.{acknowledged,accepted,pending,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1`. Hub mapping lives in the backend only; scheme messages stay in the bank's hub |
+| `core-acl` (`/core/v1`), implemented today by the mock core as its `simulated` backend | POC (simulated) | Core banking anti-corruption layer (D-079); ADR-0004 `CorePort` over HTTP | The mock keeps state in memory from its seed | Called by `payments` only (D-080): `GET /core/v1/accounts/{accountId}`, `POST /core/v1/holds`, `GET /core/v1/holds?reference=` (query before retry), `POST /core/v1/holds/{holdId}:release`, all keyed. The POC mock also serves `/core/v1/postings` and `/core/v1/gl-batches` for `ledger` until its removal | None. When a real core arrives, `core-acl` becomes a service with the same API and a backend for that core (for example `t24`, `finacle`) |
 
 ### 2.6 MVP payment process changes
 
@@ -140,7 +140,7 @@ The MVP payment process is built from reusable subprocesses, with methods and hu
 - `payment-process` calls `customer` (party facts, mandates, payee facts, alerts) and `iam` (device facts);
 - `payment-process` calls the screening adapter API;
 - `customer` calls the notification adapter API;
-- `payment-process` consumes `ledger.events.v1` (core sync; under review, D-077); inbound credits reach the digital bank only as hub credit advices for alerts (ADR-0008).
+- `payment-process` consumes only `payments.events.v1` (D-082); `ledger.events.v1` is dropped with the ledger (D-080); inbound credits reach the digital bank only as hub credit advices for alerts (ADR-0008).
 
 ## 3. Diagrams
 
@@ -162,7 +162,7 @@ flowchart LR
     BB["backoffice-bff<br/>internal ingress"]
     PP["payment-process<br/>embedded engines and cockpit"]
     PAY["payments"]
-    LED["ledger<br/>paused, D-077"]
+    LED["ledger<br/>retiring, D-080"]
     IAM["iam"]
     CUS["customer"]
     KC["Keycloak"]
@@ -236,7 +236,7 @@ flowchart TB
   end
   subgraph SYS ["System"]
     PAY["payments<br/>POC"]
-    LED["ledger<br/>POC, paused"]
+    LED["ledger<br/>POC, retiring (D-080)"]
     IAM["iam<br/>MVP"]
     CUS["customer<br/>MVP"]
     RF["payment-hub-acl<br/>MVP"]
@@ -272,6 +272,8 @@ flowchart TB
 ```
 
 ### 3.3 Internal transfer (POC) across services
+
+This is the POC as built, with `ledger` placing the core hold and posting. After D-080 the same journey goes `payments` to `core-acl` for the optional hold, and the core posts; the PayNow flow in section 3.4 shows the target shape.
 
 Event-driven first (D-020): the command returns `202` after TX1, and the result reaches the PWA as a push from `payments-bff`. `customer-bff` sees the same event for the Home projection; the two BFFs never call each other. Every call to another service runs outside any database transaction (T-07). Retries belong to the engine only (T-08).
 
@@ -338,7 +340,7 @@ sequenceDiagram
 
 ### 3.4 PayNow (MVP) across services
 
-The hand-off to the bank's payment hub is an async wait state: no thread and no connection is held while the hub works. A timeout leads to a status query, never a resubmit (PAY-R-020). Compensation runs in reverse order. The earmark is shown through `ledger` as the POC runs it; ADR-0008 Q1 decides its final home.
+The hand-off to the bank's payment hub is an async wait state: no thread and no connection is held while the hub works. A timeout leads to a status query, never a resubmit (PAY-R-020). Compensation runs in reverse order. The hold is optional (pattern B, D-080): `payments` places it through `core-acl` and keeps the reference in its register; by default the hub checks funds itself. Calls are synchronous up to the hub's acknowledgement and events after it (D-082); every submission carries `validUntil` (D-083). Detail: [payment flow design](payment-flow-design.md).
 
 ```mermaid
 sequenceDiagram
@@ -348,7 +350,7 @@ sequenceDiagram
   participant IAM as iam
   participant PP as payment-process
   participant PAY as payments
-  participant LED as ledger
+  participant CA as core-acl
   participant RF as payment-hub-acl
   participant FAST as Bank payment hub (simulated backend)
   App->>PB: POST /v1/payments/proxy-lookups, mobile in body
@@ -374,16 +376,20 @@ sequenceDiagram
   rect rgb(232,245,233)
     Note over PP: TX2: verify token binding, correlate message, cancel 300 s timer
   end
-  PP->>LED: POST /api/v1/holds, key = job id
-  LED-->>PP: 201 holdId, core hold placed
+  opt pattern B, channel hold
+    PP->>PAY: POST /api/v1/payment-orders/{id}/holds, key = job id
+    PAY->>CA: POST /core/v1/holds, same key, outside any TX
+    CA-->>PAY: core hold reference
+    PAY-->>PP: 201, register row HELD
+  end
   rect rgb(232,245,233)
     Note over PP: TX3: rules pay-hub-routing, pay-fee-fx: service level INSTANT, arm status timer
   end
   PP->>PAY: POST /api/v1/payment-orders/{id}:submit, key = step key
-  PAY->>RF: POST /hub/v1/payment-orders, Idempotency-Key = paymentId, UETR
+  PAY->>RF: POST /hub/v1/payment-orders, Idempotency-Key = paymentId, UETR, validUntil
   RF->>FAST: hub-native order
   FAST-->>RF: accepted (ACCP)
-  RF-->>PAY: 202 ROUTED
+  RF-->>PAY: 202, hubReference
   PAY-->>PP: 202 ROUTED
   Note over PP,FAST: async wait state, nothing held
   alt hub settles
@@ -397,7 +403,10 @@ sequenceDiagram
     rect rgb(255,235,238)
       Note over PP: TX4: submission failed, start compensation in reverse order
     end
-    PP->>LED: POST /api/v1/holds/{holdId}:release, key = compensation job id
+    opt a hold was placed
+      PP->>PAY: POST /api/v1/payment-orders/{id}/holds/{holdId}:release, key = compensation job id
+      PAY->>CA: POST /core/v1/holds/{holdId}:release, same key
+    end
     PP->>PAY: POST /api/v1/payment-orders/{id}:fail, counters released
   end
   PAY--)PB: payments.order.settled.v1 or failed.v1
@@ -414,7 +423,7 @@ sequenceDiagram
 | `backoffice-bff` | Released with the back-office UI | None | Fast | Small | Internal ingress only; operator scopes |
 | `payment-process` | Process and rule changes ship as definitions under maker-checker, without redeploying System | Engine and case tables | Configuration daily, code rarely | The capacity hotspot (overview section 8): its own database | Runs the decisions the audit trail relies on |
 | `payments` | Owns the order lifecycle every journey uses | Orders, types, billers, counters, controls | Medium | One transaction per step | Money state |
-| `ledger` (paused, D-077) | Core sync and the operating model change per bank | Holds, journals, core sync | Slow, per core | Hot GL accounts at 10x (section 5) | Only path to the core; under review by ADR-0008 Q1 |
+| `ledger` (retiring, D-080) | Kept only until its code is removed; the design is parked for model F | Holds, journals, core sync (POC only) | None | Not on the MVP path | `core-acl` is now called by `payments` |
 | `iam` | Follows the bank's authentication policy and Keycloak upgrades | Step-up challenges | Per regulation | Small | Credentials and transaction signing |
 | `customer` | Party data changes with onboarding later | Party and payees (personal data) | Medium | Small | Personal data under PDPA and banking secrecy, kept out of the money services |
 | `payment-hub-acl` | Changes per hub vendor and hub release, not per scheme | Message log | Per hub release | One submission and a few status queries per payment | Egress to the bank's hub, mTLS, its own zone |
@@ -471,7 +480,7 @@ The POC and MVP are not about production (D-011). These numbers check that ten s
 | `payments-bff` | `experience/payments-bff` | `bff` | Not yet: add with `tools/new-service.sh bff payments-bff` |
 | `payment-process` | `process/payment-process` | `process` | Yes |
 | `payments` | `services/payments` | `domain` | Yes |
-| `ledger` | `services/ledger` | `domain` | Yes; this repository, D-050; paused, under review (D-077) |
+| `ledger` | `services/ledger` | `domain` | Yes; this repository, D-050; leaves the digital bank (D-080), removed by a follow-up issue |
 | mock core (`core-acl`, `simulated` backend) | `libs/adapter-sdk/mock-servers/core` | mock server | Yes |
 | `backoffice-bff`, `iam`, `customer` | `experience/backoffice-bff`, `services/iam`, `services/customer` | `bff`, `domain`, `domain` | MVP |
 | `payment-hub-acl` | `adapters/payment-hub-acl` | `adapter` | MVP (replaces `rail-fast`, ADR-0008) |

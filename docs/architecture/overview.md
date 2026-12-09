@@ -1,8 +1,8 @@
 # Architecture overview
 
-_Status: accepted for the points recorded in [decisions](../decisions.md) (product owner, 26 Nov 2026); other statements are recommendations. Companion documents: [payments-singapore.md](payments-singapore.md) (rails, regulation, variation matrix, posting scheme), [business-flows.md](../business-flows.md) (the three MVP use cases), and the ADRs [0001](../adr/0001-four-layer-api-architecture.md) to [0004](../adr/0004-sub-ledger-and-core-adapter.md). Amended on 8 Dec 2026 by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (D-076 to D-078): the digital channel stops at the bank's payment hub._
+_Status: accepted for the points recorded in [decisions](../decisions.md) (product owner, 26 Nov 2026); other statements are recommendations. Companion documents: [payments-singapore.md](payments-singapore.md) (rails, regulation, variation matrix, posting scheme), [business-flows.md](../business-flows.md) (the three MVP use cases), and the ADRs [0001](../adr/0001-four-layer-api-architecture.md) to [0004](../adr/0004-sub-ledger-and-core-adapter.md). Amended on 8 Dec 2026 by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (D-076 to D-078): the digital channel stops at the bank's payment hub. Amended on 9 Dec 2026 by D-080 to D-083: the sub-ledger leaves the digital bank, stand-in is the bank's, and the payment flow is synchronous up to the hub's acknowledgement and event-driven after it ([payment flow design](payment-flow-design.md))._
 
-**Direction.** HORUS Digital Bank is the digital layer for a licensed bank. It does not build a core bank. It integrates with the bank's core. The MVP demonstrates a few Singapore payment journeys on web and PWA. Payments follow one BIAN-aligned command standard and one configurable process, with variations resolved in the Rule Engine. The digital bank owns initiation, the customer's Payment Order and customer-side controls, and hands every payment to the bank's payment hub through one anti-corruption layer, `payment-hub-acl`; scheme connectivity, settlement, GL posting and reconciliation stay with the bank's hub and core (ADR-0008). Different cores and hubs plug in as backends of the two ACLs, `core-acl` and `payment-hub-acl` (D-079). The sub-ledger is paused and under review (D-077).
+**Direction.** HORUS Digital Bank is the digital layer for a licensed bank. It does not build a core bank. It integrates with the bank's core. The MVP demonstrates a few Singapore payment journeys on web and PWA. Payments follow one BIAN-aligned command standard and one configurable process, with variations resolved in the Rule Engine. The digital bank owns initiation, the customer's Payment Order and customer-side controls, and hands every payment to the bank's payment hub through one anti-corruption layer, `payment-hub-acl`; scheme connectivity, settlement, GL posting and reconciliation stay with the bank's hub and core (ADR-0008). Different cores and hubs plug in as backends of the two ACLs, `core-acl` and `payment-hub-acl` (D-079). The sub-ledger leaves the digital bank (D-080): `payments` keeps a thin register of hold references, idempotency keys and limit counters; the hub checks funds by default and a channel hold through `core-acl` is an optional tenant setting.
 
 **Stages.** The POC is a quick, demoable proof with no Cucumber: an own-account transfer through all four layers on a mock core, no rail. The MVP adds proxy payment through PayNow and FAST (handed to the bank's payment hub, the `simulated` backend of `payment-hub-acl` in the MVP; ADR-0008, D-079) and bill payment, with Cucumber and Rest Assured, for happy cases and customer demos. Neither stage is about production. See the [roadmap](../roadmap.md).
 
@@ -13,7 +13,7 @@ _Status: accepted for the points recorded in [decisions](../decisions.md) (produ
 | 1. Edge | Thin reactive gateway: correlation id, trace, route allow-list, rate limit, optional envelope decryption, idempotency pre-check, breaker, deterministic rollout. No business logic | `platform/edge-gateway` (D-019) | None (cache only) | `/v1/**` per channel host |
 | 2. Experience | One shell BFF per channel plus one BFF per isolated journey (D-049). Web and PWA first: `customer-bff` serves the PWA bundle, the session, accounts, payees, activity and Home; `payments-bff` serves money movement under `/v1/payments/**`, on the same origin through the edge. Shapes data for one channel, keeps short-lived state, no business rule, no database, never calls another BFF | `experience/<channel>-bff`, `experience/<journey>-bff` | Key-value session, step state and projections with a TTL | `POST /v1/payments`, `GET /v1/home` |
 | 3. Process | Process services: every stateful or multi-step journey, payments first, as BPMN definitions on the Horus Process Engine, with Rule Engine decisions at every variation point, saga compensation (Process Engine compensation) and async wait states (Process Engine wait states). **This is where Horus BPM is proven in production** | `process/<area>-process`, e.g. `process/payment-process` | Process instances (`pre_*`), decisions (`rle_*`), case read model | `POST /process/v1/payments` |
-| 4. System | Domain services that own banking state (MVP: Payments, Customer, IAM, and the Ledger, paused and under review by D-077; later, D-013: Notification, Consent) and two anti-corruption layers (ACLs), `core-acl` and `payment-hub-acl`, each with one backend per core or hub family (D-079); the MVP uses their `simulated` backends. No rail adapters: schemes are the bank's hub (ADR-0008) | `services/*`, `adapters/*`, platform products | Own schema; system of record for its aggregates; the core stays the book of record for accounts and the GL | `POST /api/v1/holds`, `POST /api/v1/payment-orders` |
+| 4. System | Domain services that own banking state (MVP: Payments, Customer, IAM; the Ledger leaves the digital bank by D-080; later, D-013: Notification, Consent) and two anti-corruption layers (ACLs), `core-acl` and `payment-hub-acl`, each with one backend per core or hub family (D-079); the MVP uses their `simulated` backends. No rail adapters: schemes are the bank's hub (ADR-0008) | `services/*`, `adapters/*`, platform products | Own schema; system of record for its aggregates; the core stays the book of record for accounts and the GL | `POST /api/v1/holds`, `POST /api/v1/payment-orders` |
 
 ### 1.1 Rules
 
@@ -35,7 +35,7 @@ _Status: accepted for the points recorded in [decisions](../decisions.md) (produ
 
 ### 2.1 Containers
 
-The MVP is ten services (see the [service catalogue](service-catalogue.md)). Dashed borders mark services not yet built. Notification and the real backends of `core-acl` and `payment-hub-acl` are later (D-013) and are not drawn as MVP containers. Rails, settlement and reconciliation are the bank's payment hub, drawn as an external system (ADR-0008); the Ledger is drawn as paused, under review (D-077). The back office reaches `backoffice-bff` through the internal ingress, not the public edge (T-02).
+The MVP is nine services, ten until `ledger` is removed (D-080; see the [service catalogue](service-catalogue.md)). Dashed borders mark services not yet built. Notification and the real backends of `core-acl` and `payment-hub-acl` are later (D-013) and are not drawn as MVP containers. Rails, settlement and reconciliation are the bank's payment hub, drawn as an external system (ADR-0008); the Ledger is drawn as retiring: D-080 drops it from the digital bank and its code is removed by a follow-up issue. The back office reaches `backoffice-bff` through the internal ingress, not the public edge (T-02).
 
 ![HORUS Digital Bank microservices architecture, MVP](diagrams/microservices-mvp.svg)
 
@@ -57,7 +57,7 @@ flowchart TB
   end
   subgraph L4 ["4. System"]
     PAY["payments<br/>order, execution, payment types"]
-    LED["ledger<br/>paused, under review (D-077)"]
+    LED["ledger<br/>retiring, D-080"]
     DOM["iam, customer"]
     RA["payment-hub-acl<br/>/hub/v1, backend: simulated"]
     CA["core-acl /core/v1<br/>backend: simulated (mock core today)"]
@@ -106,7 +106,7 @@ flowchart LR
   subgraph Internal_Zone ["Internal Trusted Zone"]
     BFF["Experience: BFFs"]
     PRC["Process: payment-process<br/>embedded engines"]
-    SYS["System: payments, customer,<br/>IAM, ledger (paused)"]
+    SYS["System: payments, customer,<br/>IAM"]
     KC["IAM over Keycloak"]
     DB[("PostgreSQL per service")]
   end
@@ -152,7 +152,7 @@ Zone checks: no DMZ route to any Process or System path or database; Process has
 
 ### 2.3 Sequence: PayNow transfer across the four layers
 
-Journey 1 of the MVP (operating model E, the core holds the balance), showing limits, step-up, the earmark, the hand-off to the bank's payment hub and status from the hub, with compensation on a hub reject (ADR-0008). A timeout is ambiguous because the hub may have settled the payment, so the process queries the hub's status before it compensates and never resubmits. The earmark step is open question Q1 of ADR-0008: by default the hub checks funds at execution (pattern A); a channel-placed core hold (pattern B) is optional for orders that wait. The diagram shows pattern B, as the POC runs it today.
+Journey 1 of the MVP (operating model E, the core holds the balance), showing limits, step-up, the earmark, the hand-off to the bank's payment hub and status from the hub, with compensation on a hub reject (ADR-0008). A timeout is ambiguous because the hub may have settled the payment, so the process queries the hub's status before it compensates and never resubmits. By default the hub checks funds at execution (pattern A, D-080); a channel hold placed by `payments` through `core-acl` (pattern B) is an optional tenant setting for orders that wait. The diagram shows pattern B. Calls are synchronous up to the hub's acknowledgement and events after it (D-082); every submission carries `validUntil` (D-083). The full set of flows, events and timeouts is in the [payment flow design](payment-flow-design.md).
 
 ```mermaid
 sequenceDiagram
@@ -163,7 +163,7 @@ sequenceDiagram
   participant IAM as IAM
   participant PP as payment-process
   participant PAY as payments
-  participant ER as earmark (ledger today, Q1)
+  participant ER as optional hold (payments register, core-acl)
   participant HA as payment-hub-acl
   participant HUB as Bank payment hub
   App->>GW: POST /v1/payments, PayNow proxy, SGD 500.00, key k1
@@ -189,7 +189,7 @@ sequenceDiagram
     Note over PP: TX3: rule pay-hub-routing picks the service level INSTANT, claim submit, arm status timer
   end
   PP->>PAY: POST /payment-orders/{id}:submit, key = step key
-  PAY->>HA: POST /hub/v1/payment-orders, Idempotency-Key = paymentId, UETR
+  PAY->>HA: POST /hub/v1/payment-orders, Idempotency-Key = paymentId, UETR, validUntil
   HA->>HUB: hub-native order
   HUB-->>HA: accepted (ACCP)
   PAY-->>PP: 202 ROUTED
@@ -210,7 +210,7 @@ sequenceDiagram
     rect rgb(255,235,238)
       Note over PP: TX5: FAILED, compensated, outbox
     end
-    Note over PP: no answer after the profile's status queries: UNKNOWN, earmark kept, status matching with the hub resolves
+    Note over PP: no answer after the profile's status queries: UNKNOWN, hold kept; not found after validUntil fails safely (D-083), otherwise status matching with the hub resolves
   end
   PP--)BFF: status event, BFF pushes to the PWA
 ```
@@ -230,10 +230,10 @@ sequenceDiagram
 | Party Reference Data Directory | PayNow proxy lookup through `payment-hub-acl` (a query the BFF may call); payees in Customer | System | No new service |
 | Financial Message Analysis, Fraud Detection, Regulatory Compliance | `pay-screening` and `pay-scam-signals` in the process, external screening and fraud providers through adapters, compliance review as a user task | Process, adapter | Adapter per provider |
 | Party Authentication | IAM: step-up and transaction signing | System | Exists, platform release line |
-| Customer Position, Position Keeping | The core. The digital bank reads balances and places earmarks through the core port; the Ledger is paused, under review (D-077; proposed: a thin hold and limit register in `payments`) | System | Under review |
+| Customer Position, Position Keeping | The core. The digital bank reads balances through `core-acl`; `payments` places optional channel holds through it and keeps a thin register (D-080); no sub-ledger | System | No; a module of `payments` |
 | Financial Accounting, Account Reconciliation | The bank's hub and core. The digital bank keeps status matching with the hub (every order has one final hub status by T+1), with breaks as operations user tasks | System | No; a module of `payments` |
 
-Independent deployability holds: `payment-process`, `payments`, `ledger` (paused), `payment-hub-acl` and `core-acl` each have their own API, schema (ACLs: message log only), image, chart and semver. Order and execution are modules of one hexagonal service because they share one aggregate and one transaction; splitting them adds a saga for no scaling gain. The payment-hub ACL is a separate deployable because it sits in the egress zone with its own mTLS identity and changes per hub vendor (ADR-0008, amending D-035).
+Independent deployability holds: `payment-process`, `payments`, `payment-hub-acl` and `core-acl` each have their own API, schema (ACLs: message log only), image, chart and semver. Order and execution are modules of one hexagonal service because they share one aggregate and one transaction; splitting them adds a saga for no scaling gain. The payment-hub ACL is a separate deployable because it sits in the egress zone with its own mTLS identity and changes per hub vendor (ADR-0008, amending D-035).
 
 ### 3.2 One configurable process, variation in the Rule Engine
 
@@ -328,11 +328,11 @@ The payment order lifecycle (INITIATED to COMPLETED, with REJECTED, PENDING_REVI
 - **Canonical internal model.** The initiation command follows pain.001 semantics: debtor and account, creditor and account or proxy, instructed `Money`, requested execution date, purpose, remittance and end-to-end id. The execution command follows pacs.008 (settlement amount and date, charge bearer, UETR). Status follows pacs.002, status enquiry pacs.028, return pacs.004, and notification camt.054, with camt.053 for statements. Field names are ISO element meanings in readable camel case; there is no XML inside HORUS. The payment-hub ACL maps the model to the bank hub's API; scheme message profiles live in the hub (ADR-0008).
 - **Public REST stays simple** (D-040). The `payments-bff` `POST /v1/payments` takes a payment type, a source account, a proxy or account, `Money` and a reference. Only the Process command is ISO-shaped.
 - **Ids.** `Idempotency-Key` per user intent (from the app). `paymentId` is a ULID, the instance business id, minted in TX1. `endToEndId` is the customer reference or minted, at most 35 characters. `uetr` is a UUIDv4 minted in TX1 and carried in every command, event, posting, core reference and rail message. `instructionId` is per execution attempt, and step keys are engine job ids. One query on `uetr` traces a payment in every layer and in the cockpit.
-- **Events.** Event names follow the stage table in `payments-singapore.md`: `payments.order.{initiated,validated,rejected,screened,screening-hold,blocked,authorised,funds-reserved,routed,sent,accepted,status-unknown,posted,core-synced,core-sync-failed,notified,returned,recall-requested,recall-answered,reconciled,compensated,compensation-failed}.v1`. `payments` publishes them because it owns the order aggregate. Each step call carries the decisions taken since the previous call, and `payments` emits the matching events in order in one outbox transaction, so no stage needs an extra call. Other publishers: `payment-process.instance.{started,incident-opened,migrated,ended}.v1`, `payments.payment-type.*.v1`, `ledger.hold.{placed,captured,released}.v1`, `ledger.journal.posted.v1`, `ledger.core-sync.{confirmed,failed}.v1` (under review with the Ledger, D-077), and the hub ACL's `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1` (ADR-0008). `reconciliation.*` is dropped; `posted`, `core-synced`, `core-sync-failed` and `reconciled` order events are under review, and `routed`, `settled` are added with the ADR-0008 lifecycle. All use the ADR-0004 envelope with `uetr` in every payment event. The terminal events `payments.order.completed.v1` and `payments.order.failed.v1` carry the outcome that `payments-bff` pushes (ADR-0005).
+- **Events.** Event names follow the stage table in `payments-singapore.md`: `payments.order.{initiated,validated,rejected,screened,screening-hold,blocked,authorised,funds-reserved,routed,sent,accepted,status-unknown,posted,core-synced,core-sync-failed,notified,returned,recall-requested,recall-answered,reconciled,compensated,compensation-failed}.v1`. `payments` publishes them because it owns the order aggregate. Each step call carries the decisions taken since the previous call, and `payments` emits the matching events in order in one outbox transaction, so no stage needs an extra call. Other publishers: `payment-process.instance.{started,incident-opened,migrated,ended}.v1`, `payments.payment-type.*.v1`, `payments.hold.{placed,released,consumed}.v1` (replace `ledger.*`, dropped with the ledger by D-080), and the hub ACL's `payment-hub.payment.{acknowledged,accepted,pending,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1` (ADR-0008). `reconciliation.*` is dropped; `posted`, `core-synced`, `core-sync-failed` and `reconciled` order events are under review, and `routed`, `settled`, `signed`, `hub-pending` are added with the ADR-0008 lifecycle and D-082. Every payment topic is keyed `tenantId:paymentId`; the catalogue is in the [payment flow design](payment-flow-design.md) section 5. All use the ADR-0004 envelope with `uetr` in every payment event. The terminal events `payments.order.completed.v1` and `payments.order.failed.v1` carry the outcome that `payments-bff` pushes (ADR-0005).
 
 ## 4. Sub-ledger and core integration
 
-> **Amended and under review (8 Dec 2026, [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md), D-076, D-077).** Settlement, rail clearing, suspense, fee and FX legs, GL batches (D-038) and the three reconciliation matches belong to the bank's payment hub and core, not to the digital bank. The rest of this section describes the Ledger as designed on 26 Nov 2026 and is kept until ADR-0008 Q1 is decided. Proposed resolution: drop the double-entry sub-ledger; keep a thin register in `payments` (core hold references with our idempotency keys, limit usage, Money Lock requests with the core lien reference; no balances, no postings); the hub checks funds by default; Money Lock is a core lien; stand-in during close of business is the bank's, in the core or hub. This design is parked for model F and the later Payment Hub accelerator. The core port stays for balances, account facts and holds.
+> **Superseded for the digital bank (9 Dec 2026, D-080 and D-081, deciding [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) Q1 and Q3).** Settlement, rail clearing, suspense, fee and FX legs, GL batches (D-038) and the three reconciliation matches belong to the bank's payment hub and core, not to the digital bank. The rest of this section describes the Ledger as designed on 26 Nov 2026 and is kept only for model F and the later Payment Hub accelerator. Decided: drop the double-entry sub-ledger; keep a thin register in `payments` (core hold references with our idempotency keys, limit usage, Money Lock requests with the core lien reference; no balances, no postings); the hub checks funds by default (pattern A) and a channel hold through `core-acl` is an optional tenant setting (pattern B); Money Lock is a core lien; stand-in during close of business is the bank's, in the core or hub (D-081, superseding D-061). The core port becomes the `core-acl` contract `/core/v1` (account read; holds place, query by reference, release), called by `payments`, never by the process.
 
 The core is the **book of record** for customer accounts and the statutory GL. The HORUS Ledger is the **sub-ledger of record for the digital layer** (ADR-0004). each tenant runs one of two operating models, set in the Ledger:
 
@@ -415,7 +415,7 @@ _Decided 27 Nov 2026 (D-049 to D-055): [service-catalogue.md](service-catalogue.
 | payment-process | Process | `process/payment-process` | new, MVP | `payment-order` instances, decisions, payment-type read model | `payment-process.*.v1` |
 | onboarding, origination process | Process | `process/onboarding-process`, `process/origination-process` | after MVP | application instances | `*.v1` |
 | payments | System | `services/payments` | planned, MVP | orders, executions, payment types, limit counters, mandates | `payments.*.v1` |
-| Ledger | System | `services/ledger` (D-050) | built for the POC; paused, under review (D-077) | accounts, journals, holds, sync status, GL mapping | `ledger.*.v1` |
+| Ledger | System | `services/ledger` (D-050) | built for the POC; leaves the digital bank (D-080), code removed by a follow-up issue | none after removal; holds move to the core, references to the `payments` register | none (`ledger.*.v1` dropped) |
 | reconciliation | System | none in the digital bank | superseded by ADR-0008; the bank's hub reconciles; status matching is a module of `payments` | none | none |
 | IAM, Customer, Notification | System | platform release line (see section 7) | exist | realms and users, party view and payees, deliveries | `*.v1` |
 | `payment-hub-acl` | System, ACL | `adapters/payment-hub-acl`, backend `simulated`, then one backend per hub family; replaces the rail adapters (ADR-0008, D-079) | new, MVP `simulated` backend | message log | `payment-hub.*.v1` |
@@ -462,7 +462,7 @@ This repository holds the digital bank, including the Payments service and the `
 |---|---|---|
 | `experience/` | `customer-bff`, `payments-bff`, `backoffice-bff` | `bff` |
 | `process/` | `payment-process` | `process` |
-| `services/` | Domain services of the digital bank: `payments`, `ledger` (paused, D-077), `customer`, `iam` (D-050) | `domain` |
+| `services/` | Domain services of the digital bank: `payments`, `customer`, `iam` (D-050); `ledger` until its removal (D-080) | `domain` |
 | `adapters/` | `core-acl` and `payment-hub-acl`, each with a `simulated` backend and later one backend per core or hub family (ADR-0008, D-079), `biller` | `adapter` |
 | `channels/` | `customer-web` (the PWA) | frontend |
 | `libs/` | `horus-commons` (multi-module, BOM) and `adapter-sdk` (ports, contract test kit, and the Node 22 mock servers behind the `simulated` ACL backends) | library |

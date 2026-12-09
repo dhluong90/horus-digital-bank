@@ -1,11 +1,11 @@
 # ADR-0008: The digital channel stops at the bank's payment hub
 
-- Status: Accepted (product owner, 8 Dec 2026; D-076 to D-078; boundary services named ACLs by D-079). Amends ADR-0004, ADR-0005 and ADR-0007; see "What this supersedes or amends".
+- Status: Accepted (product owner, 8 Dec 2026; D-076 to D-078; boundary services named ACLs by D-079; Q1 and Q3 decided by D-080 and D-081, 9 Dec 2026; payment flow style and `validUntil` by D-082 and D-083, 9 Dec 2026). Amends ADR-0004, ADR-0005 and ADR-0007; see "What this supersedes or amends".
 - Date: 2026-12-08
 - Deciders: product owner (decides), architecture (proposes), banking domain specialist (researches the open question)
 - Scope: `process/payment-process`, `services/payments`, `services/ledger`, `adapters/*`, `libs/adapter-sdk`, `profiles/`
 - Research input: banking domain note "Payment hub boundary" (8 Dec 2026), sections 1 to 5; vendor capability statements in it are assumptions until checked
-- Detail: [overview](../architecture/overview.md) section 4, [service catalogue](../architecture/service-catalogue.md), [payment process design](../architecture/payment-process-design.md), [Singapore payments](../architecture/payments-singapore.md)
+- Detail: [overview](../architecture/overview.md) section 4, [service catalogue](../architecture/service-catalogue.md), [payment process design](../architecture/payment-process-design.md), [Singapore payments](../architecture/payments-singapore.md), [payment flow design](../architecture/payment-flow-design.md) (sync and event boundaries, event catalogue, timeouts; D-082, D-083)
 
 ## Context
 
@@ -30,9 +30,10 @@ What this means in practice:
 3. **The digital bank no longer owns:** scheme messages (`pacs.008`, `pacs.002`, `pacs.028`, `pacs.004`, `camt.056`, `camt.029`, `camt.053`), rail selection by scheme, settlement cycles, clearing and settlement postings, GL batches, inbound credit posting and unapplied-credit returns. The digital bank receives the results as hub events.
 4. **Card issuing and authorisation are out.** Card management journeys (freeze, limits, PIN, replace) go through the processor's API (capability 07) behind its own ACL.
 5. **Payment Hub accelerator, later.** Rails, settlement and a ledger become a separate HORUS "Payment Hub" accelerator for banks without a hub. It is built only when a bank needs it, and it implements the same `/hub/v1` API, so the digital bank does not change.
-6. **Ledger paused (D-077).** No work goes into the three blocking ledger defects until Q1 is decided. The proposed resolution of Q1 (below) is to drop the double-entry sub-ledger and keep a thin register in `payments`; it is a recommendation, not yet a product owner decision. The Ledger design is parked, not deleted, for a later "fintech on a partner bank" model (model F) and for the Payment Hub accelerator.
+6. **Ledger dropped (D-077, decided by D-080).** The double-entry sub-ledger leaves the digital bank; `payments` keeps a thin register (hold references, the idempotency keys we sent, limit counters, Money Lock requests with their lien references), with no balances and no postings. The hub checks funds by default (pattern A); a channel hold through `core-acl` is an optional tenant setting for orders that wait (pattern B). The three blocking ledger defects close as obsolete. The Ledger design is parked, not deleted, for a later "fintech on a partner bank" model (model F) and for the Payment Hub accelerator.
 7. **Account-level controls live in the core.** Money Lock is a core lien with a release restriction, and the kill switch is applied as an account-level digital debit block in the core or hub, because the hub, GIRO, cards and branch spend the same balance. The digital bank owns the customer journey (lock, unlock request with delay or four-eyes, kill switch trigger) and keeps the lien reference. Stand-in during core close-of-business is the bank's credit risk and belongs to the core or the hub; the digital bank only reads availability and either submits or tells the customer the payment is queued.
 8. **Overseas payments (D-078):** two journeys over one Payment Order model, both executed by the hub. PayNow cross-border links (UPI India, DuitNow Malaysia, PromptPay Thailand), instant, with a per-customer corridor cap that defaults to S$1,000 a day in the profile [VERIFY per corridor]. SWIFT remittance through the bank's correspondent network. For both, the digital bank supplies a firm FX quote id taken before the customer confirms (re-quoted on expiry), the send or receive amount, the purpose code, full originator data from KYC (never typed by the customer), and the beneficiary in the shape the corridor needs: a foreign proxy with a name lookup for the links; name, structured address, account or IBAN, BIC or local clearing code and charge bearer for SWIFT. The hub prices, screens, routes, generates or accepts the UETR, settles and tracks (gpi); the digital bank shows customer-friendly states.
+9. **Flow style (D-082).** Synchronous, keyed calls up to the hub's acknowledgement; events from the hub and from `payments` outward, keyed `tenantId:paymentId`. Every submission carries `validUntil` (D-083), so "not found" after that time is a safe, final failure. Detail: [payment flow design](../architecture/payment-flow-design.md).
 
 ### Context map
 
@@ -48,7 +49,7 @@ flowchart LR
     HACL["payment-hub-acl<br/>/hub/v1; backends: simulated, aci, ..."]
     CACL["core-acl<br/>/core/v1; backends: simulated, t24, finacle, ..."]
     KACL["card processor ACL<br/>capability 07"]
-    LED["ledger<br/>paused (D-077); proposed:<br/>thin register in payments"]
+    LED["thin register in payments<br/>hold refs, keys, limit counters<br/>(D-080; ledger dropped)"]
   end
   subgraph Bank ["Bank systems (external)"]
     HUB["Bank payment hub<br/>FAST, PayNow, GIRO, MEPS+,<br/>SWIFT, PayNow links, settlement"]
@@ -66,8 +67,8 @@ flowchart LR
   HUB -. "5. status, returns, credit advices" .-> HACL
   HACL -. "6. hub events" .-> SM
   SM -- "7. order transitions" --> PO
-  PO -- "8. earmark (Q1 open)" --> LED
-  LED -- "9. holds, balances" --> CACL
+  PO -- "8. limit counters, optional hold (pattern B)" --> LED
+  LED -- "9. place, query, release hold" --> CACL
   CACL -- "10. D via ACL" --> CORE
   KACL -- "11. D via ACL" --> CARD
   PHA -. "12. alternative upstream, same /hub/v1" .-> HACL
@@ -90,21 +91,25 @@ flowchart LR
 
 ### Payment Order lifecycle (agreed shape)
 
-The customer-facing lifecycle is `INITIATED → VALIDATED → AUTHORISED → ROUTED → SENT → SETTLED | FAILED | RETURNED`. `ROUTED` means the hub accepted the order (`pain.002` `ACCP`; a technical `ACTC` only records the hub reference); `SENT` means the hub reports it in settlement (`ACSP`); `SETTLED` is `ACSC`; `FAILED` is `RJCT` with the hub's reason code (for example `AC04`, `AM04`); `RETURNED` comes from a return or accepted recall event (`pacs.004` seen as a hub event or `camt.054`). These states come only from the hub. The side states of the current 13-state model stay (`PENDING_REVIEW`, `BLOCKED`, `PENDING_AUTH`, `EXPIRED`, `SCHEDULED`, `REJECTED`, `UNKNOWN`). Mapping from the current names: `RESERVED` becomes `AUTHORISED`, `COMPLETED` becomes `SETTLED`. The rename in code and events is a follow-up issue; events stay additive (D-054, D-055).
+The customer-facing lifecycle is `INITIATED → VALIDATED → AUTHORISED → ROUTED → SENT → SETTLED | FAILED | RETURNED`. `ROUTED` means the hub accepted the order (`pain.002` `ACCP`; a technical `ACTC` only records the hub reference); `SENT` means the hub reports it in settlement (`ACSP`); `SETTLED` is `ACSC`; `FAILED` is `RJCT` with the hub's reason code (for example `AC04`, `AM04`); `RETURNED` comes from a return or accepted recall event (`pacs.004` seen as a hub event or `camt.054`). These states come only from the hub. The hub may also report `PDNG` (pending, for example stand-in or store-and-forward during core end of day, D-081): `payment-hub-acl` publishes `payment-hub.payment.pending.v1`, and `payments` records it as `payments.order.hub-pending.v1` without a state change, so the app can say "queued by your bank". The side states of the current 13-state model stay (`PENDING_REVIEW`, `BLOCKED`, `PENDING_AUTH`, `EXPIRED`, `SCHEDULED`, `REJECTED`, `UNKNOWN`). Mapping from the current names: `RESERVED` becomes `AUTHORISED`, `COMPLETED` becomes `SETTLED`. The rename in code and events is a follow-up issue; events stay additive (D-054, D-055).
 
 | From | Trigger | To | Event `payments.order.*.v1` |
 |---|---|---|---|
 | none | order created | `INITIATED` | `initiated` |
 | `INITIATED` | eligibility and account validation pass | `VALIDATED` | `validated` |
 | `INITIATED`, `VALIDATED` | a check refuses | `REJECTED` | `rejected` |
-| `VALIDATED` | controls, limits, screening and step-up pass; earmark placed (backing open, Q1) | `AUTHORISED` | `authorised` |
+| `VALIDATED` | controls, limits, screening and step-up pass; optional channel hold placed (pattern B, D-080) | `AUTHORISED` | `authorised` |
 | `AUTHORISED` | hub accepts the order (`ACCP`) | `ROUTED` | `routed` |
 | `AUTHORISED` | hub refuses at submission | `FAILED` | `failed` |
+| `AUTHORISED` | submit timed out with no acknowledgement and the status queries found nothing (D-082) | `UNKNOWN` | `status-unknown` |
+| `ROUTED`, `SENT`, `UNKNOWN` | hub reports pending (`PDNG`) | no change | `hub-pending` |
 | `ROUTED` | hub reports sent to the scheme or correspondent | `SENT` | `sent` |
 | `ROUTED`, `SENT` | hub reports settled | `SETTLED` | `settled` |
-| `ROUTED`, `SENT` | hub reports rejected; earmark released | `FAILED` | `failed` |
+| `ROUTED`, `SENT` | hub reports rejected; optional hold and limit counter released by compensation | `FAILED` | `failed` |
 | `ROUTED`, `SENT` | no hub answer within the status timeout | `UNKNOWN` | `status-unknown` |
-| `UNKNOWN` | status matching: hub says settled, or rejected | `SETTLED`, `FAILED` | `settled`, `failed` |
+| `UNKNOWN` | hub says accepted, not yet in settlement | `ROUTED` | `routed` |
+| `UNKNOWN` | hub says in settlement (`ACSP`) | `SENT` | `sent` |
+| `UNKNOWN` | status matching: hub says settled, or rejected, or not found after `validUntil` (D-083, reason `NOT_RECEIVED_BY_HUB`) | `SETTLED`, `FAILED` | `settled`, `failed` |
 | `SETTLED` | hub reports a return or an accepted recall | `RETURNED` | `returned` |
 
 ```mermaid
@@ -113,9 +118,10 @@ stateDiagram-v2
   INITIATED --> VALIDATED: checks pass
   INITIATED --> REJECTED: check refuses
   VALIDATED --> REJECTED: control or limit refuses
-  VALIDATED --> AUTHORISED: signed, earmark placed
+  VALIDATED --> AUTHORISED: signed, optional hold placed
   AUTHORISED --> ROUTED: hub accepted
   AUTHORISED --> FAILED: hub refused
+  AUTHORISED --> UNKNOWN: submit timed out
   ROUTED --> SENT: hub sent to scheme
   ROUTED --> SETTLED: hub settled
   SENT --> SETTLED: hub settled
@@ -123,8 +129,10 @@ stateDiagram-v2
   SENT --> FAILED: hub rejected
   ROUTED --> UNKNOWN: no answer
   SENT --> UNKNOWN: no answer
+  UNKNOWN --> ROUTED: hub still working
+  UNKNOWN --> SENT: hub in settlement
   UNKNOWN --> SETTLED: matched settled
-  UNKNOWN --> FAILED: matched rejected
+  UNKNOWN --> FAILED: rejected or not found after validUntil
   SETTLED --> RETURNED: return or recall
   REJECTED --> [*]
   FAILED --> [*]
@@ -150,7 +158,7 @@ sequenceDiagram
   rect rgba(232, 244, 236, 0.6)
     Note over PAY: TX B: order AUTHORISED, execution row, outbox
   end
-  PAY->>HA: POST /hub/v1/payment-orders, outside any TX, same key, uetr
+  PAY->>HA: POST /hub/v1/payment-orders, outside any TX, Idempotency-Key paymentId, uetr, validUntil
   HA->>HUB: hub-native order (mapping inside the ACL backend only)
   HUB-->>HA: accepted (ACCP)
   HA-->>PAY: 202 ROUTED
@@ -165,21 +173,21 @@ sequenceDiagram
   else hub rejects
     HUB--)HA: status REJECTED with reason
     HA--)PAY: payment-hub.payment.rejected.v1
-    PAY--)PP: payments.order.failed.v1, then pay-compensation-v1 releases the earmark
+    PAY--)PP: payments.order.failed.v1, then pay-compensation-v1 releases the optional hold and the limit counter
   else status timer fires
     PP->>PAY: status query, key paymentId:pay-hub-submit-v1:status:n
     PAY->>HA: GET /hub/v1/payment-orders/{endToEndId}, never a resubmit
-    Note over PP: still no answer after the profile's retries: UNKNOWN, earmark kept, status matching resolves
+    Note over PP: still no answer after the profile's retries: UNKNOWN, hold and counter kept; not found after validUntil is FAILED (D-083)
   end
 ```
 
 ### Hub API (`/hub/v1`) in outline
 
-The contract lives in `libs/adapter-sdk/api/payment-hub-acl.yaml` (replacing `rail-adapter.yaml`) and is written in a follow-up issue. Each backend of `payment-hub-acl` maps it to the bank's hub, whether the hub speaks ISO 20022 `pain.001`/`pain.002` or its own REST. Each capability is declared by flag per backend (see the capability matrix below). Rows 1 to 3 and 6 to 8 are the MVP minimum; 4, 5, 9 and 10 are needed before a bank's operations team signs off production.
+The contract lives in `libs/adapter-sdk/api/payment-hub-acl.yaml` (replacing `rail-adapter.yaml`) and is written in a follow-up issue. Submit is "accept and acknowledge" (D-082): `202` with the hub reference within the 5 s timeout, `422` with a canonical reason, or `504 HUB_TIMEOUT` meaning "outcome not known"; each submission carries `validUntil` (D-083). Each backend of `payment-hub-acl` maps it to the bank's hub, whether the hub speaks ISO 20022 `pain.001`/`pain.002` or its own REST. Each capability is declared by flag per backend (see the capability matrix below). Rows 1 to 3 and 6 to 8 are the MVP minimum; 4, 5, 9 and 10 are needed before a bank's operations team signs off production.
 
 | # | Capability | Operation | Digital bank owns | Hub or core owns |
 |---|---|---|---|---|
-| 1 | Submit | `POST /hub/v1/payment-orders` | Canonical `PaymentInstruction` (pain.001 semantics, `Money` in minor units, end-to-end id, `uetr` if the hub accepts ours, service level such as `INSTANT`, `GIRO`, `HIGH_VALUE`, `XB_PAYNOW`, `SWIFT`, requested execution date, FX quote id), `Idempotency-Key` = `paymentId`, step-up evidence and channel risk context | Scheme and account validation, funds control, sanctions screening, routing, debit, scheme message |
+| 1 | Submit | `POST /hub/v1/payment-orders` | Canonical `PaymentInstruction` (pain.001 semantics, `validUntil` (D-083), `Money` in minor units, end-to-end id, `uetr` if the hub accepts ours, service level such as `INSTANT`, `GIRO`, `HIGH_VALUE`, `XB_PAYNOW`, `SWIFT`, requested execution date, FX quote id), `Idempotency-Key` = `paymentId`, step-up evidence and channel risk context | Scheme and account validation, funds control, sanctions screening, routing, debit, scheme message |
 | 2 | Acknowledgement | `202` with hub reference (or `ACTC`/`RJCT`) | Store the hub reference, show "processing" | Technical validation |
 | 3 | Status | Hub event (`pain.002` statuses by webhook or queue); `GET /hub/v1/payment-orders/{endToEndId}` as fallback | Map to order states; notify; **query after a timeout, never resubmit** | Status of record and reason codes |
 | 4 | Cancel before execution | `POST /hub/v1/payment-orders/{endToEndId}:cancel` (`camt.055` or proprietary) | Cancel window, customer confirmation; local cancel while scheduled or awaiting approval | Whether cancel is still possible |
@@ -192,7 +200,7 @@ The contract lives in `libs/adapter-sdk/api/payment-hub-acl.yaml` (replacing `ra
 | - | FX quote | `POST /hub/v1/fx-quotes` | Show rate, fee and destination amount; lock and expiry handling | Rate and margin (treasury) |
 | - | Availability | `GET /hub/v1/availability` | Show "queued" or refuse per tenant policy | Cut-offs per service level, stand-in |
 
-ACL events, published on `payment-hub-acl.events.v1` and consumed by `payments` only: `payment-hub.payment.{accepted,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1`.
+ACL events, published on `payment-hub-acl.events.v1`, keyed `tenantId:paymentId` and consumed by `payments` only: `payment-hub.payment.{acknowledged,accepted,pending,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1` (keyed `tenantId:accountId`). `pending` (`PDNG`) is added by D-082. The full catalogue is in the [payment flow design](../architecture/payment-flow-design.md) section 5.
 
 ### ACL contract and capability matrix (D-079)
 
@@ -210,6 +218,7 @@ The contract is designed from the digital bank's needs (the operations in the hu
 | Holds or earmark API | Lets the hub do the funds check (pattern A) | Channel hold for approval-pending and future-dated orders (pattern B) |
 | Money Lock lien with a release restriction | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) |
 | Reason codes | Maps vendor codes to the canonical ISO 20022 reasons (`AC04`, `AM04`, ...) in a backend table; unknown codes map to a generic failure and are logged | None |
+| Honours `validUntil` (D-083) | Refuses on the hub's behalf any submission it first sends after `validUntil`, and answers "not found" as final after it | If neither: every unresolved order goes to the four-eyes repair queue instead of failing safely |
 | Runs through close of business | Answers `availability` as closed during the window; the tenant policy `REJECT` or `QUEUE` applies (Q3) | Instant payments during the window, if the policy is `REJECT` |
 
 All vendor rows are assumptions [A] from the banking domain note "Payment hub boundary" (8 Dec 2026), not checked against vendor manuals; each is verified with the bank that brings the backend.
@@ -245,7 +254,7 @@ All vendor rows are assumptions [A] from the banking domain note "Payment hub bo
 
 | Document | Change |
 |---|---|
-| ADR-0004 (sub-ledger and core adapter) | **Amended and under review (D-077).** Rail clearing, settlement, suspense, fee and FX legs, GL micro-batches (D-038) and the three reconciliation matches leave the digital bank. Whether the Ledger survives as a hold mirror or the core earmark API replaces it is Q1; the proposed resolution is to drop the sub-ledger and keep a thin register in `payments`, with the Ledger design parked for model F. The `CorePort` stays for balances, account facts and holds until Q1 is decided |
+| ADR-0004 (sub-ledger and core adapter) | **Amended; the sub-ledger is dropped from the digital bank by D-080.** Rail clearing, settlement, suspense, fee and FX legs, GL micro-batches (D-038) and the three reconciliation matches leave the digital bank. Q1 is decided (D-080): the core's hold API, through `core-acl`, replaces our own holds; `payments` keeps a thin register; the Ledger design is parked for model F. The `CorePort` becomes the `core-acl` contract (`/core/v1`: account read, holds place, query by reference, release) |
 | ADR-0005 (service catalogue) | **Amended.** `rail-fast` is replaced by `payment-hub-acl` in the MVP list (still 10 services). Later list: `rail-giro`, `rail-meps` and `reconciliation` are dropped (they belong to the Payment Hub accelerator); the first real backend of `payment-hub-acl` (for example `aci`) is added. `ledger` is marked paused, under review |
 | ADR-0007 (reusable subprocesses, plug-in rails, profiles) | **Amended.** Rails are no longer plug-ins of the digital bank. `pay-route-and-execute-v1` and `pay-rail-fast-v1` give way to one hub submission stage (working name `pay-hub-submit-v1`) with the wait pattern above; the generated dispatcher is needed only if a tenant has more than one execution target. `pay-rail-onus-v1` stays until Q2. `pay-posting-v1` and `pay-core-sync-v1` are under review with the Ledger (Q1). The parent `payment-inbound-credit` shrinks to an alert on `payment-hub.credit.received.v1`; `payment-inbound-return` becomes applying a hub return event. The rail capability registry becomes a service-level capability record per tenant. Mandatory stages (D-073): the earmark stage and the hub submission stage; posting is no longer mandatory |
 | ADR-0003 (configurable process) | Unchanged in principle. "A different market's rails need new rail adapters" now reads: a different hub needs a new backend in `payment-hub-acl`; a different market needs new rule rows and service levels |
@@ -262,7 +271,7 @@ Decisions superseded or amended are listed in [decisions](../decisions.md) under
 - **Harder**
   - Hub APIs are not standard. The first real backend is sized only when a bank's hub is known (D-009, D-013). The `simulated` backend must model accept, sent, settle, reject with reason codes, timeout, late accept, return and recall so the demo stays credible.
   - The customer-facing state now depends on hub event quality. Status matching must cope with missing, late and duplicated hub events (idempotent consumers keyed on `paymentId` and hub status sequence).
-  - The earmark sits between two systems until Q1 is decided. A kill switch that only blocks the app would miss scheduled orders already at the hub, so the account-level block must be agreed with each bank.
+  - A channel hold (pattern B) sits between two systems: the register in `payments` keeps the reference and key, the core keeps the hold, and an expiry sweep releases holds of terminal orders (D-080). A kill switch that only blocks the app would miss scheduled orders already at the hub, so the account-level block must be agreed with each bank.
 - **Obligations**
   - Architecture writes `payment-hub-acl.yaml`, the `simulated` hub backend profile and the reworked stage contracts in the payment process design, and updates the bank profile schema (service levels instead of rails).
   - The delivery lead re-plans the affected issues (pull request list); the product manager re-estimates the roadmap.
