@@ -42,12 +42,16 @@ ledger:
   closeOfBusiness: { policy: STAND_IN, standInLimit: { currency: SGD, amountMinor: 20000000 } }
   holdExpiry: { instant: PT24H }
 adapters:
-  core: core-mock
+  core: core-mock            # ledger's demo core until ledger is removed (D-080)
   screening: screening-mock
   fraud: fraud-mock
   notification: notify-mock
   partySource: customer-local
   billerDirectory: local
+# Anti-corruption layers to the bank's core and payment hub (D-079, ADR-0008): one service each, the backend per bank.
+acl:
+  core:       { service: core-acl, backend: simulated }
+  paymentHub: { service: payment-hub-acl, backend: simulated }
 processes:
   historyLevel: audit
   retentionDays: 30

@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: core-acl simulator control API
+  version: 1.0.0
+  description: |
+    Control API of the `simulated` core backend, for tests and demos only (acl-contracts section 3). It exists only
+    when `acl.core.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the caller's
+    tenant (from the token) and needs the scope `core:simulate`. The core's state is in memory, seeded with the
+    demo accounts: a restart resets the test bank.
+
+    Test tooling, not a product contract: it is outside the contract gate (`api/check-contracts.sh`), and its
+    calls take no Idempotency-Key or If-Match because they set the simulator's state rather than move money.
+paths:
+  /core/v1/simulator/mode:
+    put:
+      operationId: setCoreMode
+      tags: [simulator]
+      summary: Take the core down or up, or switch to the old-core mode
+      security:
+        - oidc: [core:simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A missing field leaves the setting unchanged.
+              properties:
+                available:
+                  type: boolean
+                  description: false makes every call 503 CORE_UNAVAILABLE.
+                nativeIdempotency:
+                  type: boolean
+                  description: false is the "old core" mode (capability 2); a timed-out place is resolved by query.
+      responses:
+        '200':
+          description: The core's settings after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Description'
+  /core/v1/simulator/next-place-timeout:
+    post:
+      operationId: scriptCorePlaceTimeout
+      tags: [simulator]
+      summary: Make the next place call time out
+      security:
+        - oidc: [core:simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [when]
+              properties:
+                when:
+                  type: string
+                  enum: [BEFORE_APPLY, AFTER_APPLY]
+                  description: BEFORE_APPLY places nothing; AFTER_APPLY places the hold and loses the answer.
+      responses:
+        '204':
+          description: Scripted.
+  /core/v1/simulator/holds/{holdId}:consume:
+    post:
+      operationId: consumeCoreHold
+      tags: [simulator]
+      summary: The core's own debit consumes an active hold
+      security:
+        - oidc: [core:simulate]
+      parameters:
+        - name: holdId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Consumed; the balance is debited.
+        '404':
+          description: No such hold.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The hold is not active.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /core/v1/simulator/accounts/{accountId}:
+    put:
+      operationId: setCoreAccount
+      tags: [simulator]
+      summary: Set an account's status, restrictions or balance
+      security:
+        - oidc: [core:simulate]
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A missing field leaves it unchanged.
+              properties:
+                status:
+                  type: string
+                  enum: [ACTIVE, DORMANT, RESTRICTED, CLOSED]
+                restrictions:
+                  type: array
+                  items:
+                    type: string
+                    enum: [DEBIT_BLOCKED, CREDIT_BLOCKED, DIGITAL_DEBIT_BLOCKED, LIEN_PRESENT]
+                balanceMinor:
+                  type: integer
+                  format: int64
+                  minimum: 0
+      responses:
+        '204':
+          description: Updated.
+        '404':
+          description: No such account.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /core/v1/simulator:
+    get:
+      operationId: describeCore
+      tags: [simulator]
+      summary: The core's settings and hold count
+      security:
+        - oidc: [core:simulate]
+      responses:
+        '200':
+          description: The core's settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Description'
+  /core/v1/simulator:reset:
+    post:
+      operationId: resetCore
+      tags: [simulator]
+      summary: Restore the seeded accounts and forget every hold of the tenant
+      security:
+        - oidc: [core:simulate]
+      responses:
+        '204':
+          description: Reset.
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            core:simulate: Drive the simulated core
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details, as in the product contract.
+      required: [type, title, status, code, correlationId]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+        detail:
+          type: string
+        correlationId:
+          type: string
+    Description:
+      type: object
+      required: [core]
+      properties:
+        core:
+          type: string

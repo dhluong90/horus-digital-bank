@@ -1,0 +1,230 @@
+openapi: 3.1.0
+info:
+  title: payment-hub-acl simulator control API
+  version: 1.0.0
+  description: |
+    Control API of the `simulated` hub backend, for tests and demos only (acl-contracts section 3). It exists only
+    when `acl.payment-hub.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the
+    caller's tenant (from the token) and needs the scope `hub:simulate`. The hub's state is in memory: a restart
+    resets the test bank.
+
+    Test tooling, not a product contract: it is outside the contract gate (`api/check-contracts.sh`), and its
+    calls take no Idempotency-Key or If-Match because they set the simulator's state rather than move money.
+paths:
+  /hub/v1/simulator/scripts:
+    post:
+      operationId: scriptHubOrder
+      tags: [simulator]
+      summary: Script what the hub does with the next submission of one end-to-end id
+      security:
+        - oidc: [hub:simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Script'
+      responses:
+        '204':
+          description: Scripted.
+        '400':
+          description: Unknown scenario or status.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/windows:
+    post:
+      operationId: openHubWindow
+      tags: [simulator]
+      summary: Open an end-of-day window
+      description: |
+        Availability answers `state` for the service levels. Orders submitted in a STAND_IN or QUEUING window are held
+        pending (PDNG) until it closes, then follow their script (default ACCP, ACSP, ACSC). In a CLOSED window a
+        submission answers 503. A window left open past the stand-in deadline is a stuck PDNG.
+      security:
+        - oidc: [hub:simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Window'
+      responses:
+        '204':
+          description: Opened.
+        '400':
+          description: Bad state, service level, duration or pendingAs.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      operationId: closeHubWindow
+      tags: [simulator]
+      summary: Close the window now and release the held orders
+      security:
+        - oidc: [hub:simulate]
+      responses:
+        '200':
+          description: How many held orders were released.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [released]
+                properties:
+                  released:
+                    type: integer
+                    format: int32
+  /hub/v1/simulator/mode:
+    put:
+      operationId: setHubMode
+      tags: [simulator]
+      summary: Set the hub's capabilities
+      security:
+        - oidc: [hub:simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Mode'
+      responses:
+        '200':
+          description: The hub's settings after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Description'
+  /hub/v1/simulator:
+    get:
+      operationId: describeHub
+      tags: [simulator]
+      summary: The hub's capabilities, window and order count
+      security:
+        - oidc: [hub:simulate]
+      responses:
+        '200':
+          description: The hub's settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Description'
+  /hub/v1/simulator:reset:
+    post:
+      operationId: resetHub
+      tags: [simulator]
+      summary: Forget every order, script and window of the tenant and restore the default mode
+      security:
+        - oidc: [hub:simulate]
+      responses:
+        '204':
+          description: Reset.
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            hub:simulate: Drive the simulated hub
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details, as in the product contract.
+      required: [type, title, status, code, correlationId]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+        detail:
+          type: string
+        correlationId:
+          type: string
+    Script:
+      type: object
+      required: [endToEndId, scenario]
+      properties:
+        endToEndId:
+          type: string
+          maxLength: 35
+        scenario:
+          type: string
+          enum: [SETTLE, REJECT_AT_SUBMIT, REJECT_AFTER_ACCEPT, LATE_STATUS, LOST_STATUS, DUPLICATE_STATUS, OUT_OF_ORDER,
+                 TIMEOUT_RECEIVED, NOT_RECEIVED, LANDS_LATE, UNAVAILABLE, RETURN_AFTER_SETTLEMENT]
+          description: |
+            SETTLE: ACTC, then ACCP, ACSP, ACSC. REJECT_AT_SUBMIT: 422 at submission (default AM04).
+            REJECT_AFTER_ACCEPT: ACCP, then RJCT (default AC04). LATE_STATUS: ACSC after `delaySeconds`.
+            LOST_STATUS: ACSC is never pushed, only the status query shows it. DUPLICATE_STATUS: every push sent twice
+            with the same message id. OUT_OF_ORDER: ACCP, ACSC, ACSP. TIMEOUT_RECEIVED: the hub holds the order but the
+            submit times out (504). NOT_RECEIVED: the submit times out and the hub never holds it. LANDS_LATE: the submit
+            times out and the order reaches the hub after `delaySeconds`; a hub that honours validUntil drops it if
+            validUntil has passed. UNAVAILABLE: 503, nothing sent. RETURN_AFTER_SETTLEMENT: ACSC, then a pacs.004 return.
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+          description: For rejects, returns and rejected recalls.
+        delaySeconds:
+          type: integer
+          format: int32
+          minimum: 0
+          description: LATE_STATUS and LANDS_LATE wait; for a return, the wait after settlement.
+        sequence:
+          type: array
+          description: The statuses after the acknowledgement, in order; replaces the scenario's own steps.
+          items:
+            type: string
+            enum: [ACTC, ACCP, PDNG, ACSP, ACSC, RJCT]
+        recallAnswer:
+          type: string
+          enum: [ACCEPTED, REJECTED]
+          default: ACCEPTED
+    Window:
+      type: object
+      required: [state, durationSeconds]
+      properties:
+        state:
+          type: string
+          enum: [STAND_IN, QUEUING, CLOSED]
+        serviceLevels:
+          type: array
+          description: Empty or missing means every service level.
+          items:
+            type: string
+            enum: [INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT]
+        durationSeconds:
+          type: integer
+          format: int32
+          minimum: 1
+        pendingAs:
+          type: string
+          enum: [ACK, EVENT, QUERY]
+          default: ACK
+          description: How PDNG shows - as the acknowledgement, as a pushed event after ACTC, or only in the status query.
+    Mode:
+      type: object
+      description: A missing field leaves the setting unchanged.
+      properties:
+        statusPush:
+          type: boolean
+          description: false is poll-only mode (capability 1).
+        honoursValidUntil:
+          type: boolean
+          description: false is the "does not honour validUntil" mode (capability 4).
+        consumesHold:
+          type: boolean
+          description: false is the "cannot consume hold" mode (capability 6a).
+    Description:
+      type: object
+      required: [hub]
+      properties:
+        hub:
+          type: string

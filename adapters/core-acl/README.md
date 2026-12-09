@@ -1,0 +1,46 @@
+# core-acl
+
+Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read, and the place, find-by-reference and release of channel holds. Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
+
+The backend is chosen by the bank profile (`acl.core.backend`). The only backend today is `simulated`: a core in memory, one per tenant, seeded with the demo core's accounts, with a control API (`api/simulator-control.yaml`). A restart resets the test core. `ledger` still uses the Node demo core (`core-mock`) until it is removed.
+
+## How it behaves
+
+- Every call is logged before it is sent, and the core is called outside any transaction.
+- A replay with the same key and body returns `200` with `Idempotency-Replayed: true`.
+- **After a `504`, a call with the same key never places a second hold blind.**
+  - If the core has native idempotency (capability 2), the ACL resends the call with the same key.
+  - If it does not (the "old core"), the ACL first looks the hold up by reference (capability 7), and places it only if the core never received the first call.
+- Releasing a hold that is already released is a `200` no-op. A consumed or expired hold is `409 CORE_HOLD_STATE_CONFLICT`.
+
+## Run locally
+
+`make demo` from the repository root, then `tools/demo-acl.sh`. To run the service alone: `mvn -pl adapters/core-acl spring-boot:run`, with PostgreSQL and Keycloak reachable.
+
+## Environment
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | 8091 | HTTP port |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD` | local `core_acl` database | PostgreSQL connection |
+| `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
+| `OIDC_AUDIENCE` | core-acl | required token audience |
+| `OIDC_ALLOWED_CLIENTS` | payments-svc,acl-demo | clients (`azp`) that may call |
+| `ACL_CORE_BACKEND` | simulated | the core backend |
+| `ACL_SIMULATOR_CONTROL_ENABLED` | false | expose `/core/v1/simulator` (demo and tests only) |
+
+The seeded accounts and the default capabilities are in `acl.core.simulated.*` in `application.yml`.
+
+Scopes: `core:read`, `core:write` (contract), `core:simulate` (control API).
+
+## Sample requests
+
+```bash
+TOKEN=$(curl -s -d grant_type=client_credentials -d client_id=acl-demo -d client_secret=horus-acl-demo \
+  http://localhost:8180/realms/horus-bank/protocol/openid-connect/token | jq -r .access_token)
+curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8091/core/v1/accounts/100-200001-1
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Idempotency-Key: pmt_DEMO1:hold' \
+  -d '{"accountId":"100-200001-1","amount":{"currency":"SGD","amountMinor":12500},"reference":"pmt_DEMO1"}' \
+  http://localhost:8091/core/v1/holds
+curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8091/core/v1/holds?reference=pmt_DEMO1'
+```
