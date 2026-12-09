@@ -5,7 +5,8 @@ import java.time.Instant;
 
 /**
  * One status message from the hub, pushed or found by a poll. {@code hubMessageId} is the inbox key; a polled status has
- * a synthesised id {@code poll:{hubReference}:{status}:{sequence}}.
+ * a synthesised id {@code poll:{hubReference}:{status}:{sequence}}, and one found by a reconciliation's query
+ * {@code query:{hubReference}:{status}:{sequence}}.
  */
 public record HubMessage(String hubMessageId, String endToEndId, String hubReference, HubStatus status, String isoReasonCode,
                          Long hubSequence, Instant statusAt, Money returnedAmount, String returnReference, String recallId) {
@@ -17,5 +18,9 @@ public record HubMessage(String hubMessageId, String endToEndId, String hubRefer
 
     public static String polledId(String hubReference, HubStatus status, Long hubSequence) {
         return "poll:" + hubReference + ":" + status + ":" + (hubSequence == null ? 0 : hubSequence);
+    }
+
+    public static String queriedId(String hubReference, HubStatus status, Long hubSequence) {
+        return "query:" + hubReference + ":" + status + ":" + (hubSequence == null ? 0 : hubSequence);
     }
 }

@@ -12,17 +12,21 @@ CREATE TABLE pha_submission (
     request_hash   text        NOT NULL,
     state          text        NOT NULL,
     hub_reference  text,
+    hold_reference text,
     last_status    text,
     correlation_id text,
+    -- When the poller next asks the hub; NULL once the order has a final status or a final "not received".
+    next_poll_at   timestamptz,
+    poll_attempts  int         NOT NULL DEFAULT 0,
     created_at     timestamptz NOT NULL DEFAULT now(),
     updated_at     timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, payment_id),
     UNIQUE (tenant_id, end_to_end_id),
-    CHECK (state IN ('SUBMITTING', 'ACKNOWLEDGED', 'REJECTED', 'NOT_SENT', 'UNCONFIRMED', 'REFUSED_VALID_UNTIL'))
+    CHECK (state IN ('SUBMITTING', 'ACKNOWLEDGED', 'REJECTED', 'NOT_SENT', 'UNCONFIRMED', 'REFUSED_VALID_UNTIL', 'NOT_RECEIVED'))
 );
--- The poller's scan: orders that reached the hub, or may have, with no final status yet.
-CREATE INDEX pha_submission_open ON pha_submission (tenant_id, created_at)
-    WHERE state IN ('ACKNOWLEDGED', 'UNCONFIRMED') AND (last_status IS NULL OR last_status NOT IN ('ACSC', 'RJCT', 'RETURNED'));
+-- The poller's queue: a system job across tenants, so this one index leads with next_poll_at instead of tenant_id.
+-- Every row it returns carries its tenant, and every later call is made for that tenant only (T-04).
+CREATE INDEX pha_submission_due ON pha_submission (next_poll_at) WHERE next_poll_at IS NOT NULL;
 
 -- Append-only: every submission, answer, hub status, recall request and recall answer, keyed by payment and UETR.
 CREATE TABLE pha_message_log (

@@ -12,9 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.atlassian.oai.validator.OpenApiInteractionValidator;
-import com.atlassian.oai.validator.report.LevelResolver;
-import com.atlassian.oai.validator.report.ValidationReport;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -48,6 +45,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
         "acl.payment-hub.backend=simulated", "acl.payment-hub.valid-until-grace=1s", "acl.payment-hub.poll-interval=200ms",
+        "acl.payment-hub.poll-max-interval=2s", "acl.payment-hub.push-recheck=1h", "acl.payment-hub.poll-batch=3",
         "acl.payment-hub.simulated.control-enabled=true", "acl.payment-hub.simulated.step-delay=100ms",
         "acl.payment-hub.simulated.late-delay=1500ms", "acl.payment-hub.simulated.recall-delay=200ms"})
 @AutoConfigureMockMvc
@@ -79,19 +77,9 @@ class PaymentHubAclTest {
     static final String SPEC = "../../libs/adapter-sdk/api/payment-hub-acl.yaml";
     static final Duration WAIT = Duration.ofSeconds(10);
 
-    /**
-     * HubProblem is {@code allOf: [Problem, {reasonCode, isoReasonCode, hubReference}]}. The validator checks each part of
-     * an allOf on its own with additionalProperties injected as false, so a valid HubProblem fails on the other part's
-     * fields. 422 bodies are therefore checked with that one rule off; every other response is checked strictly.
-     */
-    static final OpenApiInteractionValidator HUB_PROBLEM = OpenApiInteractionValidator.createForSpecificationUrl(SPEC)
-            .withLevelResolver(LevelResolver.create()
-                    .withLevel("validation.response.body.schema.additionalProperties", ValidationReport.Level.IGNORE).build())
-            .build();
-
+    /** Every response, 422 HubProblem bodies included, is checked strictly against the contract. */
     static ResultMatcher contract() {
-        return result -> (result.getResponse().getStatus() == 422 ? openApi().isValid(HUB_PROBLEM) : openApi().isValid(SPEC))
-                .match(result);
+        return openApi().isValid(SPEC);
     }
     static final AtomicInteger SEQ = new AtomicInteger();
 
@@ -123,13 +111,19 @@ class PaymentHubAclTest {
 
     // ---- helpers ------------------------------------------------------------------------------------------------
 
+    /** One column of this test's submission. */
+    String column(String name) {
+        return jdbc.sql("SELECT " + name + "::text FROM pha_submission WHERE tenant_id = ? AND payment_id = ?").params(tenant, paymentId)
+                .query(String.class).optional().orElse(null);
+    }
+
     static RequestPostProcessor payments(String tenant) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_hub:write"),
-                new SimpleGrantedAuthority("SCOPE_hub:read"));
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payment-hub-acl.write"),
+                new SimpleGrantedAuthority("SCOPE_svc:payment-hub-acl.read"));
     }
 
     static RequestPostProcessor operator(String tenant) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_hub:simulate"));
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payment-hub-acl.simulate"));
     }
 
     /** SGD 125.00 from Satish's account to Tan Mei Ling's PayNow proxy, the rule-card example. */
@@ -249,15 +243,21 @@ class PaymentHubAclTest {
         submit().andExpect(status().isAccepted());
         awaitEvents(ACK, ACCEPTED, SETTLED, SENT);
         query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.final").value(true));
+        // The late ACSP is relayed but never moves the recorded status back from ACSC, so the poller never reopens it.
+        assertThat(column("last_status")).isEqualTo("ACSC");
+        assertThat(column("next_poll_at")).isNull();
     }
 
     @Test
     void aSubmitThatTimesOutButWasReceivedIsReconciledByQueryNeverResent() throws Exception {
-        script("{\"endToEndId\":\"%s\",\"scenario\":\"TIMEOUT_RECEIVED\"}".formatted(e2e));
+        // The hub holds the order at ACTC for a second, so the reconciliation's query is what learns ACTC.
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"TIMEOUT_RECEIVED\",\"delaySeconds\":1}".formatted(e2e));
         submit().andExpect(status().isGatewayTimeout()).andExpect(jsonPath("$.code").value("HUB_TIMEOUT"));
         submit().andExpect(status().isAccepted()).andExpect(header().string("Idempotency-Replayed", "true"))
-                .andExpect(jsonPath("$.hubReference").exists());
-        awaitEvents(ACCEPTED, SENT, SETTLED);
+                .andExpect(jsonPath("$.hubReference").exists()).andExpect(jsonPath("$.holdConsumedByHub").value(true));
+        // The status the query found is an event like any other (review of #273, S3).
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        assertThat(count("SELECT count(*) FROM pha_inbox WHERE tenant_id = ? AND hub_message_id LIKE 'query:%'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM pha_message_log WHERE tenant_id = ? AND kind = 'SUBMIT'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM pha_message_log WHERE tenant_id = ? AND kind = 'RECONCILED'")).isEqualTo(1);
     }
@@ -274,6 +274,22 @@ class PaymentHubAclTest {
         submit(paymentId, validUntil, 12500).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("VALID_UNTIL_PASSED"))
                 .andExpect(jsonPath("$.reasonCode").value("NOT_RECEIVED_BY_HUB"));
+        assertThat(events()).isEmpty();
+        // Final "not received" is a terminal state: the order leaves the poller's queue.
+        assertThat(column("state")).isEqualTo("NOT_RECEIVED");
+        assertThat(column("next_poll_at")).isNull();
+        query().andExpect(jsonPath("$.final").value(true));
+    }
+
+    @Test
+    void thePollerClosesAnUnconfirmedOrderAsNotReceivedOnceFinal() throws Exception {
+        mode("{\"statusPush\":false}");
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"NOT_RECEIVED\"}".formatted(e2e));
+        validUntil = Instant.now().plusSeconds(1);
+        submit(paymentId, validUntil, 12500).andExpect(status().isGatewayTimeout());
+        assertThat(column("state")).isEqualTo("UNCONFIRMED");
+        await().atMost(WAIT).untilAsserted(() -> assertThat(column("state")).isEqualTo("NOT_RECEIVED"));
+        assertThat(column("next_poll_at")).isNull();
         assertThat(events()).isEmpty();
     }
 
@@ -381,6 +397,58 @@ class PaymentHubAclTest {
         mode("{\"statusPush\":false}");
         submit().andExpect(status().isAccepted());
         await().atMost(WAIT).untilAsserted(() -> assertThat(events()).startsWith(ACK).endsWith(SETTLED));
+    }
+
+    /**
+     * Review of #273, B1. Older open orders fill more than a round: five orders of this poll-only bank whose outcome stays
+     * unknown (a hub that does not honour validUntil never makes "not found" final), and three of a pushing bank. Under
+     * the old oldest-first scan with a batch of three, the newest order was never polled. Now it still gets its final
+     * event, while the stuck orders stay open, back off, and stay without events.
+     */
+    @Test
+    void newerPollOnlyOrdersStillGetTheirFinalEventWhileOldOrdersStayStuck() throws Exception {
+        String pushBank = tenant + "-push";
+        for (int i = 0; i < 3; i++) {
+            String id = e2e + "P" + i;
+            mvc.perform(post("/hub/v1/simulator/scripts").with(operator(pushBank)).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"endToEndId\":\"%s\",\"scenario\":\"LATE_STATUS\",\"delaySeconds\":60}".formatted(id)))
+                    .andExpect(status().isNoContent());
+            mvc.perform(post("/hub/v1/payment-orders").with(payments(pushBank)).header("Idempotency-Key", paymentId + "P" + i)
+                    .contentType(MediaType.APPLICATION_JSON).content(instruction(paymentId + "P" + i, id, validUntil, 12500)))
+                    .andExpect(status().isAccepted());
+        }
+        mode("{\"statusPush\":false,\"honoursValidUntil\":false}");
+        for (int i = 0; i < 5; i++) {
+            String id = e2e + "S" + i;
+            script("{\"endToEndId\":\"%s\",\"scenario\":\"NOT_RECEIVED\"}".formatted(id));
+            mvc.perform(post("/hub/v1/payment-orders").with(payments(tenant)).header("Idempotency-Key", paymentId + "S" + i)
+                    .contentType(MediaType.APPLICATION_JSON).content(instruction(paymentId + "S" + i, id, validUntil, 12500)))
+                    .andExpect(status().isGatewayTimeout());
+        }
+        submit().andExpect(status().isAccepted());
+
+        await().atMost(WAIT).untilAsserted(() -> assertThat(events()).startsWith(ACK).endsWith(SETTLED));
+        assertThat(jdbc.sql("SELECT DISTINCT payload->'data'->>'paymentId' FROM pha_outbox WHERE tenant_id = ?").param(tenant)
+                .query(String.class).list()).containsExactly(paymentId);
+        assertThat(jdbc.sql("SELECT state FROM pha_submission WHERE tenant_id = ? AND payment_id LIKE ?")
+                .params(tenant, paymentId + "S%").query(String.class).list()).hasSize(5).containsOnly("UNCONFIRMED");
+        assertThat(count("SELECT min(poll_attempts) FROM pha_submission WHERE tenant_id = ? AND payment_id LIKE '%S_'"))
+                .as("every stuck order was polled and backed off").isGreaterThanOrEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theAcknowledgementSaysWhetherTheHubConsumesTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        submit().andExpect(status().isAccepted()).andExpect(jsonPath("$.holdConsumedByHub").value(consumesHold));
+    }
+
+    @Test
+    void anOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        mvc.perform(post("/hub/v1/payment-orders").with(payments(tenant)).header("Idempotency-Key", paymentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(instruction(paymentId, e2e, validUntil, 12500).replace(",\"holdReference\":\"HLD-0001\"", "")))
+                .andExpect(status().isAccepted()).andExpect(contract()).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
     }
 
     // ---- idempotency, validUntil, tenancy, access --------------------------------------------------------------------

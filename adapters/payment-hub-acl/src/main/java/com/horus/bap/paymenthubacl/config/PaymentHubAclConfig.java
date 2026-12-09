@@ -45,6 +45,6 @@ class PaymentHubAclConfig {
                                         PlatformTransactionManager tm, Clock clock, PaymentHubAclProperties props) {
         return new PaymentHubService(backend, new JdbcMessageLog(jdbc), new OutboxHubEvents(outbox),
                 new JdbcAnswerStore(new Idempotency(jdbc, "pha_idempotency"), json), new TransactionTemplate(tm), clock,
-                () -> Ulid.prefixed("rcl"), props.pollBatch(), props.validUntilGrace());
+                () -> Ulid.prefixed("rcl"), props.pollSchedule(), props.validUntilGrace());
     }
 }

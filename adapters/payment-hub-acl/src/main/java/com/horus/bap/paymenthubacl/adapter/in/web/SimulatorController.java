@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Control API of the {@code simulated} hub, for tests and the demo script. It is not part of the {@code /hub/v1}
- * contract; it exists only when {@code acl.payment-hub.simulated.control-enabled=true} and needs {@code hub:simulate}.
+ * contract; it exists only when {@code acl.payment-hub.simulated.control-enabled=true} and needs {@code svc:payment-hub-acl.simulate}.
  * Each call acts on the caller's tenant only.
  */
 @RestController
@@ -42,7 +42,7 @@ class SimulatorController {
     }
 
     @PostMapping("/hub/v1/simulator/scripts")
-    @PreAuthorize("hasAuthority('SCOPE_hub:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
     ResponseEntity<Void> script(@RequestBody ScriptDto body) {
         control.script(Caller.current().tenantId(), new HubSimulatorControl.Script(body.endToEndId(), body.scenario(),
                 body.isoReasonCode(), body.delaySeconds() == null ? null : Duration.ofSeconds(body.delaySeconds()),
@@ -51,7 +51,7 @@ class SimulatorController {
     }
 
     @PostMapping("/hub/v1/simulator/windows")
-    @PreAuthorize("hasAuthority('SCOPE_hub:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
     ResponseEntity<Void> openWindow(@RequestBody WindowDto body) {
         control.openWindow(Caller.current().tenantId(), body.state(), body.serviceLevels(),
                 body.durationSeconds() == null ? null : Duration.ofSeconds(body.durationSeconds()), body.pendingAs());
@@ -59,13 +59,13 @@ class SimulatorController {
     }
 
     @DeleteMapping("/hub/v1/simulator/windows")
-    @PreAuthorize("hasAuthority('SCOPE_hub:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
     Map<String, Integer> closeWindow() {
         return Map.of("released", control.closeWindow(Caller.current().tenantId()));
     }
 
     @PutMapping("/hub/v1/simulator/mode")
-    @PreAuthorize("hasAuthority('SCOPE_hub:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
     Map<String, String> mode(@RequestBody ModeDto body) {
         String tenant = Caller.current().tenantId();
         control.mode(tenant, body.statusPush(), body.honoursValidUntil(), body.consumesHold());
@@ -73,13 +73,13 @@ class SimulatorController {
     }
 
     @GetMapping("/hub/v1/simulator")
-    @PreAuthorize("hasAuthority('SCOPE_hub:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
     Map<String, String> describe() {
         return Map.of("hub", control.describe(Caller.current().tenantId()));
     }
 
     @PostMapping("/hub/v1/simulator:reset")
-    @PreAuthorize("hasAuthority('SCOPE_hub:simulate')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
     ResponseEntity<Void> reset() {
         control.reset(Caller.current().tenantId());
         return ResponseEntity.noContent().build();

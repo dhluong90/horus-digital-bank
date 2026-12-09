@@ -118,9 +118,11 @@ final class HubDtos {
         }
     }
 
-    record SubmitAckDto(String paymentId, String endToEndId, String uetr, String hubReference, String ackStatus, Instant acknowledgedAt) {
+    record SubmitAckDto(String paymentId, String endToEndId, String uetr, String hubReference, String ackStatus, Instant acknowledgedAt,
+                        Boolean holdConsumedByHub) {
         static SubmitAckDto of(SubmitAck a) {
-            return new SubmitAckDto(a.paymentId(), a.endToEndId(), a.uetr(), a.hubReference(), a.ackStatus().name(), a.acknowledgedAt());
+            return new SubmitAckDto(a.paymentId(), a.endToEndId(), a.uetr(), a.hubReference(), a.ackStatus().name(), a.acknowledgedAt(),
+                    a.holdConsumedByHub());
         }
     }
 

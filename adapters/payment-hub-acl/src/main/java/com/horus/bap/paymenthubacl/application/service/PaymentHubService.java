@@ -30,7 +30,9 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.TimedO
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Unavailable;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
+import com.horus.bap.paymenthubacl.application.port.out.MessageLog.DueOrder;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
+import com.horus.bap.paymenthubacl.domain.model.PollSchedule;
 import com.horus.bap.paymenthubacl.domain.model.ReasonCodes;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
@@ -52,7 +54,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>Submit: claim the key, write the submission to the message log and commit, call the backend outside any transaction
  * (T-07), then record the answer in a second transaction. A {@code 504} leaves the submission {@code UNCONFIRMED}; a later
  * call with the same key never resubmits: it asks the hub for the order first. Every hub status the ACL learns, from the
- * acknowledgement, a push or a poll, goes through the inbox once and becomes one event.
+ * acknowledgement, a push, a poll or the query of a reconciliation, goes through the inbox once and becomes one event.
  */
 public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
 
@@ -66,11 +68,11 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Supplier<String> recallIds;
-    private final int pollBatch;
+    private final PollSchedule poll;
     private final Duration validUntilGrace;
 
     public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
-                             TransactionTemplate tx, Clock clock, Supplier<String> recallIds, int pollBatch,
+                             TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
                              Duration validUntilGrace) {
         this.backend = backend;
         this.log = log;
@@ -79,7 +81,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         this.tx = tx;
         this.clock = clock;
         this.recallIds = recallIds;
-        this.pollBatch = pollBatch;
+        this.poll = poll;
         this.validUntilGrace = validUntilGrace;
     }
 
@@ -118,18 +120,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             }
         }
         if (in.expiredAt(clock.instant())) {
-            SubmitAnswer answer = refused(new HubRefusal("VALID_UNTIL_PASSED", "Valid-until passed",
-                    "The submission reached the ACL after its validUntil and was not sent.", ReasonCodes.VALID_UNTIL_PASSED, null, null));
-            tx.executeWithoutResult(s -> {
-                if (earlier.isEmpty()) {
-                    insertOrRefuse(tenantId, in, hash, SubmissionState.REFUSED_VALID_UNTIL, correlationId);
-                } else {
-                    log.updateState(tenantId, in.paymentId(), SubmissionState.REFUSED_VALID_UNTIL, null);
-                }
-                log.append(tenantId, in.paymentId(), in.uetr(), "REFUSED", "VALID_UNTIL_PASSED validUntil=" + in.validUntil());
-                answers.complete(tenantId, SUBMIT, key, 422, answer);
-            });
-            return answer;
+            return refuseValidUntil(tenantId, key, in, hash, correlationId, earlier.isEmpty());
         }
         Boolean fresh = tx.execute(s -> {
             if (earlier.isEmpty()) {
@@ -137,7 +128,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                     return false;
                 }
             } else {
-                log.updateState(tenantId, in.paymentId(), SubmissionState.SUBMITTING, null);
+                log.updateState(tenantId, in.paymentId(), SubmissionState.SUBMITTING, null, null);
             }
             log.append(tenantId, in.paymentId(), in.uetr(), "SUBMIT", in.serviceLevel() + " validUntil=" + in.validUntil());
             return true;
@@ -148,15 +139,19 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             answers.complete(tenantId, SUBMIT, key, 422, answer);
             return answer;
         }
+        // Checked again right before the call: a pool wait or a pause since the first check must not forward it late (S1).
+        if (in.expiredAt(clock.instant())) {
+            return refuseValidUntil(tenantId, key, in, hash, correlationId, false);
+        }
         SubmitOutcome outcome = call(tenantId, in);
         return switch (outcome) {
-            case Acknowledged a -> acknowledged(tenantId, key, in.paymentId(), in.endToEndId(), in.uetr(), a);
+            case Acknowledged a -> acknowledged(tenantId, key, in.paymentId(), in.endToEndId(), in.uetr(), in.holdReference(), a);
             case Rejected r -> {
                 String canonical = ReasonCodes.canonical(r.isoReasonCode());
                 SubmitAnswer answer = refused(new HubRefusal("HUB_REJECTED", "The hub refused the payment",
                         "The hub refused the payment: " + canonical + ".", canonical, r.isoReasonCode(), r.hubReference()));
                 tx.executeWithoutResult(s -> {
-                    log.updateState(tenantId, in.paymentId(), SubmissionState.REJECTED, r.hubReference());
+                    log.updateState(tenantId, in.paymentId(), SubmissionState.REJECTED, r.hubReference(), null);
                     log.append(tenantId, in.paymentId(), in.uetr(), "REJECTED", r.isoReasonCode());
                     answers.complete(tenantId, SUBMIT, key, 422, answer);
                 });
@@ -164,14 +159,14 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             }
             case Unavailable u -> {
                 tx.executeWithoutResult(s -> {
-                    log.updateState(tenantId, in.paymentId(), SubmissionState.NOT_SENT, null);
+                    log.updateState(tenantId, in.paymentId(), SubmissionState.NOT_SENT, null, null);
                     log.append(tenantId, in.paymentId(), in.uetr(), "NOT_SENT", "hub unavailable");
                 });
                 throw unavailable();
             }
             case TimedOut t -> {
                 tx.executeWithoutResult(s -> {
-                    log.updateState(tenantId, in.paymentId(), SubmissionState.UNCONFIRMED, null);
+                    log.updateState(tenantId, in.paymentId(), SubmissionState.UNCONFIRMED, null, firstPoll(tenantId));
                     log.append(tenantId, in.paymentId(), in.uetr(), "UNCONFIRMED", "no answer within the ACL timeout");
                 });
                 throw timeout("The hub did not answer in time. The outcome is not known: query the status, never resubmit.");
@@ -181,7 +176,35 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
 
     private boolean insertOrRefuse(String tenantId, PaymentInstruction in, String hash, SubmissionState state, String correlationId) {
         return log.insert(new Submission(tenantId, in.paymentId(), in.endToEndId(), in.uetr(), in.serviceLevel(), in.validUntil(),
-                hash, state, null, null, correlationId));
+                hash, state, null, in.holdReference(), null, correlationId));
+    }
+
+    /** The ACL forwards nothing after {@code validUntil} (D-083): refused here, never sent. */
+    private SubmitAnswer refuseValidUntil(String tenantId, String key, PaymentInstruction in, String hash, String correlationId,
+                                          boolean insert) {
+        SubmitAnswer answer = refused(new HubRefusal("VALID_UNTIL_PASSED", "Valid-until passed",
+                "The submission's validUntil had passed when the ACL was about to send it, so it was not sent.",
+                ReasonCodes.VALID_UNTIL_PASSED, null, null));
+        tx.executeWithoutResult(s -> {
+            if (insert) {
+                insertOrRefuse(tenantId, in, hash, SubmissionState.REFUSED_VALID_UNTIL, correlationId);
+            } else {
+                log.updateState(tenantId, in.paymentId(), SubmissionState.REFUSED_VALID_UNTIL, null, null);
+            }
+            log.append(tenantId, in.paymentId(), in.uetr(), "REFUSED", "VALID_UNTIL_PASSED validUntil=" + in.validUntil());
+            answers.complete(tenantId, SUBMIT, key, 422, answer);
+        });
+        return answer;
+    }
+
+    /** When an order that has just reached the hub, or may have, is first polled. */
+    private Instant firstPoll(String tenantId) {
+        return poll.first(backend.capabilities(tenantId).statusPush(), clock.instant());
+    }
+
+    /** Capability 6a on the acknowledgement: set only when the submission named a channel hold. */
+    private Boolean holdConsumedByHub(String tenantId, String holdReference) {
+        return holdReference == null ? null : backend.capabilities(tenantId).consumesHold();
     }
 
     private SubmitOutcome call(String tenantId, PaymentInstruction in) {
@@ -194,11 +217,12 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         }
     }
 
-    private SubmitAnswer acknowledged(String tenantId, String key, String paymentId, String endToEndId, String uetr, Acknowledged a) {
-        SubmitAnswer answer = new SubmitAnswer(202,
-                new SubmitAck(paymentId, endToEndId, uetr, a.hubReference(), a.ackStatus(), a.acknowledgedAt()), null, false);
+    private SubmitAnswer acknowledged(String tenantId, String key, String paymentId, String endToEndId, String uetr,
+                                      String holdReference, Acknowledged a) {
+        SubmitAnswer answer = new SubmitAnswer(202, new SubmitAck(paymentId, endToEndId, uetr, a.hubReference(), a.ackStatus(),
+                a.acknowledgedAt(), holdConsumedByHub(tenantId, holdReference)), null, false);
         tx.executeWithoutResult(s -> {
-            log.updateState(tenantId, paymentId, SubmissionState.ACKNOWLEDGED, a.hubReference());
+            log.updateState(tenantId, paymentId, SubmissionState.ACKNOWLEDGED, a.hubReference(), firstPoll(tenantId));
             log.append(tenantId, paymentId, uetr, "ACK", a.ackStatus() + " " + a.hubReference());
             // The acknowledgement is a hub status too: emit it once, like a pushed one (review of #270, S3).
             apply(tenantId, HubMessage.status("ack:" + a.hubReference() + ":" + a.ackStatus(), endToEndId, a.hubReference(),
@@ -208,18 +232,25 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         return answer;
     }
 
-    /** A call with a key seen before whose outcome was not stored: ask the hub, never resubmit (D-082, review of #267). */
+    /**
+     * A call with a key seen before whose outcome was not stored: ask the hub, never resubmit (D-082, review of #267). The
+     * status the query finds goes through the inbox like a pushed one, so it becomes one event (review of #273, S3).
+     */
     private SubmitAnswer reconcile(Submission prev, String key) {
         String tenantId = prev.tenantId();
         Optional<HubOrderStatus> found = queryHub(tenantId, prev.endToEndId());
         if (found.isPresent()) {
             HubOrderStatus st = found.get();
+            HubMessage learned = HubMessage.status(HubMessage.queriedId(st.hubReference(), st.status(), st.hubSequence()),
+                    prev.endToEndId(), st.hubReference(), st.status(), st.isoReasonCode(), st.hubSequence(), st.statusAt());
             if (st.status() == HubStatus.RJCT) {
                 String canonical = ReasonCodes.canonical(st.isoReasonCode());
                 SubmitAnswer answer = refused(new HubRefusal("HUB_REJECTED", "The hub refused the payment",
                         "The hub refused the payment: " + canonical + ".", canonical, st.isoReasonCode(), st.hubReference()));
                 tx.executeWithoutResult(s -> {
-                    log.updateState(tenantId, prev.paymentId(), SubmissionState.REJECTED, st.hubReference());
+                    apply(tenantId, learned);
+                    log.updateState(tenantId, prev.paymentId(), SubmissionState.REJECTED, st.hubReference(), null);
+                    log.append(tenantId, prev.paymentId(), prev.uetr(), "RECONCILED", st.status() + " " + st.hubReference());
                     answers.complete(tenantId, SUBMIT, key, 422, answer);
                 });
                 return replayed(answer);
@@ -229,9 +260,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 default -> HubStatus.ACCP; // further than an acknowledgement: the hub has accepted it
             };
             SubmitAnswer answer = new SubmitAnswer(202, new SubmitAck(prev.paymentId(), prev.endToEndId(), prev.uetr(),
-                    st.hubReference(), ack, st.statusAt()), null, false);
+                    st.hubReference(), ack, st.statusAt(), holdConsumedByHub(tenantId, prev.holdReference())), null, false);
             tx.executeWithoutResult(s -> {
-                log.updateState(tenantId, prev.paymentId(), SubmissionState.ACKNOWLEDGED, st.hubReference());
+                apply(tenantId, learned);
+                log.updateState(tenantId, prev.paymentId(), SubmissionState.ACKNOWLEDGED, st.hubReference(), firstPoll(tenantId));
                 log.append(tenantId, prev.paymentId(), prev.uetr(), "RECONCILED", st.status() + " " + st.hubReference());
                 answers.complete(tenantId, SUBMIT, key, 202, answer);
             });
@@ -241,12 +273,18 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             SubmitAnswer answer = refused(new HubRefusal("VALID_UNTIL_PASSED", "Valid-until passed",
                     "The hub never received the payment and refuses it after validUntil.", ReasonCodes.NOT_RECEIVED_BY_HUB, null, null));
             tx.executeWithoutResult(s -> {
-                log.append(tenantId, prev.paymentId(), prev.uetr(), "NOT_RECEIVED", "not found after validUntil");
+                markNotReceived(prev);
                 answers.complete(tenantId, SUBMIT, key, 422, answer);
             });
             return replayed(answer);
         }
         throw timeout("The hub does not know the payment yet and the outcome is still not known. It is never resubmitted.");
+    }
+
+    /** Final "not received": a terminal state, so the order leaves the poller's queue (review of #273, B1). */
+    private void markNotReceived(Submission sub) {
+        log.updateState(sub.tenantId(), sub.paymentId(), SubmissionState.NOT_RECEIVED, null, null);
+        log.append(sub.tenantId(), sub.paymentId(), sub.uetr(), "NOT_RECEIVED", "not found after validUntil plus the grace");
     }
 
     private static SubmitAnswer refused(HubRefusal refusal) {
@@ -271,13 +309,14 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         if (sub.nothingForwarded()) {
             return notFound(sub, notFoundIsFinal(sub, now), now);
         }
+        boolean declaredNotReceived = sub.state() == SubmissionState.NOT_RECEIVED;
         Optional<HubOrderStatus> found = queryHub(tenantId, endToEndId);
         if (found.isPresent()) {
             HubOrderStatus st = found.get();
             return new OrderStatus(sub.paymentId(), endToEndId, sub.uetr(), st.hubReference(), st.status(), st.status().isFinal(), true,
                     ReasonCodes.canonical(st.isoReasonCode()), st.isoReasonCode(), sub.validUntil(), st.statusAt(), st.hubSequence());
         }
-        return notFound(sub, notFoundIsFinal(sub, now), now);
+        return notFound(sub, declaredNotReceived || notFoundIsFinal(sub, now), now);
     }
 
     /**
@@ -312,7 +351,11 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         return Boolean.TRUE.equals(tx.execute(s -> apply(tenantId, message)));
     }
 
-    /** Inbox, message log and outbox in the caller's transaction. Statuses are relayed as they come, never ranked. */
+    /**
+     * Inbox, message log and outbox in the caller's transaction. Statuses are relayed as they come, never ranked. The same
+     * status learned twice under different message ids (a push and a poll or query of it) becomes one event; a return
+     * may repeat.
+     */
     private boolean apply(String tenantId, HubMessage m) {
         if (!log.firstSeen(tenantId, m.hubMessageId())) {
             return false;
@@ -322,10 +365,14 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             return false; // a status for an order this ACL never submitted; kept in the inbox only
         }
         Submission sub = seen.get();
-        log.append(tenantId, sub.paymentId(), sub.uetr(), "STATUS", m.status() + " " + m.hubMessageId());
+        boolean repeat = m.status() == sub.lastStatus() && m.status() != HubStatus.RETURNED;
+        log.append(tenantId, sub.paymentId(), sub.uetr(), "STATUS", m.status() + " " + m.hubMessageId() + (repeat ? " repeat" : ""));
+        if (repeat) {
+            return false;
+        }
         log.recordLastStatus(tenantId, sub.paymentId(), m.status());
         if (sub.state() == SubmissionState.UNCONFIRMED || sub.state() == SubmissionState.SUBMITTING) {
-            log.updateState(tenantId, sub.paymentId(), SubmissionState.ACKNOWLEDGED, m.hubReference());
+            log.updateState(tenantId, sub.paymentId(), SubmissionState.ACKNOWLEDGED, m.hubReference(), firstPoll(tenantId));
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("paymentId", sub.paymentId());
@@ -381,25 +428,43 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         }
     }
 
+    /**
+     * One round of the poller (capability 1, review of #273 B1). A short transaction claims the due orders fairly across
+     * tenants and moves each one's next poll; the hub is called after the commit. An order that learns nothing backs off,
+     * so stuck orders never keep newer ones out of a round, and an order of a pushing hub is only rechecked now and then.
+     */
     @Override
     public int pollOpenOrders() {
-        int found = 0;
-        for (Submission sub : log.open(pollBatch)) {
-            if (backend.capabilities(sub.tenantId()).statusPush()) {
-                continue;
+        Instant now = clock.instant();
+        List<DueOrder> due = tx.execute(s -> {
+            List<DueOrder> claimed = log.claimDue(now, poll.batch());
+            for (DueOrder d : claimed) {
+                Submission sub = d.submission();
+                log.reschedule(sub.tenantId(), sub.paymentId(),
+                        poll.next(backend.capabilities(sub.tenantId()).statusPush(), d.attempts(), now));
             }
+            return claimed;
+        });
+        int found = 0;
+        for (DueOrder d : due == null ? List.<DueOrder>of() : due) {
+            Submission sub = d.submission();
             Optional<HubOrderStatus> st;
             try {
                 st = backend.status(sub.tenantId(), sub.endToEndId());
             } catch (HubUnavailable | HubTimeout e) {
                 continue; // next round
             }
-            if (st.isPresent() && st.get().status() != sub.lastStatus()) {
+            if (st.isPresent()) {
                 HubOrderStatus s = st.get();
-                if (receive(sub.tenantId(), HubMessage.status(HubMessage.polledId(s.hubReference(), s.status(), s.hubSequence()),
-                        sub.endToEndId(), s.hubReference(), s.status(), s.isoReasonCode(), s.hubSequence(), s.statusAt()))) {
+                if (s.status() != sub.lastStatus() && receive(sub.tenantId(), HubMessage.status(
+                        HubMessage.polledId(s.hubReference(), s.status(), s.hubSequence()), sub.endToEndId(), s.hubReference(),
+                        s.status(), s.isoReasonCode(), s.hubSequence(), s.statusAt()))) {
                     found++;
                 }
+            } else if (sub.state() == SubmissionState.UNCONFIRMED && notFoundIsFinal(sub, clock.instant())) {
+                tx.executeWithoutResult(s -> log.findByPaymentId(sub.tenantId(), sub.paymentId())
+                        .filter(current -> current.state() == SubmissionState.UNCONFIRMED)
+                        .ifPresent(this::markNotReceived));
             }
         }
         return found;

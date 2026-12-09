@@ -341,6 +341,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     private void schedule(String tenantId, Order o, Plan script) {
         Duration step = props.stepDelay();
         Scenario scenario = script.scenario();
+        // A hub that received a timed-out submission may be slow to move it on; the script can say how slow.
+        Duration offset = scenario == Scenario.TIMEOUT_RECEIVED && script.delay() != null ? script.delay() : Duration.ZERO;
         List<Step> steps = new ArrayList<>();
         if (script.sequence() != null && !script.sequence().isEmpty() && scenario != Scenario.OUT_OF_ORDER) {
             for (int i = 0; i < script.sequence().size(); i++) {
@@ -348,7 +350,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 steps.add(new Step(st, st == HubStatus.RJCT ? script.isoOr("AC04") : null, step.multipliedBy(i + 1L),
                         scenario != Scenario.LOST_STATUS || i < script.sequence().size() - 1, scenario == Scenario.DUPLICATE_STATUS));
             }
-            steps.forEach(s -> later(s.after, () -> advance(tenantId, o, s)));
+            steps.forEach(s -> later(s.after.plus(offset), () -> advance(tenantId, o, s)));
             return;
         }
         switch (scenario) {
@@ -377,7 +379,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             }
         }
         for (Step s : steps) {
-            later(s.after, () -> advance(tenantId, o, s));
+            later(s.after.plus(offset), () -> advance(tenantId, o, s));
         }
     }
 

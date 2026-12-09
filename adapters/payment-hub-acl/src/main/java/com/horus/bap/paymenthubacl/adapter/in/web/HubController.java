@@ -50,7 +50,7 @@ class HubController {
     }
 
     @PostMapping("/hub/v1/payment-orders")
-    @PreAuthorize("hasAuthority('SCOPE_hub:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
     ResponseEntity<?> submit(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentInstructionDto body,
                              HttpServletRequest request) {
         if (body == null) {
@@ -68,13 +68,13 @@ class HubController {
     }
 
     @GetMapping("/hub/v1/payment-orders/{endToEndId}")
-    @PreAuthorize("hasAuthority('SCOPE_hub:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
     PaymentOrderStatusDto status(@PathVariable String endToEndId) {
         return PaymentOrderStatusDto.of(hub.status(Caller.current().tenantId(), endToEndId));
     }
 
     @PostMapping("/hub/v1/payment-orders/{endToEndId}:recall")
-    @PreAuthorize("hasAuthority('SCOPE_hub:write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
     ResponseEntity<?> recall(@PathVariable String endToEndId, @RequestHeader("Idempotency-Key") String key,
                              @RequestBody RecallRequestDto body, HttpServletRequest request) {
         List<ProblemBody.Violation> v = new ArrayList<>();
@@ -100,13 +100,13 @@ class HubController {
     }
 
     @GetMapping("/hub/v1/payment-orders/{endToEndId}/recalls/{recallId}")
-    @PreAuthorize("hasAuthority('SCOPE_hub:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
     RecallDto readRecall(@PathVariable String endToEndId, @PathVariable String recallId) {
         return RecallDto.of(hub.recall(Caller.current().tenantId(), endToEndId, recallId));
     }
 
     @PostMapping("/hub/v1/proxy-lookups")
-    @PreAuthorize("hasAuthority('SCOPE_hub:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
     ProxyLookupDto lookup(@RequestBody ProxyLookupRequestDto body) {
         if (body == null || body.proxyType() == null || body.proxyValue() == null || body.proxyValue().isBlank()
                 || !Set.of("MOBILE", "NRIC", "UEN", "VPA", "FOREIGN_MOBILE").contains(body.proxyType())) {
@@ -117,7 +117,7 @@ class HubController {
     }
 
     @GetMapping("/hub/v1/availability")
-    @PreAuthorize("hasAuthority('SCOPE_hub:read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
     HubAvailabilityDto availability(@RequestParam(required = false) String serviceLevel) {
         ServiceLevel only = null;
         if (serviceLevel != null) {

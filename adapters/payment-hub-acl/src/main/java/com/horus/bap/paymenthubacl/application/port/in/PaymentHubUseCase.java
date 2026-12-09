@@ -28,9 +28,12 @@ public interface PaymentHubUseCase {
     /** Polls the hub for open orders when the backend does not push statuses. Returns the number of new statuses. */
     int pollOpenOrders();
 
-    /** The hub's acknowledgement, the {@code 202} body. */
+    /**
+     * The hub's acknowledgement, the {@code 202} body. {@code holdConsumedByHub} is set only when the submission named a
+     * channel hold: true when the hub consumes it, false when the caller must release it once the hub accepts (6a).
+     */
     record SubmitAck(String paymentId, String endToEndId, String uetr, String hubReference, HubStatus ackStatus,
-                     Instant acknowledgedAt) {
+                     Instant acknowledgedAt, Boolean holdConsumedByHub) {
     }
 
     /** A {@code 422} refusal with the canonical reason. */

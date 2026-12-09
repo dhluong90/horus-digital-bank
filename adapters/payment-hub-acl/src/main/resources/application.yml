@@ -52,7 +52,9 @@ acl:
     backend: ${ACL_PAYMENT_HUB_BACKEND:simulated}
     valid-until-grace: ${ACL_PAYMENT_HUB_VALID_UNTIL_GRACE:60s}
     poll-interval: ${ACL_PAYMENT_HUB_POLL_INTERVAL:2s}
-    poll-batch: 100
+    poll-max-interval: ${ACL_PAYMENT_HUB_POLL_MAX_INTERVAL:5m}
+    push-recheck: ${ACL_PAYMENT_HUB_PUSH_RECHECK:10m}
+    poll-batch: ${ACL_PAYMENT_HUB_POLL_BATCH:100}
     simulated:
       control-enabled: ${ACL_SIMULATOR_CONTROL_ENABLED:false}
       status-push: true
