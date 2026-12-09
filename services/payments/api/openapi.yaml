@@ -767,7 +767,7 @@ paths:
       - payment-orders-v2
       summary: Record that every control passed
       description: >-
-        VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080). Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080); under pattern B without a hold reference `payments` places the hold itself and answers `422 INSUFFICIENT_FUNDS` when the core refuses it. Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
 
         Guard: screening review and step-up both return the order to `VALIDATED`, so the state alone does not show which controls passed.
@@ -804,6 +804,7 @@ paths:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - CONTROL_OUTCOME_MISSING
+      - INSUFFICIENT_FUNDS
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v2/payment-orders/{paymentId}:reject:
@@ -2757,6 +2758,13 @@ components:
           maxLength: 64
           description: Account id of the customer's account (the id `customer-bff` lists, resolved by `core-acl`).
           example: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: Name of the account holder as the bank knows it (KYC name, pain.001 Dbtr/Nm). Sent to the hub on submission;
+            never returned by this API.
+          example: Tan Wei Ming
     Remittance:
       type: object
       properties:

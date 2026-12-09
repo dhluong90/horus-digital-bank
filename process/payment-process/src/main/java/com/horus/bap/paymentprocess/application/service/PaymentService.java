@@ -6,12 +6,7 @@ import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory.OwnedAccount;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.HoldResult;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NewOrder;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.Order;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
@@ -31,20 +26,16 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final CaseStore cases;
     private final ProcessLauncher launcher;
     private final AccountDirectory accounts;
-    private final PaymentsGateway payments;
-    private final LedgerGateway ledger;
     private final LimitDecisionLookup decisions;
     private final Supplier<String> paymentIds;
     private final Clock clock;
     private final ZoneId limitZone;
 
-    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, PaymentsGateway payments,
-                          LedgerGateway ledger, LimitDecisionLookup decisions, Supplier<String> paymentIds, Clock clock, ZoneId limitZone) {
+    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
+                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone) {
         this.cases = cases;
         this.launcher = launcher;
         this.accounts = accounts;
-        this.payments = payments;
-        this.ledger = ledger;
         this.decisions = decisions;
         this.paymentIds = paymentIds;
         this.clock = clock;
@@ -77,31 +68,6 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     public PaymentCase get(String tenantId, String customerId, String paymentId) {
         return cases.find(tenantId, paymentId).filter(p -> customerId == null || customerId.equals(p.customerId()))
                 .orElseThrow(() -> new CaseNotFound(paymentId));
-    }
-
-    @Override
-    public Order createOrder(String tenantId, String key, NewOrder order) {
-        return payments.createOrder(tenantId, key, order);
-    }
-
-    @Override
-    public HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
-        return ledger.placeHold(tenantId, key, paymentId, accountId, amount);
-    }
-
-    @Override
-    public String capture(String tenantId, String key, String holdId, String creditAccountId) {
-        return ledger.capture(tenantId, key, holdId, creditAccountId);
-    }
-
-    @Override
-    public Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
-        return payments.completeOrder(tenantId, key, paymentId, holdId, journalId);
-    }
-
-    @Override
-    public Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
-        return payments.rejectOrder(tenantId, key, paymentId, reasonCode, reasonMessage);
     }
 
     @Override

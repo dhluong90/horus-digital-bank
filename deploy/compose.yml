@@ -66,6 +66,7 @@ services:
       CUSTOMER_BFF_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
       CUSTOMER_BFF_SVC_SECRET: ${CUSTOMER_BFF_SVC_SECRET:-horus-customer-bff-svc-demo}
       PAYMENTS_BFF_SVC_SECRET: ${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}
+      PAYMENTS_SVC_SECRET: ${PAYMENTS_SVC_SECRET:-horus-payments-svc-demo}
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Satish-demo-1}
     volumes:
       - ./keycloak/horus-bank-realm.json:/opt/keycloak/data/import/horus-bank-realm.json:ro
@@ -241,11 +242,21 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
+      # Payment Order v2 (#274): the hub and the core through their ACLs, with the payments-svc client of the realm.
+      PAYMENT_HUB_ACL_URL: http://payment-hub-acl:8092
+      CORE_ACL_URL: http://core-acl:8091
+      SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      PAYMENTS_SVC_CLIENT_SECRET: ${PAYMENTS_SVC_SECRET:-horus-payments-svc-demo}
+      HUB_EVENTS_CONSUMER_ENABLED: "true"
+      # holds.pattern of profiles/bank-a/profile.yaml: A, the hub checks the funds.
+      PAYMENTS_HOLD_PATTERN: A
     depends_on:
       postgres: { condition: service_healthy }
       ledger: { condition: service_healthy }
       kafka: { condition: service_healthy }
       keycloak: { condition: service_healthy }
+      payment-hub-acl: { condition: service_healthy }
+      core-acl: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health/readiness"]
       <<: *health
@@ -274,6 +285,9 @@ services:
       SERVICES_CLIENT_SECRET: ${SERVICES_CLIENT_SECRET:-horus-services-demo}
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
+      # The hub outcome (settled.v2, failed.v2) reaches the waiting process from the payments events (#274).
+      KAFKA_BOOTSTRAP: kafka:9092
+      ORDER_EVENTS_CONSUMER_ENABLED: "true"
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
     depends_on:
@@ -281,6 +295,7 @@ services:
       payments: { condition: service_healthy }
       customer: { condition: service_healthy }
       keycloak: { condition: service_healthy }
+      kafka: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/actuator/health/readiness"]
       <<: *health

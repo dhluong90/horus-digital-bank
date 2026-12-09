@@ -1,0 +1,155 @@
+package com.horus.bap.payments.adapter.out.acl;
+
+import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.domain.model.v2.HubStatus;
+import com.horus.bap.payments.domain.model.v2.HubUpdate;
+import java.net.ConnectException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * {@code payment-hub-acl} over HTTP (libs/adapter-sdk/api/payment-hub-acl.yaml). Submit carries Idempotency-Key =
+ * paymentId and is never repeated by this class: a timeout or an I/O error after the request left is reported as
+ * unconfirmed, and the caller resolves it by status query (D-082).
+ */
+public class RestPaymentHub implements PaymentHub {
+
+    private static final Logger LOG = LoggerFactory.getLogger(RestPaymentHub.class);
+
+    private final RestClient client;
+    private final ServiceTokenProvider tokens;
+    private final ObjectMapper json;
+
+    RestPaymentHub(RestClient client, ServiceTokenProvider tokens, ObjectMapper json) {
+        this.client = client;
+        this.tokens = tokens;
+        this.json = json;
+    }
+
+    public RestPaymentHub(RestClient.Builder builder, String baseUrl, Duration connectTimeout, Duration readTimeout,
+                          ServiceTokenProvider tokens, ObjectMapper json) {
+        this(AclClients.client(builder, baseUrl, connectTimeout, readTimeout), tokens, json);
+    }
+
+    record Ack(String paymentId, String hubReference, String ackStatus, Instant acknowledgedAt, Boolean holdConsumedByHub) {
+    }
+
+    @Override
+    public SubmitOutcome submit(String tenantId, Instruction i) {
+        try {
+            Ack ack = client.post().uri("/hub/v1/payment-orders")
+                    .headers(h -> AclClients.headers(h, tokens, tenantId, i.paymentId()))
+                    .contentType(MediaType.APPLICATION_JSON).body(body(i)).retrieve().body(Ack.class);
+            if (ack == null || ack.ackStatus() == null) {
+                return new Unconfirmed("payment-hub-acl answered without an acknowledgement");
+            }
+            return new Acknowledged(new HubUpdate(HubStatus.valueOf(ack.ackStatus()), ack.hubReference(), null, null,
+                    ack.acknowledgedAt(), null, ack.holdConsumedByHub()));
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            JsonNode problem = problem(e);
+            return switch (status) {
+                case 422, 400 -> new Refused(text(problem, "reasonCode", status == 400 ? "TECHNICAL_PROBLEM" : text(problem, "code", "HUB_REJECTED")),
+                        text(problem, "detail", "The payment hub refused the order."), text(problem, "isoReasonCode", null),
+                        text(problem, "hubReference", null));
+                // Only the ACL's own HUB_UNAVAILABLE proves nothing left; a 503 from a proxy or ingress in front of it
+                // does not, so the outcome stays unknown and is resolved by status query.
+                case 503 -> "HUB_UNAVAILABLE".equals(text(problem, "code", null))
+                        ? new Unavailable(text(problem, "detail", "payment hub unavailable"))
+                        : new Unconfirmed("payment-hub-acl answered 503 without HUB_UNAVAILABLE");
+                default -> new Unconfirmed("payment-hub-acl answered " + status);
+            };
+        } catch (ResourceAccessException e) {
+            if (e.getCause() instanceof ConnectException) {
+                return new Unavailable("payment-hub-acl is not reachable");
+            }
+            LOG.warn("submit of {} has no answer; resolving by status query: {}", i.paymentId(), e.toString());
+            return new Unconfirmed(e.getMessage());
+        }
+    }
+
+    @Override
+    public StatusAnswer status(String tenantId, String endToEndId) {
+        try {
+            JsonNode s = client.get().uri("/hub/v1/payment-orders/{endToEndId}", endToEndId)
+                    .headers(h -> AclClients.headers(h, tokens, tenantId, null)).retrieve().body(JsonNode.class);
+            if (s == null) {
+                throw new HubDown("payment-hub-acl answered without a status", null);
+            }
+            HubUpdate u = new HubUpdate(HubStatus.valueOf(s.path("hubStatus").asString()), text(s, "hubReference", null),
+                    text(s, "reasonCode", null), text(s, "isoReasonCode", null),
+                    s.hasNonNull("statusAt") ? Instant.parse(s.get("statusAt").asString()) : null,
+                    s.hasNonNull("hubSequence") ? s.get("hubSequence").asLong() : null,
+                    s.hasNonNull("holdConsumedByHub") ? s.get("holdConsumedByHub").asBoolean() : null);
+            return new StatusAnswer(u, s.path("final").asBoolean(false), s.path("submissionSeen").asBoolean(false));
+        } catch (RestClientResponseException e) {
+            throw new HubDown("payment-hub-acl answered " + e.getStatusCode().value(), e);
+        } catch (ResourceAccessException e) {
+            throw new HubDown("payment-hub-acl did not answer", e);
+        }
+    }
+
+    private static Map<String, Object> body(Instruction i) {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("paymentId", i.paymentId());
+        b.put("endToEndId", i.endToEndId());
+        b.put("uetr", i.uetr());
+        b.put("serviceLevel", i.serviceLevel());
+        b.put("amount", Map.of("currency", i.amount().currency().getCurrencyCode(), "amountMinor", i.amount().minorUnits()));
+        if (i.requestedExecutionDate() != null) {
+            b.put("requestedExecutionDate", i.requestedExecutionDate().toString());
+        }
+        b.put("validUntil", i.validUntil().toString());
+        Map<String, Object> debtor = new LinkedHashMap<>();
+        debtor.put("accountId", i.debtorAccountId());
+        if (i.debtorName() != null) {
+            debtor.put("name", i.debtorName());
+        }
+        b.put("debtor", debtor);
+        Map<String, Object> creditor = new LinkedHashMap<>();
+        creditor.put("kind", i.creditorKind());
+        if ("PROXY".equals(i.creditorKind())) {
+            creditor.put("proxyLookupId", i.proxyLookupId());
+        } else {
+            creditor.put("accountId", i.creditorAccountNumber());
+            if (i.creditorBankCode() != null) {
+                creditor.put("bankCode", i.creditorBankCode());
+            }
+        }
+        if (i.creditorName() != null) {
+            creditor.put("name", i.creditorName());
+        }
+        b.put("creditor", creditor);
+        if (i.remittance() != null) {
+            b.put("remittanceInformation", i.remittance());
+        }
+        if (i.holdReference() != null) {
+            b.put("holdReference", i.holdReference());
+        }
+        return b;
+    }
+
+    private JsonNode problem(RestClientResponseException e) {
+        try {
+            return json.readTree(e.getResponseBodyAsString());
+        } catch (RuntimeException ignored) {
+            return json.createObjectNode();
+        }
+    }
+
+    private static String text(JsonNode node, String field, String fallback) {
+        JsonNode v = node == null ? null : node.get(field);
+        return v == null || v.isNull() || v.asString().isBlank() ? fallback : v.asString();
+    }
+}

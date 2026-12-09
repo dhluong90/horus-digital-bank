@@ -47,9 +47,12 @@ public interface PaymentHubUseCase {
     record RecallAnswerView(int status, RecallView recall, HubRefusal refusal, boolean replayed) {
     }
 
-    /** The answer of {@code GET /hub/v1/payment-orders/{endToEndId}}. */
+    /**
+     * The answer of {@code GET /hub/v1/payment-orders/{endToEndId}}. {@code holdConsumedByHub} is set only when the
+     * submission named a channel hold and the hub has the order (#277), so the caller knows whether to release the hold.
+     */
     record OrderStatus(String paymentId, String endToEndId, String uetr, String hubReference, HubStatus hubStatus,
                        boolean finalStatus, boolean submissionSeen, String reasonCode, String isoReasonCode,
-                       Instant validUntil, Instant statusAt, Long hubSequence) {
+                       Instant validUntil, Instant statusAt, Long hubSequence, Boolean holdConsumedByHub) {
     }
 }

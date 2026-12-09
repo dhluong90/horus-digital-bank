@@ -154,6 +154,11 @@ class ControlServiceTest {
         }
 
         @Override
+        public void orderV2Changed(String type, com.horus.bap.payments.domain.model.v2.PaymentOrderV2 order,
+                                   com.horus.bap.payments.domain.model.v2.OrderStateV2 previous, String correlationId) {
+        }
+
+        @Override
         public void limitChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data) {
         }
     }

@@ -445,6 +445,12 @@ components:
         statusAt:
           type: string
           format: date-time
+        holdConsumedByHub:
+          type: boolean
+          description: |
+            Only on payment-hub.payment.accepted.v1 and payment-hub.payment.pending.v1, and only when the submission carried
+            `holdReference`. True when the hub consumes the channel hold when it debits (capability 6a); false when payments
+            must release it through core-acl once the hub accepts the order (#277).
     HubPaymentReturn:
       allOf:
         - $ref: '#/components/schemas/HubPaymentStatus'

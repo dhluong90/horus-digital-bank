@@ -81,8 +81,8 @@ public class JdbcLimitStore implements LimitStore {
         jdbc.sql("""
             INSERT INTO pay_limit_reservation (
                 tenant_id, reservation_id, reservation_key, payment_id, party_id, limit_type, business_date,
-                amount_minor, currency, limit_minor, status, expires_at, created_at, released_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                amount_minor, currency, limit_minor, status, expires_at, created_at, released_at, pinned_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(
                 r.tenantId(),
@@ -98,7 +98,8 @@ public class JdbcLimitStore implements LimitStore {
                 r.status().name(),
                 Timestamp.from(r.expiresAt()),
                 Timestamp.from(r.createdAt()),
-                r.releasedAt() == null ? null : Timestamp.from(r.releasedAt())
+                r.releasedAt() == null ? null : Timestamp.from(r.releasedAt()),
+                r.pinnedAt() == null ? null : Timestamp.from(r.pinnedAt())
             )
             .update();
     }
@@ -145,7 +146,7 @@ public class JdbcLimitStore implements LimitStore {
         return jdbc.sql("""
             SELECT * FROM pay_limit_reservation
              WHERE tenant_id = ? AND party_id = ? AND limit_type = ? AND business_date = ? AND currency = ?
-               AND status = 'RESERVED' AND expires_at <= ?
+               AND status = 'RESERVED' AND pinned_at IS NULL AND expires_at <= ?
              FOR UPDATE
             """)
             .params(tenantId, partyId, limitType, Date.valueOf(businessDate), currency, Timestamp.from(now))
@@ -157,12 +158,13 @@ public class JdbcLimitStore implements LimitStore {
     public void updateReservation(LimitReservation r) {
         jdbc.sql("""
             UPDATE pay_limit_reservation
-               SET status = ?, released_at = ?
+               SET status = ?, released_at = ?, pinned_at = ?
              WHERE tenant_id = ? AND reservation_id = ?
             """)
             .params(
                 r.status().name(),
                 r.releasedAt() == null ? null : Timestamp.from(r.releasedAt()),
+                r.pinnedAt() == null ? null : Timestamp.from(r.pinnedAt()),
                 r.tenantId(),
                 r.reservationId()
             )
@@ -184,6 +186,7 @@ public class JdbcLimitStore implements LimitStore {
     private static LimitReservation mapReservation(ResultSet rs, int n) throws SQLException {
         String ccy = rs.getString("currency").trim();
         Timestamp released = rs.getTimestamp("released_at");
+        Timestamp pinned = rs.getTimestamp("pinned_at");
         return new LimitReservation(
             rs.getString("tenant_id"),
             rs.getString("reservation_id"),
@@ -197,7 +200,8 @@ public class JdbcLimitStore implements LimitStore {
             ReservationStatus.valueOf(rs.getString("status")),
             rs.getTimestamp("expires_at").toInstant(),
             rs.getTimestamp("created_at").toInstant(),
-            released == null ? null : released.toInstant()
+            released == null ? null : released.toInstant(),
+            pinned == null ? null : pinned.toInstant()
         );
     }
 }

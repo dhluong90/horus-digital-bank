@@ -79,7 +79,7 @@ class PaymentsConfig {
     }
 
     @Bean
-    LimitUseCase limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
+    LimitService limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
         return new LimitService(store, events, clock, ZoneId.of(props.businessZone()), Ulid::next);
     }
 
@@ -119,7 +119,12 @@ class PaymentsConfig {
     }
 
     @Bean
-    IdempotentExecutor idempotentExecutor(JdbcClient jdbc, TransactionTemplate tx, ObjectMapper json) {
-        return new IdempotentExecutor(new Idempotency(jdbc, "pay_idempotency"), tx, json);
+    Idempotency idempotency(JdbcClient jdbc) {
+        return new Idempotency(jdbc, "pay_idempotency");
+    }
+
+    @Bean
+    IdempotentExecutor idempotentExecutor(Idempotency idempotency, TransactionTemplate tx, ObjectMapper json) {
+        return new IdempotentExecutor(idempotency, tx, json);
     }
 }

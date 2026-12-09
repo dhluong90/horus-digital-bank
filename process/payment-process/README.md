@@ -1,8 +1,8 @@
 # payment-process
 
-Runs the `payment-order` process on the HORUS Process Engine and applies the `pay-limits` rule set of the HORUS Rule Engine, then drives `payments` and `ledger`. Port 8081 (internal; not routed at the edge). Own database schema `payment_process`: the engines' prefixed tables plus `pp_payment_case`.
+Runs the `payment-order` process on the HORUS Process Engine and applies the `pay-limits` rule set of the HORUS Rule Engine, then drives `payments` (Payment Order v2), which hands the order to the bank's payment hub. Port 8081 (internal; not routed at the edge). Own database schema `payment_process`: the engines' prefixed tables plus `pp_payment_case`.
 
-Flow of an internal transfer: record the case, evaluate `pay-limits` (over the daily limit: reject, no hold), place the hold, capture (post the journal), complete the order. A refused hold rejects the order. Every start is idempotent on `Idempotency-Key`.
+Flow of an internal transfer: record the case, create the v2 order, check eligibility and the accounts, validate the order, evaluate `pay-limits` (over the daily limit: reject, nothing reserved), reserve the limit, authorise the order, then `pay-hub-submit-v1`: submit to the hub once and wait for `payments.order.settled.v2` or `payments.order.failed.v2`. Each tick of the wait reads the order; after the status timeout it queries the hub, and after the last query it marks the order UNKNOWN and parks the case in repair. A PDNG order (`hubPending`) is not queried; it goes to repair only after the pending deadline. A refusal at authorise or a hub failure releases the limit reservation and rejects the case. This process posts nothing to a ledger. Every start is idempotent on `Idempotency-Key`.
 
 ## Run locally
 
@@ -15,7 +15,9 @@ Flow of an internal transfer: record the case, evaluate `pay-limits` (over the d
 | `PORT` | 8081 | HTTP port |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payment_process database | PostgreSQL connection |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
-| `PAYMENTS_URL`, `LEDGER_URL` | localhost:8082, localhost:8083 | downstream services |
+| `PAYMENTS_URL`, `LEDGER_URL` | localhost:8082, localhost:8083 | downstream services (the payment flow no longer calls the ledger) |
+| `KAFKA_BOOTSTRAP`, `ORDER_EVENTS_CONSUMER_ENABLED`, `PAYMENTS_EVENTS_TOPIC` | localhost:9092, false, `payments.events.v1` | the order events that end the hub wait |
+| `HUB_STATUS_TIMEOUT`, `HUB_MAX_QUERIES`, `HUB_PENDING_DEADLINE` | PT20S, 3, PT30M | the hub wait: when to start querying, how many queries before UNKNOWN, how long a PDNG order may wait |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*`, `svc:ledger.*` and `svc:on-behalf` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payment-process`, `payments-bff-svc` | the audience and calling clients (`azp`) this service accepts; a customer token has neither, so `/process/**` and `/api/bpm/**` refuse it |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |

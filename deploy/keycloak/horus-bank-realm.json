@@ -671,6 +671,40 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "payments-svc",
+      "name": "payments service: calls core-acl and payment-hub-acl (service token)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${PAYMENTS_SVC_SECRET:horus-payments-svc-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "svc:payment-hub-acl.read",
+        "svc:payment-hub-acl.write",
+        "svc:core-acl.read",
+        "svc:core-acl.write"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "acl-demo",
       "name": "Demo script for the simulated core and hub (service token)",
       "enabled": true,

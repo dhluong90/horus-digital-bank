@@ -1,23 +1,9 @@
 package com.horus.bap.paymentprocess.application.port.in;
 
 import com.horus.bap.commons.money.Money;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.HoldResult;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NewOrder;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.Order;
 
-/** What each step of the {@code payment-order} process does. Remote steps carry the step's idempotency key. */
+/** The case steps of the {@code payment-order} process; the order steps are {@link OrderV2Steps}. */
 public interface PaymentSteps {
-
-    Order createOrder(String tenantId, String key, NewOrder order);
-
-    HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount);
-
-    /** @return the journal id */
-    String capture(String tenantId, String key, String holdId, String creditAccountId);
-
-    Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId);
-
-    Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
     /**
      * Local step: stores the limit decision with the rule set version on the case. {@code dailyLimit} is what the rule set

@@ -1,0 +1,190 @@
+package com.horus.bap.paymentprocess.adapter.out.http;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
+import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+
+/** {@code payments} Payment Order v2 over HTTP with the service token of payment-process. */
+public class RestOrdersV2Gateway implements OrdersV2Gateway {
+
+    private static final String BASE = "/api/v2/payment-orders";
+
+    private final RestClient client;
+    private final ServiceTokenProvider tokens;
+
+    public RestOrdersV2Gateway(RestClient.Builder builder, DownstreamProperties props, ServiceTokenProvider tokens) {
+        this.client = HttpSupport.client(builder, props.paymentsUrl(), props);
+        this.tokens = tokens;
+    }
+
+    record SubmissionReply(String state, Instant submittedAt) {
+    }
+
+    record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal) {
+        Order toOrder() {
+            return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
+                    submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal == null ? null : projectedDailyTotal.toMoney());
+        }
+    }
+
+    record ReservationReply(String reservationId) {
+    }
+
+    @Override
+    public Order create(String tenantId, String key, NewOrder o) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("paymentId", o.paymentId());
+        body.put("paymentType", o.paymentType());
+        body.put("partyId", o.partyId());
+        Map<String, Object> debtor = new LinkedHashMap<>();
+        debtor.put("accountId", o.debtorAccountId());
+        if (o.debtorName() != null) {
+            debtor.put("name", o.debtorName());
+        }
+        body.put("debtorAccount", debtor);
+        body.put("amount", MoneyDto.of(o.amount()));
+        body.put("creditor", Map.of("kind", "ACCOUNT", "accountNumber", o.creditorAccountNumber()));
+        if (o.remittance() != null) {
+            body.put("remittance", Map.of("unstructured", o.remittance()));
+        }
+        body.put("uetr", o.uetr());
+        body.put("endToEndId", o.endToEndId());
+        return post(BASE, tenantId, key, body);
+    }
+
+    @Override
+    public Order get(String tenantId, String paymentId) {
+        OrderReply r = HttpSupport.call("payments", () -> client.get().uri(BASE + "/{id}", paymentId)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(OrderReply.class));
+        return require(r).toOrder();
+    }
+
+    @Override
+    public Order validate(String tenantId, String key, String paymentId) {
+        return post(BASE + "/" + paymentId + ":validate", tenantId, key, Map.of());
+    }
+
+    @Override
+    public Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+        return post(BASE + "/" + paymentId + ":reject", tenantId, key, Map.of("reasonCode", reasonCode, "reasonMessage", reasonMessage));
+    }
+
+    @Override
+    public Outcome authorise(String tenantId, String key, String paymentId, String limitReservationId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":authorise", tenantId, key,
+                Map.of("limitReservationId", limitReservationId)));
+    }
+
+    @Override
+    public Order submitToHub(String tenantId, String key, String paymentId) {
+        return post(BASE + "/" + paymentId + ":submit-to-hub", tenantId, key, null);
+    }
+
+    @Override
+    public Order queryHubStatus(String tenantId, String key, String paymentId) {
+        return post(BASE + "/" + paymentId + ":query-hub-status", tenantId, key, null);
+    }
+
+    @Override
+    public Outcome markStatusUnknown(String tenantId, String key, String paymentId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":mark-status-unknown", tenantId, key, null));
+    }
+
+    @Override
+    public Reservation reserveLimit(String tenantId, String key, String partyId, String limitType, String paymentId, Money amount,
+                                    Money limit) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("partyId", partyId);
+        body.put("limitType", limitType);
+        body.put("paymentId", paymentId);
+        body.put("reservationKey", "pay:" + paymentId);
+        body.put("amount", MoneyDto.of(amount));
+        body.put("limit", MoneyDto.of(limit));
+        try {
+            ReservationReply r = HttpSupport.call("payments", () -> client.post().uri("/api/v1/limit-reservations")
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key)).body(body).retrieve()
+                    .body(ReservationReply.class));
+            return new Reserved(require(r).reservationId());
+        } catch (RestClientResponseException e) {
+            Problem p = problem(e);
+            if (e.getStatusCode().value() == 422 && p != null && "LIMIT_EXCEEDED".equals(p.code())) {
+                return new Exceeded(p.code(), p.detail() == null ? "Daily limit exceeded" : p.detail());
+            }
+            throw busyOr(e, p);
+        }
+    }
+
+    @Override
+    public void releaseLimit(String tenantId, String key, String reservationKey) {
+        try {
+            HttpSupport.call("payments", () -> client.post().uri("/api/v1/limit-reservations:release-by-key")
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key)).body(Map.of("reservationKey", reservationKey))
+                    .retrieve().toBodilessEntity());
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() != 404) {
+                throw busyOr(e, problem(e));
+            }
+        }
+    }
+
+    private Outcome refusable(java.util.function.Supplier<Order> call) {
+        try {
+            return new Done(call.get());
+        } catch (RestClientResponseException e) {
+            Problem p = problem(e);
+            int s = e.getStatusCode().value();
+            if ((s == 409 || s == 422) && p != null && p.code() != null && !p.code().startsWith("IDEMPOTENCY_")) {
+                return new Refused(new Refusal(p.code(), p.detail()));
+            }
+            throw busyOr(e, p);
+        }
+    }
+
+    private Order post(String path, String tenantId, String key, Object body) {
+        try {
+            OrderReply r = HttpSupport.call("payments", () -> {
+                var spec = client.post().uri(path).headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key));
+                if (body != null) {
+                    spec = spec.body(body);
+                }
+                return spec.retrieve().body(OrderReply.class);
+            });
+            return require(r).toOrder();
+        } catch (RestClientResponseException e) {
+            throw busyOr(e, problem(e));
+        }
+    }
+
+    /** The same request still running in payments is retried by the engine like an outage. */
+    private static RuntimeException busyOr(RestClientResponseException e, Problem p) {
+        if (e.getStatusCode().value() == 409 && p != null && "IDEMPOTENCY_IN_FLIGHT".equals(p.code())) {
+            return new DownstreamUnavailableException("payments is busy with the same request", e);
+        }
+        return e;
+    }
+
+    private static <T> T require(T reply) {
+        if (reply == null) {
+            throw new DownstreamUnavailableException("payments returned no body", null);
+        }
+        return reply;
+    }
+
+    private static Problem problem(RestClientResponseException e) {
+        try {
+            return e.getResponseBodyAs(Problem.class);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+}

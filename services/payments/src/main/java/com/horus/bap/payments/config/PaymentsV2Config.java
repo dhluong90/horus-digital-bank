@@ -1,0 +1,105 @@
+package com.horus.bap.payments.config;
+
+import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
+import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
+import com.horus.bap.payments.adapter.out.acl.RestCoreHolds;
+import com.horus.bap.payments.adapter.out.acl.RestPaymentHub;
+import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
+import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.EventPublisher;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
+import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.application.service.OrderLimits;
+import com.horus.bap.payments.application.service.OrderV2Policy;
+import com.horus.bap.payments.application.service.OrderV2Service;
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.Map;
+import java.util.stream.Collectors;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.ObjectMapper;
+
+/** Payment Order v2 (#274): the order store, the ACL clients, the hub event inbox and the hold releaser. */
+@Configuration
+@EnableConfigurationProperties(PaymentsV2Properties.class)
+class PaymentsV2Config {
+
+    @Bean
+    OrderV2Store orderV2Store(JdbcClient jdbc, ObjectMapper json) {
+        return new JdbcOrderV2Store(jdbc, json);
+    }
+
+    @Bean
+    Transactions transactions(TransactionTemplate tx) {
+        return new Transactions() {
+            @Override
+            public <T> T inTransaction(java.util.function.Supplier<T> work) {
+                return tx.execute(status -> work.get());
+            }
+        };
+    }
+
+    @Bean
+    OrderV2Policy orderV2Policy(PaymentsV2Properties p) {
+        Map<String, String> levels = p.paymentTypes().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().serviceLevel()));
+        var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
+        return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease());
+    }
+
+    /** The token of client payments-svc, for the two ACLs only. */
+    @Bean
+    ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
+        return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
+                RestClient.builder(), clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    PaymentHub paymentHub(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
+        return new RestPaymentHub(RestClient.builder(), p.hub().url(), p.hub().connectTimeout(), p.hub().readTimeout(),
+                aclTokenProvider, json);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    CoreHolds coreHolds(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+        return new RestCoreHolds(RestClient.builder(), p.core().url(), p.core().connectTimeout(), p.core().readTimeout(),
+                aclTokenProvider);
+    }
+
+    @Bean
+    OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props) {
+        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()));
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "payments.v2.hub-events", name = "consumer-enabled", havingValue = "true")
+    HubEventConsumer hubEventConsumer(OrderV2UseCase orders, ObjectMapper json) {
+        return new HubEventConsumer(orders, json);
+    }
+
+    @Configuration
+    @EnableScheduling
+    @ConditionalOnProperty(prefix = "payments.v2.holds", name = "pattern", havingValue = "B")
+    static class HoldRelease {
+        @Bean
+        HoldReleaseJob holdReleaseJob(OrderV2UseCase orders, PaymentsV2Properties p) {
+            return new HoldReleaseJob(orders, p.holds().releaseBatch());
+        }
+    }
+}

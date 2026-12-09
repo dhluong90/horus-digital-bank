@@ -137,10 +137,12 @@ final class HubDtos {
 
     record PaymentOrderStatusDto(String paymentId, String endToEndId, String uetr, String hubReference, String hubStatus,
                                  @JsonProperty("final") boolean finalStatus, boolean submissionSeen, String reasonCode,
-                                 String isoReasonCode, Instant validUntil, Instant statusAt, Long hubSequence) {
+                                 String isoReasonCode, Instant validUntil, Instant statusAt, Long hubSequence,
+                                 Boolean holdConsumedByHub) {
         static PaymentOrderStatusDto of(OrderStatus s) {
             return new PaymentOrderStatusDto(s.paymentId(), s.endToEndId(), s.uetr(), s.hubReference(), s.hubStatus().name(),
-                    s.finalStatus(), s.submissionSeen(), s.reasonCode(), s.isoReasonCode(), s.validUntil(), s.statusAt(), s.hubSequence());
+                    s.finalStatus(), s.submissionSeen(), s.reasonCode(), s.isoReasonCode(), s.validUntil(), s.statusAt(), s.hubSequence(),
+                    s.holdConsumedByHub());
         }
     }
 
