@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -22,6 +24,7 @@ import org.springframework.web.client.RestClientResponseException;
  */
 public final class RestSimulatedCoreLink implements SimulatedCoreLink {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RestSimulatedCoreLink.class);
     private static final Set<String> BLOCKS_DEBIT = Set.of("DEBIT_BLOCKED", "DIGITAL_DEBIT_BLOCKED");
 
     private final RestClient client;
@@ -83,9 +86,20 @@ public final class RestSimulatedCoreLink implements SimulatedCoreLink {
         if (holdId != null) {
             body.put("holdId", holdId);
         }
-        // 201 booked, 200 already booked: both mean the core holds this booking once. Anything else throws and is retried.
-        client.post().uri("/core/v1/simulator/accounts/{id}/bookings", accountId).headers(h -> headers(h, tenantId))
-                .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
+        // 201 booked, 200 already booked: both mean the core holds this booking once. A 409 is a poison booking (the
+        // reference was booked with another body): retrying cannot help, so it is logged and dropped. Anything else
+        // throws and is retried a bounded number of times by the hub.
+        try {
+            client.post().uri("/core/v1/simulator/accounts/{id}/bookings", accountId).headers(h -> headers(h, tenantId))
+                    .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 409) {
+                LOG.error("simulated core refused booking {} {} on {} of tenant {} as a conflict; dropped, not retried",
+                        direction, reference, accountId, tenantId);
+                return;
+            }
+            throw e;
+        }
     }
 
     private void headers(HttpHeaders h, String tenantId) {

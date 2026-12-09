@@ -15,6 +15,7 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
 - **The simulated hub shares this core's books (#348).** When the hub's core link is on, the hub reads `GET /core/v1/simulator/accounts/{id}` for its funds check and books settled payments, returns and inbound credits with `POST /core/v1/simulator/accounts/{id}/bookings`. Both calls are on the control API, need `svc:core-acl.simulate` and act on the caller's tenant.
   - Each booking reference is booked once: a replay answers `200` with `replayed: true`, and the same reference with another body is `409 CORE_BOOKING_REFERENCE_CONFLICT`.
   - A debit that names an active hold consumes it.
+  - A booking never refuses a debit for funds and can take the balance below zero: the funds check is the hub's, at submission. `POST /core/v1/simulator:reset` forgets the tenant's bookings with its holds.
 
 ## Run locally
 
@@ -33,6 +34,8 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
 | `ACL_SIMULATOR_CONTROL_ENABLED` | false | expose `/core/v1/simulator` (demo and tests only) |
 
 The seeded accounts and the default capabilities are in `acl.core.simulated.*` in `application.yml`.
+
+**Simulator switches refuse to start outside a simulator run.** `ACL_SIMULATOR_CONTROL_ENABLED` may be `true` only when the backend is `simulated` **and** the Spring profile `simulator` is active (`SPRING_PROFILES_ACTIVE=simulator`). Otherwise the service fails at startup with a message naming the switch (`SimulatorGuard`). The control API controller also carries `@Profile("simulator")`. `deploy/compose.yml` sets the profile for the laptop demo; no bank deploy should.
 
 Scopes: `svc:core-acl.read`, `svc:core-acl.write` (contract), `svc:core-acl.simulate` (control API).
 

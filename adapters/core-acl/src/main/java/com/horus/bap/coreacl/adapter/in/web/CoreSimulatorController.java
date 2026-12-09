@@ -10,6 +10,7 @@ import com.horus.bap.coreacl.domain.model.CoreAccount;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
  * acts on the caller's tenant only.
  */
 @RestController
+@Profile("simulator")
 @ConditionalOnProperty(prefix = "acl.core.simulated", name = "control-enabled", havingValue = "true")
 class CoreSimulatorController {
 

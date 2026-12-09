@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
  * Each call acts on the caller's tenant only.
  */
 @RestController
+@Profile("simulator")
 @ConditionalOnProperty(prefix = "acl.payment-hub.simulated", name = "control-enabled", havingValue = "true")
 class SimulatorController {
 

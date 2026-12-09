@@ -26,6 +26,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -39,6 +40,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  */
 @SpringBootTest(properties = {"acl.core.backend=simulated", "acl.core.simulated.control-enabled=true"})
 @AutoConfigureMockMvc
+@ActiveProfiles("simulator")
 class CoreAclTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
@@ -278,6 +280,10 @@ class CoreAclTest {
         book(SATISH, booking("RTN-HUB-20261209-000001", "CREDIT", 12000, null)).andExpect(status().isCreated());
         book(SATISH, booking("RTN-HUB-20261209-000001", "CREDIT", 12000, null)).andExpect(status().isOk());
         view(SATISH).andExpect(jsonPath("$.balanceMinor").value(500000));
+
+        // A reset forgets the bookings with the rest of the tenant's test bank.
+        mvc.perform(post("/core/v1/simulator:reset").with(operator(tenant))).andExpect(status().isNoContent());
+        book(SATISH, booking("HUB-20261209-000001", "DEBIT", 12000, null)).andExpect(status().isCreated());
     }
 
     @Test

@@ -77,11 +77,13 @@ class RestSimulatedCoreLinkTest {
         link.debit("bank-a", "100-200001-1", Money.ofMinor("SGD", 12_000), "HUB-20261209-000001", "HLD-000001");
         bookingStatus = 200; // already booked: fine
         link.credit("bank-a", "100-200001-1", Money.ofMinor("SGD", 12_000), "RTN-HUB-20261209-000001");
-        assertThat(requests).containsExactly(
+        assertThat(requests.subList(0, 2)).containsExactly(
                 "POST /core/v1/simulator/accounts/100-200001-1/bookings tenant=bank-a {\"reference\":\"HUB-20261209-000001\","
                         + "\"direction\":\"DEBIT\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000},\"holdId\":\"HLD-000001\"}",
                 "POST /core/v1/simulator/accounts/100-200001-1/bookings tenant=bank-a {\"reference\":\"RTN-HUB-20261209-000001\","
                         + "\"direction\":\"CREDIT\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000}}");
+        bookingStatus = 409; // poison: the reference was booked with another body; dropped, not retried
+        link.debit("bank-a", "100-200001-1", Money.ofMinor("SGD", 1), "HUB-20261209-000001", null);
         bookingStatus = 503;
         assertThatThrownBy(() -> link.credit("bank-a", "100-200001-1", Money.ofMinor("SGD", 1), "X")).isInstanceOf(RuntimeException.class);
     }

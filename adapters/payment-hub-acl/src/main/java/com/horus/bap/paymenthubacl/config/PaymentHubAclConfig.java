@@ -21,6 +21,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,6 +47,7 @@ class PaymentHubAclConfig {
 
     /** The link to the simulated core (#348), simulator-only and off unless {@code acl.payment-hub.simulated.core-link.enabled=true}. */
     @Bean
+    @Profile(SimulatorGuard.PROFILE)
     @ConditionalOnProperty(prefix = "acl.payment-hub.simulated.core-link", name = "enabled", havingValue = "true")
     SimulatedCoreLink restSimulatedCoreLink(SimulatedHubProperties props, ObjectProvider<RestClient.Builder> builders, Clock clock) {
         RestClient.Builder builder = builders.getIfAvailable(RestClient::builder);
