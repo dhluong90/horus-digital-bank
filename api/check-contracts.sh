@@ -16,8 +16,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 list() { git ls-files --cached --others --exclude-standard -- "$@" | sort -u; }
-openapi_files="$(list '*/api/openapi.yaml' 'libs/adapter-sdk/api/*.yaml')"
-asyncapi_files="$(list '*/api/asyncapi.yaml')"
+openapi_files="$(list '*/api/openapi.yaml' ':(glob)libs/adapter-sdk/api/*.yaml')"
+asyncapi_files="$(list '*/api/asyncapi.yaml' ':(glob)libs/adapter-sdk/api/events/*.yaml')"
 
 if [[ -z "$openapi_files" && -z "$asyncapi_files" ]]; then
   echo "No contracts in the repository yet; nothing to check."

@@ -3,7 +3,9 @@ info:
   title: payments events
   version: 0.1.0
   description: Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
-    for the Home projection (MVP).
+    for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
+    including the hold register events, so all events of one payment stay in order. `payments.order.created.v1` is the `initiated` event of the
+    payment flow design catalogue.
 defaultContentType: application/json
 channels:
   payments_events_v1:
@@ -25,6 +27,32 @@ channels:
         $ref: '#/components/messages/ControlChanged'
       LimitChanged:
         $ref: '#/components/messages/LimitChanged'
+      OrderValidated:
+        $ref: '#/components/messages/OrderValidated'
+      OrderSigned:
+        $ref: '#/components/messages/OrderSigned'
+      OrderExpired:
+        $ref: '#/components/messages/OrderExpired'
+      OrderAuthorisedV2:
+        $ref: '#/components/messages/OrderAuthorisedV2'
+      OrderRouted:
+        $ref: '#/components/messages/OrderRouted'
+      OrderHubPending:
+        $ref: '#/components/messages/OrderHubPending'
+      OrderSent:
+        $ref: '#/components/messages/OrderSent'
+      OrderSettled:
+        $ref: '#/components/messages/OrderSettled'
+      OrderFailed:
+        $ref: '#/components/messages/OrderFailed'
+      OrderStatusUnknown:
+        $ref: '#/components/messages/OrderStatusUnknown'
+      OrderReturned:
+        $ref: '#/components/messages/OrderReturned'
+      OrderCompensated:
+        $ref: '#/components/messages/OrderCompensated'
+      HoldChanged:
+        $ref: '#/components/messages/HoldChanged'
 operations:
   publishPaymentsEvents:
     action: send
@@ -142,6 +170,321 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeLimitChanged'
+    OrderValidated:
+      name: payments.order.validated.v1
+      title: Eligibility and validation passed
+      summary: The order moved INITIATED to VALIDATED.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.validated.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderSigned:
+      name: payments.order.signed.v1
+      title: The customer signed the order with step-up
+      summary: Wakes the BPMN step-up wait (D-082). Same meaning as payments.order.authorised.v1, which is published in parallel until payment-process moves to this event.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.signed.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderExpired:
+      name: payments.order.expired.v1
+      title: The step-up window passed
+      summary: The order moved PENDING_AUTH to EXPIRED.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.expired.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderAuthorisedV2:
+      name: payments.order.authorised.v2
+      title: Controls passed; the order is AUTHORISED
+      summary: The order moved VALIDATED to AUTHORISED, with the optional channel hold placed (pattern B, D-080). A new major version because payments.order.authorised.v1 already means the customer signed (AP-22).
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.authorised.v2
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderRouted:
+      name: payments.order.routed.v1
+      title: The hub accepted the order
+      summary: AUTHORISED or UNKNOWN to ROUTED, from payment-hub.payment.accepted.v1 or a status query.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.routed.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderHubPending:
+      name: payments.order.hub-pending.v1
+      title: The hub holds the order pending
+      summary: From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). No state change; the app shows queued by your bank.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.hub-pending.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderSent:
+      name: payments.order.sent.v1
+      title: The hub reports the order in settlement
+      summary: ROUTED or UNKNOWN to SENT (ACSP).
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.sent.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderSettled:
+      name: payments.order.settled.v1
+      title: The hub settled the order
+      summary: ROUTED, SENT or UNKNOWN to SETTLED (ACSC). Terminal for the customer; a return may still follow.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.settled.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderFailed:
+      name: payments.order.failed.v1
+      title: The hub refused or rejected the order, or never received it
+      summary: AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED, with the canonical reasonCode; NOT_RECEIVED_BY_HUB when a status query finds nothing after validUntil (D-083). Compensation follows.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.failed.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderStatusUnknown:
+      name: payments.order.status-unknown.v1
+      title: No hub status after the status queries
+      summary: AUTHORISED, ROUTED or SENT to UNKNOWN. The hold and limit counter stay until resolved; operations are alerted.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.status-unknown.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderReturned:
+      name: payments.order.returned.v1
+      title: A settled payment came back
+      summary: SETTLED to RETURNED, from payment-hub.payment.returned.v1.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.returned.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    OrderCompensated:
+      name: payments.order.compensated.v1
+      title: The last compensation step finished
+      summary: Hold released and limit counter restored for a failed order.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payments.order.compensated.v1
+              data:
+                $ref: '#/components/schemas/Order'
+    HoldChanged:
+      name: payments.hold.changed
+      title: A register row of a channel hold changed state
+      summary: payments.hold.placed.v1, released.v1 or consumed.v1 (replace ledger.hold.*, D-080). Keyed by the payment, not the hold, so hold events stay in order with the order events.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                enum:
+                  - payments.hold.placed.v1
+                  - payments.hold.released.v1
+                  - payments.hold.consumed.v1
+              data:
+                $ref: '#/components/schemas/HoldEvent'
   schemas:
     Money:
       type: object
@@ -197,6 +540,10 @@ components:
           - REJECTED
           - FAILED
           - RETURNED
+          - VALIDATED
+          - AUTHORISED
+          - ROUTED
+          - SETTLED
         debtorAccountId:
           type: string
         creditorAccountId:
@@ -226,6 +573,26 @@ components:
           type: string
         authMethod:
           type: string
+        endToEndId:
+          type: string
+          maxLength: 35
+        hubReference:
+          type: string
+          description: The hub's own id for the order (ADR-0008)
+        hubStatus:
+          type: string
+          description: Last hub status applied (ACTC, ACCP, PDNG, ACSP, ACSC, RJCT, RETURNED, NOT_FOUND)
+        isoReasonCode:
+          type: string
+          description: ISO 20022 code that reasonCode was mapped from, when there is one
+        validUntil:
+          type: string
+          format: date-time
+          description: The submission deadline sent to the hub (D-083)
+        statusAt:
+          type: string
+          format: date-time
+          description: When the hub set the status this event reports
     EnvelopeOrderCreated:
       type: object
       required:
@@ -589,3 +956,88 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/LimitEvent'
+    PaymentEventEnvelope:
+      type: object
+      description: CloudEvents 1.0 structured mode with the HORUS extensions (AP-20); the type is fixed per message.
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - subject
+        - time
+        - tenantid
+        - correlationid
+        - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+          const: /horus/dbk/payments
+        type:
+          type: string
+        subject:
+          type: string
+          description: The paymentId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          type: object
+    HoldEvent:
+      type: object
+      description: A row of the thin hold register in payments (D-080). No balances.
+      required:
+        - paymentId
+        - holdId
+        - accountId
+        - amount
+        - status
+        - requestKey
+      properties:
+        paymentId:
+          type: string
+        holdId:
+          type: string
+          description: The core's hold reference returned by core-acl
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+            - HELD
+            - RELEASED
+            - CONSUMED
+        requestKey:
+          type: string
+          description: The Idempotency-Key sent to core-acl
+        expiresAt:
+          type: string
+          format: date-time
+        changedBy:
+          type: string
+          enum:
+            - PROCESS
+            - EXPIRY_SWEEP
+            - HUB_SETTLEMENT
+            - REPAIR
+          description: What changed the row; REPAIR only under maker-checker

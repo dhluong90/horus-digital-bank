@@ -1,0 +1,952 @@
+openapi: 3.1.0
+info:
+  title: payment-hub-acl API
+  version: 1.0.0
+  description: |
+    The HORUS contract of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub
+    (ADR-0008, D-079). Every backend (`simulated` first, later one per hub family such as `aci`) serves
+    exactly this contract and passes the same test kit; vendor mapping lives only inside the backend.
+    Replaces `rail-adapter.yaml`.
+
+    Called by `payments` only, over the internal network with mTLS. The flow style is D-082: this API is
+    synchronous up to the hub's acknowledgement; every later status reaches `payments` as an event on
+    `payment-hub-acl.events.v1` (`libs/adapter-sdk/api/events/payment-hub-acl.yaml`). A backend whose hub
+    cannot push statuses is polled by the ACL, which emits the same events.
+
+    Rules for every caller:
+    - Submit is "accept and acknowledge", never "wait for settlement". It answers `202` with the hub
+      reference, `422` with a canonical reason, or `504 HUB_TIMEOUT`, which means the outcome is not known.
+    - `Idempotency-Key` on submit is the `paymentId`. One payment is submitted once, ever. After a `504`
+      the caller queries status and never resubmits (PAY-R-020).
+    - Every submission carries `validUntil` (D-083). The hub, or the ACL on its behalf, refuses a submission
+      it first sees after that time, so a status query answering `NOT_FOUND` with `final: true` is a safe,
+      final failure (`NOT_RECEIVED_BY_HUB`).
+    - Reason codes are the canonical HORUS codes, each with the ISO 20022 code it came from
+      (`libs/adapter-sdk/docs/acl-contracts.md`).
+    - No call is made inside an open database transaction (T-07).
+tags:
+  - name: payment-orders
+    description: Submission and status of outbound payment orders.
+  - name: recalls
+    description: Recall requests for settled payments; the hub sends camt.056 and handles camt.029.
+  - name: proxy-lookups
+    description: PayNow and cross-border proxy resolution through the hub.
+  - name: availability
+    description: Whether the hub accepts submissions now, per service level, including stand-in (D-081).
+paths:
+  /hub/v1/payment-orders:
+    post:
+      operationId: submitPaymentOrder
+      tags:
+        - payment-orders
+      summary: Submit a payment order to the hub
+      description: |
+        Hands one payment to the bank's hub and returns as soon as the hub acknowledges it (default ACL
+        timeout 5 s). The ACL writes the submission to its message log, with `validUntil`, before it calls
+        the hub. A replay with the same key and body returns the first answer: the same `202` with the same
+        hub reference, or the same `422`.
+      security:
+        - oidc:
+            - hub:write
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentInstruction'
+      responses:
+        '202':
+          description: The hub acknowledged the order (ACTC, ACCP or PDNG). Settlement comes later as an event.
+          headers:
+            Location:
+              description: The status resource, /hub/v1/payment-orders/{endToEndId}.
+              schema:
+                type: string
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitAcknowledgement'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - HUB_REJECTED
+        - VALID_UNTIL_PASSED
+        - SERVICE_LEVEL_NOT_SUPPORTED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/payment-orders/{endToEndId}:
+    get:
+      operationId: getPaymentOrderStatus
+      tags:
+        - payment-orders
+      summary: Query the hub status of a payment order
+      description: |
+        The authoritative read after a timeout or a lost event. Returns the same fields as the hub events.
+        When the hub does not know the order, the answer is `200` with `hubStatus: NOT_FOUND`: `final` is
+        true once the `validUntil` the ACL recorded has passed, because the hub refuses the order after that.
+        If the ACL holds no record of the submission at all (`submissionSeen: false`), nothing was forwarded;
+        the caller may treat `NOT_FOUND` as final once its own `validUntil` has passed, because the ACL refuses
+        any submission it first sees after `validUntil`.
+      security:
+        - oidc:
+            - hub:read
+      parameters:
+        - $ref: '#/components/parameters/EndToEndId'
+      responses:
+        '200':
+          description: The status of record at the hub.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrderStatus'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/payment-orders/{endToEndId}:recall:
+    post:
+      operationId: requestPaymentRecall
+      tags:
+        - recalls
+      summary: Ask the hub to recall a settled payment
+      description: |
+        Records the customer's recall request and hands it to the hub, which sends `camt.056` to the scheme
+        and receives the `camt.029` answer. The answer arrives as `payment-hub.recall.answered.v1`, and an
+        accepted recall as `payment-hub.payment.returned.v1`.
+      security:
+        - oidc:
+            - hub:write
+      parameters:
+        - $ref: '#/components/parameters/EndToEndId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallRequest'
+      responses:
+        '202':
+          description: The hub accepted the recall request for processing.
+          headers:
+            Location:
+              description: The recall resource, /hub/v1/payment-orders/{endToEndId}/recalls/{recallId}.
+              schema:
+                type: string
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Recall'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - PAYMENT_ORDER_NOT_FOUND
+        - RECALL_NOT_ALLOWED
+        - RECALL_ALREADY_OPEN
+        - CAPABILITY_NOT_SUPPORTED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/payment-orders/{endToEndId}/recalls/{recallId}:
+    get:
+      operationId: getPaymentRecall
+      tags:
+        - recalls
+      summary: Read a recall request
+      description: The state of one recall request, for a query after a lost event.
+      security:
+        - oidc:
+            - hub:read
+      parameters:
+        - $ref: '#/components/parameters/EndToEndId'
+        - name: recallId
+          in: path
+          required: true
+          description: Recall id returned by requestPaymentRecall.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        '200':
+          description: The recall request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Recall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+        - RECALL_NOT_FOUND
+        - HUB_UNAVAILABLE
+  /hub/v1/proxy-lookups:
+    post:
+      operationId: lookupProxy
+      x-horus-query: true
+      tags:
+        - proxy-lookups
+      summary: Resolve a PayNow or cross-border proxy
+      description: |
+        A read-only query sent as POST so the proxy (personal data) stays out of the URL (AP-16). Returns the
+        masked name to show the customer and a `lookupId` that the submission quotes. The name is not cached
+        beyond the order (PDPA). `payments` rate-limits lookups per customer against enumeration; the ACL
+        answers `429` when the hub's own limit is reached.
+      security:
+        - oidc:
+            - hub:read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyLookupRequest'
+      responses:
+        '200':
+          description: The proxy resolved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - PROXY_NOT_FOUND
+        - PROXY_LOOKUP_RATE_LIMITED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/availability:
+    get:
+      operationId: getHubAvailability
+      tags:
+        - availability
+      summary: Read whether the hub accepts submissions now
+      description: |
+        Per service level: open, in stand-in (the bank processes against its own stand-in balance while the
+        core is at end of day, D-081), queuing (store-and-forward; orders come back `PDNG`), or closed. The
+        channel never stands in itself; it shows "queued by your bank" or applies the tenant policy
+        `REJECT` or `QUEUE`.
+      security:
+        - oidc:
+            - hub:read
+      parameters:
+        - name: serviceLevel
+          in: query
+          required: false
+          description: One service level; all enabled ones when absent.
+          schema:
+            $ref: '#/components/schemas/ServiceLevel'
+      responses:
+        '200':
+          description: Availability per service level.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubAvailability'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+        - HUB_UNAVAILABLE
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm of the tenant (AP-16), client credentials of `payments`. The tenant comes from the token only (AP-17).
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            hub:read: Query status, recalls, proxies and availability
+            hub:write: Submit payment orders and recall requests
+  headers:
+    IdempotencyReplayed:
+      description: true when the answer is the stored answer of an earlier call with the same key.
+      schema:
+        type: boolean
+  parameters:
+    EndToEndId:
+      name: endToEndId
+      in: path
+      required: true
+      description: The end-to-end id of the payment, at most 35 characters (ISO 20022).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 35
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: On submit, the `paymentId`. On a recall, the step key `{paymentId}:{subprocess}:{step}:{occurrence}` (AP-08).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    Problem400:
+      description: The request is malformed (VALIDATION_FAILED).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope for this operation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found in this tenant (PAYMENT_ORDER_NOT_FOUND, RECALL_NOT_FOUND, PROXY_NOT_FOUND).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: The first request with this key is still running (IDEMPOTENCY_IN_FLIGHT, with Retry-After), or a recall is already open (RECALL_ALREADY_OPEN).
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying with the same key.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    HubProblem422:
+      description: |
+        Refused; not retryable with the same body. HUB_REJECTED: the hub refused the order at submission
+        (`reasonCode` and `isoReasonCode` say why, for example INSUFFICIENT_FUNDS from AM04).
+        VALID_UNTIL_PASSED: the submission reached the ACL or the hub after `validUntil` and was not sent.
+        IDEMPOTENCY_KEY_REUSE_MISMATCH, SERVICE_LEVEL_NOT_SUPPORTED, RECALL_NOT_ALLOWED,
+        CAPABILITY_NOT_SUPPORTED: as named.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/HubProblem'
+    Problem429:
+      description: The hub's lookup limit was reached (PROXY_LOOKUP_RATE_LIMITED).
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: The hub is not reachable and nothing was sent (HUB_UNAVAILABLE). A submit may be retried with the same key; the ACL has logged that nothing left.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem504:
+      description: The hub did not answer within the ACL timeout (HUB_TIMEOUT). For a submit the outcome is not known; the caller marks the submission UNCONFIRMED, queries status and never resubmits.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    ServiceLevel:
+      type: string
+      description: The hub service level. The hub chooses the scheme (ADR-0008).
+      enum:
+        - INSTANT
+        - GIRO
+        - HIGH_VALUE
+        - XB_PAYNOW
+        - SWIFT
+    HubStatus:
+      type: string
+      description: |
+        The hub's status, named after ISO 20022 pain.002 where one exists. ACTC technically accepted;
+        ACCP accepted; PDNG pending (for example stand-in or store-and-forward during core end of day);
+        ACSP in settlement; ACSC settled; RJCT rejected; RETURNED returned after settlement; NOT_FOUND the hub
+        does not know the order. Rank for out-of-order handling: ACTC < ACCP < PDNG < ACSP < ACSC; RJCT is
+        final before settlement; RETURNED only after ACSC.
+      enum:
+        - ACTC
+        - ACCP
+        - PDNG
+        - ACSP
+        - ACSC
+        - RJCT
+        - RETURNED
+        - NOT_FOUND
+    ReasonCode:
+      type: string
+      description: Canonical HORUS reason code. The mapping from ISO 20022 and vendor codes is in `libs/adapter-sdk/docs/acl-contracts.md`; an unknown code maps to UNMAPPED and is logged.
+      enum:
+        - CREDITOR_ACCOUNT_INVALID
+        - CREDITOR_ACCOUNT_CLOSED
+        - ACCOUNT_BLOCKED
+        - TRANSACTION_FORBIDDEN
+        - INSUFFICIENT_FUNDS
+        - AMOUNT_NOT_ALLOWED
+        - LIMIT_EXCEEDED
+        - DUPLICATE_PAYMENT
+        - BANK_CODE_INVALID
+        - CREDITOR_ADDRESS_MISSING
+        - INVALID_DATE
+        - INVALID_MESSAGE
+        - REGULATORY_REASON
+        - CREDITOR_AGENT_TIMEOUT
+        - CREDITOR_AGENT_OFFLINE
+        - CUT_OFF_PASSED
+        - FRAUD_SUSPECTED
+        - REQUESTED_BY_CUSTOMER
+        - TECHNICAL_PROBLEM
+        - NOT_RECEIVED_BY_HUB
+        - VALID_UNTIL_PASSED
+        - NOT_SPECIFIED
+        - UNMAPPED
+    PaymentInstruction:
+      type: object
+      description: Canonical payment instruction with pain.001 semantics. The tenant comes from the token.
+      required:
+        - paymentId
+        - endToEndId
+        - uetr
+        - serviceLevel
+        - amount
+        - debtor
+        - creditor
+        - validUntil
+      properties:
+        paymentId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Equals the Idempotency-Key.
+        endToEndId:
+          type: string
+          minLength: 1
+          maxLength: 35
+        uetr:
+          type: string
+          format: uuid
+          description: Minted by the digital bank; carried unchanged unless the hub mints its own and returns it.
+        serviceLevel:
+          $ref: '#/components/schemas/ServiceLevel'
+        amount:
+          $ref: '#/components/schemas/Money'
+        requestedExecutionDate:
+          type: string
+          format: date
+          description: Absent means as soon as possible.
+        validUntil:
+          type: string
+          format: date-time
+          description: The hub refuses this submission if it first sees it after this time (D-083). Profile default 15 minutes after submission for INSTANT.
+        debtor:
+          $ref: '#/components/schemas/Debtor'
+        creditor:
+          $ref: '#/components/schemas/Creditor'
+        remittanceInformation:
+          type: string
+          maxLength: 140
+        purposeCode:
+          type: string
+          pattern: ^[A-Z]{4}$
+          description: ISO 20022 external purpose code, required by cross-border corridors.
+        fxQuoteId:
+          type: string
+          maxLength: 64
+          description: Firm FX quote taken before the customer confirmed (D-078).
+        channelContext:
+          $ref: '#/components/schemas/ChannelContext'
+      example:
+        paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
+        uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+        serviceLevel: INSTANT
+        amount:
+          currency: SGD
+          amountMinor: 50000
+        validUntil: '2026-12-09T09:27:45Z'
+        debtor:
+          accountId: 100-200001-1
+          name: Tan Wei Ming
+        creditor:
+          kind: PROXY
+          proxyLookupId: plk_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+        remittanceInformation: Dinner
+        channelContext:
+          stepUpMethod: PASSKEY
+          stepUpAt: '2026-12-09T09:12:40Z'
+          channel: MOBILE_WEB
+    Debtor:
+      type: object
+      required:
+        - accountId
+        - name
+      properties:
+        accountId:
+          type: string
+          maxLength: 34
+        name:
+          type: string
+          maxLength: 140
+          description: From KYC, never typed by the customer.
+        address:
+          $ref: '#/components/schemas/PostalAddress'
+    Creditor:
+      type: object
+      description: Exactly one way to reach the creditor, chosen by `kind`.
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - ACCOUNT
+            - PROXY
+            - IBAN
+        proxyLookupId:
+          type: string
+          maxLength: 64
+          description: For PROXY, the lookupId returned by lookupProxy.
+        accountId:
+          type: string
+          maxLength: 34
+          description: For ACCOUNT, the creditor account number.
+        bankCode:
+          type: string
+          maxLength: 11
+          description: For ACCOUNT, the local clearing code or BIC of the creditor's bank.
+        iban:
+          type: string
+          pattern: ^[A-Z]{2}[0-9]{2}[A-Z0-9]{1,30}$
+          description: For IBAN.
+        bic:
+          type: string
+          pattern: ^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$
+        name:
+          type: string
+          maxLength: 140
+        address:
+          $ref: '#/components/schemas/PostalAddress'
+        chargeBearer:
+          type: string
+          enum:
+            - DEBT
+            - CRED
+            - SHAR
+          description: SWIFT only.
+    PostalAddress:
+      type: object
+      properties:
+        streetName:
+          type: string
+          maxLength: 70
+        buildingNumber:
+          type: string
+          maxLength: 16
+        postCode:
+          type: string
+          maxLength: 16
+        townName:
+          type: string
+          maxLength: 35
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+    ChannelContext:
+      type: object
+      description: Evidence and risk context the hub may use in its own screening.
+      properties:
+        stepUpMethod:
+          type: string
+          enum:
+            - PASSKEY
+            - OTP
+            - NONE
+        stepUpAt:
+          type: string
+          format: date-time
+        channel:
+          type: string
+          enum:
+            - MOBILE_WEB
+            - WEB
+            - BACK_OFFICE
+        riskScore:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
+    SubmitAcknowledgement:
+      type: object
+      required:
+        - paymentId
+        - endToEndId
+        - uetr
+        - hubReference
+        - ackStatus
+        - acknowledgedAt
+      properties:
+        paymentId:
+          type: string
+        endToEndId:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        hubReference:
+          type: string
+          description: The hub's own id for the order.
+        ackStatus:
+          type: string
+          enum:
+            - ACTC
+            - ACCP
+            - PDNG
+        acknowledgedAt:
+          type: string
+          format: date-time
+    PaymentOrderStatus:
+      type: object
+      description: Same fields as the payment-hub.payment.* events.
+      required:
+        - endToEndId
+        - hubStatus
+        - final
+        - submissionSeen
+      properties:
+        paymentId:
+          type: string
+        endToEndId:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        hubReference:
+          type: string
+        hubStatus:
+          $ref: '#/components/schemas/HubStatus'
+        final:
+          type: boolean
+          description: True for ACSC, RJCT, RETURNED, and NOT_FOUND once validUntil has passed. A return can still follow ACSC; it arrives as an event.
+        submissionSeen:
+          type: boolean
+          description: False when the ACL holds no record of a submission for this endToEndId.
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+          description: The ISO 20022 reason code the canonical code came from, when there is one.
+        validUntil:
+          type: string
+          format: date-time
+        statusAt:
+          type: string
+          format: date-time
+          description: When the hub set this status.
+        hubSequence:
+          type: integer
+          format: int64
+          description: The hub's sequence for this order's statuses, when the hub gives one; used to drop stale statuses.
+      example:
+        paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
+        uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+        hubStatus: NOT_FOUND
+        final: true
+        submissionSeen: true
+        reasonCode: NOT_RECEIVED_BY_HUB
+        validUntil: '2026-12-09T09:27:45Z'
+        statusAt: '2026-12-09T09:28:10Z'
+    RecallRequest:
+      type: object
+      required:
+        - reason
+        - caseReference
+      properties:
+        reason:
+          type: string
+          description: ISO 20022 camt.056 cancellation reason.
+          enum:
+            - DUPL
+            - FRAD
+            - TECH
+            - CUST
+            - AC03
+            - AM09
+        caseReference:
+          type: string
+          maxLength: 35
+          description: The digital bank's case reference shown to the customer.
+        customerDeclarationAt:
+          type: string
+          format: date-time
+          description: When the customer confirmed the recall declaration.
+        additionalInformation:
+          type: string
+          maxLength: 105
+    Recall:
+      type: object
+      required:
+        - recallId
+        - endToEndId
+        - status
+        - requestedAt
+      properties:
+        recallId:
+          type: string
+        endToEndId:
+          type: string
+        status:
+          type: string
+          enum:
+            - REQUESTED
+            - ACCEPTED
+            - REJECTED
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        requestedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    ProxyLookupRequest:
+      type: object
+      required:
+        - proxyType
+        - proxyValue
+      properties:
+        proxyType:
+          type: string
+          enum:
+            - MOBILE
+            - NRIC
+            - UEN
+            - VPA
+            - FOREIGN_MOBILE
+        proxyValue:
+          type: string
+          minLength: 1
+          maxLength: 64
+        destinationCountry:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: For cross-border links; absent means domestic.
+      example:
+        proxyType: MOBILE
+        proxyValue: '+6591234567'
+    ProxyLookup:
+      type: object
+      required:
+        - lookupId
+        - maskedName
+        - expiresAt
+      properties:
+        lookupId:
+          type: string
+        maskedName:
+          type: string
+          description: The name the customer sees before confirming, masked by the scheme or the hub.
+          example: BEN L**
+        bankCode:
+          type: string
+          description: The creditor's bank, when the scheme returns it.
+        expiresAt:
+          type: string
+          format: date-time
+          description: After this the submission must quote a new lookup.
+    HubAvailability:
+      type: object
+      required:
+        - serviceLevels
+        - checkedAt
+      properties:
+        serviceLevels:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceLevelAvailability'
+        checkedAt:
+          type: string
+          format: date-time
+    ServiceLevelAvailability:
+      type: object
+      required:
+        - serviceLevel
+        - state
+        - acceptsSubmissions
+      properties:
+        serviceLevel:
+          $ref: '#/components/schemas/ServiceLevel'
+        state:
+          type: string
+          enum:
+            - OPEN
+            - STAND_IN
+            - QUEUING
+            - CLOSED
+        acceptsSubmissions:
+          type: boolean
+          description: False only when CLOSED; under STAND_IN or QUEUING the hub accepts and may answer PDNG.
+        businessDate:
+          type: string
+          format: date
+        nextOpenAt:
+          type: string
+          format: date-time
+          description: When CLOSED or QUEUING, when the hub expects to be OPEN again.
+    Money:
+      type: object
+      required:
+        - currency
+        - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 50000 is SGD 500.00 (AP-12)
+          example: 50000
+    Problem:
+      type: object
+      description: RFC 9457 problem details (AP-10).
+      required:
+        - type
+        - title
+        - status
+        - code
+        - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+              - field
+              - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+    HubProblem:
+      description: Problem details with the canonical reason when the hub refused.
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            reasonCode:
+              $ref: '#/components/schemas/ReasonCode'
+            isoReasonCode:
+              type: string
+              pattern: ^[A-Z0-9]{4}$
+            hubReference:
+              type: string
+      example:
+        type: https://horus.dev/errors/hub-rejected
+        title: The hub refused the payment
+        status: 422
+        code: HUB_REJECTED
+        detail: Insufficient funds on the debtor account.
+        correlationId: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+        reasonCode: INSUFFICIENT_FUNDS
+        isoReasonCode: AM04

@@ -1,0 +1,493 @@
+openapi: 3.1.0
+info:
+  title: core-acl API
+  version: 1.0.0
+  description: |
+    The HORUS contract of `core-acl`, the anti-corruption layer to the bank's core (D-079, ADR-0008).
+    Every backend of `core-acl` (`simulated` first, later one per core family such as `t24` or `finacle`)
+    serves exactly this contract and passes the same test kit.
+
+    Called by `payments` only (D-080), over the internal network with mTLS. The core is the book of record:
+    it owns balances, available balance and holds. `payments` keeps only a thin register of the hold
+    references and the keys it sent. By default the bank's payment hub checks funds (pattern A); a channel
+    hold through this API is an optional tenant setting for orders that wait (pattern B).
+
+    Rules for every caller:
+    - Every POST carries `Idempotency-Key`. A replay with the same key and body returns the original answer
+      and changes nothing. The same key with a different body is `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`.
+    - No call is made inside an open database transaction (T-07).
+    - After a timeout (`504 CORE_TIMEOUT`) the caller queries by reference before any retry; it never places
+      a second hold blind. A backend without native idempotency registers the reference before the call
+      (capability matrix, `libs/adapter-sdk/docs/acl-contracts.md`).
+
+    Replaces `core-adapter.yaml` once `ledger` is removed (D-080); that file stays until then.
+tags:
+  - name: accounts
+    description: Core accounts as the digital bank needs to read them.
+  - name: holds
+    description: Earmarks on available balance placed by the channel (pattern B).
+paths:
+  /core/v1/accounts/{accountId}:
+    get:
+      operationId: getCoreAccount
+      tags:
+        - accounts
+      summary: Read a core account
+      description: Status, restrictions, balance and available balance (balance less active holds and liens) and the core business date.
+      security:
+        - oidc:
+            - core:read
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreAccount'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - CORE_ACCOUNT_NOT_FOUND
+        - CORE_UNAVAILABLE
+        - CORE_TIMEOUT
+  /core/v1/holds:
+    post:
+      operationId: placeCoreHold
+      tags:
+        - holds
+      summary: Place a hold
+      description: |
+        Earmarks the amount against the account's available balance until it is released, consumed by the
+        core's own debit, or expires. Insufficient available balance answers `422 CORE_INSUFFICIENT_FUNDS`
+        and places nothing. `reference` is the payment id and is how the caller finds the hold after a timeout.
+      security:
+        - oidc:
+            - core:write
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoreHoldRequest'
+      responses:
+        '201':
+          description: Hold placed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHold'
+        '200':
+          description: Replay of the same key and body; the stored hold.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - CORE_INSUFFICIENT_FUNDS
+        - CORE_ACCOUNT_NOT_FOUND
+        - CORE_ACCOUNT_RESTRICTED
+        - CORE_CURRENCY_MISMATCH
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - VALIDATION_FAILED
+        - CORE_UNAVAILABLE
+        - CORE_TIMEOUT
+    get:
+      operationId: findCoreHolds
+      tags:
+        - holds
+      summary: Find holds by reference
+      description: |
+        Query before retry. Returns the holds the core knows for one caller reference (the payment id),
+        whatever their state. An empty list after a `504` means the hold was never placed, so the caller
+        may retry the place call with the same key.
+      security:
+        - oidc:
+            - core:read
+      parameters:
+        - name: reference
+          in: query
+          required: true
+          description: The caller's reference sent when the hold was placed, the payment id.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+          example: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        - name: limit
+          in: query
+          required: false
+          description: Most holds to return.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 20
+            default: 20
+      responses:
+        '200':
+          description: The holds for that reference, newest first; empty if none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHoldList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - CORE_UNAVAILABLE
+        - CORE_TIMEOUT
+  /core/v1/holds/{holdId}:release:
+    post:
+      operationId: releaseCoreHold
+      tags:
+        - holds
+      summary: Release a hold
+      description: |
+        Frees the earmark. Releasing a hold that is already released answers `200` with the released hold
+        (a no-op). Releasing a hold the core has consumed answers `409 CORE_HOLD_STATE_CONFLICT`: the money
+        has moved, and the caller must not treat the payment as failed.
+      security:
+        - oidc:
+            - core:write
+      parameters:
+        - $ref: '#/components/parameters/HoldId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The released hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreHold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - CORE_HOLD_NOT_FOUND
+        - CORE_HOLD_STATE_CONFLICT
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - CORE_UNAVAILABLE
+        - CORE_TIMEOUT
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm of the tenant (AP-16), client credentials of `payments`. The tenant comes from the token only (AP-17).
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            core:read: Read accounts and holds
+            core:write: Place and release holds
+  headers:
+    IdempotencyReplayed:
+      description: true when the answer is the stored answer of an earlier call with the same key.
+      schema:
+        type: boolean
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Core account id as the core knows it, for example 100-200001-1.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 34
+    HoldId:
+      name: holdId
+      in: path
+      required: true
+      description: Core hold reference returned by placeCoreHold.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: The step key `{paymentId}:{subprocess}:{step}:{occurrence}` (AP-08). Stored in the `payments` register before the call.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem403:
+      description: The token lacks the scope for this operation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem404:
+      description: Not found in this tenant (CORE_ACCOUNT_NOT_FOUND, CORE_HOLD_NOT_FOUND).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem409:
+      description: The first request with this key is still running (IDEMPOTENCY_IN_FLIGHT, with Retry-After), or the hold is in a state that does not allow the transition (CORE_HOLD_STATE_CONFLICT).
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying with the same key.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or the core refused the hold (CORE_INSUFFICIENT_FUNDS, CORE_ACCOUNT_RESTRICTED, CORE_CURRENCY_MISMATCH). Not retryable with the same body.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: The core is not reachable and nothing was sent (CORE_UNAVAILABLE). Safe to retry with the same key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem504:
+      description: The core did not answer in time (CORE_TIMEOUT); the outcome is not known. Query by reference before any retry.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    CoreAccount:
+      type: object
+      required:
+        - accountId
+        - currency
+        - status
+        - availableBalance
+        - businessDate
+      properties:
+        accountId:
+          type: string
+          example: 100-200001-1
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - DORMANT
+            - RESTRICTED
+            - CLOSED
+        restrictions:
+          type: array
+          description: Restrictions the core reports, for example a debit block set by the kill switch.
+          items:
+            type: string
+            enum:
+              - DEBIT_BLOCKED
+              - CREDIT_BLOCKED
+              - DIGITAL_DEBIT_BLOCKED
+              - LIEN_PRESENT
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+        businessDate:
+          type: string
+          format: date
+          description: The core's business date; it can differ from the calendar date during end of day.
+    CoreHoldRequest:
+      type: object
+      required:
+        - accountId
+        - amount
+        - reference
+      properties:
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 34
+        amount:
+          $ref: '#/components/schemas/Money'
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The payment id; used by findCoreHolds.
+        purpose:
+          type: string
+          enum:
+            - PAYMENT
+          default: PAYMENT
+          description: Why the hold is placed. Money Lock liens are a later operation.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the core releases the hold by itself. Set later than the payment's resolution deadline.
+      example:
+        accountId: 100-200001-1
+        amount:
+          currency: SGD
+          amountMinor: 50000
+        reference: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        purpose: PAYMENT
+        expiresAt: '2026-12-10T09:12:45Z'
+    CoreHold:
+      type: object
+      required:
+        - holdId
+        - accountId
+        - amount
+        - reference
+        - status
+        - placedAt
+      properties:
+        holdId:
+          type: string
+          example: HLD-000001
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        reference:
+          type: string
+        requestKey:
+          type: string
+          description: The Idempotency-Key the hold was placed with.
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - CONSUMED
+            - RELEASED
+            - EXPIRED
+        placedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        releasedAt:
+          type: string
+          format: date-time
+    CoreHoldList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoreHold'
+    Money:
+      type: object
+      required:
+        - currency
+        - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 alphabetic code
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          description: Amount in the currency's minor units; 50000 is SGD 500.00 (AP-12)
+          example: 50000
+    Problem:
+      type: object
+      description: RFC 9457 problem details (AP-10).
+      required:
+        - type
+        - title
+        - status
+        - code
+        - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+              - field
+              - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

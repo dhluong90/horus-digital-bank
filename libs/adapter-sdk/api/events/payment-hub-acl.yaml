@@ -1,0 +1,529 @@
+asyncapi: 3.0.0
+info:
+  title: payment-hub-acl events
+  version: 1.0.0
+  description: |
+    Events of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub (ADR-0008, D-079),
+    on topic `payment-hub-acl.events.v1`. Consumed by `payments` only (D-082); `payments` turns them into
+    `payments.order.*.v1` events, the single source of truth for the order.
+
+    Every backend emits the same events: a hub that pushes statuses (webhook or queue) is relayed, a hub
+    that does not is polled by the ACL. The ACL stores the hub's message id in its inbox, the message log
+    row and the outbox row in one transaction, and only then acknowledges the hub's webhook. Delivery is
+    at least once: consumers deduplicate on the CloudEvents `id` and drop a status that would go backwards
+    (rank ACTC < ACCP < PDNG < ACSP < ACSC; RJCT final before settlement; a return only after settlement).
+
+    Kafka key: `tenantId:paymentId` for every payment event, so all events of one payment stay in order on
+    one partition; `tenantId:accountId` for credit advices, which have no payment. Reason codes are the
+    canonical HORUS codes with the ISO 20022 code they came from (`libs/adapter-sdk/docs/acl-contracts.md`).
+defaultContentType: application/json
+channels:
+  payment_hub_acl_events_v1:
+    address: payment-hub-acl.events.v1
+    description: One topic per producer (D-031). Written through the transactional outbox (AP-21), delivered at least once.
+    messages:
+      PaymentAcknowledged:
+        $ref: '#/components/messages/PaymentAcknowledged'
+      PaymentAccepted:
+        $ref: '#/components/messages/PaymentAccepted'
+      PaymentPending:
+        $ref: '#/components/messages/PaymentPending'
+      PaymentSent:
+        $ref: '#/components/messages/PaymentSent'
+      PaymentSettled:
+        $ref: '#/components/messages/PaymentSettled'
+      PaymentRejected:
+        $ref: '#/components/messages/PaymentRejected'
+      PaymentReturned:
+        $ref: '#/components/messages/PaymentReturned'
+      RecallAnswered:
+        $ref: '#/components/messages/RecallAnswered'
+      CreditReceived:
+        $ref: '#/components/messages/CreditReceived'
+operations:
+  publishPaymentHubEvents:
+    action: send
+    channel:
+      $ref: '#/channels/payment_hub_acl_events_v1'
+    summary: payment-hub-acl publishes the hub's statuses, returns, recall answers and credit advices
+components:
+  messages:
+    PaymentAcknowledged:
+      name: payment-hub.payment.acknowledged.v1
+      title: The hub technically accepted the order
+      summary: pain.002 ACTC. Records the hub reference only; no order state change.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.acknowledged.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentStatus'
+    PaymentAccepted:
+      name: payment-hub.payment.accepted.v1
+      title: The hub accepted the order
+      summary: pain.002 ACCP, by webhook, queue or ACL poll. The order goes to ROUTED.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.accepted.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentStatus'
+    PaymentPending:
+      name: payment-hub.payment.pending.v1
+      title: The hub holds the order pending
+      summary: pain.002 PDNG, for example stand-in or store-and-forward during core end of day (D-081, D-082). No order state change; the app shows queued by your bank.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.pending.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentStatus'
+    PaymentSent:
+      name: payment-hub.payment.sent.v1
+      title: The hub reports the order in settlement
+      summary: pain.002 ACSP. The order goes to SENT.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.sent.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentStatus'
+    PaymentSettled:
+      name: payment-hub.payment.settled.v1
+      title: The hub reports the order settled
+      summary: pain.002 ACSC. The order goes to SETTLED; the hold, if any, is consumed by the core's debit.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      examples:
+        - name: settled
+          payload:
+            specversion: '1.0'
+            id: 01JZ9KB0Q7M8T3V5R4N6P2B1CF
+            source: /horus/dbk/payment-hub-acl
+            type: payment-hub.payment.settled.v1
+            subject: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            time: '2026-12-09T09:12:52Z'
+            datacontenttype: application/json
+            tenantid: bank-a
+            correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+            uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            data:
+              paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+              endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
+              uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+              hubReference: HUB-20261209-000123
+              hubStatus: ACSC
+              hubMessageId: msg-000987
+              hubSequence: 3
+              statusAt: '2026-12-09T09:12:51Z'
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.settled.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentStatus'
+    PaymentRejected:
+      name: payment-hub.payment.rejected.v1
+      title: The hub rejected the order after accepting it
+      summary: pain.002 RJCT with the canonical reason and the ISO 20022 code. The order goes to FAILED and compensation runs.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      examples:
+        - name: rejected-closed-account
+          payload:
+            specversion: '1.0'
+            id: 01JZ9KB0Q7M8T3V5R4N6P2B1CG
+            source: /horus/dbk/payment-hub-acl
+            type: payment-hub.payment.rejected.v1
+            subject: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            time: '2026-12-09T09:12:52Z'
+            datacontenttype: application/json
+            tenantid: bank-a
+            correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+            uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            data:
+              paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+              endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
+              uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+              hubReference: HUB-20261209-000123
+              hubStatus: RJCT
+              reasonCode: CREDITOR_ACCOUNT_CLOSED
+              isoReasonCode: AC04
+              hubMessageId: msg-000988
+              hubSequence: 2
+              statusAt: '2026-12-09T09:12:51Z'
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.rejected.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentStatus'
+    PaymentReturned:
+      name: payment-hub.payment.returned.v1
+      title: A settled payment came back
+      summary: Return received by the hub (pacs.004 or camt.054), or an accepted recall. The order goes to RETURNED.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.returned.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentReturn'
+    RecallAnswered:
+      name: payment-hub.recall.answered.v1
+      title: The scheme answered a recall request
+      summary: camt.029 answer to the hub's camt.056. An accepted recall is followed by payment-hub.payment.returned.v1.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.recall.answered.v1
+              data:
+                $ref: '#/components/schemas/HubRecallAnswer'
+    CreditReceived:
+      name: payment-hub.credit.received.v1
+      title: An inbound credit was booked by the bank
+      summary: camt.054 credit advice. No order exists; payments raises an alert only. Keyed tenantId:accountId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:accountId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.credit.received.v1
+              data:
+                $ref: '#/components/schemas/HubCreditAdvice'
+  schemas:
+    Envelope:
+      type: object
+      description: CloudEvents 1.0 structured mode with the HORUS extensions (AP-20).
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - subject
+        - time
+        - tenantid
+        - correlationid
+        - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+          description: ULID of the event; consumers deduplicate on it
+        source:
+          type: string
+          const: /horus/dbk/payment-hub-acl
+        type:
+          type: string
+        subject:
+          type: string
+          description: The paymentId, or the accountId for a credit advice
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        data:
+          type: object
+    Money:
+      type: object
+      required:
+        - currency
+        - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+    HubStatus:
+      type: string
+      enum:
+        - ACTC
+        - ACCP
+        - PDNG
+        - ACSP
+        - ACSC
+        - RJCT
+        - RETURNED
+    ReasonCode:
+      type: string
+      description: Canonical HORUS reason code; same list as payment-hub-acl.yaml.
+      enum:
+        - CREDITOR_ACCOUNT_INVALID
+        - CREDITOR_ACCOUNT_CLOSED
+        - ACCOUNT_BLOCKED
+        - TRANSACTION_FORBIDDEN
+        - INSUFFICIENT_FUNDS
+        - AMOUNT_NOT_ALLOWED
+        - LIMIT_EXCEEDED
+        - DUPLICATE_PAYMENT
+        - BANK_CODE_INVALID
+        - CREDITOR_ADDRESS_MISSING
+        - INVALID_DATE
+        - INVALID_MESSAGE
+        - REGULATORY_REASON
+        - CREDITOR_AGENT_TIMEOUT
+        - CREDITOR_AGENT_OFFLINE
+        - CUT_OFF_PASSED
+        - FRAUD_SUSPECTED
+        - REQUESTED_BY_CUSTOMER
+        - TECHNICAL_PROBLEM
+        - NOT_RECEIVED_BY_HUB
+        - VALID_UNTIL_PASSED
+        - NOT_SPECIFIED
+        - UNMAPPED
+    HubPaymentStatus:
+      type: object
+      description: Same fields as GET /hub/v1/payment-orders/{endToEndId}.
+      required:
+        - paymentId
+        - endToEndId
+        - uetr
+        - hubStatus
+        - hubMessageId
+        - statusAt
+      properties:
+        paymentId:
+          type: string
+        endToEndId:
+          type: string
+          maxLength: 35
+        uetr:
+          type: string
+          format: uuid
+        hubReference:
+          type: string
+        hubStatus:
+          $ref: '#/components/schemas/HubStatus'
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        hubMessageId:
+          type: string
+          description: The hub's message id; the ACL's inbox key
+        hubSequence:
+          type: integer
+          format: int64
+          description: The hub's sequence for this order's statuses, when the hub gives one
+        statusAt:
+          type: string
+          format: date-time
+    HubPaymentReturn:
+      allOf:
+        - $ref: '#/components/schemas/HubPaymentStatus'
+        - type: object
+          required:
+            - returnedAmount
+          properties:
+            returnedAmount:
+              $ref: '#/components/schemas/Money'
+            returnReference:
+              type: string
+              description: The hub's reference of the return (pacs.004 or camt.054)
+            recallId:
+              type: string
+              description: Set when the return answers our recall request
+    HubRecallAnswer:
+      type: object
+      required:
+        - paymentId
+        - endToEndId
+        - recallId
+        - answer
+        - answeredAt
+      properties:
+        paymentId:
+          type: string
+        endToEndId:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        recallId:
+          type: string
+        answer:
+          type: string
+          enum:
+            - ACCEPTED
+            - REJECTED
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        hubMessageId:
+          type: string
+        answeredAt:
+          type: string
+          format: date-time
+    HubCreditAdvice:
+      type: object
+      description: No personal data beyond what the alert needs (AP-20).
+      required:
+        - accountId
+        - amount
+        - hubMessageId
+        - bookedAt
+      properties:
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        endToEndId:
+          type: string
+        uetr:
+          type: string
+          format: uuid
+        hubReference:
+          type: string
+        counterpartyNameMasked:
+          type: string
+        serviceLevel:
+          type: string
+          enum:
+            - INSTANT
+            - GIRO
+            - HIGH_VALUE
+            - XB_PAYNOW
+            - SWIFT
+        hubMessageId:
+          type: string
+        bookedAt:
+          type: string
+          format: date-time

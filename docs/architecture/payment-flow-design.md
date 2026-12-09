@@ -349,7 +349,7 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 | `payments.order.pending-auth.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Step-up needed |
 | `payments.order.signed.v1` (rename of today's `payment.authorised` message) | `payments` | `payment-process` | `payments.events.v1` | `tenantId:paymentId` | Customer signed with step-up |
 | `payments.order.expired.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Step-up window passed |
-| `payments.order.authorised.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Controls passed, optional hold placed |
+| `payments.order.authorised.v2` (contract of 9 Dec 2026: `authorised.v1` already means "customer signed" and keeps that meaning in parallel with `signed.v1` until `payment-process` moves; AP-22) | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Controls passed, optional hold placed |
 | `payments.order.routed.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub accepted |
 | `payments.order.hub-pending.v1` (new) | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub pending; app shows "queued by your bank" |
 | `payments.order.sent.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub in settlement |
