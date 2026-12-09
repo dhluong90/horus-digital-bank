@@ -279,6 +279,8 @@ sequenceDiagram
 
 ### 4.4 Payment Order states
 
+_Contract: `/api/v2/payment-orders` and the `payments.order.*.v2` events (`authorised.v3`) implement this state model, with the side states placed as in the [ADR-0009](../adr/0009-one-payment-order-variation-by-configuration.md) state table (D-084)._
+
 `SCHEDULED`, `PENDING_REVIEW` and `BLOCKED` from the current model stay as they are and are left out of the diagram. New against ADR-0008: `AUTHORISED` can go to `UNKNOWN` (submit timed out with no acknowledgement), and `UNKNOWN` can go back to `ROUTED` or `SENT` when the hub reports the payment is still in progress. `PDNG` is `ROUTED` with the flag `hubPending` rather than a new state, because the hub has the order exactly as after `ACCP` and every exit is the same; the flag only changes the timer (section 4.5) and the app's wording.
 
 | From | Trigger | To | Event `payments.order.*.v1` |

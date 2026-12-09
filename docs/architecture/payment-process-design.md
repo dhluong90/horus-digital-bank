@@ -3,6 +3,8 @@
 _Status: proposed, 28 Nov 2026. Decision record: [ADR-0007](../adr/0007-reusable-payment-subprocesses-and-bank-adaptation.md), which refines [ADR-0003](../adr/0003-configurable-payment-process.md). Directions: product owner decision, 28 Nov 2026 (reusable subprocesses, loose coupling, plug-and-play types, methods and rails), and his acceptance the same day of every MVP recommendation in the payment process review (23 MVP-must gaps, eligibility E1 to E5, account validation V1 to V9, the posting scheme). Banking content stays in [payments-singapore.md](payments-singapore.md). The services are in the [service catalogue](service-catalogue.md); the API rules are in [api-design-principles.md](api-design-principles.md)._
 
 
+> **Refined by [ADR-0009](../adr/0009-one-payment-order-variation-by-configuration.md) (9 Dec 2026, D-084): one Payment Order for every payment method.** `payments` exposes `/api/v2/payment-orders` with the creditor chosen by kind; a payment type is a profile entry (`family`, `serviceLevel`, `creditorKinds`, `methods`, `schedule`, `disabledStages`, `ruleSets`) and every method is a plug-in (`PROXY_DIRECTORY`, `QR_DECODER`, `BILLER_DIRECTORY`, `FX_QUOTE_PROVIDER`). The profile schema is `profiles/schema/profile.schema.yaml`; the current bank-a profile is `profiles/bank-a/profile.yaml`, which supersedes the example in section 6.2. Screening reviews start from and return to `VALIDATED` (ADR-0009 state table).
+>
 > **Amended by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (8 Dec 2026, D-076 to D-078): the digital channel stops at the bank's payment hub.** What changes in this document:
 > - Rails are no longer plug-ins of the digital bank. `pay-route-and-execute-v1` and `pay-rail-fast-v1` give way to one hub submission stage, working name `pay-hub-submit-v1` (submit to `/hub/v1`, wait for hub status, query status on timeout, never resubmit). The rule set `pay-rail-selection` becomes `pay-hub-routing` (on-us or hub, hub service level). The rail capability registry becomes a service-level capability record per tenant. The generated dispatcher is needed only when a tenant has more than one execution target. `pay-rail-onus-v1` stays until ADR-0008 Q2 is answered.
 > - `pay-posting-v1` and `pay-core-sync-v1` are dropped with the Ledger (D-080): settlement and GL posting are the hub's and core's. The mandatory money-safety stages are `pay-funds-reservation-v1` (limit counter always; channel hold only in pattern B) and the hub submission stage.
@@ -437,6 +439,8 @@ The profile is a source bundle in git and not a runtime store: at run time each 
 Each change goes through the owner's maker-checker. The profile version is written on every case. The profile also carries `stageTimeouts`, `limitReservationTtl` and `coreSyncPoll` (section 3.4). Unattended runs in tests use the test checker identity (W90), which is disabled in production.
 
 ### 6.2 Example (bank-a, Singapore, abridged)
+
+_Superseded by [`profiles/bank-a/profile.yaml`](../../profiles/bank-a/profile.yaml) and its schema [`profiles/schema/profile.schema.yaml`](../../profiles/schema/profile.schema.yaml) (ADR-0009): `paymentTypes` now name `creditorKinds` and `serviceLevel`, `methods` name their `plugin` and `provider`, and the posting and core sync stages and `standInCob` are gone. The example below is kept as history._
 
 ```yaml
 profile: bank-a

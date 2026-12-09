@@ -1,5 +1,7 @@
+# Bank profile for bank-a (Singapore). Schema: profiles/schema/profile.schema.yaml (ADR-0009).
+# One Payment Order for every payment method: a type is configuration, every method is a plug-in.
 profile: bank-a
-version: 3
+version: 4
 market: SG
 currency: SGD
 timeZone: Asia/Singapore
@@ -11,49 +13,68 @@ stages:
   pay-limit-check-v1:        { enabled: true }
   pay-screening-v1:          { enabled: true }
   pay-authentication-v1:     { enabled: true }
-  pay-funds-reservation-v1:  { enabled: true }   # mandatory
-  pay-route-and-execute-v1:  { enabled: true }   # mandatory
-  pay-posting-v1:            { enabled: true }   # mandatory
-  pay-core-sync-v1:          { enabled: true }
+  pay-funds-reservation-v1:  { enabled: true }   # mandatory: limit counter always, channel hold in pattern B only (D-080)
+  pay-hub-submit-v1:         { enabled: true }   # mandatory: the single hand-off to the hub (ADR-0008, D-082)
   pay-notify-v1:             { enabled: true }
 features:
   duplicateCheck: true
   coolingOff: true
   scamSignals: true
   moneyLock: true
-  standInCob: true
   amlMonitoringFeed: true
   inboundReturns: true
   recalls: true
+ruleSets:
+  eligibility: pay-eligibility
+  accountValidation: pay-account-validation
+  payeeConfirmation: pay-payee-confirmation
+  coolingOff: pay-cooling-off
+  scamSignals: pay-scam-signals
+  limits: pay-limits
+  screening: pay-screening
+  stepUp: pay-step-up
+  notification: pay-notification
 paymentTypes:
-  SG_INTERNAL_OWN: { family: payment-order, methods: [ACCOUNT_SG], disabledStages: [pay-screening-v1] }
-  SG_P2P:          { family: payment-order, methods: [ACCOUNT_SG, PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR] }
-  SG_BILL:         { family: payment-order, methods: [BILLER_REF] }
-  SG_INBOUND_CREDIT: { family: payment-inbound-credit }
+  SG_INTERNAL_OWN:   { family: payment-order, serviceLevel: ONUS, creditorKinds: [ACCOUNT], disabledStages: [pay-screening-v1], schedule: RECURRING }
+  SG_INTERNAL_THIRD_PARTY: { family: payment-order, serviceLevel: ONUS, creditorKinds: [ACCOUNT], nameCheck: REQUIRED, schedule: RECURRING }
+  SG_FAST_ACCOUNT:   { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT], schedule: RECURRING }
+  SG_P2P:            { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT, PROXY], methods: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR], nameCheck: REQUIRED, schedule: ONE_OFF }
+  SG_BILL:           { family: payment-order, serviceLevel: INSTANT, creditorKinds: [BILLER], methods: [BILLERS], schedule: RECURRING }
+  SG_XB_PAYNOW:      { family: payment-order, serviceLevel: XB_PAYNOW, creditorKinds: [OVERSEAS], routes: [PAYNOW_XB], methods: [XB_PROXY, FX_HUB], fxQuote: REQUIRED, nameCheck: REQUIRED, limits: { daily: { currency: SGD, amountMinor: 100000 } } }   # D-078; corridor cap to verify per corridor
+  SG_SWIFT_OUT:      { family: payment-order, serviceLevel: SWIFT, creditorKinds: [OVERSEAS], routes: [SWIFT], methods: [FX_HUB], fxQuote: REQUIRED }   # D-078
+  SG_INBOUND_CREDIT: { family: payment-inbound-credit, direction: INBOUND }   # alert on the hub credit advice only (ADR-0008)
 methods:
-  PAYNOW_MOBILE:  { directory: paynow-cas }        # served by rail-fast
-  SGQR:           { decoder: sgqr, directory: paynow-cas }
-rails:
-  ONUS:           { enabled: true,  currencies: [SGD], hours: always, nameEnquiry: true }
-  FAST:           { enabled: true,  currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 },
-                    hours: always, nameEnquiry: false, statusEnquiry: true, timeout: PT20S, adapter: rail-fast }
-ledger:
-  operatingModel: E
-  closeOfBusiness: { policy: STAND_IN, standInLimit: { currency: SGD, amountMinor: 20000000 } }
-  holdExpiry: { instant: PT24H }
-adapters:
-  core: core-mock            # ledger's demo core until ledger is removed (D-080)
-  screening: screening-mock
-  fraud: fraud-mock
-  notification: notify-mock
-  partySource: customer-local
-  billerDirectory: local
+  PAYNOW_MOBILE: { plugin: PROXY_DIRECTORY, provider: hub, proxyType: MOBILE }   # proxy lookup through payment-hub-acl
+  PAYNOW_NRIC:   { plugin: PROXY_DIRECTORY, provider: hub, proxyType: NRIC }
+  PAYNOW_UEN:    { plugin: PROXY_DIRECTORY, provider: hub, proxyType: UEN }
+  SGQR:          { plugin: QR_DECODER, provider: sgqr, resolveWith: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN } }   # decoded in payments; the proxy type found in the payload picks the method that resolves it through the hub (a merchant QR usually carries a UEN)
+  BILLERS:       { plugin: BILLER_DIRECTORY, provider: local }
+  XB_PROXY:      { plugin: PROXY_DIRECTORY, provider: hub, proxyType: FOREIGN }   # foreign proxy name lookup over the PayNow links
+  FX_HUB:        { plugin: FX_QUOTE_PROVIDER, provider: hub, quoteValidity: PT60S }   # POST /hub/v1/fx-quotes
+serviceLevels:   # ADR-0008: the hub chooses the scheme; replaces rails
+  ONUS:      { enabled: true, currencies: [SGD], hours: always, nameCheck: true }
+  INSTANT:   { enabled: true, currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 }, hours: always, statusQuery: true, hubStatusTimeout: PT20S, resolutionDeadline: PT30M }
+  XB_PAYNOW: { enabled: true, currencies: [SGD], hours: always, statusQuery: true, hubStatusTimeout: PT60S, resolutionDeadline: PT60M }
+  SWIFT:     { enabled: true, currencies: [SGD, USD], hours: sg-banking, statusQuery: true, hubStatusTimeout: P2D, resolutionDeadline: P5D }
+holds:           # D-080: thin register in payments; no ledger
+  pattern: A     # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait
+  expiry: { instant: PT24H }
+closeOfBusiness: { policy: REJECT }   # D-081: stand-in is the bank's; REJECT or QUEUE on the hub's availability answer
+hubSubmission:   # D-083: validUntil is a receipt deadline, not an execution deadline
+  validUntil: { instant: PT15M, xbPaynow: PT15M, swift: executionDateCutOff }
+  validUntilCapsAtFxQuoteExpiry: true
+  clockSkewGrace: PT60S
+  hubPendingDeadline: closeOfBusinessEnd+PT30M
 # Anti-corruption layers to the bank's core and payment hub (D-079, ADR-0008): one service each, the backend per bank.
 acl:
   core:       { service: core-acl, backend: simulated }
   paymentHub: { service: payment-hub-acl, backend: simulated }
+adapters:
+  screening: screening-mock
+  fraud: fraud-mock
+  notification: notify-mock
+  partySource: customer-local
 processes:
   historyLevel: audit
   retentionDays: 30
   repairSla: P1D
-  coreSyncWait: PT5M

@@ -1,6 +1,6 @@
 # payments
 
-Payment order lifecycle (created, completed, rejected) with its audit trail and outbox events on `payments.events.v1`. Port 8082. Own database schema `payments`. It records and orders; the decisions are taken in `payment-process`.
+Payment order lifecycle with its audit trail and outbox events on `payments.events.v1`. The contract is Payment Order v2 (`/api/v2/payment-orders`, ADR-0009): one request for every payment method, the payment type is a code from the bank profile, and the states are those of ADR-0008. The v1 order operations and `/api/v1/fast-participants` are deprecated (sunset 2027-03-31); the v1 code path is what runs until the v2 implementation lands. Port 8082. Own database schema `payments`. It records and orders; the decisions are taken in `payment-process`.
 
 ## Run locally
 

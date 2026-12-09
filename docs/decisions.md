@@ -236,6 +236,14 @@ Consistency fixes that follow from the design approved on 9 Dec 2026. They are n
 - **D-083, when "not found" is final.** `validUntil` is a receipt deadline, not an execution deadline: a hub that received an order in time may execute it after store-and-forward. "Not found" is final (`FAILED`, `NOT_RECEIVED_BY_HUB`) only when the backend declares that its hub honours `validUntil`, and only after `validUntil` plus a clock-skew grace (default 60 s). The ACL never sends after `validUntil`, but it cannot make "not found" final on the hub's behalf, because a submission sent in time can still land later; without the capability the order goes to the four-eyes repair queue, as D-083 already says. The ACL resends to its backend only when the backend declares native idempotency on our key or end-to-end id.
 - **D-081 and D-082, `PDNG`.** A hub `PDNG` proves receipt: `AUTHORISED` or `UNKNOWN` moves to `ROUTED` with the flag `hubPending`; `PDNG` ranks equal to `ACCP`; while pending, the status timer and resolution deadline pause and a stand-in deadline applies; a later `ACCP`, `ACSP`, `ACSC` or `RJCT` is accepted.
 
+## Payment Order v2 (9 Dec 2026)
+
+Confirmed by the product owner on 9 Dec 2026. Detail: [ADR-0009](adr/0009-one-payment-order-variation-by-configuration.md); contract in issue #279.
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-084 | One Payment Order for every payment method | Process, API specification and data object are the same for every payment method. A method varies only by Rule Engine rule sets, bank profile configuration, or a separate plug-in component. The payment type is a bank profile code, the creditor is chosen by kind (`ACCOUNT`, `PROXY`, `BILLER`, `OVERSEAS`), and the order states are those of ADR-0008. Goal: complete every payment capability on this one contract (milestone 0: `/api/v2/payment-orders`, before #274) |
+
 ## Parked
 
 | Item | State |
