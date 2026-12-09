@@ -4,13 +4,14 @@
 #   transfer:  edge -> payments-bff -> payment-process -> payments -> payment-hub-acl (simulated hub)
 set -euo pipefail
 edge="${EDGE_URL:-http://localhost:8080}"
+demo_user=satish; demo_password="${DEMO_USER_PASSWORD:-Satish-demo-1}"   # the one demo customer in the realm (D-058)
 jar="$(mktemp)"; trap 'rm -f "$jar" "$jar.session"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 api() { curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
 
 # 1. Sign in as Satish; the browser holds only the opaque cookie.
 code="$(curl -sS -c "$jar" -o "$jar.session" -w '%{http_code}' -H 'Content-Type: application/json' \
-  -d "{\"username\":\"satish\",\"password\":\"${DEMO_USER_PASSWORD:-Satish-demo-1}\"}" "$edge/v1/sessions")"
+  -d "{\"username\":\"$demo_user\",\"password\":\"$demo_password\"}" "$edge/v1/sessions")"
 [[ "$code" == 201 ]] || fail "sign in answered $code"
 grep -q hb_session "$jar" || fail "no session cookie"
 echo "OK: signed in as $(jq -r .displayName "$jar.session") (cookie set, HttpOnly)"
@@ -68,7 +69,7 @@ echo "OK: REJECTED LIMIT_EXCEEDED, balances unchanged, no hold"
 # 6. A customer token is not a service token (#48): payment-process refuses it, on the payment API and on the engine API.
 process="${PROCESS_URL:-http://localhost:8081}"; keycloak="${KEYCLOAK_URL:-http://localhost:8180}"
 ctoken="$(curl -sS -d grant_type=password -d client_id=customer-bff -d "client_secret=${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}" \
-  -d username=alice -d "password=${DEMO_USER_PASSWORD:-Alice-demo-1}" "$keycloak/realms/horus-bank/protocol/openid-connect/token" | jq -r .access_token)"
+  -d "username=$demo_user" -d "password=$demo_password" "$keycloak/realms/horus-bank/protocol/openid-connect/token" | jq -r .access_token)"
 [[ -n "$ctoken" && "$ctoken" != null ]] || fail "no customer token for the separation check"
 for path in /process/v1/payments/$id /api/bpm/processes/v1/instances; do
   [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ctoken" "$process$path")" == 401 ]] || fail "customer token accepted at payment-process $path"
