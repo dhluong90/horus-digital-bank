@@ -7,8 +7,10 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
+import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.OtherBankAccount;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -36,24 +38,28 @@ class PaymentController {
     @PostMapping
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
     ResponseEntity<Accepted> start(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentCommand b) {
-        if (b == null || b.paymentType() == null || b.debtorAccountId() == null || b.creditorAccountId() == null
-                || b.instructedAmount() == null || b.instructedAmount().currency() == null) {
-            throw ProblemException.validation("body", "paymentType, debtorAccountId, creditorAccountId and instructedAmount are required");
+        if (b == null || b.paymentType() == null || b.debtorAccountId() == null || b.instructedAmount() == null
+                || b.instructedAmount().currency() == null) {
+            throw ProblemException.validation("body", "paymentType, debtorAccountId and instructedAmount are required");
         }
         if (b.instructedAmount().amountMinor() <= 0) {
             throw ProblemException.validation("instructedAmount.amountMinor", "must be greater than zero");
         }
-        if (!"INTERNAL_TRANSFER".equals(b.paymentType())) {
-            throw new ProblemException(422, "PAYMENT_TYPE_INACTIVE", "Unprocessable", "Payment type " + b.paymentType() + " is not active.");
-        }
         Caller caller = Caller.current();
         String customer = caller.requireCustomer();
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
-        String text = String.join("|", b.paymentType(), b.debtorAccountId(), b.creditorAccountId(), b.instructedAmount().currency(),
-                String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance), String.valueOf(b.endToEndId()));
+        CreditorAccount to = b.creditorAccount();
+        OtherBankAccount creditorAccount = to == null ? null : new OtherBankAccount(to.accountNumber(), to.bankCode(), to.name());
+        // The request fingerprint of the idempotency key; an own-account body keeps its earlier form so stored keys still match.
+        String text = String.join("|", b.paymentType(), b.debtorAccountId(), String.valueOf(b.creditorAccountId()),
+                b.instructedAmount().currency(), String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance),
+                String.valueOf(b.endToEndId()));
+        if (to != null) {
+            text = String.join("|", text, String.valueOf(to.accountNumber()), String.valueOf(to.bankCode()), String.valueOf(to.name()));
+        }
         Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key, text, 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
-                        b.debtorAccountId(), b.creditorAccountId(),
+                        b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());

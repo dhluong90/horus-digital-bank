@@ -54,9 +54,7 @@ public class OrderV2StepsService implements OrderV2Steps {
         }
         // The channel may leave the end-to-end id out; the hub needs one, so the payment id (at most 35 characters) stands in.
         String endToEndId = order.endToEndId() == null || order.endToEndId().isBlank() ? order.paymentId() : order.endToEndId();
-        return orders.create(tenantId, key, new NewOrder(order.paymentId(), order.paymentType(), order.partyId(),
-                order.debtorAccountId(), name, order.creditorAccountNumber(), order.amount(), order.remittance(), endToEndId,
-                order.uetr()));
+        return orders.create(tenantId, key, order.withDebtorName(name).withEndToEndId(endToEndId));
     }
 
     @Override

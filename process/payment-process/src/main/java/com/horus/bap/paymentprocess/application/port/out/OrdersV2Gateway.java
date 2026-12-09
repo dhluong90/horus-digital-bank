@@ -10,8 +10,23 @@ import java.time.Instant;
  */
 public interface OrdersV2Gateway {
 
+    /**
+     * An order to create. {@code creditorBankCode} is blank for an account at this bank; for an account at another bank it
+     * holds that bank's code and {@code creditorName} the name the customer typed.
+     */
     record NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
-                    String creditorAccountNumber, Money amount, String remittance, String endToEndId, String uetr) {
+                    String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
+                    String endToEndId, String uetr) {
+
+        public NewOrder withDebtorName(String name) {
+            return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, name, creditorAccountNumber, creditorBankCode,
+                    creditorName, amount, remittance, endToEndId, uetr);
+        }
+
+        public NewOrder withEndToEndId(String id) {
+            return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode,
+                    creditorName, amount, remittance, id, uetr);
+        }
     }
 
     /** What the process reads from an order. {@code submittedAt} is null until the hub was called. */

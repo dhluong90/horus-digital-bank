@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.1.0
+  version: 0.2.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -26,6 +26,12 @@ paths:
       description: 'Records the payment case and starts the process instance in one transaction, then answers `202`. The stages then run asynchronously:
 
         create the order, check the limit rule set `pay-limits`, place a hold, post and sync to the core, complete or reject.
+
+        The payment type says who is paid. `INTERNAL_TRANSFER` pays another account of the customer here (`creditorAccountId`).
+        `SG_FAST_ACCOUNT` pays an account at another bank (`creditorAccount`); the order goes once to the payment hub, which chooses
+        the scheme, and the case ends COMPLETED when the hub settles it or REJECTED with the hub''s reason code (for example `AC04`).
+        The bank code and the account format are checked in the process; a bad one ends the case REJECTED with `BANK_CODE_INVALID`
+        or `ACCOUNT_FORMAT_INVALID`. The name is not checked with the other bank yet.
 
         The business key is `(tenant, paymentType, Idempotency-Key)`: a replay returns the original answer.
 
@@ -53,6 +59,20 @@ paths:
                     amountMinor: 20000
                   remittanceInformation:
                     unstructured: Top up savings
+              satishOtherBank:
+                summary: Satish pays SGD 120.00 to an account at DBS; the name is the one he typed
+                value:
+                  paymentType: SG_FAST_ACCOUNT
+                  debtorAccountId: acc_01JZ0000000000000000000001
+                  creditorAccount:
+                    accountNumber: '0123456789'
+                    bankCode: DBSSSGSG
+                    name: Lim Mei Ling
+                  instructedAmount:
+                    currency: SGD
+                    amountMinor: 12000
+                  remittanceInformation:
+                    unstructured: Dinner
       responses:
         '202':
           description: Accepted and recorded.
@@ -97,6 +117,7 @@ paths:
       - IDEMPOTENCY_IN_FLIGHT
       - ACCOUNT_NOT_OWNED
       - SAME_ACCOUNT
+      - CURRENCY_MISMATCH
       - PAYMENT_TYPE_INACTIVE
   /process/v1/payments/{paymentId}:
     get:
@@ -249,19 +270,49 @@ components:
       type: string
       enum:
       - INTERNAL_TRANSFER
-      description: Payment type code. PayNow and bill payment types arrive in the MVP as configuration.
+      - SG_FAST_ACCOUNT
+      description: 'Payment type code of the bank profile (ADR-0009). `INTERNAL_TRANSFER`: to another account of the customer here.
+        `SG_FAST_ACCOUNT`: to an account at another bank in Singapore. The service accepts only the types it is configured for
+        (`payment-process.payment-types`); any other answers `422 PAYMENT_TYPE_INACTIVE`.'
     PaymentState:
       type: string
       enum:
       - PENDING
       - COMPLETED
       - REJECTED
+    CreditorAccount:
+      type: object
+      description: An account at another bank, as the customer typed it.
+      required:
+      - accountNumber
+      - bankCode
+      - name
+      properties:
+        accountNumber:
+          type: string
+          minLength: 1
+          maxLength: 34
+          description: The account number. Its format is checked against the bank's FAST participant record in the process.
+          example: '0123456789'
+        bankCode:
+          type: string
+          minLength: 1
+          maxLength: 11
+          description: BIC or local clearing code of the creditor's bank, from the FAST participant list.
+          example: DBSSSGSG
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: The name the customer typed. It is not checked with the other bank yet, and is shown only masked.
+          example: Lim Mei Ling
     PaymentCommand:
       type: object
+      description: 'Send `creditorAccountId` for `INTERNAL_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination
+        answers `422 VALIDATION_FAILED`.'
       required:
       - paymentType
       - debtorAccountId
-      - creditorAccountId
       - instructedAmount
       properties:
         paymentType:
@@ -272,6 +323,9 @@ components:
         creditorAccountId:
           type: string
           pattern: ^acc_[0-9A-Z]{26}$
+          description: Another account of the customer at this bank.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccount'
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:
@@ -361,6 +415,9 @@ components:
           type: string
         creditorAccountId:
           type: string
+          description: Present when the customer paid another of their accounts here.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccount'
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:

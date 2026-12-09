@@ -22,8 +22,16 @@ final class Dtos {
     record Remittance(String unstructured) {
     }
 
-    record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
-                          Remittance remittanceInformation, String endToEndId) {
+    /** An account at another bank. The name is what the customer typed; it is not checked with that bank yet (#362). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record CreditorAccount(String accountNumber, String bankCode, String name) {
+        static CreditorAccount of(PaymentCase c) {
+            return c.creditorBankCode() == null ? null : new CreditorAccount(c.creditorAccountId(), c.creditorBankCode(), c.creditorName());
+        }
+    }
+
+    record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
+                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -53,11 +61,12 @@ final class Dtos {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
-                   MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
+                   CreditorAccount creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt) {
         static CaseDto of(PaymentCase c) {
-            return new CaseDto(c.paymentId(), c.status().name(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
-                    MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
+            CreditorAccount other = CreditorAccount.of(c);
+            return new CaseDto(c.paymentId(), c.status().name(), c.paymentType(), c.debtorAccountId(),
+                    other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
                     c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt());
         }
     }

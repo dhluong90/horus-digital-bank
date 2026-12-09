@@ -1,0 +1,223 @@
+package com.horus.bap.paymentprocess;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * #291: Satish Kumar (C-1001) pays S$120.00 from Everyday to Lim Mei Ling's account 0123456789 at DBS ({@code SG_FAST_ACCOUNT}).
+ * The same {@code payment-order} process runs as for an internal transfer, with the real engines on PostgreSQL and payments
+ * and its simulated hub stood in by {@link FakeDownstreams}: the bank code and account format are checked, the order is
+ * submitted to the hub once, and the case follows the hub's answer. The type is configuration only (application.yml).
+ */
+@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
+        "horus.bpm.processes.jobs.poll-interval=100ms", "payment-process.hub-wait.status-timeout=PT1S",
+        "payment-process.hub-wait.max-queries=1"})
+@ActiveProfiles("dev")
+@AutoConfigureMockMvc
+class OtherBankPaymentFlowTest {
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+    static final String SPEC = "api/openapi.yaml";
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=payment_process");
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    /** The fake payments service, also keeping the order each payment asked for. */
+    static final class RecordingDownstreams extends FakeDownstreams {
+        final Map<String, OrdersV2Gateway.NewOrder> created = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
+            created.putIfAbsent(o.paymentId(), o);
+            return super.create(tenantId, key, o);
+        }
+    }
+
+    @TestConfiguration
+    static class Fakes {
+        @Bean
+        @Primary
+        RecordingDownstreams fakeDownstreams() {
+            return new RecordingDownstreams();
+        }
+
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return token -> {
+                throw new IllegalStateException("tests use the jwt() post processor");
+            };
+        }
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired RecordingDownstreams downstream;
+    @Autowired ObjectMapper json;
+
+    @BeforeEach
+    void reset() {
+        downstream.reset();
+        downstream.created.clear();
+    }
+
+    static RequestPostProcessor satish() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+                new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
+    }
+
+    private static String toDbs(long minor, String bankCode, String accountNumber) {
+        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"creditorAccount\":{\"accountNumber\":\"" + accountNumber + "\",\"bankCode\":\"" + bankCode
+                + "\",\"name\":\"Lim Mei Ling\"},\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor
+                + "},\"remittanceInformation\":{\"unstructured\":\"Dinner\"}}";
+    }
+
+    private MvcResult start(String key, String body) throws Exception {
+        return mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+    }
+
+    private String paymentId(MvcResult accepted) throws Exception {
+        assertThat(accepted.getResponse().getStatus()).isEqualTo(202);
+        return json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+    }
+
+    private JsonNode awaitFinished(String paymentId) throws Exception {
+        long end = System.nanoTime() + Duration.ofSeconds(40).toNanos();
+        while (System.nanoTime() < end) {
+            JsonNode c = json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish())).andReturn().getResponse()
+                    .getContentAsString());
+            if (!"PENDING".equals(c.path("status").asString())) {
+                return c;
+            }
+            Thread.sleep(150);
+        }
+        throw new AssertionError("payment " + paymentId + " did not finish");
+    }
+
+    @Test
+    void satishPaysAnAccountAtAnotherBankAndTheHubSettlesIt() throws Exception {
+        String id = paymentId(start("k-dbs-120", toDbs(12_000, "DBSSSGSG", "0123456789")));
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(done.get("paymentType").asString()).isEqualTo("SG_FAST_ACCOUNT");
+        assertThat(done.at("/creditorAccount/bankCode").asString()).isEqualTo("DBSSSGSG");
+        assertThat(done.at("/creditorAccount/accountNumber").asString()).isEqualTo("0123456789");
+        assertThat(done.has("creditorAccountId")).isFalse();
+        mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
+
+        // The order names the other bank's account, and the hub gets it once; the other bank's account is never read here.
+        OrdersV2Gateway.NewOrder order = downstream.created.get(id);
+        assertThat(order.paymentType()).isEqualTo("SG_FAST_ACCOUNT");
+        assertThat(order.creditorAccountNumber()).isEqualTo("0123456789");
+        assertThat(order.creditorBankCode()).isEqualTo("DBSSSGSG");
+        assertThat(order.creditorName()).isEqualTo("Lim Mei Ling");
+        assertThat(order.amount().minorUnits()).isEqualTo(12_000);
+        assertThat(downstream.calls).containsSubsequence("createOrder", "fastParticipant", "validateOrder", "reserveLimit",
+                "authorise", "submitToHub", "sendAlert").containsOnlyOnce("submitToHub", "fastParticipant", "accountFacts")
+                .doesNotContain("releaseLimit", "rejectOrder");
+    }
+
+    @Test
+    void aRejectAtTheOtherBankEndsRejectedWithTheHubReasonAndReleasesTheLimit() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.REJECT_AC04;
+        String id = paymentId(start("k-dbs-ac04", toDbs(12_000, "DBSSSGSG", "0123456789")));
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("AC04");
+        assertThat(downstream.calls).containsSubsequence("reserveLimit", "authorise", "submitToHub", "releaseLimit", "sendAlert")
+                .containsOnlyOnce("submitToHub");
+    }
+
+    @Test
+    void aLostHubAnswerIsRecoveredByAStatusQueryNeverByASecondSubmission() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.LOST_STATUS;
+        String id = paymentId(start("k-dbs-lost", toDbs(12_000, "DBSSSGSG", "0123456789")));
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsSubsequence("submitToHub", "hubQuery", "sendAlert").containsOnlyOnce("submitToHub");
+    }
+
+    @Test
+    void aBankThatIsNotAFastParticipantIsRejectedBeforeTheHub() throws Exception {
+        String id = paymentId(start("k-unknown-bank", toDbs(12_000, "NOSUCHSG", "0123456789")));
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("BANK_CODE_INVALID");
+        assertThat(downstream.calls).contains("rejectOrder").doesNotContain("reserveLimit", "submitToHub");
+    }
+
+    @Test
+    void theSameKeyReturnsTheSameAnswerAndCreatesOneOrder() throws Exception {
+        MvcResult first = start("k-dbs-replay", toDbs(12_000, "DBSSSGSG", "0123456789"));
+        MvcResult second = start("k-dbs-replay", toDbs(12_000, "DBSSSGSG", "0123456789"));
+        assertThat(second.getResponse().getStatus()).isEqualTo(200);
+        assertThat(second.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
+        assertThat(second.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
+        awaitFinished(paymentId(first));
+        assertThat(downstream.calls.stream().filter("createOrder"::equals).count()).isEqualTo(1);
+
+        // The same key for another account at the other bank is a different request.
+        assertThat(start("k-dbs-replay", toDbs(12_000, "DBSSSGSG", "0123456780")).getResponse().getStatus()).isEqualTo(422);
+    }
+
+    @Test
+    void anOtherBankPaymentWithoutTheAccountIsRefused() throws Exception {
+        String noCreditor = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"creditorAccountId\":\"" + FakeDownstreams.SAVINGS + "\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":12000}}";
+        mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-no-creditor")
+                        .contentType(MediaType.APPLICATION_JSON).content(noCreditor))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(openApi().isValid(SPEC));
+    }
+
+    @Test
+    void aTypeThatIsNotConfiguredIsInactive() throws Exception {
+        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_P2P");
+        mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-p2p")
+                        .contentType(MediaType.APPLICATION_JSON).content(p2p))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE"));
+    }
+}
