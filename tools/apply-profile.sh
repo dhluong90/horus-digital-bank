@@ -67,6 +67,10 @@ MANDATORY_STAGES = (
     "pay-posting-v1",
 )
 
+# D-079: the profile chooses the backend of each anti-corruption layer. Add a backend here when its code ships.
+REQUIRED_ACLS = ("core", "paymentHub")
+KNOWN_ACL_BACKENDS = ("simulated",)
+
 profile_path = sys.argv[1]
 with open(profile_path, "r", encoding="utf-8") as fh:
     raw_lines = fh.readlines()
@@ -114,6 +118,9 @@ current_payment_type = None
 current_payment_type_indent = -1
 in_disabled_list = False
 disabled_list_indent = -1
+acl_backends = {}
+current_acl = None
+current_acl_indent = -1
 
 for lineno, indent, content in lines:
     # Detect top-level metadata and sections
@@ -121,6 +128,7 @@ for lineno, indent, content in lines:
         in_disabled_list = False
         current_stage = None
         current_payment_type = None
+        current_acl = None
         if ":" in content:
             key, rest = [p.strip() for p in content.split(":", 1)]
             if key == "profile":
@@ -213,6 +221,18 @@ for lineno, indent, content in lines:
                             disabled_list_indent = indent
             continue
 
+    if section == "acl":
+        if ":" in content and not content.startswith("-"):
+            k, rest = [p.strip() for p in content.split(":", 1)]
+            if current_acl is None or indent <= current_acl_indent:
+                current_acl = k
+                current_acl_indent = indent
+                m = re.search(r"\bbackend\s*:\s*([^,}]+)", rest)
+                acl_backends[k] = (lineno, m.group(1).strip().strip('"').strip("'") if m else None)
+            elif k == "backend":
+                acl_backends[current_acl] = (lineno, rest.strip('"').strip("'"))
+        continue
+
     # Catch inline disabledStages anywhere else as a safety net
     m = re.search(r"\bdisabledStages\s*:\s*\[([^\]]*)\]", content)
     if m:
@@ -221,10 +241,28 @@ for lineno, indent, content in lines:
             if item in MANDATORY_STAGES:
                 violations.append(f"line {lineno}: mandatory stage '{item}' listed in disabledStages")
 
+acl_violations = []
+for name in REQUIRED_ACLS:
+    line, backend = acl_backends.get(name, (None, None))
+    if not backend:
+        acl_violations.append(f"acl.{name}.backend is missing (D-079)")
+    elif backend not in KNOWN_ACL_BACKENDS:
+        acl_violations.append(
+            f"line {line}: acl.{name}.backend '{backend}' is not a known backend ({', '.join(KNOWN_ACL_BACKENDS)})"
+        )
+
+failed = False
 if not is_test_profile and violations:
     print(f"ERROR: Profile '{profile_path}' failed mandatory money-safety stage validation:", file=sys.stderr)
     for v in violations:
         print(f"  - {v}", file=sys.stderr)
+    failed = True
+if acl_violations:
+    print(f"ERROR: Profile '{profile_path}' failed anti-corruption layer backend validation:", file=sys.stderr)
+    for v in acl_violations:
+        print(f"  - {v}", file=sys.stderr)
+    failed = True
+if failed:
     sys.exit(1)
 
 print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")

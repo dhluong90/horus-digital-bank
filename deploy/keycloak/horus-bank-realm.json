@@ -372,7 +372,7 @@
       }
     },
     {
-      "name": "hub:read",
+      "name": "svc:payment-hub-acl.read",
       "protocol": "openid-connect",
       "description": "payment-hub-acl contract scope (#269): status, recalls, proxy lookups, availability.",
       "attributes": {
@@ -393,7 +393,7 @@
       ]
     },
     {
-      "name": "hub:write",
+      "name": "svc:payment-hub-acl.write",
       "protocol": "openid-connect",
       "description": "payment-hub-acl contract scope (#269): submit and recall payment orders.",
       "attributes": {
@@ -414,7 +414,7 @@
       ]
     },
     {
-      "name": "hub:simulate",
+      "name": "svc:payment-hub-acl.simulate",
       "protocol": "openid-connect",
       "description": "Control API of the simulated hub (#269). Demo and test clients only.",
       "attributes": {
@@ -435,7 +435,7 @@
       ]
     },
     {
-      "name": "core:read",
+      "name": "svc:core-acl.read",
       "protocol": "openid-connect",
       "description": "core-acl contract scope (#269): accounts and holds by reference.",
       "attributes": {
@@ -456,7 +456,7 @@
       ]
     },
     {
-      "name": "core:write",
+      "name": "svc:core-acl.write",
       "protocol": "openid-connect",
       "description": "core-acl contract scope (#269): place and release holds.",
       "attributes": {
@@ -477,7 +477,7 @@
       ]
     },
     {
-      "name": "core:simulate",
+      "name": "svc:core-acl.simulate",
       "protocol": "openid-connect",
       "description": "Control API of the simulated core (#269). Demo and test clients only.",
       "attributes": {
@@ -697,12 +697,12 @@
       "defaultClientScopes": [
         "profile",
         "roles",
-        "hub:read",
-        "hub:write",
-        "hub:simulate",
-        "core:read",
-        "core:write",
-        "core:simulate"
+        "svc:payment-hub-acl.read",
+        "svc:payment-hub-acl.write",
+        "svc:payment-hub-acl.simulate",
+        "svc:core-acl.read",
+        "svc:core-acl.write",
+        "svc:core-acl.simulate"
       ],
       "optionalClientScopes": []
     }
