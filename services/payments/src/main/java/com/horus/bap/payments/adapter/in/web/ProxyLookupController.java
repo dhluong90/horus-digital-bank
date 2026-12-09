@@ -28,7 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/proxy-lookups")
 class ProxyLookupController {
 
-    private static final long DEFAULT_TTL_SECONDS = 900L;
+    /** Contract cap on a lookup's validity; the default validity comes from {@code payments.proxy-lookup.validity}. */
     private static final long MAX_TTL_SECONDS = 86_400L;
     /** Record mode stores caller-asserted payee data, so it needs its own scope (contract scope payments:proxy-record, issue #290). */
     static final String RECORD_MODE_AUTHORITY = "SCOPE_svc:payments.proxy-record";
@@ -54,8 +54,12 @@ class ProxyLookupController {
         }
         requireRecordModeScope();
         Expiry expiry = resolveExpiry(b);
-        boolean onUs = Boolean.TRUE.equals(b.onUs());
         Caller caller = Caller.current();
+        if (!isBlank(b.partyId())) {
+            // Counted before the idempotent effect and committed on its own, so a failed lookup still costs a unit (#364).
+            lookups.spendLookupBudget(caller.tenantId(), b.partyId());
+        }
+        boolean onUs = Boolean.TRUE.equals(b.onUs());
         String fingerprint = String.join("|",
             "createProxyLookup",
             String.valueOf(b.lookupId()),
@@ -74,6 +78,7 @@ class ProxyLookupController {
                 caller.tenantId(),
                 b.lookupId(),
                 b.partyId(),
+                null,
                 b.proxyType(),
                 b.proxyValue(),
                 b.bankCode(),
@@ -114,7 +119,10 @@ class ProxyLookupController {
             }
             return new Expiry(b.expiresAt(), b.expiresAt().toString());
         }
-        long ttl = b.ttlSeconds() != null ? b.ttlSeconds() : DEFAULT_TTL_SECONDS;
+        if (b.ttlSeconds() == null) {
+            return new Expiry(lookups.defaultExpiry(), "ttl:default");
+        }
+        long ttl = b.ttlSeconds();
         if (ttl < 1 || ttl > MAX_TTL_SECONDS) {
             throw ProblemException.validation("ttlSeconds", "must be between 1 and " + MAX_TTL_SECONDS);
         }

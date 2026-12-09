@@ -21,14 +21,15 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
     public void insert(ProxyLookup l) {
         jdbc.sql("""
             INSERT INTO pay_proxy_lookup (
-                tenant_id, lookup_id, party_id, proxy_type, proxy_value, bank_code, account_number,
+                tenant_id, lookup_id, party_id, method, proxy_type, proxy_value, bank_code, account_number,
                 payee_name_masked, on_us, status, expires_at, created_at, confirmed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(
                 l.tenantId(),
                 l.lookupId(),
                 l.partyId(),
+                l.method(),
                 l.proxyType(),
                 l.proxyValue(),
                 l.bankCode(),
@@ -81,6 +82,7 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
             rs.getString("tenant_id"),
             rs.getString("lookup_id"),
             rs.getString("party_id"),
+            rs.getString("method"),
             rs.getString("proxy_type"),
             rs.getString("proxy_value"),
             rs.getString("bank_code"),

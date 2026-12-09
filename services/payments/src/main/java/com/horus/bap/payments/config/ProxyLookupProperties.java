@@ -1,0 +1,42 @@
+package com.horus.bap.payments.config;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * Proxy and QR lookup controls (#364, contract {@code createProxyLookup}).
+ *
+ * @param validity  how long a lookup stays usable before it must be made again; at most 24 hours (contract cap of 86400 s)
+ * @param rateLimit the lookup budget of one party, against enumeration of registered proxies
+ */
+@Validated
+@ConfigurationProperties("payments.proxy-lookup")
+public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration validity,
+                                    @Valid @NotNull @DefaultValue RateLimit rateLimit) {
+
+    /** The contract caps a lookup's validity at 86400 seconds. */
+    public static final Duration MAX_VALIDITY = Duration.ofSeconds(86_400);
+
+    public ProxyLookupProperties {
+        if (validity != null && (validity.isNegative() || validity.isZero() || validity.compareTo(MAX_VALIDITY) > 0)) {
+            throw new IllegalArgumentException("payments.proxy-lookup.validity must be above zero and at most PT24H");
+        }
+    }
+
+    /**
+     * @param maxLookups lookups one party may make in one window, counted per tenant; the next one answers 429
+     * @param window     length of the fixed counting window
+     */
+    public record RateLimit(@Min(1) @DefaultValue("10") int maxLookups, @NotNull @DefaultValue("PT1M") Duration window) {
+        public RateLimit {
+            if (window != null && window.toSeconds() < 1) {
+                throw new IllegalArgumentException("payments.proxy-lookup.rate-limit.window must be at least one second");
+            }
+        }
+    }
+}
