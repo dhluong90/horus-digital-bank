@@ -1,0 +1,222 @@
+package com.horus.bap.coreacl;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/**
+ * Holds and accounts against the {@code simulated} core, a real PostgreSQL and the {@code core-acl} contract. Each test
+ * runs as its own tenant, so every test starts from the seeded accounts.
+ */
+@SpringBootTest(properties = {"acl.core.backend=simulated", "acl.core.simulated.control-enabled=true"})
+@AutoConfigureMockMvc
+class CoreAclTest {
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=core_acl");
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @TestConfiguration
+    static class Security {
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return token -> {
+                throw new IllegalStateException("tests use the jwt() post processor");
+            };
+        }
+    }
+
+    static final String SPEC = "../../libs/adapter-sdk/api/core-acl.yaml";
+    static final String SATISH = "100-200001-1";   // SGD 5,000.00
+    static final String ROHAN = "100-300001-5";    // SGD 300.00
+    static final String RESTRICTED = "100-300004-9";
+
+    @Autowired MockMvc mvc;
+
+    String tenant;
+    String payment;
+
+    @BeforeEach
+    void freshBank() {
+        tenant = "bank-" + UUID.randomUUID().toString().substring(0, 8);
+        payment = "pmt_" + UUID.randomUUID().toString().replace("-", "").substring(0, 26).toUpperCase();
+    }
+
+    static RequestPostProcessor payments(String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_core:write"),
+                new SimpleGrantedAuthority("SCOPE_core:read"));
+    }
+
+    static RequestPostProcessor operator(String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_core:simulate"));
+    }
+
+    static String hold(String account, long minor, String reference) {
+        return """
+                {"accountId":"%s","amount":{"currency":"SGD","amountMinor":%d},"reference":"%s","purpose":"PAYMENT",
+                 "expiresAt":"2099-12-10T09:12:45Z"}""".formatted(account, minor, reference);
+    }
+
+    ResultActions place(String key, String body) throws Exception {
+        return mvc.perform(post("/core/v1/holds").with(payments(tenant)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(openApi().isValid(SPEC));
+    }
+
+    ResultActions release(String key, String holdId) throws Exception {
+        return mvc.perform(post("/core/v1/holds/" + holdId + ":release").with(payments(tenant)).header("Idempotency-Key", key))
+                .andExpect(openApi().isValid(SPEC));
+    }
+
+    ResultActions holds(String reference) throws Exception {
+        return mvc.perform(get("/core/v1/holds").param("reference", reference).with(payments(tenant)))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+    }
+
+    void control(String path, String body) throws Exception {
+        mvc.perform((path.endsWith("/mode") ? put(path) : post(path)).with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content(body)).andExpect(status().is2xxSuccessful());
+    }
+
+    static String holdId(ResultActions r) throws Exception {
+        return JsonPath.read(r.andReturn().getResponse().getContentAsString(), "$.holdId");
+    }
+
+    @Test
+    void aHoldEarmarksAvailableBalanceAndAReplayReturnsTheSameHold() throws Exception {
+        String key = payment + ":auth:hold:1";
+        String id = holdId(place(key, hold(SATISH, 12500, payment)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ACTIVE")).andExpect(jsonPath("$.requestKey").value(key)));
+        place(key, hold(SATISH, 12500, payment)).andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.holdId").value(id));
+        place(key, hold(SATISH, 99900, payment)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+        mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments(tenant))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.balance.amountMinor").value(500000))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(487500));
+        holds(payment).andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    void theCoreRefusesInsufficientFundsAndRestrictedAccountsAndTheRefusalIsReplayed() throws Exception {
+        place("k-funds", hold(ROHAN, 50000, payment)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("CORE_INSUFFICIENT_FUNDS"));
+        place("k-funds", hold(ROHAN, 50000, payment)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("CORE_INSUFFICIENT_FUNDS"));
+        place("k-restricted", hold(RESTRICTED, 100, payment)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("CORE_ACCOUNT_RESTRICTED"));
+        place("k-unknown", hold("999-999999-9", 100, payment)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CORE_ACCOUNT_NOT_FOUND"));
+        holds(payment).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void aTimeoutAfterApplyIsResolvedByResendingToACoreWithNativeIdempotency() throws Exception {
+        control("/core/v1/simulator/next-place-timeout", "{\"when\":\"AFTER_APPLY\"}");
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isGatewayTimeout()).andExpect(jsonPath("$.code").value("CORE_TIMEOUT"));
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"));
+        holds(payment).andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    void anOldCoreIsNeverResentBlindTheHoldIsFoundByReference() throws Exception {
+        control("/core/v1/simulator/mode", "{\"nativeIdempotency\":false}");
+        control("/core/v1/simulator/next-place-timeout", "{\"when\":\"AFTER_APPLY\"}");
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isGatewayTimeout());
+        String found = holdId(place("k1", hold(SATISH, 12500, payment)).andExpect(status().isOk())
+                .andExpect(header().string("Idempotency-Replayed", "true")));
+        holds(payment).andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].holdId").value(found));
+    }
+
+    @Test
+    void anOldCorePlacesAfterATimeoutBeforeApplyBecauseTheQueryFindsNothing() throws Exception {
+        control("/core/v1/simulator/mode", "{\"nativeIdempotency\":false}");
+        control("/core/v1/simulator/next-place-timeout", "{\"when\":\"BEFORE_APPLY\"}");
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isGatewayTimeout());
+        holds(payment).andExpect(jsonPath("$.data.length()").value(0));
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isCreated());
+        holds(payment).andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    void releaseIsANoOpWhenAlreadyReleasedAndAConflictWhenConsumed() throws Exception {
+        String first = holdId(place("k1", hold(SATISH, 12500, payment)).andExpect(status().isCreated()));
+        release("r1", first).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RELEASED"));
+        release("r1", first).andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"));
+        release("r2", first).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RELEASED"))
+                .andExpect(header().string("Idempotency-Replayed", "false"));
+
+        String other = "pmt_" + UUID.randomUUID().toString().replace("-", "").substring(0, 26).toUpperCase();
+        String second = holdId(place("k2", hold(SATISH, 20000, other)).andExpect(status().isCreated()));
+        mvc.perform(post("/core/v1/simulator/holds/" + second + ":consume").with(operator(tenant))).andExpect(status().isNoContent());
+        release("r3", second).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CORE_HOLD_STATE_CONFLICT"));
+        release("r4", "HLD-999999").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CORE_HOLD_NOT_FOUND"));
+        mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments(tenant)))
+                .andExpect(jsonPath("$.balance.amountMinor").value(480000))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(480000));
+    }
+
+    @Test
+    void aDownCoreAnswers503AndTheSameKeyMayBeRetried() throws Exception {
+        control("/core/v1/simulator/mode", "{\"available\":false}");
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CORE_UNAVAILABLE"));
+        control("/core/v1/simulator/mode", "{\"available\":true}");
+        place("k1", hold(SATISH, 12500, payment)).andExpect(status().isCreated());
+    }
+
+    @Test
+    void anotherTenantSeesNeitherTheHoldNorItsEarmark() throws Exception {
+        String id = holdId(place("k1", hold(SATISH, 12500, payment)).andExpect(status().isCreated()));
+        mvc.perform(get("/core/v1/holds").param("reference", payment).with(payments("bank-other"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post("/core/v1/holds/" + id + ":release").with(payments("bank-other")).header("Idempotency-Key", "x"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments("bank-other")))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
+    }
+
+    @Test
+    void aPlaceWithoutKeyOrWithABadBodyIs422AndTheSimulatorNeedsItsScope() throws Exception {
+        mvc.perform(post("/core/v1/holds").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON).content(hold(SATISH, 1, payment)))
+                .andExpect(status().isUnprocessableEntity());
+        mvc.perform(post("/core/v1/holds").with(payments(tenant)).header("Idempotency-Key", "k1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"\",\"amount\":{\"currency\":\"sgd\",\"amountMinor\":-1}}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(put("/core/v1/simulator/mode").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+    }
+}

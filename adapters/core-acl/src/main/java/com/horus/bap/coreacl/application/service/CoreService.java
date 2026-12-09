@@ -1,0 +1,201 @@
+package com.horus.bap.coreacl.application.service;
+
+import com.horus.bap.commons.web.Idempotency;
+import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.coreacl.application.port.in.CoreUseCase;
+import com.horus.bap.coreacl.application.port.out.AnswerStore;
+import com.horus.bap.coreacl.application.port.out.CoreBackend;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.AccountUnknown;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.CoreTimeout;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.CoreUnavailable;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.HoldUnknown;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.NotReleasable;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.PlaceOutcome;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.Placed;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.Refused;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.ReleaseOutcome;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.Released;
+import com.horus.bap.coreacl.application.port.out.MessageLog;
+import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreCapabilities;
+import com.horus.bap.coreacl.domain.model.Hold;
+import com.horus.bap.coreacl.domain.model.PlaceHold;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * The {@code core-acl} use cases (D-080, payment flow design 7.7). Every call is written to the message log and committed
+ * before it goes to the core, and the core is called outside any transaction (T-07). After a timeout, a call with the
+ * same key never places a second hold blind: it resends only to a core with native idempotency, otherwise it looks the
+ * hold up by reference first.
+ */
+public final class CoreService implements CoreUseCase {
+
+    static final String PLACE = "placeCoreHold";
+    static final String RELEASE = "releaseCoreHold";
+
+    private final CoreBackend backend;
+    private final MessageLog log;
+    private final AnswerStore answers;
+    private final TransactionTemplate tx;
+
+    public CoreService(CoreBackend backend, MessageLog log, AnswerStore answers, TransactionTemplate tx) {
+        this.backend = backend;
+        this.log = log;
+        this.answers = answers;
+        this.tx = tx;
+    }
+
+    /** The stored answer of a place or release: the hold, or the core's refusal. */
+    public record StoredAnswer(Hold hold, String code, String detail) {
+    }
+
+    @Override
+    public CoreAccount account(String tenantId, String accountId) {
+        return guarded(() -> backend.account(tenantId, accountId))
+                .orElseThrow(() -> ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + "."));
+    }
+
+    @Override
+    public List<Hold> findHolds(String tenantId, String reference, int limit) {
+        return guarded(() -> backend.findHolds(tenantId, reference, limit));
+    }
+
+    // ---- place ----------------------------------------------------------------------------------------------------
+
+    @Override
+    public HoldAnswer place(String tenantId, String key, PlaceHold request) {
+        Optional<AnswerStore.Stored<StoredAnswer>> stored =
+                answers.claim(tenantId, PLACE, key, Idempotency.hash(request.toString()), StoredAnswer.class);
+        if (stored.isPresent()) {
+            return replay(stored.get().answer());
+        }
+        try {
+            return log.outcomeUnknown(tenantId, key) ? reconcile(tenantId, key, request) : send(tenantId, key, request, "PLACE");
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, PLACE, key); // no-op once the answer is stored
+            throw e;
+        }
+    }
+
+    private HoldAnswer send(String tenantId, String key, PlaceHold request, String kind) {
+        tx.executeWithoutResult(s -> log.append(tenantId, request.reference(), key, kind,
+                request.accountId() + " " + request.amount().minorUnits() + " " + request.amount().currency()));
+        PlaceOutcome outcome;
+        try {
+            outcome = backend.place(tenantId, key, request);
+        } catch (CoreUnavailable e) {
+            tx.executeWithoutResult(s -> log.append(tenantId, request.reference(), key, "NOT_SENT", e.getMessage()));
+            throw unavailable();
+        } catch (CoreTimeout e) {
+            tx.executeWithoutResult(s -> log.append(tenantId, request.reference(), key, "UNCONFIRMED", e.getMessage()));
+            throw timeout();
+        }
+        return switch (outcome) {
+            case Placed p -> {
+                tx.executeWithoutResult(s -> {
+                    log.append(tenantId, request.reference(), key, "PLACED", p.hold().holdId());
+                    answers.complete(tenantId, PLACE, key, 201, new StoredAnswer(p.hold(), null, null));
+                });
+                yield new HoldAnswer(201, p.hold(), false);
+            }
+            case Refused r -> {
+                tx.executeWithoutResult(s -> {
+                    log.append(tenantId, request.reference(), key, "REFUSED", r.code());
+                    answers.complete(tenantId, PLACE, key, 422, new StoredAnswer(null, r.code(), r.detail()));
+                });
+                throw refusal(r.code(), r.detail());
+            }
+            case AccountUnknown u -> throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + request.accountId() + ".");
+        };
+    }
+
+    /** The key was sent before and its outcome was not stored: find out before anything is placed again. */
+    private HoldAnswer reconcile(String tenantId, String key, PlaceHold request) {
+        CoreCapabilities caps = backend.capabilities(tenantId);
+        if (caps.nativeIdempotency()) {
+            HoldAnswer answer = send(tenantId, key, request, "RESEND"); // the core answers the first call's hold
+            return new HoldAnswer(answer.status() == 201 ? 200 : answer.status(), answer.hold(), true);
+        }
+        if (!caps.holdQuery()) {
+            throw new ProblemException(504, "CORE_TIMEOUT", "Core timeout",
+                    "The earlier call's outcome is not known and this core can neither deduplicate nor be queried; send it to repair.");
+        }
+        Optional<Hold> earlier = guarded(() -> backend.findHolds(tenantId, request.reference(), 20)).stream()
+                .filter(h -> key.equals(h.requestKey()))
+                .findFirst();
+        if (earlier.isPresent()) {
+            Hold hold = earlier.get();
+            tx.executeWithoutResult(s -> {
+                log.append(tenantId, request.reference(), key, "RECONCILED", hold.holdId());
+                answers.complete(tenantId, PLACE, key, 201, new StoredAnswer(hold, null, null));
+            });
+            return new HoldAnswer(200, hold, true);
+        }
+        return send(tenantId, key, request, "PLACE"); // the core never had it: placing now is the first placement
+    }
+
+    private static HoldAnswer replay(StoredAnswer a) {
+        if (a.hold() == null) {
+            throw refusal(a.code(), a.detail());
+        }
+        return new HoldAnswer(200, a.hold(), true);
+    }
+
+    // ---- release ----------------------------------------------------------------------------------------------------
+
+    @Override
+    public HoldAnswer release(String tenantId, String key, String holdId) {
+        Optional<AnswerStore.Stored<StoredAnswer>> stored =
+                answers.claim(tenantId, RELEASE, key, Idempotency.hash(holdId), StoredAnswer.class);
+        if (stored.isPresent()) {
+            return new HoldAnswer(200, stored.get().answer().hold(), true);
+        }
+        try {
+            tx.executeWithoutResult(s -> log.append(tenantId, null, key, "RELEASE", holdId));
+            ReleaseOutcome outcome = guarded(() -> backend.release(tenantId, holdId)); // a release is safe to resend
+            return switch (outcome) {
+                case Released r -> {
+                    tx.executeWithoutResult(s -> {
+                        log.append(tenantId, r.hold().reference(), key, r.alreadyReleased() ? "ALREADY_RELEASED" : "RELEASED", holdId);
+                        answers.complete(tenantId, RELEASE, key, 200, new StoredAnswer(r.hold(), null, null));
+                    });
+                    yield new HoldAnswer(200, r.hold(), false);
+                }
+                case NotReleasable n -> throw ProblemException.conflict("CORE_HOLD_STATE_CONFLICT",
+                        "The hold is " + n.hold().status() + ": the money has moved or the earmark has lapsed. Do not treat the payment as failed.");
+                case HoldUnknown u -> throw ProblemException.notFound("CORE_HOLD_NOT_FOUND", "No hold " + holdId + ".");
+            };
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, RELEASE, key);
+            throw e;
+        }
+    }
+
+    // ---- errors ----------------------------------------------------------------------------------------------------
+
+    private static <T> T guarded(Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (CoreUnavailable e) {
+            throw unavailable();
+        } catch (CoreTimeout e) {
+            throw timeout();
+        }
+    }
+
+    private static ProblemException refusal(String code, String detail) {
+        return ProblemException.unprocessable(code, "The core refused the hold", detail);
+    }
+
+    private static ProblemException unavailable() {
+        return ProblemException.unavailable("CORE_UNAVAILABLE", "The core is not reachable; nothing was sent. Retry with the same key.");
+    }
+
+    private static ProblemException timeout() {
+        return new ProblemException(504, "CORE_TIMEOUT", "Core timeout",
+                "The core did not answer in time; the outcome is not known. Query by reference before any retry.");
+    }
+}

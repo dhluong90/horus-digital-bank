@@ -27,6 +27,8 @@
     <module>experience/customer-bff</module>
     <module>experience/payments-bff</module>
     <module>platform/edge-gateway</module>
+    <module>adapters/core-acl</module>
+    <module>adapters/payment-hub-acl</module>
   </modules>
 
   <properties>

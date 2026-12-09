@@ -1,0 +1,82 @@
+package com.horus.bap.coreacl.adapter.in.web;
+
+import com.horus.bap.commons.web.Caller;
+import com.horus.bap.coreacl.application.port.in.CoreSimulatorControl;
+import java.util.List;
+import java.util.Map;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Control API of the {@code simulated} core, for tests and the demo script. It is not part of the {@code /core/v1}
+ * contract; it exists only when {@code acl.core.simulated.control-enabled=true} and needs {@code core:simulate}. Each call
+ * acts on the caller's tenant only.
+ */
+@RestController
+@ConditionalOnProperty(prefix = "acl.core.simulated", name = "control-enabled", havingValue = "true")
+class CoreSimulatorController {
+
+    private final CoreSimulatorControl control;
+
+    CoreSimulatorController(CoreSimulatorControl control) {
+        this.control = control;
+    }
+
+    record ModeDto(Boolean available, Boolean nativeIdempotency) {
+    }
+
+    record TimeoutDto(String when) {
+    }
+
+    record AccountDto(String status, List<String> restrictions, Long balanceMinor) {
+    }
+
+    @PutMapping("/core/v1/simulator/mode")
+    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    Map<String, String> mode(@RequestBody ModeDto body) {
+        String tenant = Caller.current().tenantId();
+        control.mode(tenant, body.available(), body.nativeIdempotency());
+        return Map.of("core", control.describe(tenant));
+    }
+
+    @PostMapping("/core/v1/simulator/next-place-timeout")
+    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    ResponseEntity<Void> nextPlaceTimesOut(@RequestBody TimeoutDto body) {
+        control.nextPlaceTimesOut(Caller.current().tenantId(), body.when());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/core/v1/simulator/holds/{holdId}:consume")
+    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    ResponseEntity<Void> consume(@PathVariable String holdId) {
+        control.consume(Caller.current().tenantId(), holdId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/core/v1/simulator/accounts/{accountId}")
+    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    ResponseEntity<Void> account(@PathVariable String accountId, @RequestBody AccountDto body) {
+        control.account(Caller.current().tenantId(), accountId, body.status(), body.restrictions(), body.balanceMinor());
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/core/v1/simulator")
+    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    Map<String, String> describe() {
+        return Map.of("core", control.describe(Caller.current().tenantId()));
+    }
+
+    @PostMapping("/core/v1/simulator:reset")
+    @PreAuthorize("hasAuthority('SCOPE_core:simulate')")
+    ResponseEntity<Void> reset() {
+        control.reset(Caller.current().tenantId());
+        return ResponseEntity.noContent().build();
+    }
+}
