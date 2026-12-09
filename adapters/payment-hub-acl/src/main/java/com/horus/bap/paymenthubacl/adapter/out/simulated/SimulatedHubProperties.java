@@ -21,13 +21,15 @@ import org.springframework.validation.annotation.Validated;
  * @param recallDelay       time before the scheme answers a recall request
  * @param proxyLookupTtl    how long a proxy lookup id stays valid
  * @param zone              the bank's time zone, for business dates and hub references
- * @param proxies           the seeded PayNow directory
+ * @param proxies           the seeded PayNow directory; registrations and the control API change it while it runs
+ * @param ownBankCode       the simulated bank's own participant code: a proxy registered through the hub is held there,
+ *                          and a seeded entry with any other code is held at another bank
  */
 @Validated
 @ConfigurationProperties("acl.payment-hub.simulated")
 public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold,
                                      Duration stepDelay, Duration lateDelay, Duration recallDelay, Duration proxyLookupTtl,
-                                     ZoneId zone, @Valid List<Proxy> proxies) {
+                                     ZoneId zone, @Valid List<Proxy> proxies, String ownBankCode) {
 
     public SimulatedHubProperties {
         statusPush = statusPush == null || statusPush;
@@ -39,6 +41,7 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
         proxyLookupTtl = proxyLookupTtl == null ? Duration.ofMinutes(5) : proxyLookupTtl;
         zone = zone == null ? ZoneId.of("Asia/Singapore") : zone;
         proxies = proxies == null ? List.of() : List.copyOf(proxies);
+        ownBankCode = ownBankCode == null || ownBankCode.isBlank() ? "HORUSSGSG" : ownBankCode;
     }
 
     /**

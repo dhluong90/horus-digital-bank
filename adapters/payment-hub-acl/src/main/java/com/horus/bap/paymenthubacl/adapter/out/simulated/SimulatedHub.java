@@ -64,11 +64,13 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     });
     private final Map<String, TenantHub> tenants = new ConcurrentHashMap<>();
     private final AtomicLong messages = new AtomicLong();
+    private final SimulatedProxyDirectory directory;
 
     public SimulatedHub(SimulatedHubProperties props, Supplier<HubInbound> inbound, Clock clock) {
         this.props = props;
         this.inbound = inbound;
         this.clock = clock;
+        this.directory = new SimulatedProxyDirectory(props.proxies(), props.ownBankCode(), clock);
     }
 
     private TenantHub hub(String tenantId) {
@@ -206,12 +208,25 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
 
     @Override
     public ProxyOutcome lookupProxy(String tenantId, ProxyQuery query) {
-        return props.proxies().stream()
-                .filter(p -> p.type().equals(query.proxyType()) && p.value().equals(query.proxyValue()))
-                .findFirst()
+        return directory.lookup(tenantId, query.proxyType(), query.proxyValue())
                 .<ProxyOutcome>map(p -> new ProxyResolved(Ulid.prefixed("plk"), p.maskedName(), p.bankCode(),
                         clock.instant().plus(props.proxyLookupTtl())))
                 .orElseGet(ProxyNotFound::new);
+    }
+
+    @Override
+    public RegistrationOutcome registerProxy(String tenantId, ProxyRegistrationRequest request) {
+        return directory.register(tenantId, request);
+    }
+
+    @Override
+    public List<ProxyRegistration> proxyRegistrations(String tenantId, String customerId) {
+        return directory.registrations(tenantId, customerId);
+    }
+
+    @Override
+    public RemovalOutcome removeProxy(String tenantId, String registrationId, String customerId) {
+        return directory.remove(tenantId, registrationId, customerId);
     }
 
     @Override
@@ -323,7 +338,13 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     @Override
+    public boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode) {
+        return directory.set(tenantId, proxyType, proxyValue, maskedName, bankCode);
+    }
+
+    @Override
     public void reset(String tenantId) {
+        directory.reset(tenantId);
         TenantHub old = tenants.remove(tenantId);
         if (old != null && old.window != null && old.window.closer != null) {
             old.window.closer.cancel(false);

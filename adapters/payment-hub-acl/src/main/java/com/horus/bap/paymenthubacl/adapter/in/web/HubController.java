@@ -9,12 +9,17 @@ import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.PaymentInstructionDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.PaymentOrderStatusDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ProxyLookupDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ProxyLookupRequestDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ProxyRegistrationDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ProxyRegistrationListDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ProxyRegistrationRequestDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.RecallDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.RecallRequestDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ServiceLevelAvailabilityDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.SubmitAckDto;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RecallAnswerView;
+import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RegistrationAnswer;
+import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RemovalAnswer;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.SubmitAnswer;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyQuery;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RecallRequest;
@@ -27,6 +32,7 @@ import java.util.Set;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -114,6 +120,42 @@ class HubController {
         }
         return ProxyLookupDto.of(hub.lookupProxy(Caller.current().tenantId(),
                 new ProxyQuery(body.proxyType(), body.proxyValue(), body.destinationCountry())));
+    }
+
+    @PostMapping("/hub/v1/proxy-registrations")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
+    ResponseEntity<?> registerProxy(@RequestHeader("Idempotency-Key") String key, @RequestBody ProxyRegistrationRequestDto body,
+                                    HttpServletRequest request) {
+        if (body == null) {
+            throw HubDtos.badRequest(List.of(new ProblemBody.Violation("body", "REQUIRED", "is required")));
+        }
+        RegistrationAnswer answer = hub.registerProxy(Caller.current().tenantId(), key, body.toDomain());
+        if (answer.status() == 201) {
+            return ResponseEntity.status(201)
+                    .header("Location", "/hub/v1/proxy-registrations/" + answer.registration().registrationId())
+                    .header("Idempotency-Replayed", String.valueOf(answer.replayed()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(ProxyRegistrationDto.of(answer.registration()));
+        }
+        return problem(HubProblemDto.of(answer.refusal(), request.getRequestURI()));
+    }
+
+    @GetMapping("/hub/v1/proxy-registrations")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
+    ProxyRegistrationListDto proxyRegistrations(@RequestParam(required = false) String customerId) {
+        return new ProxyRegistrationListDto(hub.proxyRegistrations(Caller.current().tenantId(), HubDtos.customerId(customerId))
+                .stream().map(ProxyRegistrationDto::of).toList());
+    }
+
+    @DeleteMapping("/hub/v1/proxy-registrations/{registrationId}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
+    ResponseEntity<?> removeProxy(@PathVariable String registrationId, @RequestParam(required = false) String customerId,
+                                  @RequestHeader("Idempotency-Key") String key, HttpServletRequest request) {
+        RemovalAnswer answer = hub.removeProxy(Caller.current().tenantId(), key, registrationId, HubDtos.customerId(customerId));
+        if (answer.status() == 204) {
+            return ResponseEntity.noContent().header("Idempotency-Replayed", String.valueOf(answer.replayed())).build();
+        }
+        return problem(HubProblemDto.of(answer.refusal(), request.getRequestURI()));
     }
 
     @GetMapping("/hub/v1/availability")

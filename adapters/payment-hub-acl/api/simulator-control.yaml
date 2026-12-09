@@ -97,6 +97,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Description'
+  /hub/v1/simulator/proxies:
+    put:
+      operationId: setHubProxy
+      tags: [simulator]
+      summary: Change the name or bank of a PayNow directory entry, or add one
+      description: |
+        The directory starts from the seed (`acl.payment-hub.simulated.proxies`) and changes with every
+        registration and removal on `/hub/v1/proxy-registrations`. This call changes an entry's masked name (and its
+        bank when `bankCode` is set), so the next `lookupProxy` disagrees with an earlier one and the channel's
+        `PROXY_LOOKUP_MISMATCH` stop can be shown. An unknown proxy is added and then needs `bankCode`. A registration
+        keeps its owner when renamed. `:reset` restores the seed.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Proxy'
+      responses:
+        '201':
+          description: The entry was added.
+        '204':
+          description: The entry was changed.
+        '400':
+          description: Bad proxy type, missing value or name, or a new entry without bankCode.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /hub/v1/simulator:
     get:
       operationId: describeHub
@@ -115,7 +145,7 @@ paths:
     post:
       operationId: resetHub
       tags: [simulator]
-      summary: Forget every order, script and window of the tenant and restore the default mode
+      summary: Forget every order, script and window of the tenant, restore the default mode and the seeded proxy directory
       security:
         - oidc: [svc:payment-hub-acl.simulate]
       responses:
@@ -209,6 +239,24 @@ components:
           enum: [ACK, EVENT, QUERY]
           default: ACK
           description: How PDNG shows - as the acknowledgement, as a pushed event after ACTC, or only in the status query.
+    Proxy:
+      type: object
+      required: [proxyType, proxyValue, maskedName]
+      properties:
+        proxyType:
+          type: string
+          enum: [MOBILE, NRIC, UEN, VPA, FOREIGN_MOBILE]
+        proxyValue:
+          type: string
+          maxLength: 64
+        maskedName:
+          type: string
+          maxLength: 140
+          description: The name lookups answer from now on, already masked, for example "T** W** M***".
+        bankCode:
+          type: string
+          maxLength: 11
+          description: The participant that holds the proxy; required for a new entry, unchanged when absent.
     Mode:
       type: object
       description: A missing field leaves the setting unchanged.

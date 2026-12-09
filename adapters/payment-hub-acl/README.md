@@ -13,6 +13,7 @@ The backend is chosen by the bank profile (`acl.paymentHub.backend`). The only b
 - **Statuses.** Every status the ACL learns becomes one event: the acknowledgement, a push, a poll and the query of a reconciliation all go through the inbox `pha_inbox` on the hub's message id. The same status learned twice under different ids becomes one event. Statuses are relayed in the order they arrive, never ranked; `payments` ranks them. The recorded last status never leaves a final status, except that `RETURNED` follows `ACSC`.
 - **Not found.** `NOT_FOUND` is final only after `validUntil` plus the clock-skew grace, and only when nothing was forwarded or the hub honours `validUntil` (capability 4). A final "not found" moves the submission to `NOT_RECEIVED`, which the poller no longer visits. With no record at all (`submissionSeen: false`) the answer is `final: false` and `payments` judges finality from its own `validUntil`.
 - **Hold.** When the submission names a channel hold, the acknowledgement says `holdConsumedByHub`: false means `payments` releases the hold once the hub accepts the order (capability 6a).
+- **PayNow proxies.** `payments` registers, lists and removes a customer's own MOBILE, NRIC or UEN on `/hub/v1/proxy-registrations` (idempotent, scope `write` to change, `read` to list). The ACL keeps no directory; the hub does. The simulated hub keeps one live directory per tenant: it starts from the seed (mobile `+6591112222` and `+6598765432`, UEN `201912345K`, NRIC `S1234567D`, all at other banks), a registration makes `lookupProxy` resolve the proxy to this bank (`own-bank-code`, default `HORUSSGSG`) with the holder's masked name, and a removal makes it `404` again. A proxy held here answers `422 PROXY_ALREADY_REGISTERED`, one held at another bank `422 PROXY_REGISTERED_AT_OTHER_BANK`, and a removal by another customer `422 PROXY_NOT_OWNED`. The control call `PUT /hub/v1/simulator/proxies` renames an entry so the next lookup disagrees with an earlier one; `:reset` restores the seed.
 - **Polling.** Each open order has a `next_poll_at`. Every `ACL_PAYMENT_HUB_POLL_INTERVAL` the poller claims up to `ACL_PAYMENT_HUB_POLL_BATCH` due orders with `FOR UPDATE SKIP LOCKED`, the earliest due order of every tenant first, moves their next poll and commits before it calls the hub. An order of a poll-only hub that learns nothing waits twice as long each time, up to `ACL_PAYMENT_HUB_POLL_MAX_INTERVAL`, so stuck orders never keep newer ones waiting. An order of a hub that pushes is polled only every `ACL_PAYMENT_HUB_PUSH_RECHECK`, as a safety net for a lost push.
 
 ## Run locally
@@ -58,4 +59,12 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H
        "creditor":{"kind":"ACCOUNT","accountId":"200-100777-3","bankCode":"DBSSSGSG","name":"Tan Mei Ling"}}' \
   http://localhost:8092/hub/v1/payment-orders
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8092/hub/v1/payment-orders/E2EDEMO1
+# Register Satish's mobile, look it up, then rename a seeded entry for the name-mismatch case
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H 'Idempotency-Key: reg-demo-1' \
+  -d '{"proxyType":"MOBILE","proxyValue":"+6591234567","customerId":"C-1001","accountId":"100-200001-1","accountHolderName":"Satish Kumar"}' \
+  http://localhost:8092/hub/v1/proxy-registrations
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"proxyType":"MOBILE","proxyValue":"+6591234567"}' http://localhost:8092/hub/v1/proxy-lookups
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"proxyType":"MOBILE","proxyValue":"+6591112222","maskedName":"T** W** L***"}' http://localhost:8092/hub/v1/simulator/proxies
 ```

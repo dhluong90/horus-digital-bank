@@ -42,6 +42,8 @@ tags:
     description: Recall requests for settled payments; the hub sends camt.056 and handles camt.029.
   - name: proxy-lookups
     description: PayNow and cross-border proxy resolution through the hub.
+  - name: proxy-registrations
+    description: PayNow proxies that customers of this bank link to their own accounts.
   - name: availability
     description: Whether the hub accepts submissions now, per service level, including stand-in (D-081).
 paths:
@@ -295,6 +297,154 @@ paths:
         - PROXY_LOOKUP_RATE_LIMITED
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
+  /hub/v1/proxy-registrations:
+    post:
+      operationId: registerProxy
+      tags:
+        - proxy-registrations
+      summary: Link a customer's PayNow proxy to one of their accounts
+      description: |
+        Registers a mobile number, NRIC/FIN or UEN of a customer of this bank in the scheme's directory, linked to
+        one of the customer's accounts. After it, `lookupProxy` by anyone resolves the proxy to this bank and the
+        holder's masked name. `customerId` is the bank's party id of the customer; `payments` takes it from the
+        customer's authenticated session, never from the app's request body, and has already checked that the
+        account and the proxy are the customer's own and that step-up passed. The ACL keeps no directory; the hub
+        does. A replay with the same key and body returns the first answer. A proxy can be linked once in the
+        whole scheme: held at this bank it is `PROXY_ALREADY_REGISTERED`, held at another participant it is
+        `PROXY_REGISTERED_AT_OTHER_BANK`, and the customer removes it there first.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.write
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyRegistrationRequest'
+      responses:
+        '201':
+          description: The proxy is linked; lookups resolve it from now on.
+          headers:
+            Location:
+              description: The registration, /hub/v1/proxy-registrations/{registrationId}.
+              schema:
+                type: string
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyRegistration'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - PROXY_ALREADY_REGISTERED
+        - PROXY_REGISTERED_AT_OTHER_BANK
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+    get:
+      operationId: listProxyRegistrations
+      tags:
+        - proxy-registrations
+      summary: List the proxies a customer has linked at this bank
+      description: The customer's active registrations, at most one per proxy, so the list is short and not paged.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.read
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        '200':
+          description: The customer's registrations; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyRegistrationList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/proxy-registrations/{registrationId}:
+    delete:
+      operationId: removeProxyRegistration
+      tags:
+        - proxy-registrations
+      summary: Remove a customer's PayNow proxy from the directory
+      description: |
+        Unlinks the proxy; lookups answer `PROXY_NOT_FOUND` from then on. Only the customer who registered it may
+        remove it (`PROXY_NOT_OWNED` otherwise). A replay with the same key returns the first answer; a new key
+        for a registration already removed answers `404 PROXY_REGISTRATION_NOT_FOUND`.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.write
+      parameters:
+        - name: registrationId
+          in: path
+          required: true
+          description: Registration id returned by registerProxy.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - PROXY_REGISTRATION_NOT_FOUND
+        - PROXY_NOT_OWNED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
   /hub/v1/availability:
     get:
       operationId: getHubAvailability
@@ -341,7 +491,7 @@ components:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
             svc:payment-hub-acl.read: Query status, recalls, proxies and availability
-            svc:payment-hub-acl.write: Submit payment orders and recall requests
+            svc:payment-hub-acl.write: Submit payment orders and recall requests; register and remove proxies
   headers:
     IdempotencyReplayed:
       description: true when the answer is the stored answer of an earlier call with the same key.
@@ -357,6 +507,15 @@ components:
         type: string
         minLength: 1
         maxLength: 35
+    CustomerId:
+      name: customerId
+      in: query
+      required: true
+      description: The bank's party id of the customer, from the customer's authenticated session in `payments`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -386,7 +545,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem404:
-      description: Not found in this tenant (PAYMENT_ORDER_NOT_FOUND, RECALL_NOT_FOUND, PROXY_NOT_FOUND).
+      description: Not found in this tenant (PAYMENT_ORDER_NOT_FOUND, RECALL_NOT_FOUND, PROXY_NOT_FOUND, PROXY_REGISTRATION_NOT_FOUND).
       content:
         application/problem+json:
           schema:
@@ -409,6 +568,9 @@ components:
         VALID_UNTIL_PASSED: the submission reached the ACL or the hub after `validUntil` and was not sent.
         IDEMPOTENCY_KEY_REUSE_MISMATCH, SERVICE_LEVEL_NOT_SUPPORTED, RECALL_NOT_ALLOWED,
         CAPABILITY_NOT_SUPPORTED: as named.
+        PROXY_ALREADY_REGISTERED: the proxy is already linked at this bank, to this customer or another.
+        PROXY_REGISTERED_AT_OTHER_BANK: the proxy is linked at another participant bank; the customer removes it
+        there first (`bankCode` is not disclosed). PROXY_NOT_OWNED: the registration belongs to another customer.
       content:
         application/problem+json:
           schema:
@@ -875,6 +1037,88 @@ components:
           type: string
           format: date-time
           description: After this the submission must quote a new lookup.
+    ProxyRegistrationRequest:
+      type: object
+      required:
+        - proxyType
+        - proxyValue
+        - customerId
+        - accountId
+        - accountHolderName
+      properties:
+        proxyType:
+          $ref: '#/components/schemas/RegistrableProxyType'
+        proxyValue:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: MOBILE in E.164 (+6591234567), NRIC/FIN as nine characters (S1234567D), UEN as issued.
+        customerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The bank's party id of the customer, from the authenticated session in `payments`.
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer's account at this bank that receives PayNow credits to the proxy.
+        accountHolderName:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: The holder's name; the scheme masks it for lookups.
+      example:
+        proxyType: MOBILE
+        proxyValue: '+6591234567'
+        customerId: C-1001
+        accountId: 100-200001-1
+        accountHolderName: Satish Kumar
+    RegistrableProxyType:
+      type: string
+      description: The proxies a customer of this bank can link domestically.
+      enum:
+        - MOBILE
+        - NRIC
+        - UEN
+    ProxyRegistration:
+      type: object
+      required:
+        - registrationId
+        - proxyType
+        - proxyValue
+        - customerId
+        - accountId
+        - maskedName
+        - registeredAt
+      properties:
+        registrationId:
+          type: string
+        proxyType:
+          $ref: '#/components/schemas/RegistrableProxyType'
+        proxyValue:
+          type: string
+        customerId:
+          type: string
+        accountId:
+          type: string
+        maskedName:
+          type: string
+          description: The name a payer sees when the proxy is looked up.
+          example: S***** K****
+        registeredAt:
+          type: string
+          format: date-time
+    ProxyRegistrationList:
+      type: object
+      required:
+        - registrations
+      properties:
+        registrations:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/ProxyRegistration'
     HubAvailability:
       type: object
       required:

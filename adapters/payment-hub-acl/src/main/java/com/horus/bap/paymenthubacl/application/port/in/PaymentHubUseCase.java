@@ -2,6 +2,8 @@ package com.horus.bap.paymenthubacl.application.port.in;
 
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Availability;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyQuery;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistration;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistrationRequest;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyResolved;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RecallRequest;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
@@ -25,6 +27,12 @@ public interface PaymentHubUseCase {
 
     List<Availability> availability(String tenantId);
 
+    RegistrationAnswer registerProxy(String tenantId, String idempotencyKey, ProxyRegistrationRequest request);
+
+    List<ProxyRegistration> proxyRegistrations(String tenantId, String customerId);
+
+    RemovalAnswer removeProxy(String tenantId, String idempotencyKey, String registrationId, String customerId);
+
     /** Polls the hub for open orders when the backend does not push statuses. Returns the number of new statuses. */
     int pollOpenOrders();
 
@@ -42,6 +50,14 @@ public interface PaymentHubUseCase {
 
     /** Exactly one of {@code ack} and {@code refusal} is set; {@code status} is 202 or 422. */
     record SubmitAnswer(int status, SubmitAck ack, HubRefusal refusal, boolean replayed) {
+    }
+
+    /** {@code status} is 201 with {@code registration}, or 422 with {@code refusal}. */
+    record RegistrationAnswer(int status, ProxyRegistration registration, HubRefusal refusal, boolean replayed) {
+    }
+
+    /** {@code status} is 204, or 422 with {@code refusal}. */
+    record RemovalAnswer(int status, HubRefusal refusal, boolean replayed) {
     }
 
     record RecallAnswerView(int status, RecallView recall, HubRefusal refusal, boolean replayed) {
