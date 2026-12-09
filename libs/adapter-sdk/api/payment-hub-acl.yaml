@@ -758,6 +758,12 @@ components:
           type: integer
           format: int64
           description: The hub's sequence for this order's statuses, when the hub gives one; used to drop stale statuses.
+        holdConsumedByHub:
+          type: boolean
+          description: |
+            Same meaning as on `SubmitAcknowledgement`. Present only when the submission carried `holdReference` and the hub
+            has the order (any status other than `NOT_FOUND`). Lets the caller decide after a status query or a replay
+            whether it must release the channel hold through `core-acl` (#277).
       example:
         paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
         endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF

@@ -303,7 +303,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         Optional<Submission> seen = log.findByEndToEndId(tenantId, endToEndId);
         if (seen.isEmpty()) {
             // Nothing was forwarded; only the caller knows its validUntil, so the ACL does not call this final.
-            return new OrderStatus(null, endToEndId, null, null, HubStatus.NOT_FOUND, false, false, null, null, null, now, null);
+            return new OrderStatus(null, endToEndId, null, null, HubStatus.NOT_FOUND, false, false, null, null, null, now, null, null);
         }
         Submission sub = seen.get();
         if (sub.nothingForwarded()) {
@@ -314,7 +314,8 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         if (found.isPresent()) {
             HubOrderStatus st = found.get();
             return new OrderStatus(sub.paymentId(), endToEndId, sub.uetr(), st.hubReference(), st.status(), st.status().isFinal(), true,
-                    ReasonCodes.canonical(st.isoReasonCode()), st.isoReasonCode(), sub.validUntil(), st.statusAt(), st.hubSequence());
+                    ReasonCodes.canonical(st.isoReasonCode()), st.isoReasonCode(), sub.validUntil(), st.statusAt(), st.hubSequence(),
+                    holdConsumedByHub(tenantId, sub.holdReference()));
         }
         return notFound(sub, declaredNotReceived || notFoundIsFinal(sub, now), now);
     }
@@ -331,7 +332,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
 
     private static OrderStatus notFound(Submission sub, boolean isFinal, Instant now) {
         return new OrderStatus(sub.paymentId(), sub.endToEndId(), sub.uetr(), sub.hubReference(), HubStatus.NOT_FOUND, isFinal, true,
-                isFinal ? ReasonCodes.NOT_RECEIVED_BY_HUB : null, null, sub.validUntil(), now, null);
+                isFinal ? ReasonCodes.NOT_RECEIVED_BY_HUB : null, null, sub.validUntil(), now, null, null);
     }
 
     private Optional<HubOrderStatus> queryHub(String tenantId, String endToEndId) {
@@ -385,6 +386,9 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         data.put("hubMessageId", m.hubMessageId());
         putIfSet(data, "hubSequence", m.hubSequence());
         data.put("statusAt", m.statusAt().toString());
+        if (m.status() == HubStatus.ACCP || m.status() == HubStatus.PDNG) {
+            putIfSet(data, "holdConsumedByHub", holdConsumedByHub(tenantId, sub.holdReference()));
+        }
         if (m.returnedAmount() != null) {
             data.put("returnedAmount", Map.of("currency", m.returnedAmount().currency().getCurrencyCode(),
                     "amountMinor", m.returnedAmount().minorUnits()));
