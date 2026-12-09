@@ -293,9 +293,10 @@ sequenceDiagram
 | `AUTHORISED` | hub accepts (`ACCP`) | `ROUTED` | `routed` |
 | `AUTHORISED`, `UNKNOWN` | hub reports pending (`PDNG`): acknowledgement, event or query | `ROUTED`, `hubPending` set | `routed`, `hub-pending` |
 | `ROUTED` | hub reports pending (`PDNG`) | `ROUTED`, `hubPending` set | `hub-pending` |
+| `ROUTED` with `hubPending` | stand-in deadline passed after one re-arm, still `PDNG` | `ROUTED`, `hubPending` kept | none (repair case `ESCALATED` opened by the process) |
 | `ROUTED` with `hubPending` | hub releases it (`ACCP`) | `ROUTED`, `hubPending` cleared | `hub-resumed` |
 | `AUTHORISED` | hub refuses at submission | `FAILED` | `failed` |
-| `AUTHORISED`, `ROUTED`, `SENT` | no answer after the queries (while `hubPending`: after the stand-in deadline) | `UNKNOWN` | `status-unknown` |
+| `AUTHORISED`, `ROUTED`, `SENT` | no answer after the queries (not while `hubPending`: a pending order stays `ROUTED` and escalates) | `UNKNOWN` | `status-unknown` |
 | `ROUTED`, `UNKNOWN` | hub in settlement (`ACSP`) | `SENT` | `sent` |
 | `UNKNOWN` | hub says accepted, not yet in settlement | `ROUTED` | `routed` |
 | `ROUTED`, `SENT`, `UNKNOWN` | hub settled (`ACSC`) | `SETTLED` | `settled` |
@@ -379,7 +380,7 @@ sequenceDiagram
     PAY--)PP: payments.order.failed.v1, compensation runs
   else stand-in deadline passes with no further status
     PP->>PAY: status query, key pay_1 status n
-    Note over PP: still PDNG re-arms the stand-in deadline once, then UNKNOWN and repair as in 4.3
+    Note over PP: still PDNG re-arms the stand-in deadline once, then the order stays ROUTED with hubPending and an ESCALATED repair case opens (stuck at the hub); it does not go to UNKNOWN, because the hub has confirmed it holds the order
   end
 ```
 
@@ -404,7 +405,7 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 | `payments.order.pending-auth.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Step-up needed |
 | `payments.order.signed.v1` (rename of today's `payment.authorised` message) | `payments` | `payment-process` | `payments.events.v1` | `tenantId:paymentId` | Customer signed with step-up |
 | `payments.order.expired.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Step-up window passed |
-| `payments.order.authorised.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Controls passed, optional hold placed |
+| `payments.order.authorised.v2` (contract of 9 Dec 2026: `authorised.v1` already means "customer signed" and keeps that meaning in parallel with `signed.v1` until `payment-process` moves; AP-22) | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Controls passed, optional hold placed |
 | `payments.order.routed.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub accepted (`ACCP`) or pending (`PDNG`); carries `hubPending` |
 | `payments.order.hub-pending.v1` (new) | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub pending (`PDNG`); the process swaps the status timer for the stand-in deadline; app shows "queued by your bank" |
 | `payments.order.hub-resumed.v1` (new) | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub released a pending order (`ACCP` after `PDNG`); the process re-arms the status timer |
@@ -446,12 +447,12 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 | Status timer, `HIGH_VALUE` (MEPS+) | 30 minutes, then 3 queries 5 minutes apart | `UNKNOWN` |
 | Status timer, `GIRO` | End of the execution date's GIRO cycle | Query, then `UNKNOWN` |
 | Status timer, `SWIFT` | 2 business days | Query, then `UNKNOWN` |
-| Stand-in deadline while `hubPending` (`PDNG`) | End of the bank's published close-of-business window plus 30 minutes; 4 hours if the window is not published | Query; still `PDNG` re-arms once, then `UNKNOWN` |
+| Stand-in deadline while `hubPending` (`PDNG`) | End of the bank's published close-of-business window plus 30 minutes; 4 hours if the window is not published | Query; still `PDNG` re-arms once, then the order stays `ROUTED` with `hubPending` and a repair case `ESCALATED` (raise to the bank) opens; never `UNKNOWN` |
 | `validUntil` on the submission, a receipt deadline | `INSTANT` 15 minutes; `XB_PAYNOW` 15 minutes and never later than the FX quote's expiry; `HIGH_VALUE`, `GIRO`, `SWIFT` the cut-off of the requested execution date for that service level (and for `SWIFT` never later than the FX quote's expiry) | The ACL sends nothing after it. Where the backend honours it, "not found" after it plus the grace is final: `FAILED`, reason `NOT_RECEIVED_BY_HUB`. Otherwise "not found" is never final |
 | Clock-skew grace on `validUntil` | 60 s; the hub's clock where it reports one | "Not found" is read only after `validUntil` plus the grace |
 | UNKNOWN resolution deadline | `INSTANT` 30 minutes; `XB_PAYNOW` 60 minutes; `HIGH_VALUE` end of the business day; `GIRO` T+1 business day; `SWIFT` 5 business days. Always later than `validUntil` plus the grace | Four-eyes repair item; T+1 status matching |
 | Step-up | 300 s | `EXPIRED` |
-| Channel hold expiry at the core (pattern B) | Longer than the resolution deadline | Register sweep releases holds of terminal orders |
+| Channel hold expiry at the core (pattern B) | Longer than both the resolution deadline and 2 x `hubPendingDeadline` (the stand-in wait with its one re-arm); a tenant may not set it shorter | Register sweep releases holds of terminal orders |
 
 ## 7. What this changes in the ACL contract
 
