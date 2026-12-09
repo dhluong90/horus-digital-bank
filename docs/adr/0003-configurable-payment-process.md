@@ -23,7 +23,7 @@ Every payment runs as an instance of a BPMN definition in `payment-process`. The
 ## Consequences
 - Easier:
   - A new Singapore type (for example FAST by account) is activated with no build.
-  - A different market's rails need new rail adapters and rule rows, with the same stages.
+  - A different market's rails need new rail adapters and rule rows, with the same stages. _Amended by ADR-0008 (8 Dec 2026): a different bank's payment hub needs a new hub adapter; a different market needs new rule rows and service levels._
   - Every decision ("why this rail, why step-up, why held") is in the decision log with its version.
   - One `uetr` traces the payment across all layers.
 - Harder:

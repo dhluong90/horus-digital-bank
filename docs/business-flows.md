@@ -2,6 +2,8 @@
 
 _Status: draft for review, 26 Nov 2026. Scope per the product owner's decisions D-004, D-008, D-009 and D-011: internal funds transfer (POC), proxy payment via PayNow over FAST, and bill payment added by configuration; one `payment-order` definition (D-036); a licensed bank on its own core (model E) with a mock core, mock FAST, mock PayNow directory and mock biller registry; PWA customer channel and a back-office channel (maker-checker in the Horus cockpit). Builds on [payments-singapore.md](architecture/payments-singapore.md), [ADR-0003](adr/0003-configurable-payment-process.md) and [ADR-0004](adr/0004-sub-ledger-and-core-adapter.md). Amounts are SGD in minor units (`50000` = SGD 500.00). Facts from memory are marked [VERIFY]; [A] is an assumption._
 
+> **Superseded in part (8 and 9 Dec 2026).** ADR-0008 hands execution to the bank's payment hub, and D-080 drops the Ledger: the Ledger lanes and posting tables below describe the 26 Nov 2026 design. The current flows (hub hand-off, reject and compensation, UNKNOWN, optional channel hold through `core-acl`) are in the [payment flow design](architecture/payment-flow-design.md).
+
 
 All commands are asynchronous (202 plus a status resource, outcome pushed to the PWA); login and step-up are the only synchronous steps. The process talks to the Ledger only; the Ledger reaches the core through its adapter (ADR-0004).
 

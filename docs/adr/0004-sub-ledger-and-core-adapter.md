@@ -1,6 +1,6 @@
 # ADR-0004: Ledger as sub-ledger beside the core, one core adapter per core family
 
-- Status: Proposed
+- Status: Proposed; amended and under review by [ADR-0008](0008-channel-stops-at-payment-hub.md) (D-076, D-077, 8 Dec 2026). Rail clearing, settlement, GL batches and the three reconciliation matches leave the digital bank; whether the Ledger keeps holds at all is ADR-0008 Q1 (proposed: drop the sub-ledger, keep a thin register in `payments`, park this design for model F).
 - Date: 2026-11-26
 - Deciders: product owner (decides), architecture (proposes)
 - Scope: the Ledger product, `services/reconciliation`, `adapters/core-*`, `libs/adapter-sdk`
