@@ -1,0 +1,54 @@
+package com.horus.bap.paymenthubacl.application.port.in;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The control API of the {@code simulated} hub backend: tests and demos script hub behaviour per end-to-end id or per
+ * time window. It exists only when the backend is {@code simulated} and the control switch is on; no bank profile
+ * turns it on.
+ */
+public interface HubSimulatorControl {
+
+    /** Scripts what the hub does with the next submission of this end-to-end id. */
+    void script(String tenantId, Script script);
+
+    /**
+     * Opens an end-of-day window: availability answers {@code state}, and orders submitted in it are held pending until
+     * it closes. {@code pendingAs} says how the hub shows {@code PDNG}: ACK (the acknowledgement is PDNG), EVENT (ACTC,
+     * then a pushed PDNG) or QUERY (ACTC, then PDNG only in the status query answer).
+     */
+    void openWindow(String tenantId, String state, Set<String> serviceLevels, Duration duration, String pendingAs);
+
+    /** Closes the window now and releases the held orders. Returns how many were released. */
+    int closeWindow(String tenantId);
+
+    /**
+     * Sets the hub's capabilities; a null leaves one unchanged. Poll-only ({@code statusPush=false}), "does not honour
+     * {@code validUntil}", "cannot consume hold".
+     */
+    void mode(String tenantId, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold);
+
+    /** The hub's current capabilities and window, for the demo script. */
+    String describe(String tenantId);
+
+    /** Forgets every order, script and window of the tenant and restores the default mode. */
+    void reset(String tenantId);
+
+    /**
+     * @param endToEndId   the order the script applies to
+     * @param scenario     SETTLE, REJECT_AT_SUBMIT, REJECT_AFTER_ACCEPT, LATE_STATUS, LOST_STATUS, DUPLICATE_STATUS,
+     *                     OUT_OF_ORDER, TIMEOUT_RECEIVED, NOT_RECEIVED, LANDS_LATE (a timed-out submission that reaches the hub after
+     *                     {@code delay}; dropped there if the hub honours validUntil and it has passed), UNAVAILABLE,
+     *                     RETURN_AFTER_SETTLEMENT
+     * @param isoReasonCode for rejects, returns and rejected recalls; the scenario default when null
+     * @param delay        for LATE_STATUS, how long the final status waits; for returns, the wait after settlement
+     * @param sequence     the statuses pushed after the acknowledgement (or after a window releases the order), in
+     *                     order; replaces the scenario's own steps; for OUT_OF_ORDER the default is ACCP, ACSC, ACSP
+     * @param recallAnswer ACCEPTED (default) or REJECTED, the answer to a recall request on this order
+     */
+    record Script(String endToEndId, String scenario, String isoReasonCode, Duration delay, List<String> sequence,
+                  String recallAnswer) {
+    }
+}

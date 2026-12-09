@@ -1,0 +1,434 @@
+package com.horus.bap.paymenthubacl;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.atlassian.oai.validator.OpenApiInteractionValidator;
+import com.atlassian.oai.validator.report.LevelResolver;
+import com.atlassian.oai.validator.report.ValidationReport;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/**
+ * The control cases of payment flow design 7.8 and ADR-0008 against the {@code simulated} hub, a real PostgreSQL and the
+ * {@code payment-hub-acl} contract. Each test runs as its own tenant, so the in-memory hubs never share state.
+ */
+@SpringBootTest(properties = {
+        "horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
+        "acl.payment-hub.backend=simulated", "acl.payment-hub.valid-until-grace=1s", "acl.payment-hub.poll-interval=200ms",
+        "acl.payment-hub.simulated.control-enabled=true", "acl.payment-hub.simulated.step-delay=100ms",
+        "acl.payment-hub.simulated.late-delay=1500ms", "acl.payment-hub.simulated.recall-delay=200ms"})
+@AutoConfigureMockMvc
+class PaymentHubAclTest {
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=payment_hub");
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @TestConfiguration
+    static class Security {
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return token -> {
+                throw new IllegalStateException("tests use the jwt() post processor");
+            };
+        }
+    }
+
+    static final String SPEC = "../../libs/adapter-sdk/api/payment-hub-acl.yaml";
+    static final Duration WAIT = Duration.ofSeconds(10);
+
+    /**
+     * HubProblem is {@code allOf: [Problem, {reasonCode, isoReasonCode, hubReference}]}. The validator checks each part of
+     * an allOf on its own with additionalProperties injected as false, so a valid HubProblem fails on the other part's
+     * fields. 422 bodies are therefore checked with that one rule off; every other response is checked strictly.
+     */
+    static final OpenApiInteractionValidator HUB_PROBLEM = OpenApiInteractionValidator.createForSpecificationUrl(SPEC)
+            .withLevelResolver(LevelResolver.create()
+                    .withLevel("validation.response.body.schema.additionalProperties", ValidationReport.Level.IGNORE).build())
+            .build();
+
+    static ResultMatcher contract() {
+        return result -> (result.getResponse().getStatus() == 422 ? openApi().isValid(HUB_PROBLEM) : openApi().isValid(SPEC))
+                .match(result);
+    }
+    static final AtomicInteger SEQ = new AtomicInteger();
+
+    static final String ACK = "payment-hub.payment.acknowledged.v1";
+    static final String ACCEPTED = "payment-hub.payment.accepted.v1";
+    static final String PENDING = "payment-hub.payment.pending.v1";
+    static final String SENT = "payment-hub.payment.sent.v1";
+    static final String SETTLED = "payment-hub.payment.settled.v1";
+    static final String REJECTED = "payment-hub.payment.rejected.v1";
+    static final String RETURNED = "payment-hub.payment.returned.v1";
+    static final String RECALL_ANSWERED = "payment-hub.recall.answered.v1";
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcClient jdbc;
+
+    String tenant;
+    String paymentId;
+    String e2e;
+    Instant validUntil;
+
+    @BeforeEach
+    void freshBank() {
+        int n = SEQ.incrementAndGet();
+        tenant = "bank-t" + n + "-" + UUID.randomUUID().toString().substring(0, 6);
+        paymentId = "pmt_01JD00000000000000000000%02d".formatted(n);
+        e2e = "E2E01JD00000000000000000%04d".formatted(n);
+        validUntil = Instant.now().plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    }
+
+    // ---- helpers ------------------------------------------------------------------------------------------------
+
+    static RequestPostProcessor payments(String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_hub:write"),
+                new SimpleGrantedAuthority("SCOPE_hub:read"));
+    }
+
+    static RequestPostProcessor operator(String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_hub:simulate"));
+    }
+
+    /** SGD 125.00 from Satish's account to Tan Mei Ling's PayNow proxy, the rule-card example. */
+    static String instruction(String paymentId, String e2e, Instant validUntil, long minor) {
+        return """
+                {"paymentId":"%s","endToEndId":"%s","uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","serviceLevel":"INSTANT",
+                 "amount":{"currency":"SGD","amountMinor":%d},"validUntil":"%s",
+                 "debtor":{"accountId":"100-200001-1","name":"Satish Kumar"},
+                 "creditor":{"kind":"ACCOUNT","accountId":"200-100777-3","bankCode":"DBSSSGSG","name":"Tan Mei Ling"},
+                 "remittanceInformation":"Dinner","holdReference":"HLD-0001"}"""
+                .formatted(paymentId, e2e, minor, validUntil);
+    }
+
+    ResultActions submit(String key, Instant validUntil, long minor) throws Exception {
+        return mvc.perform(post("/hub/v1/payment-orders").with(payments(tenant)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(instruction(paymentId, e2e, validUntil, minor)))
+                .andExpect(contract());
+    }
+
+    ResultActions submit() throws Exception {
+        return submit(paymentId, validUntil, 12500);
+    }
+
+    void script(String json) throws Exception {
+        mvc.perform(post("/hub/v1/simulator/scripts").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isNoContent());
+    }
+
+    void mode(String json) throws Exception {
+        mvc.perform(put("/hub/v1/simulator/mode").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isOk());
+    }
+
+    ResultActions query() throws Exception {
+        return mvc.perform(get("/hub/v1/payment-orders/" + e2e).with(payments(tenant))).andExpect(status().isOk())
+                .andExpect(contract());
+    }
+
+    List<String> events() {
+        return jdbc.sql("SELECT event_type FROM pha_outbox WHERE tenant_id = ? ORDER BY created_at, id").param(tenant)
+                .query(String.class).list();
+    }
+
+    int count(String sql) {
+        return jdbc.sql(sql).param(tenant).query(Integer.class).single();
+    }
+
+    void awaitEvents(String... types) {
+        await().atMost(WAIT).untilAsserted(() -> assertThat(events()).containsExactly(types));
+    }
+
+    // ---- control cases ------------------------------------------------------------------------------------------
+
+    @Test
+    void anUnscriptedOrderSettlesWithOneEventPerHubStatus() throws Exception {
+        submit().andExpect(status().isAccepted()).andExpect(jsonPath("$.ackStatus").value("ACTC"))
+                .andExpect(jsonPath("$.hubReference").exists())
+                .andExpect(header().string("Location", "/hub/v1/payment-orders/" + e2e))
+                .andExpect(header().string("Idempotency-Replayed", "false"));
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.final").value(true));
+        assertThat(jdbc.sql("SELECT payload->>'source' FROM pha_outbox WHERE tenant_id = ? LIMIT 1").param(tenant)
+                .query(String.class).single()).isEqualTo("/horus/dbk/payment-hub-acl");
+    }
+
+    @Test
+    void aRejectAtSubmissionIsAFinal422WithTheIsoCodeAndNoEvent() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"REJECT_AT_SUBMIT\",\"isoReasonCode\":\"AM04\"}".formatted(e2e));
+        submit().andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("HUB_REJECTED"))
+                .andExpect(jsonPath("$.isoReasonCode").value("AM04")).andExpect(jsonPath("$.reasonCode").value("INSUFFICIENT_FUNDS"));
+        submit().andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.isoReasonCode").value("AM04"));
+        assertThat(events()).isEmpty();
+    }
+
+    @Test
+    void aRejectAfterAcceptanceArrivesAsARejectedEventWithItsIsoCode() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"REJECT_AFTER_ACCEPT\",\"isoReasonCode\":\"AC04\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, REJECTED);
+        assertThat(jdbc.sql("SELECT payload->'data'->>'reasonCode' FROM pha_outbox WHERE tenant_id = ? AND event_type = ?")
+                .param(tenant).param(REJECTED).query(String.class).single()).isEqualTo("CREDITOR_ACCOUNT_CLOSED");
+        query().andExpect(jsonPath("$.hubStatus").value("RJCT")).andExpect(jsonPath("$.final").value(true));
+    }
+
+    @Test
+    void aLateFinalStatusStillArrivesAfterTheChannelHasStoppedWaiting() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"LATE_STATUS\",\"delaySeconds\":2}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT);
+        query().andExpect(jsonPath("$.final").value(false));
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+    }
+
+    @Test
+    void aLostStatusIsRecoveredByTheStatusQuery() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"LOST_STATUS\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT);
+        await().atMost(WAIT).untilAsserted(() -> query().andExpect(jsonPath("$.hubStatus").value("ACSC"))
+                .andExpect(jsonPath("$.final").value(true)));
+        assertThat(events()).doesNotContain(SETTLED);
+    }
+
+    @Test
+    void aDuplicatePushBecomesOneEvent() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"DUPLICATE_STATUS\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        Thread.sleep(300); // the second copies are delivered right after the first
+        assertThat(events()).containsExactly(ACK, ACCEPTED, SENT, SETTLED);
+        assertThat(count("SELECT count(*) FROM pha_inbox WHERE tenant_id = ?")).isEqualTo(4);
+    }
+
+    @Test
+    void outOfOrderStatusesAreRelayedAsTheyComeAndTheQueryShowsTheStatusOfRecord() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"OUT_OF_ORDER\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SETTLED, SENT);
+        query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.final").value(true));
+    }
+
+    @Test
+    void aSubmitThatTimesOutButWasReceivedIsReconciledByQueryNeverResent() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"TIMEOUT_RECEIVED\"}".formatted(e2e));
+        submit().andExpect(status().isGatewayTimeout()).andExpect(jsonPath("$.code").value("HUB_TIMEOUT"));
+        submit().andExpect(status().isAccepted()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(jsonPath("$.hubReference").exists());
+        awaitEvents(ACCEPTED, SENT, SETTLED);
+        assertThat(count("SELECT count(*) FROM pha_message_log WHERE tenant_id = ? AND kind = 'SUBMIT'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pha_message_log WHERE tenant_id = ? AND kind = 'RECONCILED'")).isEqualTo(1);
+    }
+
+    @Test
+    void notFoundBecomesFinalOnlyAfterValidUntilPlusGraceWhenTheHubHonoursIt() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"NOT_RECEIVED\"}".formatted(e2e));
+        validUntil = Instant.now().plusSeconds(1);
+        submit(paymentId, validUntil, 12500).andExpect(status().isGatewayTimeout());
+        query().andExpect(jsonPath("$.hubStatus").value("NOT_FOUND")).andExpect(jsonPath("$.submissionSeen").value(true))
+                .andExpect(jsonPath("$.final").value(false));
+        Thread.sleep(Duration.between(Instant.now(), validUntil.plusSeconds(1).plusMillis(200)).toMillis());
+        query().andExpect(jsonPath("$.final").value(true)).andExpect(jsonPath("$.reasonCode").value("NOT_RECEIVED_BY_HUB"));
+        submit(paymentId, validUntil, 12500).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALID_UNTIL_PASSED"))
+                .andExpect(jsonPath("$.reasonCode").value("NOT_RECEIVED_BY_HUB"));
+        assertThat(events()).isEmpty();
+    }
+
+    @Test
+    void notFoundIsNeverFinalWhenTheHubDoesNotHonourValidUntilBecauseTheOrderCanStillLand() throws Exception {
+        mode("{\"honoursValidUntil\":false}");
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"LANDS_LATE\",\"delaySeconds\":3}".formatted(e2e));
+        validUntil = Instant.now().plusSeconds(1);
+        submit(paymentId, validUntil, 12500).andExpect(status().isGatewayTimeout());
+        Thread.sleep(Duration.between(Instant.now(), validUntil.plusSeconds(1).plusMillis(200)).toMillis());
+        query().andExpect(jsonPath("$.hubStatus").value("NOT_FOUND")).andExpect(jsonPath("$.final").value(false));
+        awaitEvents(ACCEPTED, SENT, SETTLED); // it landed after validUntil and settled
+    }
+
+    @Test
+    void aLateLandingIsDroppedByAHubThatHonoursValidUntil() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"LANDS_LATE\",\"delaySeconds\":2}".formatted(e2e));
+        validUntil = Instant.now().plusSeconds(1);
+        submit(paymentId, validUntil, 12500).andExpect(status().isGatewayTimeout());
+        Thread.sleep(Duration.between(Instant.now(), validUntil.plusSeconds(1).plusMillis(1200)).toMillis());
+        query().andExpect(jsonPath("$.hubStatus").value("NOT_FOUND")).andExpect(jsonPath("$.final").value(true));
+        assertThat(events()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACK", "EVENT", "QUERY"})
+    void pendingDuringEndOfDayIsFollowedByEveryLaterStatus(String pendingAs) throws Exception {
+        mvc.perform(post("/hub/v1/simulator/windows").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"state\":\"STAND_IN\",\"serviceLevels\":[\"INSTANT\"],\"durationSeconds\":600,\"pendingAs\":\"%s\"}"
+                                .formatted(pendingAs)))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/hub/v1/availability?serviceLevel=INSTANT").with(payments(tenant))).andExpect(status().isOk())
+                .andExpect(contract()).andExpect(jsonPath("$.serviceLevels[0].state").value("STAND_IN"));
+        submit().andExpect(status().isAccepted()).andExpect(jsonPath("$.ackStatus").value("ACK".equals(pendingAs) ? "PDNG" : "ACTC"));
+        List<String> pending = switch (pendingAs) {
+            case "ACK" -> List.of(PENDING);
+            case "EVENT" -> List.of(ACK, PENDING);
+            default -> List.of(ACK);
+        };
+        awaitEvents(pending.toArray(String[]::new));
+        // A stuck PDNG stays pending and never final: the order stays ROUTED in payments.
+        query().andExpect(jsonPath("$.hubStatus").value("PDNG")).andExpect(jsonPath("$.final").value(false));
+        mvc.perform(delete("/hub/v1/simulator/windows").with(operator(tenant))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.released").value(1));
+        List<String> all = new java.util.ArrayList<>(pending);
+        all.addAll(List.of(ACCEPTED, SENT, SETTLED));
+        awaitEvents(all.toArray(String[]::new));
+    }
+
+    @Test
+    void pendingCanEndInAReject() throws Exception {
+        mvc.perform(post("/hub/v1/simulator/windows").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"state\":\"QUEUING\",\"durationSeconds\":600,\"pendingAs\":\"ACK\"}")).andExpect(status().isNoContent());
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"SETTLE\",\"sequence\":[\"ACCP\",\"RJCT\"],\"isoReasonCode\":\"AC06\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted()).andExpect(jsonPath("$.ackStatus").value("PDNG"));
+        mvc.perform(delete("/hub/v1/simulator/windows").with(operator(tenant))).andExpect(status().isOk());
+        awaitEvents(PENDING, ACCEPTED, REJECTED);
+    }
+
+    @Test
+    void aClosedHubAnswers503AndTheSameKeyMayBeRetried() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"UNAVAILABLE\"}".formatted(e2e));
+        submit().andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("HUB_UNAVAILABLE"));
+        submit().andExpect(status().isAccepted()).andExpect(header().string("Idempotency-Replayed", "false"));
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+    }
+
+    @Test
+    void aReturnAfterSettlementCarriesTheReturnedAmount() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"RETURN_AFTER_SETTLEMENT\",\"isoReasonCode\":\"AC04\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED, RETURNED);
+        assertThat(jdbc.sql("SELECT (payload->'data'->'returnedAmount'->>'amountMinor')::int FROM pha_outbox WHERE tenant_id = ? AND event_type = ?")
+                .param(tenant).param(RETURNED).query(Integer.class).single()).isEqualTo(12500);
+    }
+
+    @Test
+    void anAcceptedRecallIsAnsweredAndFollowedByTheReturn() throws Exception {
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        String recall = "{\"reason\":\"DUPL\",\"caseReference\":\"CASE-0042\"}";
+        mvc.perform(post("/hub/v1/payment-orders/" + e2e + ":recall").with(payments(tenant)).header("Idempotency-Key", "rk-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(recall))
+                .andExpect(status().isAccepted()).andExpect(contract()).andExpect(jsonPath("$.status").value("REQUESTED"));
+        mvc.perform(post("/hub/v1/payment-orders/" + e2e + ":recall").with(payments(tenant)).header("Idempotency-Key", "rk-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(recall))
+                .andExpect(status().isAccepted()).andExpect(header().string("Idempotency-Replayed", "true"));
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED, RECALL_ANSWERED, RETURNED);
+        assertThat(jdbc.sql("SELECT payload->'data'->>'answer' FROM pha_outbox WHERE tenant_id = ? AND event_type = ?")
+                .param(tenant).param(RECALL_ANSWERED).query(String.class).single()).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void aRecallBeforeSettlementIsNotAllowed() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"LATE_STATUS\",\"delaySeconds\":5}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        mvc.perform(post("/hub/v1/payment-orders/" + e2e + ":recall").with(payments(tenant)).header("Idempotency-Key", "rk-2")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"CUST\",\"caseReference\":\"CASE-0043\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(contract())
+                .andExpect(jsonPath("$.code").value("RECALL_NOT_ALLOWED"));
+    }
+
+    @Test
+    void aPollOnlyHubStillYieldsTheFinalEvent() throws Exception {
+        mode("{\"statusPush\":false}");
+        submit().andExpect(status().isAccepted());
+        await().atMost(WAIT).untilAsserted(() -> assertThat(events()).startsWith(ACK).endsWith(SETTLED));
+    }
+
+    // ---- idempotency, validUntil, tenancy, access --------------------------------------------------------------------
+
+    @Test
+    void aReplayReturnsTheFirstAnswerAndAChangedBodyIsRefused() throws Exception {
+        String ref = com.jayway.jsonpath.JsonPath.read(submit().andExpect(status().isAccepted()).andReturn().getResponse()
+                .getContentAsString(), "$.hubReference");
+        submit(paymentId, validUntil, 12500).andExpect(status().isAccepted())
+                .andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.hubReference").value(ref));
+        submit(paymentId, validUntil, 99900).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+        mvc.perform(post("/hub/v1/payment-orders").with(payments(tenant)).header("Idempotency-Key", "another-key")
+                        .contentType(MediaType.APPLICATION_JSON).content(instruction(paymentId, e2e, validUntil, 12500)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        assertThat(count("SELECT count(*) FROM pha_message_log WHERE tenant_id = ? AND kind = 'SUBMIT'")).isEqualTo(1);
+        await().during(Duration.ofMillis(300)).atMost(WAIT).untilAsserted(() -> assertThat(events()).containsOnlyOnce(SETTLED));
+    }
+
+    @Test
+    void aSubmissionPastValidUntilIsNeverForwarded() throws Exception {
+        submit(paymentId, Instant.now().minusSeconds(10), 12500).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALID_UNTIL_PASSED"));
+        query().andExpect(jsonPath("$.hubStatus").value("NOT_FOUND")).andExpect(jsonPath("$.final").value(true));
+        assertThat(count("SELECT count(*) FROM pha_message_log WHERE tenant_id = ? AND kind = 'SUBMIT'")).isZero();
+    }
+
+    @Test
+    void anotherTenantNeverSeesTheOrder() throws Exception {
+        submit().andExpect(status().isAccepted());
+        mvc.perform(get("/hub/v1/payment-orders/" + e2e).with(payments("bank-other"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.hubStatus").value("NOT_FOUND")).andExpect(jsonPath("$.submissionSeen").value(false));
+    }
+
+    @Test
+    void theSimulatorNeedsItsOwnScopeAndTheHubNeedsHubScopes() throws Exception {
+        mvc.perform(put("/hub/v1/simulator/mode").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/hub/v1/payment-orders/" + e2e).with(operator(tenant))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aSeededProxyResolvesAndAnUnknownOneIs404() throws Exception {
+        mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591234567\"}"))
+                .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"));
+        mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6500000000\"}"))
+                .andExpect(status().isNotFound()).andExpect(contract());
+    }
+}
