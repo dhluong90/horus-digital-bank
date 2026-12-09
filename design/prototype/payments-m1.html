@@ -484,6 +484,18 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .seg.s4{grid-template-columns:1fr 1fr;border-radius:18px}
 .seg.s4 button{border-radius:14px}
 .panel .jump{padding:3px 10px}
+.panel .gh{display:flex;justify-content:space-between;align-items:center;width:100%;font-size:12px;font-weight:700;color:var(--c-accent);line-height:1.4;padding:6px 0}
+.panel .gh span{color:var(--c-ink-3);font-weight:600}
+.panel .grp{margin-top:6px}
+/* loading skeleton */
+.sk{display:block;border-radius:8px;background:linear-gradient(90deg,var(--c-mint) 0%,var(--c-surface) 50%,var(--c-mint) 100%);background-size:200% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.lrow .sk.ring{width:48px;height:48px;border-radius:var(--r-tile)}
+/* camera unavailable card */
+.camoff{width:268px;margin:18px auto 0;padding:28px 20px;border-radius:var(--r-hero);background:var(--c-mint);text-align:center}
+.camoff .tile{margin:0 auto 12px;background:var(--c-surface);color:var(--c-ink-2)}
+.camoff h2{font-size:20px;font-weight:800;line-height:1.3}
+.camoff p{font-size:15px;color:var(--c-ink-2);margin-top:6px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -527,6 +539,8 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
     <symbol id="store" viewBox="0 0 24 24"><path d="M4 9l1.5-5h13L20 9M4 9h16v2a2.7 2.7 0 0 1-5.3 0 2.7 2.7 0 0 1-5.4 0A2.7 2.7 0 0 1 4 11zM5.5 13v7h13v-7M10 20v-4h4v4"/></symbol>
     <symbol id="card" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h4"/></symbol>
     <symbol id="hash" viewBox="0 0 24 24"><path d="M9 4L7 20M17 4l-2 16M4.5 9h16M3.5 15h16"/></symbol>
+    <symbol id="camoff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M9 5h6l1.5 2H20a1 1 0 0 1 1 1v9.5M17 19H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h3"/><path d="M10 10.5a3 3 0 0 0 4 4"/></symbol>
+    <symbol id="wifioff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M5 9.5a11 11 0 0 1 4-2.2M12.5 7a11 11 0 0 1 6.5 2.5M8 13a6 6 0 0 1 3-1.6M15.5 12.6a6 6 0 0 1 1 .6M12 17.5h.01"/></symbol>
     <symbol id="arrowup" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></symbol>
   </defs>
 </svg>
@@ -589,7 +603,7 @@ const QRS = {
 let S, timers = [];
 function fresh(){
   S = {
-    next:'ok', nextQr:'shop', regElsewhere:false,
+    next:'ok', nextQr:'shop', nextLookup:'ok', net:'online', regElsewhere:false,
     accounts:{ ev:{name:'Everyday', mask:'0011', bal:500000}, sv:{name:'Savings', mask:'0029', bal:1000000} },
     payees:[
       {id:'ben', nick:'Ben Lim', name:'BEN L**', src:'paynow', kind:'paynow', proxyType:'mobile', proxy:'91234567', paid:true, added:'12 Oct 2026', last:'Yesterday, S$32.50'},
@@ -615,10 +629,11 @@ fresh();
 const acctLine = k => `${S.accounts[k].name} ••• ${S.accounts[k].mask}`;
 const nextRef = () => `HB 0912 0011 ${++S.seq}`;
 const needsStepUp = (isNew, c) => isNew || c >= 100000;
+/* Example only: the server decides when step-up is needed and why (stepUpHint
+   from the step-up and cooling-off rule sets). The screen shows the reason it is given. */
 function stepReason(isNew, c){
-  if (isNew && c >= 100000) return 'First payment to this payee, over S$1,000.';
-  if (isNew) return 'First payment to this payee.';
-  return 'Payments of S$1,000 or more need a check.';
+  if (isNew) return 'First payment to a new payee.';
+  return 'This payment needs an extra check.';
 }
 const proxyShown = (type, v) => type==='mobile' ? `+65 ${phone(v)}` : type==='nric' ? `${v[0]}••••${v.slice(-4)}` : v;
 function payeeLine(p){
@@ -794,9 +809,38 @@ R['qr-read'] = () => { const p = S.p; return view(`${appbar('Scan to pay')}
 R['qr-err-bad'] = () => outcome({kind:'err', label:'Cannot use', title:'This QR cannot be read', sub:'It may be damaged or not for payments.',
   body: kv([['Money','Not moved']]),
   dock:`<button class="btn primary" data-act="startQr">Scan again</button><button class="btn quiet" data-act="home">Done</button>`});
-R['qr-err-expired'] = () => outcome({kind:'err', label:'Expired', title:'This QR has expired', sub:'Ask for a new QR, then scan again.',
-  body: kv([['Shop','AH SENG CHICKEN RICE'],['Money','Not moved']]),
+R['qr-err-type'] = () => outcome({kind:'err', label:'Cannot use', title:'This QR type is not supported', sub:'Pay by PayNow or account number instead.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="tab" data-arg="pay">Pay another way</button><button class="btn quiet" data-act="home">Done</button>`});
+R['qr-err-camera'] = () => view(`${appbar('Scan to pay')}
+  <main class="content">
+    <div class="camoff"><span class="tile">${ic('camoff')}</span><h2>The camera is off</h2><p>Allow the camera in settings, or use a photo.</p></div>
+  </main>
+  <footer class="dock"><button class="btn outline" data-act="scanPhoto">${ic('image')}Choose from photos</button><button class="btn quiet" data-act="startPn">Pay a PayNow number instead</button></footer>`);
+R['pn-err-timeout'] = () => outcome({kind:'neutral', label:'Not checked', title:'We could not check the name', sub:'Nothing was sent. Try again in a moment.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="relookup">Try again</button><button class="btn quiet" data-act="home">Done</button>`});
+R['pn-err-throttle'] = () => outcome({kind:'neutral', label:'Paused', title:'Too many name checks', sub:'Wait a few minutes, then try again.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="home">Done</button>`});
+R['p-err-expired'] = () => outcome({kind:'neutral', label:'Not sent', title:'The name check timed out', sub:'Nothing was sent. Check the name again.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="recheck">Check the name again</button><button class="btn quiet" data-act="home">Done</button>`});
+R['qr-err-changed'] = () => outcome({kind:'err', label:'Not sent', title:'The QR details changed', sub:'Nothing was sent. Scan the QR again.',
+  body: kv([['Money','Not moved']]),
   dock:`<button class="btn primary" data-act="startQr">Scan again</button><button class="btn quiet" data-act="home">Done</button>`});
+R['p-err-cap'] = () => { const p = S.p, c = p.fixed ? p.fixedAmt : toCents(p.amt); return outcome({kind:'neutral', label:'Not sent', title:'Over the new payee limit', sub:'New payees can receive up to S$5,000.00 on day one.',
+  body: kv([['You asked', fmt(c)],['Limit today', fmt(500000)],['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="fixAmount">Change amount</button><button class="btn quiet" data-act="home">Done</button>`}); };
+R['p-err-unavailable'] = () => outcome({kind:'neutral', label:'Not sent', title:'Payments are not available right now', sub:'Nothing was sent. Try again in a few minutes.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="retry">Try again</button><button class="btn quiet" data-act="home">Done</button>`});
+R['err-offline'] = () => outcome({kind:'neutral', label:'Offline', title:'No internet connection', sub:'Nothing was sent. Connect, then try again.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="retry">Try again</button><button class="btn quiet" data-act="home">Done</button>`});
+R['err-server'] = () => outcome({kind:'neutral', label:'Not sent', title:'Something went wrong on our side', sub:'Nothing was sent. Try again in a moment.',
+  body: kv([['Money','Not moved']]),
+  dock:`<button class="btn primary" data-act="retry">Try again</button><button class="btn quiet" data-act="home">Done</button>`});
 
 /* Journey 5: amount, review, step-up and result (one path for every way to pay) */
 R['p-amount'] = () => { const p = S.p, c = toCents(p.amt); return view(`${appbar(p.title)}
@@ -825,11 +869,11 @@ R['p-receipt'] = () => { const L = S.last; return outcome({label:'Arrived', amou
   body: kv([[L.time, `Left ${acctLine('ev')}`],[L.time, L.via],['To', L.line],['Reference', L.ref],['Date','Wednesday, 9 Dec 2026']]),
   dock: (L.offerSave ? (L.saved ? `<button class="btn done" disabled>${ic('check')}Saved to payees</button>` : `<button class="btn outline" data-act="savePayee">${ic('plus')}Save payee</button>`) : '') + `<button class="btn primary" data-act="home">Done</button>`}); };
 R['p-saved'] = R['p-receipt'];
-R['p-err-mismatch'] = () => { const p = S.p; return outcome({kind:'err', label:'Not sent', title:'The name has changed', sub:'Nothing was sent. Check who you are paying.',
-  body: kv([['You saw', esc(p.to.name)],['Now shows', 'LIM S** H**'],['Money','Not moved']]),
+R['p-err-mismatch'] = () => { const p = S.p; return outcome({kind:'err', label:'Not sent', title:'The name no longer matches', sub:'Nothing was sent. Check who you are paying.',
+  body: kv([['To', p.to.line],['Money','Not moved']]),
   dock:`<button class="btn primary" data-act="recheck">Check the name again</button><button class="btn quiet" data-act="home">Done</button>`}); };
-R['p-err-rejected'] = () => { const p = S.p, c = p.fixed ? p.fixedAmt : toCents(p.amt); return outcome({kind:'err', label:'Not sent', title:'The receiving bank did not accept it', sub:'Nothing left your account.',
-  body: kv([['To', `${esc(p.to.name)}<br><span class="muted small">${p.to.line}</span>`],['Reason','The account is closed'],['Amount', fmt(c)],['Money','Not moved']]),
+R['p-err-rejected'] = () => { const p = S.p, c = p.fixed ? p.fixedAmt : toCents(p.amt); return outcome({kind:'err', label:'Not sent', title:'The receiving bank did not accept it', sub:'Nothing left your account. Check the details with them.',
+  body: kv([['To', `${esc(p.to.name)}<br><span class="muted small">${p.to.line}</span>`],['Amount', fmt(c)],['Money','Not moved']]),
   dock:`<button class="btn primary" data-act="fixDetails">Check the details</button><button class="btn quiet" data-act="home">Done</button>`}); };
 
 /* Journey 6: payees */
@@ -840,6 +884,10 @@ R.payees = () => view(`${appbar('Payees',{back:false,right:`<button class="textb
        <div style="margin-top:24px"><button class="btn primary" data-act="tab" data-arg="pay">${ic('send')}Pay someone</button></div>`}
   </main>${tabs('payees')}`);
 R['payees-empty'] = R.payees;
+R['payees-loading'] = () => view(`${appbar('Payees',{back:false})}
+  <main class="content" aria-busy="true"><div class="group"><div class="caps" style="margin-bottom:6px">People you pay</div><div class="panelcard">
+    ${[0,1,2].map(() => `<div class="lrow"><span class="sk ring"></span><span class="tx"><span class="sk" style="width:120px;height:16px"></span><span class="sk" style="width:180px;height:12px;margin-top:8px"></span></span></div>`).join('')}
+  </div></div></main>${tabs('payees')}`);
 const curPayee = () => S.payees.find(p => p.id===S.py) || S.payees[0];
 R['py-detail'] = () => { const p = curPayee(); return view(`${appbar('Payee')}
   <main class="content">
@@ -858,11 +906,12 @@ R['py-rename'] = () => { const p = curPayee(), v = S.rename ?? p.nick, ok = v.tr
   <main class="content">
     <div class="flabel">Name you see</div>
     <label class="field focus"><input id="rename" value="${esc(v)}" maxlength="30" autocomplete="off" aria-label="Name you see"></label>
-    <div class="hint">Only you see this name.</div>
+    <div class="hint${S.renameErr?' error':''}">${S.renameErr?`${ic('info')}<span>Not saved. Check your connection and try again.</span>`:'Only you see this name.'}</div>
     <div class="flabel">Registered name</div>
     <div class="v" style="font-size:16px;font-weight:600;margin-top:6px">${esc(p.name)}</div>
   </main>
   <footer class="dock"><button class="btn primary" id="renameSave" data-act="saveRename"${ok?'':' disabled'}>Save</button></footer>`); };
+R['py-rename-err'] = R['py-rename'];
 R['py-delete'] = () => { const p = curPayee(); return withSheet(R['py-detail'](), `<h2>Delete ${esc(p.nick)}?</h2><p>Paying them again will need a check.</p>
   <div style="display:grid;gap:2px;margin-top:20px"><button class="btn danger" data-act="deletePayee">${ic('trash')}Delete payee</button><button class="btn quiet" data-act="back">Keep payee</button></div>`, 'Delete payee'); };
 
@@ -907,7 +956,9 @@ R['rg-manage'] = () => { const r = S.reg; return view(`${appbar('Receive with Pa
   </main>
   <footer class="dock"><button class="btn warn" data-act="go" data-arg="rg-remove">Remove PayNow link</button></footer>`); };
 R['rg-remove'] = () => withSheet(R['rg-manage'](), `<h2>Remove PayNow link?</h2><p>People cannot pay your ${S.reg.proxy==='mobile'?'mobile':'NRIC'} until you link again.</p>
-  <div style="display:grid;gap:2px;margin-top:20px"><button class="btn danger" data-act="regRemove">Remove link</button><button class="btn quiet" data-act="back">Keep it</button></div>`, 'Remove PayNow link');
+  <div style="display:grid;gap:2px;margin-top:20px"><button class="btn danger" data-act="regRemoveGo">Remove link</button><button class="btn quiet" data-act="back">Keep it</button></div>`, 'Remove PayNow link');
+R['rg-remove-stepup'] = () => withSheet(R['rg-manage']().replace(/<footer class="dock">[\s\S]*<\/footer>/, ''), stepSheet('Removing PayNow changes how you get paid.', 'regRemoveFace'), "Confirm it's you", false);
+R['rg-remove-face'] = () => withFace(R['rg-remove-stepup']());
 R['rg-err-elsewhere'] = () => { const r = S.reg; return outcome({kind:'err', label:'Not linked', title:'Linked at another bank', sub:'Remove it there first, then try again.',
   body: kv([[r.proxy==='mobile'?'Mobile':'NRIC', proxyShown(r.proxy, MY[r.proxy])],['Linked at','Another bank']]),
   dock:`${r.proxy==='mobile'?`<button class="btn primary" data-act="regNric">Link my NRIC instead</button>`:''}<button class="btn quiet" data-act="tab" data-arg="profile">Done</button>`}); };
@@ -916,11 +967,12 @@ R['rg-err-elsewhere'] = () => { const r = S.reg; return outcome({kind:'err', lab
 const JOURNEYS = [
   ['Sign in and choose', [['login','Log in'],['home','Home'],['pay','Choose how to pay']]],
   ['Account number', [['ac-to','Bank and account'],['ac-bank','Choose a bank'],['ac-name','Name from your bank'],['ac-name-other','Name you enter']]],
-  ['PayNow', [['pn-to','Mobile number'],['pn-nric','NRIC/FIN or UEN'],['pn-lookup','Checking the name'],['pn-err-notfound','Not registered']]],
-  ['Scan a QR', [['qr-scan','Scan'],['qr-read','Shop QR, amount set'],['qr-open','Personal QR, any amount'],['qr-err-bad','QR cannot be read'],['qr-err-expired','QR expired']]],
-  ['Payees', [['payees','Payees'],['payees-empty','No payees yet'],['py-detail','Payee'],['py-rename','Rename'],['py-delete','Delete']]],
-  ['Review and result', [['p-amount','Name and amount'],['p-review','Review'],['p-stepup',"Confirm it's you"],['p-sending','Sending'],['p-receipt','Arrived'],['p-saved','Payee saved'],['p-err-mismatch','Name has changed'],['p-err-rejected','Bank did not accept']]],
-  ['Receive with PayNow', [['profile','Profile'],['rg-start','Link mobile or NRIC'],['rg-stepup',"Confirm it's you"],['rg-done','Linked'],['rg-err-elsewhere','Linked at another bank'],['rg-manage','PayNow is on'],['rg-remove','Remove link']]]
+  ['PayNow', [['pn-to','Mobile number'],['pn-nric','NRIC/FIN or UEN'],['pn-lookup','Checking the name'],['pn-err-notfound','Not registered'],['pn-err-timeout','Name check failed'],['pn-err-throttle','Too many name checks']]],
+  ['Scan a QR', [['qr-scan','Scan'],['qr-read','Shop QR, amount set'],['qr-open','Personal QR, any amount'],['qr-err-bad','QR cannot be read'],['qr-err-type','QR type not supported'],['qr-err-camera','Camera is off']]],
+  ['Review and result', [['p-amount','Name and amount'],['p-review','Review'],['p-stepup',"Confirm it's you"],['p-sending','Sending'],['p-receipt','Arrived'],['p-saved','Payee saved']]],
+  ['When it does not go through', [['p-err-mismatch','Name no longer matches'],['p-err-rejected','Bank did not accept'],['p-err-expired','Name check timed out'],['qr-err-changed','QR details changed'],['p-err-cap','Over new payee limit'],['p-err-unavailable','Payments unavailable'],['err-offline','No connection'],['err-server','Something went wrong']]],
+  ['Payees', [['payees-loading','Loading'],['payees','Payees'],['payees-empty','No payees yet'],['py-detail','Payee'],['py-rename','Rename'],['py-rename-err','Rename not saved'],['py-delete','Delete']]],
+  ['Receive with PayNow', [['profile','Profile'],['rg-start','Link mobile or NRIC'],['rg-stepup',"Confirm it's you"],['rg-done','Linked'],['rg-err-elsewhere','Linked at another bank'],['rg-manage','PayNow is on'],['rg-remove','Remove link'],['rg-remove-stepup','Confirm removal']]]
 ];
 
 /* presets put the state in place when a screen is opened from the list */
@@ -942,7 +994,17 @@ const PRE = {
   'qr-scan'(){ S.hist=['home']; S.scanning=false; },
   'qr-read'(){ S.hist=['home','qr-scan']; payTo('qr', qrTo('shop'), {fixed:true, fixedAmt:QRS.shop.amt}); },
   'qr-open'(){ S.hist=['home','qr-scan']; payTo('qr', qrTo('person')); S.p.amt='25'; S._as='p-amount'; },
-  'qr-err-bad'(){ S.hist=['home','qr-scan']; }, 'qr-err-expired'(){ S.hist=['home','qr-scan']; },
+  'qr-err-bad'(){ S.hist=['home','qr-scan']; }, 'qr-err-type'(){ S.hist=['home','qr-scan']; }, 'qr-err-camera'(){ S.hist=['home']; },
+  'pn-err-timeout'(){ S.hist=['pay','pn-to']; S.pn={type:'mobile', num:'87654321', id:'', looking:false}; },
+  'pn-err-throttle'(){ S.hist=['pay','pn-to']; S.pn={type:'mobile', num:'87654321', id:'', looking:false}; },
+  'p-err-expired'(){ PRE['p-err-mismatch'](); },
+  'qr-err-changed'(){ S.hist=['home','qr-scan','qr-read']; payTo('qr', qrTo('shop'), {fixed:true, fixedAmt:QRS.shop.amt}); },
+  'p-err-cap'(){ S.hist=['pay','pn-to','p-amount']; payTo('paynow', newMobileTo('87654321')); S.p.amt='6000'; },
+  'p-err-unavailable'(){ PRE['p-err-mismatch'](); S._retry='send'; },
+  'err-offline'(){ PRE['p-err-mismatch'](); S._retry='send'; }, 'err-server'(){ PRE['p-err-mismatch'](); S._retry='send'; },
+  'payees-loading'(){ S.hist=[]; },
+  'py-rename-err'(){ PRE['py-rename'](); S.renameErr=true; },
+  'rg-remove-stepup'(){ PRE['rg-remove'](); S._expires=Date.now()+300000; },
   'p-amount'(){ S.hist=['pay','pn-to']; payTo('paynow', newMobileTo('87654321')); S.p.amt='120'; },
   'p-review'(){ S.hist=['pay','pn-to','p-amount']; payTo('paynow', newMobileTo('87654321')); S.p.amt='120'; },
   'p-stepup'(){ PRE['p-review'](); S.hist.push('p-review'); S._expires=Date.now()+300000; },
@@ -1003,10 +1065,8 @@ function draw(){
   app.innerHTML = (R[id] || R.home)();
   if (S.toast) app.querySelector('.view')?.insertAdjacentHTML('beforeend', `<div class="toast" role="status">${ic('check')}${S.toast}</div>`);
   document.getElementById('clock').textContent = clockStr(S.clock, false);
-  document.querySelectorAll('.jump').forEach(b => b.classList.toggle('on', b.dataset.s===(S._jumped||id)));
-  document.querySelector('.jump.on')?.scrollIntoView({block:'nearest'});
-  document.querySelectorAll('[data-set]').forEach(b => b.classList.toggle('on', String(S[b.dataset.set])===b.dataset.val));
-  S._jumped = null;
+  S._jumpedMark = S._jumped || id; renderPanels(); markJump(); S._openGrp = null;
+  const jumped = S._jumped; S._jumped = null; S._wasJump = !!jumped;
   AFTER[id]?.();
 }
 const AFTER = {
@@ -1016,10 +1076,18 @@ const AFTER = {
   'p-stepup'(){ countdown(); }, 'rg-stepup'(){ countdown(); },
   'p-face'(){ faceThen(() => go('p-sending',{replace:true})); },
   'rg-face'(){ faceThen(() => { if (S.regElsewhere){ S.hist=['profile']; return go('rg-err-elsewhere',{replace:true}); } S.reg.on = true; S.hist=[]; go('rg-done',{replace:true}); }); },
+  'payees-loading'(){ if (!S._wasJump) later(() => { S.cur='payees'; draw(); }, 700); },
+  'rg-remove-stepup'(){ countdown(); },
+  'rg-remove-face'(){ faceThen(() => { S.reg.on = false; toast('PayNow link removed'); S.hist=['profile']; S.cur='rg-start'; draw(); }); },
   'p-sending'(){ later(() => {
-      const outcome = S.next;
-      if (outcome==='mismatch' && S.p.kind!=='account'){ S.next='ok'; renderPanels(); return go('p-err-mismatch',{replace:true}); }
-      if (outcome==='reject'){ S.next='ok'; failPay(); renderPanels(); return go('p-err-rejected',{replace:true}); }
+      const outcome = S.next; S._retry = 'send';
+      if (S.net!=='online'){ return go(S.net==='offline'?'err-offline':'err-server',{replace:true}); }
+      if (outcome==='mismatch' && S.p.kind==='qr'){ S.next='ok'; return go('qr-err-changed',{replace:true}); }
+      if (outcome==='mismatch' && S.p.kind!=='account'){ S.next='ok'; return go('p-err-mismatch',{replace:true}); }
+      if (outcome==='expired' && S.p.kind!=='account'){ S.next='ok'; return go('p-err-expired',{replace:true}); }
+      if (outcome==='cap' && S.p.to.isNew){ S.next='ok'; return go('p-err-cap',{replace:true}); }
+      if (outcome==='down'){ S.next='ok'; return go('p-err-unavailable',{replace:true}); }
+      if (outcome==='reject'){ S.next='ok'; failPay(); return go('p-err-rejected',{replace:true}); }
       commitPay(); S.hist = []; go('p-receipt',{replace:true});
     }, 1600); }
 };
@@ -1029,7 +1097,10 @@ function countdown(){ if (!S._expires || S._expires < Date.now()) S._expires = D
   timers.push(setInterval(() => { const el = document.getElementById('countdown'); if (el) el.textContent = cd(); }, 1000)); }
 function startLookup(){
   later(() => {
-    const n = S.pn, v = n.type==='mobile' ? n.num : n.id, name = PAYNOW[n.type][v]; n.looking = false;
+    const n = S.pn, v = n.type==='mobile' ? n.num : n.id, name = PAYNOW[n.type][v]; n.looking = false; S._retry = 'lookup';
+    if (S.net!=='online') return go(S.net==='offline'?'err-offline':'err-server',{replace:true});
+    if (S.nextLookup==='timeout'){ S.nextLookup='ok'; return go('pn-err-timeout',{replace:true}); }
+    if (S.nextLookup==='throttle'){ S.nextLookup='ok'; return go('pn-err-throttle',{replace:true}); }
     if (!name) return go('pn-err-notfound',{replace:true});
     const known = S.payees.find(p => p.kind==='paynow' && p.proxyType===n.type && p.proxy===v);
     payTo('paynow', known ? {...toFromPayee(known), name, isNew: !known.paid || known.name!==name} : {name, line:`PayNow · ${proxyShown(n.type, v)}`, src:'paynow', isNew:true, proxyType:n.type, proxy:v, via:'Arrived via PayNow'});
@@ -1040,13 +1111,13 @@ function startLookup(){
 /* ---------- actions ---------- */
 const A = {
   go: id => go(id), back, home: () => root('home'),
-  tab: k => root(k),
+  tab: k => { if (k==='payees'){ S.hist=[]; S.cur='payees-loading'; return draw(); } root(k); },
   toast: m => { toast(m); draw(); },
   faceLogin: () => { S.cur = 'login-face'; draw(); },
   logout: () => { fresh(); renderPanels(); draw(); },
   startAc(){ S.ac = {bank:null, num:'', name:'', looking:false}; go('ac-to'); },
   startPn(){ S.pn = {type:'mobile', num:'', id:'', looking:false}; go('pn-to'); },
-  startQr(){ S.scanning = false; if (S.cur==='qr-err-bad' || S.cur==='qr-err-expired'){ S.cur='qr-scan'; S.hist = S.hist.filter(h => h!=='qr-scan'); draw(); return; } go('qr-scan'); },
+  startQr(){ S.scanning = false; if (S.nextQr==='camera'){ return go('qr-err-camera'); } if (S.cur==='qr-err-bad' || S.cur==='qr-err-type' || S.cur==='qr-err-changed'){ S.cur='qr-scan'; S.hist = S.hist.filter(h => h!=='qr-scan'); draw(); return; } go('qr-scan'); },
   chooseBank(b){ S.ac.bank = b; back(); },
   acNext(){ if (S.ac.bank===HOME_BANK){ if (!OWN_ACCOUNTS[S.ac.num]) S.ac.num = '120345678901'; S.ac.looking = true; S.cur = 'ac-lookup'; draw(); } else { S.ac.name=''; go('ac-name-other'); } },
   acToAmount(){ const a = S.ac, own = a.bank===HOME_BANK;
@@ -1056,7 +1127,7 @@ const A = {
   fixProxy(){ if (S.pn.type==='mobile') S.pn.num=''; else S.pn.id=''; S.cur='pn-to'; S.hist = S.hist.filter(h => h!=='pn-to'); draw(); },
   scan(){ if (S.scanning) return; S.scanning = true; draw(); later(() => { S.scanning = false; const q = S.nextQr;
       if (q==='bad') return go('qr-err-bad');
-      if (q==='expired') return go('qr-err-expired');
+      if (q==='type') return go('qr-err-type');
       if (q==='shop'){ payTo('qr', qrTo('shop'), {fixed:true, fixedAmt:QRS.shop.amt}); return go('qr-read'); }
       payTo('qr', qrTo('person')); go('p-amount'); }, 1000); },
   key(k){
@@ -1079,9 +1150,9 @@ const A = {
   savePayee(){ savePayee(false); draw(); },
   recheck(){ const t = S.p.to; S.pn = {type:t.proxyType||'mobile', num:t.proxyType==='mobile'?t.proxy:'', id:t.proxyType!=='mobile'?t.proxy:'', looking:true};
     if (t.payeeId){ const p = S.payees.find(x => x.id===t.payeeId); S.pn.num = p.proxy; }
-    PAYNOW.mobile[S.pn.num] = 'LIM S** H**'; S.hist = ['pay']; S.cur = 'pn-lookup'; draw(); },
+    if (S.cur==='p-err-mismatch') PAYNOW.mobile[S.pn.num] = 'LIM S** H**'; S.hist = ['pay']; S.cur = 'pn-lookup'; draw(); },
   fixDetails(){ if (S.p.kind==='account'){ S.hist=['pay']; S.cur='ac-to'; } else { S.hist=['pay']; S.cur='pn-to'; } draw(); },
-  saveRename(){ const p = curPayee(); p.nick = (S.rename||'').trim() || p.nick; S.rename = null; toast('Payee renamed'); back(); },
+  saveRename(){ if (S.net!=='online'){ S.renameErr = true; S.cur='py-rename-err'; return draw(); } S.renameErr = false; const p = curPayee(); p.nick = (S.rename||'').trim() || p.nick; S.rename = null; toast('Payee renamed'); back(); },
   deletePayee(){ const p = curPayee(); S.payees = S.payees.filter(x => x.id!==p.id); toast(`${p.nick} deleted`); root('payees'); },
   goReg(){ go(S.reg.on ? 'rg-manage' : 'rg-start'); },
   regProxy(v){ S.reg.proxy = v; draw(); }, regInto(v){ S.reg.into = v; draw(); },
@@ -1089,8 +1160,15 @@ const A = {
   regFace(){ S.cur = 'rg-face'; draw(); },
   regNric(){ S.reg.proxy = 'nric'; S.regElsewhere = false; renderPanels(); S.hist=['profile']; S.cur='rg-start'; draw(); },
   regRemove(){ S.reg.on = false; toast('PayNow link removed'); S.hist=['profile']; S.cur='rg-start'; draw(); },
-  jump(id){ const keep = {next:S.next, nextQr:S.nextQr, regElsewhere:S.regElsewhere}; fresh(); Object.assign(S, keep); S._as = null; PRE[id]?.(); S.cur = S._as || id; S._jumped = id; draw(); },
-  set(arg){ const [k, v] = arg.split('='); S[k] = v==='true' ? true : v==='false' ? false : v; draw(); },
+  scanPhoto(){ S.nextQr='shop'; payTo('qr', qrTo('shop'), {fixed:true, fixedAmt:QRS.shop.amt}); S.cur='qr-scan'; go('qr-read'); },
+  relookup(){ S.cur='pn-lookup'; S.pn.looking = true; draw(); },
+  retry(){ if (S._retry==='lookup'){ S.cur='pn-lookup'; S.pn.looking = true; return draw(); } S.cur='p-review'; draw(); },
+  fixAmount(){ S.cur='p-amount'; S.hist = S.hist.filter(h => h!=='p-amount' && h!=='p-review'); draw(); },
+  regRemoveGo(){ S._expires = Date.now() + 300000; go('rg-remove-stepup',{replace:true}); },
+  regRemoveFace(){ S.cur = 'rg-remove-face'; draw(); },
+  openGroup(i){ S._openGrp = +i; renderPanels(); markJump(); },
+  jump(id){ const keep = {next:S.next, nextQr:S.nextQr, nextLookup:S.nextLookup, net:S.net, regElsewhere:S.regElsewhere, _openGrp:S._openGrp}; fresh(); Object.assign(S, keep); S._as = null; PRE[id]?.(); S.cur = S._as || id; S._jumped = id; draw(); },
+  set(arg){ const [k, v] = arg.split('='); S[k] = v==='true' ? true : v==='false' ? false : v; markJump(); },
   restart(){ fresh(); renderPanels(); draw(); }
 };
 document.addEventListener('click', e => {
@@ -1113,17 +1191,22 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- side panels ---------- */
+function groupOf(id){ return JOURNEYS.findIndex(j => j[1].some(x => x[0]===id)); }
 function renderPanels(){
-  let n = 0;
-  const grp = ([name, list]) => `<div class="grp"><h2>${name}</h2>${list.map(([id, label]) => `<button class="jump" data-act="jump" data-arg="${id}" data-s="${id}"><i>${String(++n).padStart(2,'0')}</i>${label}</button>`).join('')}</div>`;
-  const all = JOURNEYS.map(grp);
-  document.getElementById('panelL').innerHTML = `<h1>Pay anyone</h1><p class="lede">Harbour Bank app, M1 payments. Tap the phone, or jump to a screen.</p>${all.slice(0,5).join('')}`;
-  document.getElementById('panelR').innerHTML = `${all.slice(5).join('')}
-    <div class="grp"><h2>Next payment</h2><div class="seg s3">${[['ok','Arrives'],['mismatch','New name'],['reject','Refused']].map(([v,l]) => `<button data-act="set" data-arg="next=${v}" data-set="next" data-val="${v}">${l}</button>`).join('')}</div></div>
-    <div class="grp"><h2>Next QR scan</h2><div class="seg s4">${[['shop','Shop'],['person','Friend'],['bad','Unreadable'],['expired','Expired']].map(([v,l]) => `<button data-act="set" data-arg="nextQr=${v}" data-set="nextQr" data-val="${v}">${l}</button>`).join('')}</div></div>
-    <div class="grp"><h2>Linking PayNow</h2><div class="seg"><button data-act="set" data-arg="regElsewhere=false" data-set="regElsewhere" data-val="false">Free</button><button data-act="set" data-arg="regElsewhere=true" data-set="regElsewhere" data-val="true">At another bank</button></div></div>
+  let n = 0; const open = S._openGrp ?? Math.max(0, groupOf(S._jumped || S.cur));
+  const grp = ([name, list], i) => { const start = n; n += list.length;
+    return `<div class="grp"><button class="gh" data-act="openGroup" data-arg="${i}" aria-expanded="${i===open}">${name}<span>${list.length}</span></button>${i===open ? list.map(([id, label], k) => `<button class="jump" data-act="jump" data-arg="${id}" data-s="${id}"><i>${String(start+k+1).padStart(2,'0')}</i>${label}</button>`).join('') : ''}</div>`; };
+  const sw = (title, key, opts, cls) => `<div class="grp" style="margin-top:14px"><h2>${title}</h2><div class="seg ${cls}">${opts.map(([v,l]) => `<button data-act="set" data-arg="${key}=${v}" data-set="${key}" data-val="${v}">${l}</button>`).join('')}</div></div>`;
+  document.getElementById('panelL').innerHTML = `<h1>Pay anyone</h1><p class="lede">Harbour Bank app, M1 payments. Tap the phone, or jump to a screen.</p><div style="margin-top:14px">${JOURNEYS.map(grp).join('')}</div>`;
+  document.getElementById('panelR').innerHTML = `<h1 style="font-size:18px">What happens next</h1>
+    ${sw('Name check', 'nextLookup', [['ok','Works'],['timeout','Fails'],['throttle','Too many']], 's3')}
+    ${sw('Next payment', 'next', [['ok','Arrives'],['mismatch','New name'],['reject','Refused'],['expired','Timed out'],['cap','Over cap'],['down','Hub down']], 's3')}
+    ${sw('Next QR scan', 'nextQr', [['shop','Shop'],['person','Friend'],['bad','Unreadable'],['type','Not supported'],['camera','No camera']], 's4')}
+    ${sw('Connection', 'net', [['online','Online'],['offline','Offline'],['server','Server error']], 's3')}
+    ${sw('Linking PayNow', 'regElsewhere', [['false','Free'],['true','At another bank']], '')}
     <button class="restart" data-act="restart">Start again from log in</button>`;
 }
+function markJump(){ document.querySelectorAll('.jump').forEach(b => b.classList.toggle('on', b.dataset.s===(S._jumpedMark||S.cur))); document.querySelectorAll('[data-set]').forEach(b => b.classList.toggle('on', String(S[b.dataset.set])===b.dataset.val)); }
 renderPanels();
 
 /* ---------- fit the phone frame to the window ---------- */
