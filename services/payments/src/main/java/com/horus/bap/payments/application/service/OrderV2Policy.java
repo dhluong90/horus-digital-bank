@@ -15,9 +15,11 @@ import java.util.Set;
  * @param clockSkewGrace      grace after {@code validUntil} before a "not found" may be final
  * @param holdsAtChannel      true for pattern B: the channel places a hold through core-acl at authorisation (D-080)
  * @param holdTtl             how long a channel hold lives in the core before it expires by itself
+ * @param holdReleaseLease    how long one replica owns a hold it is releasing before another may claim it again
  */
 public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
-                            Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl) {
+                            Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
+                            Duration holdReleaseLease) {
 
     public OrderV2Policy {
         serviceLevels = Map.copyOf(serviceLevels);

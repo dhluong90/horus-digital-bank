@@ -79,7 +79,7 @@ class PaymentsConfig {
     }
 
     @Bean
-    LimitUseCase limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
+    LimitService limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
         return new LimitService(store, events, clock, ZoneId.of(props.businessZone()), Ulid::next);
     }
 

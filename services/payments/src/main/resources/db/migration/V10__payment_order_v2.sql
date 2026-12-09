@@ -37,8 +37,21 @@ ALTER TABLE pay_order
 
 -- Order history of a party, newest first (cursor pagination).
 CREATE INDEX pay_order_party_created ON pay_order (tenant_id, party_id, created_at DESC, payment_id DESC);
--- The hold releaser reads only the few orders with a channel hold still to release.
+-- The hold releaser reads only the few orders with a channel hold still to release. It sweeps every tenant, so this index
+-- is deliberately not led by tenant_id; each claimed row still carries its tenant into the core-acl call.
 CREATE INDEX pay_order_hold_open ON pay_order (updated_at) WHERE hold_reference IS NOT NULL AND hold_released = false;
+-- Lease of the hold releaser: a replica claims a row with FOR UPDATE SKIP LOCKED and sets this, so two replicas never
+-- release the same hold at once; a crashed replica's claim lapses when the lease passes.
+ALTER TABLE pay_order ADD COLUMN hold_release_until timestamptz;
+
+-- A limit reservation is pinned when its order is handed to the hub: the expiry sweep skips it, and only the order's
+-- outcome ends it (CONSUMED on settlement, RELEASED on failure). Without the pin a payment still in flight, or settled,
+-- would give its amount back to the counter after the reservation's TTL.
+ALTER TABLE pay_limit_reservation ADD COLUMN pinned_at timestamptz;
+DROP INDEX pay_limit_reservation_expiry_idx;
+CREATE INDEX pay_limit_reservation_expiry_idx
+    ON pay_limit_reservation (tenant_id, status, expires_at)
+    WHERE status = 'RESERVED' AND pinned_at IS NULL;
 
 -- Inbox of payment-hub-acl.events.v1: one row per event id, written in the transaction that applies the event.
 CREATE TABLE pay_hub_inbox (

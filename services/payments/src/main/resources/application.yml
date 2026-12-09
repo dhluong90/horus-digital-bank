@@ -80,6 +80,8 @@ payments:
       # holds.pattern of the profile: A (the hub checks funds) or B (channel hold through core-acl), D-080.
       pattern: ${PAYMENTS_HOLD_PATTERN:A}
       ttl: PT2H
+      # How long one replica owns a hold it claimed for release (FOR UPDATE SKIP LOCKED) before another may claim it.
+      release-lease: ${PAYMENTS_HOLD_RELEASE_LEASE:PT1M}
     hub:
       url: ${PAYMENT_HUB_ACL_URL:http://localhost:8092}
     core:

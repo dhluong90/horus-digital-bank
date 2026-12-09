@@ -31,11 +31,15 @@ public class RestPaymentHub implements PaymentHub {
     private final ServiceTokenProvider tokens;
     private final ObjectMapper json;
 
-    public RestPaymentHub(RestClient.Builder builder, String baseUrl, Duration connectTimeout, Duration readTimeout,
-                          ServiceTokenProvider tokens, ObjectMapper json) {
-        this.client = AclClients.client(builder, baseUrl, connectTimeout, readTimeout);
+    RestPaymentHub(RestClient client, ServiceTokenProvider tokens, ObjectMapper json) {
+        this.client = client;
         this.tokens = tokens;
         this.json = json;
+    }
+
+    public RestPaymentHub(RestClient.Builder builder, String baseUrl, Duration connectTimeout, Duration readTimeout,
+                          ServiceTokenProvider tokens, ObjectMapper json) {
+        this(AclClients.client(builder, baseUrl, connectTimeout, readTimeout), tokens, json);
     }
 
     record Ack(String paymentId, String hubReference, String ackStatus, Instant acknowledgedAt, Boolean holdConsumedByHub) {
@@ -59,7 +63,11 @@ public class RestPaymentHub implements PaymentHub {
                 case 422, 400 -> new Refused(text(problem, "reasonCode", status == 400 ? "TECHNICAL_PROBLEM" : text(problem, "code", "HUB_REJECTED")),
                         text(problem, "detail", "The payment hub refused the order."), text(problem, "isoReasonCode", null),
                         text(problem, "hubReference", null));
-                case 503 -> new Unavailable(text(problem, "detail", "payment hub unavailable"));
+                // Only the ACL's own HUB_UNAVAILABLE proves nothing left; a 503 from a proxy or ingress in front of it
+                // does not, so the outcome stays unknown and is resolved by status query.
+                case 503 -> "HUB_UNAVAILABLE".equals(text(problem, "code", null))
+                        ? new Unavailable(text(problem, "detail", "payment hub unavailable"))
+                        : new Unconfirmed("payment-hub-acl answered 503 without HUB_UNAVAILABLE");
                 default -> new Unconfirmed("payment-hub-acl answered " + status);
             };
         } catch (ResourceAccessException e) {

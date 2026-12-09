@@ -12,6 +12,7 @@ import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.application.service.OrderLimits;
 import com.horus.bap.payments.application.service.OrderV2Policy;
 import com.horus.bap.payments.application.service.OrderV2Service;
 import java.time.Clock;
@@ -56,7 +57,7 @@ class PaymentsV2Config {
         var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl());
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease());
     }
 
     /** The token of client payments-svc, for the two ACLs only. */
@@ -81,9 +82,9 @@ class PaymentsV2Config {
     }
 
     @Bean
-    OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, Transactions tx,
-                                  OrderV2Policy policy, Clock clock, PaymentsProperties props) {
-        return new OrderV2Service(store, events, hub, holds, tx, policy, clock, ZoneId.of(props.businessZone()));
+    OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props) {
+        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()));
     }
 
     @Bean

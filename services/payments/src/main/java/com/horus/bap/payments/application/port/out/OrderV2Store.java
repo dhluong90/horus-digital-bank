@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.port.out;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -28,8 +29,11 @@ public interface OrderV2Store {
     /** Sum of the party's orders of the type and day that still count toward the daily limit. */
     Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency);
 
-    /** Orders of every tenant whose channel hold must be released, oldest first. */
-    List<PaymentOrderV2> holdsToRelease(int limit);
+    /**
+     * Claims, oldest first, orders of every tenant whose channel hold must be released and that no other replica holds a
+     * lease on ({@code FOR UPDATE SKIP LOCKED}); each claimed row gets a lease until {@code leaseUntil}.
+     */
+    List<PaymentOrderV2> claimHoldsToRelease(int limit, Instant now, Instant leaseUntil);
 
     /** Records a hub event id; false when it was seen before (the inbox). */
     boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId);

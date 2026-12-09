@@ -41,23 +41,26 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final Logger LOG = LoggerFactory.getLogger(OrderV2Service.class);
     private static final Set<OrderStateV2> NOT_COUNTED = Set.of(OrderStateV2.REJECTED, OrderStateV2.BLOCKED, OrderStateV2.EXPIRED,
             OrderStateV2.FAILED, OrderStateV2.RETURNED);
+    private static final Set<OrderStateV2> RELEASE_LIMIT = Set.of(OrderStateV2.FAILED, OrderStateV2.REJECTED, OrderStateV2.EXPIRED);
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
 
     private final OrderV2Store store;
     private final EventPublisher events;
     private final PaymentHub hub;
     private final CoreHolds holds;
+    private final OrderLimits limits;
     private final Transactions tx;
     private final OrderV2Policy policy;
     private final Clock clock;
     private final ZoneId businessZone;
 
-    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, Transactions tx,
-                          OrderV2Policy policy, Clock clock, ZoneId businessZone) {
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone) {
         this.store = store;
         this.events = events;
         this.hub = hub;
         this.holds = holds;
+        this.limits = limits;
         this.tx = tx;
         this.policy = policy;
         this.clock = clock;
@@ -150,6 +153,8 @@ public class OrderV2Service implements OrderV2UseCase {
             if (current.status() != OrderStateV2.VALIDATED) {
                 throw conflict("Order " + paymentId + " is " + current.status() + " and cannot be authorised.");
             }
+            // The hold is placed before the transaction below. If that transaction fails, the hold stays in the core
+            // until its TTL; a retry finds the same hold, because its reference and Idempotency-Key are the paymentId.
             CoreHolds.PlaceOutcome placed = holds.place(tenantId, paymentId, current.debtorAccountId(), current.amount(),
                     clock.instant().plus(policy.holdTtl()));
             if (placed instanceof CoreHolds.Insufficient i) {
@@ -188,6 +193,11 @@ public class OrderV2Service implements OrderV2UseCase {
             try {
                 next = order.submitting(key, level, now.plus(policy.validUntilFor(level)), now);
             } catch (IllegalTransition e) {
+                throw conflict(e.getMessage());
+            }
+            try {
+                limits.pinForSubmission(tenantId, order.limitReservationId(), paymentId);
+            } catch (LimitReservationLapsed e) {
                 throw conflict(e.getMessage());
             }
             store.update(next);
@@ -288,14 +298,22 @@ public class OrderV2Service implements OrderV2UseCase {
         });
     }
 
+    /**
+     * Claims the holds due for release with {@code FOR UPDATE SKIP LOCKED} and a lease, so two replicas never release the
+     * same hold; the core call runs outside any transaction, and a failure leaves the lease to lapse and the row to be
+     * claimed again. The core-acl release is idempotent on the hold too (a hold already released counts as done).
+     */
     @Override
     public int releaseHolds(int batch) {
         int released = 0;
-        for (PaymentOrderV2 o : store.holdsToRelease(batch)) {
+        Instant now = clock.instant();
+        List<PaymentOrderV2> claimed = tx.inTransaction(() -> store.claimHoldsToRelease(batch, now, now.plus(policy.holdReleaseLease())));
+        for (PaymentOrderV2 o : claimed) {
             try {
                 holds.release(o.tenantId(), o.holdReference(), o.paymentId());
                 tx.inTransaction(() -> {
-                    store.findForUpdate(o.tenantId(), o.paymentId()).ifPresent(cur -> store.update(cur.holdReleased(clock.instant())));
+                    store.findForUpdate(o.tenantId(), o.paymentId()).filter(cur -> !cur.holdReleased())
+                            .ifPresent(cur -> store.update(cur.holdReleased(clock.instant())));
                     return null;
                 });
                 released++;
@@ -324,10 +342,22 @@ public class OrderV2Service implements OrderV2UseCase {
         }
     }
 
-    /** Stores the new order and appends its events in the current transaction. */
+    /**
+     * Stores the new order, ends its limit reservation when the order reaches an outcome, and appends its events, all in
+     * the current transaction. SETTLED consumes the reservation; FAILED, REJECTED and EXPIRED release it; RETURNED keeps
+     * it consumed, because the limit counts what was paid that day.
+     */
     private PaymentOrderV2 commit(Change c, String correlationId) {
         if (c.order() != null) {
             store.update(c.order());
+            PaymentOrderV2 o = c.order();
+            if (o.status() != c.previous()) {
+                if (o.status() == OrderStateV2.SETTLED) {
+                    limits.consumeOnSettlement(o.tenantId(), o.limitReservationId(), o.paymentId(), correlationId);
+                } else if (RELEASE_LIMIT.contains(o.status())) {
+                    limits.releaseOnFailure(o.tenantId(), o.limitReservationId(), o.paymentId(), correlationId);
+                }
+            }
         }
         OrderStateV2 previous = c.previous();
         List<String> types = new ArrayList<>(c.events());

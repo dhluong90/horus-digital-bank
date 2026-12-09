@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.PaymentHub.Acknowledged;
 import com.horus.bap.payments.application.port.out.PaymentHub.Instruction;
@@ -27,7 +28,14 @@ import com.horus.bap.payments.application.port.out.PaymentHub.Unavailable;
 import com.horus.bap.payments.application.port.out.PaymentHub.Unconfirmed;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -90,6 +98,8 @@ class OrderV2HoldsTest {
     @Autowired JdbcClient jdbc;
     @Autowired OrderV2UseCase orders;
     @Autowired ObjectMapper json;
+    @Autowired OrderV2Store store;
+    @Autowired TransactionTemplate tx;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
 
@@ -199,5 +209,43 @@ class OrderV2HoldsTest {
         call(":authorise", "a1", "{\"limitReservationId\":\"" + LIM + "\"}").andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("INSUFFICIENT_FUNDS"));
         mvc.perform(get("/api/v2/payment-orders/" + P1).with(service("bank-a"))).andExpect(jsonPath("$.status").value("VALIDATED"));
+    }
+
+    @Test
+    void twoReplicasNeverClaimTheSameHoldToRelease() throws Exception {
+        // Given a failed order whose hold must be released
+        when(holds.place(eq("bank-a"), eq(P1), anyString(), any(), any())).thenReturn(new CoreHolds.Placed("hld_01JD00000000000000000000H4"));
+        authorised();
+        when(hub.submit(eq("bank-a"), any())).thenReturn(new Refused("HUB_REJECTED", "Account closed", "AC04", null));
+        call(":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        Instant now = Instant.now();
+        Instant lease = now.plus(Duration.ofMinutes(1));
+
+        // When replica 1 claims it and is still inside its claim transaction
+        CountDownLatch claimed = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        CompletableFuture<List<PaymentOrderV2>> replica1 = CompletableFuture.supplyAsync(() -> tx.execute(s -> {
+            List<PaymentOrderV2> rows = store.claimHoldsToRelease(10, now, lease);
+            claimed.countDown();
+            try {
+                done.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return rows;
+        }));
+        assertThat(claimed.await(10, TimeUnit.SECONDS)).isTrue();
+        List<PaymentOrderV2> replica2 = tx.execute(s -> store.claimHoldsToRelease(10, now, lease));
+        done.countDown();
+
+        // Then replica 2 skips the locked row instead of waiting or taking it too
+        assertThat(replica1.get(10, TimeUnit.SECONDS)).extracting(PaymentOrderV2::paymentId).containsExactly(P1);
+        assertThat(replica2).isEmpty();
+
+        // And after the commit the lease keeps it away until the lease passes
+        List<PaymentOrderV2> withinLease = tx.execute(s -> store.claimHoldsToRelease(10, now.plusSeconds(30), lease.plusSeconds(30)));
+        List<PaymentOrderV2> afterLease = tx.execute(s -> store.claimHoldsToRelease(10, lease.plusSeconds(1), lease.plusSeconds(61)));
+        assertThat(withinLease).isEmpty();
+        assertThat(afterLease).extracting(PaymentOrderV2::paymentId).containsExactly(P1);
     }
 }

@@ -5,7 +5,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Objects;
 
-/** Atomic reservation against a daily limit counter (W22, W55). */
+/**
+ * Atomic reservation against a daily limit counter (W22, W55). A reservation is pinned when its payment is handed to the
+ * hub: from then on the expiry sweep leaves it alone, and only the order's outcome ends it (CONSUMED on settlement,
+ * RELEASED on failure).
+ */
 public record LimitReservation(
     String tenantId,
     String reservationId,
@@ -19,7 +23,8 @@ public record LimitReservation(
     ReservationStatus status,
     Instant expiresAt,
     Instant createdAt,
-    Instant releasedAt
+    Instant releasedAt,
+    Instant pinnedAt
 ) {
 
     public LimitReservation {
@@ -49,27 +54,54 @@ public record LimitReservation(
         Objects.requireNonNull(createdAt, "createdAt");
     }
 
+    /** A pinned reservation never expires: its payment is in flight and only the outcome may end it. */
     public boolean isExpiredAt(Instant now) {
-        return status == ReservationStatus.RESERVED && !now.isBefore(expiresAt);
+        return status == ReservationStatus.RESERVED && pinnedAt == null && !now.isBefore(expiresAt);
+    }
+
+    public boolean isPinned() {
+        return pinnedAt != null;
+    }
+
+    /** Still counted in the limit counter. */
+    public boolean isCounted() {
+        return status == ReservationStatus.RESERVED || status == ReservationStatus.CONSUMED;
     }
 
     public LimitReservation release(Instant now) {
         if (status != ReservationStatus.RESERVED) {
             throw new IllegalStateException("Cannot release reservation in status " + status);
         }
-        return new LimitReservation(
-            tenantId, reservationId, reservationKey, paymentId, partyId, limitType,
-            businessDate, amount, limit, ReservationStatus.RELEASED, expiresAt, createdAt, now
-        );
+        return with(ReservationStatus.RELEASED, now, pinnedAt);
     }
 
     public LimitReservation expire(Instant now) {
-        if (status != ReservationStatus.RESERVED) {
-            throw new IllegalStateException("Cannot expire reservation in status " + status);
+        if (status != ReservationStatus.RESERVED || pinnedAt != null) {
+            throw new IllegalStateException("Cannot expire reservation in status " + status + (pinnedAt != null ? " (pinned)" : ""));
         }
+        return with(ReservationStatus.EXPIRED, now, null);
+    }
+
+    /** The payment is handed to the hub: the reservation stays counted until the order settles or fails. */
+    public LimitReservation pin(Instant now) {
+        if (status != ReservationStatus.RESERVED) {
+            throw new IllegalStateException("Cannot pin reservation in status " + status);
+        }
+        return pinnedAt != null ? this : with(status, releasedAt, now);
+    }
+
+    /** The payment settled: the amount stays in the counter for the rest of the business day. */
+    public LimitReservation consume(Instant now) {
+        if (status == ReservationStatus.CONSUMED) {
+            return this;
+        }
+        return with(ReservationStatus.CONSUMED, null, pinnedAt != null ? pinnedAt : now);
+    }
+
+    private LimitReservation with(ReservationStatus next, Instant closedAt, Instant pinned) {
         return new LimitReservation(
             tenantId, reservationId, reservationKey, paymentId, partyId, limitType,
-            businessDate, amount, limit, ReservationStatus.EXPIRED, expiresAt, createdAt, now
+            businessDate, amount, limit, next, expiresAt, createdAt, closedAt, pinned
         );
     }
 }

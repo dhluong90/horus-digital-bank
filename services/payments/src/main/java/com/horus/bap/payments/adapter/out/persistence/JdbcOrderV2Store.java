@@ -118,12 +118,19 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
-    public List<PaymentOrderV2> holdsToRelease(int limit) {
-        return jdbc.sql("SELECT * FROM pay_order WHERE hold_reference IS NOT NULL AND hold_released = false AND api_version = 2 "
-                        + "AND (status IN ('FAILED', 'REJECTED', 'EXPIRED', 'BLOCKED') "
-                        + "OR (hold_consumed_by_hub = false AND hub_status IN ('ACCP', 'ACSP', 'ACSC'))) "
-                        + "ORDER BY updated_at LIMIT ?")
-                .params(limit).query(this::map).list();
+    public List<PaymentOrderV2> claimHoldsToRelease(int limit, Instant now, Instant leaseUntil) {
+        return jdbc.sql("""
+                UPDATE pay_order o SET hold_release_until = ?
+                  FROM (SELECT tenant_id, payment_id FROM pay_order
+                         WHERE hold_reference IS NOT NULL AND hold_released = false AND api_version = 2
+                           AND (status IN ('FAILED', 'REJECTED', 'EXPIRED', 'BLOCKED')
+                                OR (hold_consumed_by_hub = false AND hub_status IN ('ACCP', 'ACSP', 'ACSC')))
+                           AND (hold_release_until IS NULL OR hold_release_until < ?)
+                         ORDER BY updated_at LIMIT ?
+                         FOR UPDATE SKIP LOCKED) c
+                 WHERE o.tenant_id = c.tenant_id AND o.payment_id = c.payment_id
+                RETURNING o.*""")
+                .params(Timestamp.from(leaseUntil), Timestamp.from(now), limit).query(this::map).list();
     }
 
     @Override

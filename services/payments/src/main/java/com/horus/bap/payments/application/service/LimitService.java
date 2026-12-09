@@ -14,10 +14,15 @@ import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Atomic daily limit counter reservation and idempotent release by key (W22). */
-public class LimitService implements LimitUseCase {
+public class LimitService implements LimitUseCase, OrderLimits {
+
+    private static final Logger LOG = LoggerFactory.getLogger(LimitService.class);
 
     private final LimitStore store;
     private final EventPublisher events;
@@ -73,6 +78,7 @@ public class LimitService implements LimitUseCase {
             ReservationStatus.RESERVED,
             c.expiresAt(),
             now,
+            null,
             null
         );
         store.insertReservation(reservation);
@@ -139,6 +145,74 @@ public class LimitService implements LimitUseCase {
         events.limitChanged(eventType, next.tenantId(), next.reservationId(), correlationId,
             eventPayload(next, updated.reserved()));
         return new ReleaseResult(next.reservationKey(), next.reservationId(), next.status().name(), updated.reserved());
+    }
+
+    // ---- the order's outcome ends the reservation (B1 of #282), in the transaction of the order's state change ---------
+
+    @Override
+    public void pinForSubmission(String tenantId, String reservationId, String paymentId) {
+        Instant now = clock.instant();
+        Optional<Locked> locked = lockForOrder(tenantId, reservationId, paymentId, now);
+        if (locked.isEmpty()) {
+            return;
+        }
+        LimitReservation res = locked.get().reservation();
+        if (res.status() != ReservationStatus.RESERVED) {
+            throw new LimitReservationLapsed(reservationId, res.status().name());
+        }
+        if (!res.isPinned()) {
+            store.updateReservation(res.pin(now));
+        }
+    }
+
+    @Override
+    public void consumeOnSettlement(String tenantId, String reservationId, String paymentId, String correlationId) {
+        Instant now = clock.instant();
+        Optional<Locked> locked = lockForOrder(tenantId, reservationId, paymentId, now);
+        if (locked.isEmpty()) {
+            return;
+        }
+        LimitReservation res = locked.get().reservation();
+        if (res.status() == ReservationStatus.CONSUMED) {
+            return;
+        }
+        if (!res.isCounted()) {
+            // The money left although the reservation had lapsed: count it again, the counter must show what was paid.
+            LOG.warn("limit reservation {} of settled order {} was {}; counting it again", reservationId, paymentId, res.status());
+            store.updateCounter(locked.get().counter().add(res.amount(), now));
+        }
+        store.updateReservation(res.consume(now));
+    }
+
+    @Override
+    public void releaseOnFailure(String tenantId, String reservationId, String paymentId, String correlationId) {
+        Instant now = clock.instant();
+        lockForOrder(tenantId, reservationId, paymentId, now).ifPresent(l -> {
+            if (l.reservation().status() == ReservationStatus.RESERVED) {
+                releaseLockedReservation(l.reservation(), now, correlationId);
+            }
+        });
+    }
+
+    private record Locked(LimitReservation reservation, LimitCounter counter) {
+    }
+
+    /** Locks the counter first and the reservation second, the order {@link #reserve} uses, so the two cannot deadlock. */
+    private Optional<Locked> lockForOrder(String tenantId, String reservationId, String paymentId, Instant now) {
+        if (reservationId == null) {
+            return Optional.empty();
+        }
+        LimitReservation seen = store.findReservation(tenantId, reservationId).orElse(null);
+        if (seen == null) {
+            LOG.warn("order {} names limit reservation {}, which this service does not hold", paymentId, reservationId);
+            return Optional.empty();
+        }
+        String currency = seen.amount().currency().getCurrencyCode();
+        store.ensureCounter(tenantId, seen.partyId(), seen.limitType(), seen.businessDate(), currency, now);
+        LimitCounter counter = store.findCounterForUpdate(tenantId, seen.partyId(), seen.limitType(), seen.businessDate(), currency)
+            .orElseThrow();
+        LimitReservation res = store.findReservationForUpdate(tenantId, reservationId).orElseThrow();
+        return Optional.of(new Locked(res, counter));
     }
 
     private LimitCounter expireForCounter(LimitCounter counter, Instant now, String correlationId) {

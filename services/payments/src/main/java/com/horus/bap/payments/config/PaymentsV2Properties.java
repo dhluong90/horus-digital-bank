@@ -50,9 +50,11 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      * @param ttl             how long a channel hold lives in the core before it expires by itself
      * @param releaseInterval how often holds due for release are looked for (pattern B)
      * @param releaseBatch    how many holds one run releases at most
+     * @param releaseLease    how long one replica owns a claimed hold before another may claim it again
      */
     public record Holds(@NotBlank @DefaultValue("A") String pattern, @NotNull @DefaultValue("PT2H") Duration ttl,
-                        @NotNull @DefaultValue("PT5S") Duration releaseInterval, @Min(1) @DefaultValue("50") int releaseBatch) {
+                        @NotNull @DefaultValue("PT5S") Duration releaseInterval, @Min(1) @DefaultValue("50") int releaseBatch,
+                        @NotNull @DefaultValue("PT1M") Duration releaseLease) {
         public boolean channelHolds() {
             return "B".equalsIgnoreCase(pattern);
         }
