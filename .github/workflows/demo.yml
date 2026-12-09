@@ -32,7 +32,7 @@ permissions:
 
 env:
   # Space-separated. Each milestone appends its own script here, for example "tools/demo-m0.sh tools/demo-m1.sh".
-  DEMO_SCRIPTS: tools/demo-m0.sh
+  DEMO_SCRIPTS: tools/demo-fail.sh
 
 jobs:
   demo:
