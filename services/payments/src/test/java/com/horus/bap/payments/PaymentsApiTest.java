@@ -71,6 +71,12 @@ class PaymentsApiTest {
         jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_proxy_lookup, pay_idempotency, pay_outbox").update();
     }
 
+    /** A service token that also holds the record-mode scope (contract payments:proxy-record). */
+    static RequestPostProcessor recorder(String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
+                new SimpleGrantedAuthority("SCOPE_svc:payments.read"), new SimpleGrantedAuthority("SCOPE_svc:payments.proxy-record"));
+    }
+
     static RequestPostProcessor service(String tenant) {
         return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
                 new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
@@ -504,20 +510,32 @@ class PaymentsApiTest {
     @Test
     void proxyLookupStoresConfirmsOnceAndRejectsRepeatExpiryOrUnknown() throws Exception {
         String createBody = """
-                {"partyId":"C-1001","proxyType":"PAYNOW_MOBILE","proxyValue":"+6591112222",
+                {"partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591112222",
                  "bankCode":"DBSSSGSG","accountNumber":"7171-998877-01","payeeNameMasked":"TAN W** M***","onUs":false,"ttlSeconds":300}""";
 
-        var created = mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-1")
+        // Record mode stores caller-asserted payee data: a plain write token is refused (#290)
+        mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-noscope")
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // A caller-set expiry beyond 24 hours would keep a stale name check alive (#290)
+        mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-create-2099")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591112222","onUs":false,
+                                 "expiresAt":"2099-01-01T00:00:00Z"}"""))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        var created = mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-create-1")
                         .contentType(MediaType.APPLICATION_JSON).content(createBody))
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.proxyType").value("PAYNOW_MOBILE"))
+                .andExpect(jsonPath("$.proxyType").value("MOBILE"))
                 .andExpect(jsonPath("$.payeeNameMasked").value("TAN W** M***"))
                 .andReturn();
         String lookupId = com.jayway.jsonpath.JsonPath.read(created.getResponse().getContentAsString(), "$.lookupId");
 
         // Idempotent replay on create returns 200 with Idempotency-Replayed
-        mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-1")
+        mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-create-1")
                         .contentType(MediaType.APPLICATION_JSON).content(createBody))
                 .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
                 .andExpect(openApi().isValid(SPEC))
@@ -561,7 +579,7 @@ class PaymentsApiTest {
                 .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_NOT_FOUND"));
 
         // Expired lookup returns 409 PROXY_LOOKUP_EXPIRED
-        var expiring = mvc.perform(post("/api/v1/proxy-lookups").with(service("bank-a")).header("Idempotency-Key", "pxl-create-2")
+        var expiring = mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-create-2")
                         .contentType(MediaType.APPLICATION_JSON).content(createBody))
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
                 .andReturn();

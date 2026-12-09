@@ -334,55 +334,98 @@ for pt, text in entries("paymentTypes").items():
 
 # Issue #290: a QR decoder's resolveWith maps the proxy type found in the payload to the method that resolves it. Each value must be
 # a defined PROXY_DIRECTORY method whose proxyType equals the key; otherwise a typo passes the check and fails only at run time.
-def parse_flow(text, pos=0):
-    """Parse a YAML flow mapping or scalar starting at text[pos]; returns (value, next_pos)."""
+class Unparsed(ValueError):
+    """A profile shape this checker does not read. It fails the check (fail closed) rather than being skipped."""
+
+
+MAX_FLOW_DEPTH = 4
+KEY_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def parse_flow(text, pos=0, depth=0):
+    """Parse a YAML flow mapping or plain scalar starting at text[pos]; returns (value, next_pos). Raises Unparsed on anything else."""
+    if depth > MAX_FLOW_DEPTH:
+        raise Unparsed(f"flow mappings nested deeper than {MAX_FLOW_DEPTH}")
     while pos < len(text) and text[pos] == " ":
         pos += 1
+    if pos < len(text) and text[pos] in "[&*!|>":
+        raise Unparsed(f"unsupported YAML construct '{text[pos]}' (sequence, anchor, alias, tag or block scalar)")
     if pos < len(text) and text[pos] == "{":
         out, pos = {}, pos + 1
-        while pos < len(text):
+        while True:
             while pos < len(text) and text[pos] in " ,":
                 pos += 1
-            if pos < len(text) and text[pos] == "}":
+            if pos >= len(text):
+                raise Unparsed("flow mapping is not closed with '}'")
+            if text[pos] == "}":
                 return out, pos + 1
             colon = text.find(":", pos)
             if colon < 0:
-                break
+                raise Unparsed("flow mapping entry without ':'")
             key = text[pos:colon].strip().strip('"').strip("'")
-            value, pos = parse_flow(text, colon + 1)
+            if not KEY_PATTERN.match(key):
+                raise Unparsed(f"key '{key}' is not a plain name")
+            if key in out:
+                raise Unparsed(f"duplicate key '{key}'")
+            value, pos = parse_flow(text, colon + 1, depth + 1)
             out[key] = value
-        return out, pos
     end = pos
     while end < len(text) and text[end] not in ",}":
         end += 1
-    return text[pos:end].strip().strip('"').strip("'"), end
+    value = text[pos:end].strip().strip('"').strip("'")
+    if "{" in value or ":" in value:
+        raise Unparsed(f"value '{value}' is not a plain scalar")
+    return value, end
 
 
 def block_section(section_name):
-    """A top-level block mapping as nested dicts; flow mappings on a line are parsed too, so both styles give the same result."""
+    """A top-level block mapping as nested dicts. A flow mapping on a line is parsed too, so both styles give the same result.
+    Anything else in the section (lists, a flow mapping on the section line, anchors, a line without a key) raises Unparsed."""
     root, stack, inside = {}, [], False
-    for _, indent, content in lines:
+    for lineno, indent, content in lines:
         if indent == 0:
-            inside = content.split(":", 1)[0].strip() == section_name
+            key, _, rest = content.partition(":")
+            inside = key.strip() == section_name
+            if inside and rest.strip():
+                raise Unparsed(f"write {section_name} as one entry per line, not on the '{section_name}:' line (line {lineno})")
             stack = [(-1, root)] if inside else []
             continue
-        if not inside or content.startswith("-") or ":" not in content:
+        if not inside:
             continue
+        if content.startswith("-") or ":" not in content:
+            raise Unparsed(f"line {lineno}: '{content}' is not a 'key: value' entry")
         key, rest = [x.strip() for x in content.split(":", 1)]
+        if not KEY_PATTERN.match(key):
+            raise Unparsed(f"line {lineno}: key '{key}' is not a plain name")
         while stack and stack[-1][0] >= indent:
             stack.pop()
         parent = stack[-1][1]
+        if key in parent:
+            raise Unparsed(f"line {lineno}: duplicate key '{key}'")
         if rest == "":
             parent[key] = {}
             stack.append((indent, parent[key]))
         else:
-            parent[key] = parse_flow(rest)[0]
+            try:
+                parent[key] = parse_flow(rest)[0]
+            except Unparsed as err:
+                raise Unparsed(f"line {lineno}: {err}") from None
     return root
 
 
-method_defs = block_section("methods")
+# YAML forbids tabs in indentation; this reader counts spaces, so a tab would move a line to another section unseen.
+for lineno, raw in enumerate(raw_lines, start=1):
+    if re.match(r"^ *\t", raw):
+        config_violations.append(f"line {lineno}: PROFILE_UNPARSED tab in indentation")
+
+try:
+    method_defs = block_section("methods")
+except Unparsed as err:
+    config_violations.append(f"methods: PROFILE_UNPARSED {err}")
+    method_defs = {}
 for code, spec in method_defs.items():
     if not isinstance(spec, dict):
+        config_violations.append(f"methods.{code}: PROFILE_UNPARSED a method must be a mapping")
         continue
     resolve_with = spec.get("resolveWith")
     if spec.get("plugin") != "QR_DECODER":
@@ -397,7 +440,11 @@ for code, spec in method_defs.items():
     for proxy_type, target in resolve_with.items():
         target_spec = method_defs.get(target)
         where = f"methods.{code}.resolveWith.{proxy_type}"
-        if not isinstance(target_spec, dict):
+        if not re.match(r"^[A-Z][A-Z0-9_]{1,19}$", proxy_type):
+            config_violations.append(f"{where}: RESOLVE_WITH_KEY_INVALID the key must be a proxy type such as MOBILE or UEN")
+        elif not isinstance(target, str):
+            config_violations.append(f"{where}: RESOLVE_WITH_METHOD_UNKNOWN the value must be a method code")
+        elif not isinstance(target_spec, dict):
             config_violations.append(f"{where}: RESOLVE_WITH_METHOD_UNKNOWN '{target}' is not defined in methods")
         elif target_spec.get("plugin") != "PROXY_DIRECTORY":
             config_violations.append(

@@ -3,7 +3,9 @@ package com.horus.bap.payments.contract;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.atlassian.oai.validator.OpenApiInteractionValidator;
+import com.atlassian.oai.validator.model.Request;
 import com.atlassian.oai.validator.model.SimpleRequest;
+import com.atlassian.oai.validator.model.SimpleResponse;
 import com.atlassian.oai.validator.report.ValidationReport;
 import java.io.IOException;
 import java.io.InputStream;
@@ -73,7 +75,7 @@ class ProxyLookupContractTest {
     @Test
     void legacyRecordModeStillMatchesTheContract() {
         ValidationReport report = post("""
-                {"partyId":"C-1001","proxyType":"PAYNOW_MOBILE","proxyValue":"+6591112222",
+                {"partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591112222",
                  "bankCode":"DBSSSGSG","accountNumber":"7171-998877-01","payeeNameMasked":"TAN W** M***","onUs":false,"ttlSeconds":300}""");
         assertThat(report.getMessages()).isEmpty();
     }
@@ -88,13 +90,60 @@ class ProxyLookupContractTest {
         "{\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6591112222\",\"bankCode\":\"DBSSSGSG\",\"accountNumber\":\"7171-998877-01\"}",
         "{\"method\":\"SGQR\",\"qrPayload\":\"000201\",\"payeeNameMasked\":\"KOPI C*****\"}",
         "{\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6591112222\",\"proxyType\":\"MOBILE\"}",
+        // resolve mode never takes lifecycle fields: payments sets lookupId and expiresAt (stale name check, id collision)
+        "{\"partyId\":\"C-1001\",\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6591112222\",\"lookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"}",
+        "{\"partyId\":\"C-1001\",\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6591112222\",\"expiresAt\":\"2099-01-01T00:00:00Z\"}",
+        "{\"partyId\":\"C-1001\",\"method\":\"SGQR\",\"qrPayload\":\"000201\",\"expiresAt\":\"2099-01-01T00:00:00Z\"}",
+        "{\"partyId\":\"C-1001\",\"method\":\"SGQR\",\"qrPayload\":\"000201\",\"ttlSeconds\":86400}",
+        "{\"partyId\":\"C-1001\",\"method\":\"SGQR\",\"qrPayload\":\"000201\",\"lookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\"}",
+        // resolve mode needs the party the lookup is bound to and rate-limited on
+        "{\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6591112222\"}",
         // record mode mixed with resolve mode
-        "{\"proxyType\":\"PAYNOW_MOBILE\",\"proxyValue\":\"+6591112222\",\"method\":\"PAYNOW_MOBILE\"}",
+        "{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\",\"method\":\"PAYNOW_MOBILE\"}",
         // empty body
         "{}"
     })
     void aBodyThatIsNotExactlyOneShapeIsRefused(String body) {
         assertThat(post(body).hasErrors()).as("body %s", body).isTrue();
+    }
+
+    @Test
+    void aResolveModeResponseNeverCarriesTheCreditorsAccount() {
+        String leaking = """
+                {"lookupId":"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB","partyId":"C-1001","method":"PAYNOW_MOBILE","proxyType":"MOBILE",
+                 "proxyValue":"+65****2222","payeeNameMasked":"TAN W** M***","onUs":false,"status":"PENDING",
+                 "bankCode":"DBSSSGSG","accountNumber":"7171-998877-01",
+                 "expiresAt":"2026-12-09T10:15:00Z","createdAt":"2026-12-09T10:00:00Z"}""";
+        String opaque = """
+                {"lookupId":"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB","partyId":"C-1001","method":"PAYNOW_MOBILE","proxyType":"MOBILE",
+                 "proxyValue":"+65****2222","payeeNameMasked":"TAN W** M***","onUs":false,"status":"PENDING",
+                 "expiresAt":"2026-12-09T10:15:00Z","createdAt":"2026-12-09T10:00:00Z"}""";
+        String record = """
+                {"lookupId":"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB","partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591112222",
+                 "bankCode":"DBSSSGSG","accountNumber":"7171-998877-01","payeeNameMasked":"TAN W** M***","onUs":false,
+                 "status":"PENDING","expiresAt":"2026-12-09T10:15:00Z","createdAt":"2026-12-09T10:00:00Z"}""";
+        assertThat(created(leaking).hasErrors()).as("resolve-mode response with bankCode and accountNumber").isTrue();
+        assertThat(created(opaque).getMessages()).isEmpty();
+        assertThat(created(record).getMessages()).as("record mode echoes what its caller stored").isEmpty();
+    }
+
+    @Test
+    void lookupsAreRateLimitedAndRecordModeHasItsOwnScope() {
+        assertThat(errorCodes("/api/v1/proxy-lookups", "post")).contains("PROXY_LOOKUP_RATE_LIMITED");
+        assertThat(operation("/api/v1/proxy-lookups", "post")).extractingByKey("responses").asString().contains("429");
+        assertThat(description("/api/v1/proxy-lookups", "post"))
+                .contains("payments:proxy-record", "never echo `value`, `qrPayload`", "never lists the proxy types");
+    }
+
+    @Test
+    void theQrDecoderRulesAreStatedInTheContract() throws IOException {
+        assertThat(Files.readString(SPEC)).contains("checks the CRC (tag 63", "at most two levels of nested TLV",
+                "never fetches a URL");
+    }
+
+    private static ValidationReport created(String body) {
+        return validator.validateResponse(LOOKUPS, Request.Method.POST,
+                SimpleResponse.Builder.status(201).withContentType("application/json").withBody(body).build());
     }
 
     @Test

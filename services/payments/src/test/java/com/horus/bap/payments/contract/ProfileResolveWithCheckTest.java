@@ -7,8 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /**
  * Issue #290 (review of #280, gap 1): {@code tools/apply-profile.sh --check} validates the SGQR decoder's {@code resolveWith} map, so a
@@ -79,6 +83,46 @@ class ProfileResolveWithCheckTest {
         assertThat(r.exitCode()).isNotZero();
         assertThat(r.output()).contains("methods.SGQR.resolveWith.UEN: RESOLVE_WITH_PROXY_TYPE_MISMATCH 'PAYNOW_NRIC'")
                 .doesNotContain("resolveWith.MOBILE");
+    }
+
+    /**
+     * The checker parses YAML by hand (no PyYAML on the CI runner). It must fail closed: a shape it cannot read is refused, never skipped,
+     * so a hostile or careless profile cannot hide a broken resolveWith from the check.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("hostileProfiles")
+    void aProfileShapeTheCheckerCannotReadFailsClosed(String name, String profile, String expected) throws Exception {
+        Result r = check(profile);
+        assertThat(r.exitCode()).as(r.output()).isNotZero();
+        assertThat(r.output()).contains(expected);
+    }
+
+    static Stream<Arguments> hostileProfiles() throws IOException {
+        String bankA = bankA();
+        String methodsBlock = bankA.substring(bankA.indexOf("\nmethods:") + 1, bankA.indexOf("\nserviceLevels:") + 1);
+        return Stream.of(
+                Arguments.of("methods as one flow mapping on the section line",
+                        bankA.replace(methodsBlock, "methods: { SGQR: { plugin: QR_DECODER, provider: sgqr, resolveWith: { UEN: NOPE } } }\n"),
+                        "PROFILE_UNPARSED write methods as one entry per line"),
+                Arguments.of("unclosed flow mapping",
+                        bankA.replace("UEN: PAYNOW_UEN } }", "UEN: PAYNOW_UEN"), "PROFILE_UNPARSED line"),
+                Arguments.of("deep nesting",
+                        bankA.replace("UEN: PAYNOW_UEN }", "UEN: { a: { b: { c: { d: { e: x } } } } } }"), "nested deeper than 4"),
+                Arguments.of("alias instead of a mapping",
+                        bankA.replace(BANK_A_SGQR, "SGQR: *qr"), "unsupported YAML construct '*'"),
+                Arguments.of("list under methods",
+                        bankA.replace(BANK_A_SGQR, BANK_A_SGQR + "\n  - PAYNOW_UEN"), "is not a 'key: value' entry"),
+                Arguments.of("duplicate method shadows the first",
+                        bankA.replace(BANK_A_SGQR, BANK_A_SGQR + "\n  SGQR: { plugin: QR_DECODER, provider: sgqr, resolveWith: { UEN: PAYNOW_UEN } }"),
+                        "duplicate key 'SGQR'"),
+                Arguments.of("duplicate resolveWith key",
+                        bankA.replace("UEN: PAYNOW_UEN }", "UEN: PAYNOW_UEN, UEN: NOPE }"), "duplicate key 'UEN'"),
+                Arguments.of("tab indentation hides a line from the section",
+                        bankA.replace("  " + BANK_A_SGQR, "\t" + BANK_A_SGQR.replace("PAYNOW_UEN", "NOPE")), "PROFILE_UNPARSED tab in indentation"),
+                Arguments.of("resolveWith key that is not a proxy type",
+                        bankA.replace("UEN: PAYNOW_UEN }", "uen_lower: PAYNOW_UEN }"), "RESOLVE_WITH_KEY_INVALID"),
+                Arguments.of("method that is a scalar",
+                        bankA.replace(BANK_A_SGQR, "SGQR: QR_DECODER"), "methods.SGQR: PROFILE_UNPARSED a method must be a mapping"));
     }
 
     private static String bankA() throws IOException {

@@ -1582,10 +1582,17 @@ paths:
       summary: Resolve a proxy or SGQR payload, or store a resolved lookup
       description: >-
         Resolve mode: takes a profile `method` and a `value` or an SGQR `qrPayload`, resolves it through the method's plug-in and returns the
-        registered name (masked) and any amount or reference the QR fixes, with an expiry, before the customer confirms. Record mode stores a
-        lookup the caller already resolved. An unknown method answers `422 PAYMENT_METHOD_UNKNOWN`, a payload that does not decode
+        registered name (masked) and any amount or reference the QR fixes, with an expiry, before the customer confirms. The response carries
+        the opaque `lookupId`, never the creditor's account number or bank code; the order quotes `proxyLookupId` and `payments` routes from
+        the destination it keeps server-side. `lookupId` and `expiresAt` are always set by `payments` (validity from its configuration, never
+        more than 86400 seconds). Record mode stores a lookup the caller already resolved and also needs the scope `payments:proxy-record`
+        (`403` without it). An unknown method answers `422 PAYMENT_METHOD_UNKNOWN`, a payload that does not decode
         `422 QR_PAYLOAD_INVALID`, a payload that decodes but carries a proxy type the method's `resolveWith` map has no entry for
-        `422 QR_PROXY_TYPE_UNSUPPORTED`, a proxy the directory does not know `422 PROXY_NOT_FOUND`. See `CreateProxyLookupRequest`.
+        `422 QR_PROXY_TYPE_UNSUPPORTED`, a proxy the directory does not know, or knows but cannot name-check, `422 PROXY_NOT_FOUND` (the two
+        are indistinguishable to the caller). Lookups are rate-limited per `partyId` against enumeration: `429 PROXY_LOOKUP_RATE_LIMITED` with
+        `Retry-After`. Problem `detail` and `violations`, logs and events never echo `value`, `qrPayload`, a decoded merchant name or a payee
+        name; `QR_PAYLOAD_INVALID` gives only one of the reasons `FORMAT`, `CRC` or `LENGTH`, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the
+        proxy types the bank supports. See `CreateProxyLookupRequest`.
       security:
       - oidc:
         - payments:write
@@ -1625,12 +1632,15 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_METHOD_UNKNOWN
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
       - PROXY_NOT_FOUND
+      - PROXY_LOOKUP_RATE_LIMITED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/proxy-lookups/{lookupId}:
@@ -1639,7 +1649,8 @@ paths:
       tags:
       - proxy-lookups
       summary: Read a proxy lookup record
-      description: Returns the proxy lookup record within the caller's tenant, or 404 if unknown or belonging to another tenant.
+      description: Returns the proxy lookup record within the caller's tenant, or 404 if unknown or belonging to another tenant. A lookup made in
+        resolve mode never returns the creditor's account number or bank code. An order may use a lookup only of its own `partyId`.
       security:
       - oidc:
         - payments:read
@@ -1667,7 +1678,9 @@ paths:
       tags:
       - proxy-lookups
       summary: Confirm a proxy lookup once
-      description: Confirms a pending proxy lookup once; repeating with a new key returns 409 PROXY_LOOKUP_ALREADY_CONFIRMED and expired lookups return 409 PROXY_LOOKUP_EXPIRED.
+      description: Confirms a pending proxy lookup once; repeating with a new key returns 409 PROXY_LOOKUP_ALREADY_CONFIRMED and expired lookups
+        return 409 PROXY_LOOKUP_EXPIRED. Confirmation binds the lookup to its `partyId`; an order of another party that quotes it is refused
+        (`422 PROXY_LOOKUP_MISMATCH`).
       security:
       - oidc:
         - payments:write
@@ -1831,6 +1844,7 @@ components:
             payments:write: Create payments and drive their order and ledger steps
             payments:read: Read payments and their status
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
+            payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
   parameters:
     PaymentId:
       name: paymentId
@@ -1973,6 +1987,16 @@ components:
             $ref: '#/components/schemas/PaymentOrderV2'
     Problem503:
       description: The payment hub is unavailable and nothing was sent (HUB_UNAVAILABLE); the order is unchanged and the call may be repeated with the same key.
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem429:
+      description: Too many requests for this party (PROXY_LOOKUP_RATE_LIMITED); retry after the number of seconds in Retry-After.
       headers:
         Retry-After:
           schema:
@@ -2521,17 +2545,24 @@ components:
     CreateProxyLookupRequest:
       type: object
       description: |
-        Two modes, three shapes (`oneOf`). Resolve mode (preferred): send `method`, a profile method code, plus exactly one of `value` (a
-        proxy) or `qrPayload` (an SGQR payload). `payments` resolves through the method's plug-in (for a QR payload it decodes first, then
-        resolves the proxy type found in the payload through the profile's `resolveWith` map, for example MOBILE for a person and UEN for a
-        merchant) and returns the registered name, masked, and any amount or reference the QR fixes, before the customer confirms. A proxy type
-        with no entry in the map answers `422 QR_PROXY_TYPE_UNSUPPORTED`. In resolve mode the caller must not send `proxyType`, `proxyValue`,
-        `bankCode`, `accountNumber`, `payeeNameMasked` or `onUs`. Record mode (legacy): send `proxyType` and `proxyValue` with the already
-        resolved fields and no `method`, `value` or `qrPayload`, and `payments` stores them as given. A body that matches no shape, or more
-        than one, answers `400 VALIDATION_FAILED`. `method` takes the same codes as `creditor.method` on an order.
+        Two modes, three shapes (`oneOf`). Resolve mode (preferred): send `partyId` and `method`, a profile method code, plus exactly one of
+        `value` (a proxy) or `qrPayload` (an SGQR payload). `payments` resolves through the method's plug-in (for a QR payload it decodes
+        first, then resolves the proxy type found in the payload through the profile's `resolveWith` map, for example MOBILE for a person and
+        UEN for a merchant) and returns the registered name, masked, and any amount or reference the QR fixes, before the customer confirms.
+        A proxy type with no entry in the map answers `422 QR_PROXY_TYPE_UNSUPPORTED`. In resolve mode `payments` sets `lookupId` and
+        `expiresAt` itself, so the caller must not send `lookupId`, `expiresAt` or `ttlSeconds`, nor the resolved fields `proxyType`,
+        `proxyValue`, `bankCode`, `accountNumber`, `payeeNameMasked` or `onUs`. `partyId` is the customer the Process layer authenticated;
+        `payments` checks it belongs to the caller's tenant, binds the lookup to it and counts the rate limit on it.
+        Record mode (legacy, scope `payments:proxy-record`): send `proxyType` and `proxyValue` with the already resolved fields and no
+        `method`, `value` or `qrPayload`, and `payments` stores them as given. `expiresAt` must lie in the future and at most 86400 seconds
+        ahead (`422 VALIDATION_FAILED` otherwise). A record-mode lookup never satisfies a payment type's `nameCheck: REQUIRED`. Record-mode
+        field bounds are not tightened inside `/v1` (AP-05); the mode is scope-gated and leaves the contract with the next major version.
+        A body that matches no shape, or more than one, answers `422 VALIDATION_FAILED`. `method` takes the same codes as `creditor.method`
+        on an order.
       properties:
         lookupId:
           type: string
+          description: Record mode only. Resolve mode never accepts it; `payments` generates the id.
         partyId:
           type: string
         method:
@@ -2540,44 +2571,57 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: Resolve mode, the proxy value (personal data; body only, never in a URL or an event).
+          description: Resolve mode, the proxy value (personal data; body only, never in a URL, a log line, a Problem detail or an event).
         qrPayload:
           type: string
           minLength: 1
           maxLength: 1024
-          description: Resolve mode, the raw SGQR (EMVCo merchant-presented) payload.
+          description: |
+            Resolve mode, the raw SGQR (EMVCo merchant-presented) payload. The decoder checks the CRC (tag 63, CRC-16/CCITT-FALSE) before it
+            reads any other tag, accepts at most two levels of nested TLV templates, each length within the payload, and never fetches a URL
+            or file named in the payload. A payload that fails any of these answers `422 QR_PAYLOAD_INVALID`.
         proxyType:
           type: string
           deprecated: true
-          description: Record mode only. In resolve mode it is derived from the method's profile `proxyType`.
+          description: Record mode only, a proxy type such as MOBILE, NRIC or UEN. In resolve mode it is derived from the method's profile `proxyType`.
         proxyValue:
           type: string
           deprecated: true
           description: Record mode only; use `value` in resolve mode.
         bankCode:
           type: string
+          description: Record mode only.
         accountNumber:
           type: string
+          description: Record mode only.
         payeeNameMasked:
           type: string
+          description: Record mode only.
         onUs:
           type: boolean
+          description: Record mode only.
         ttlSeconds:
           type: integer
           format: int64
           minimum: 1
           maximum: 86400
+          description: Record mode only.
         expiresAt:
           type: string
           format: date-time
+          description: Record mode only; in the future and at most 86400 seconds ahead.
       oneOf:
       - title: ResolveByValue
         required:
+        - partyId
         - method
         - value
         not:
           anyOf:
           - required: [qrPayload]
+          - required: [lookupId]
+          - required: [expiresAt]
+          - required: [ttlSeconds]
           - required: [proxyType]
           - required: [proxyValue]
           - required: [bankCode]
@@ -2586,11 +2630,15 @@ components:
           - required: [onUs]
       - title: ResolveByQrPayload
         required:
+        - partyId
         - method
         - qrPayload
         not:
           anyOf:
           - required: [value]
+          - required: [lookupId]
+          - required: [expiresAt]
+          - required: [ttlSeconds]
           - required: [proxyType]
           - required: [proxyValue]
           - required: [bankCode]
@@ -2608,6 +2656,11 @@ components:
           - required: [qrPayload]
     ProxyLookup:
       type: object
+      description: |
+        A proxy lookup. `lookupId` is the opaque reference an order quotes as `proxyLookupId`. A lookup made in resolve mode (it has
+        `method`) carries the masked name, `onUs`, `qr` and `expiresAt` only: `proxyValue` is masked and `bankCode` and `accountNumber` are
+        never returned, so a proxy can never be turned into an account number through this API. The destination stays in `payments`,
+        bound to `lookupId`. Only a record-mode lookup echoes the fields its caller stored.
       required:
       - lookupId
       - proxyType
@@ -2619,6 +2672,7 @@ components:
       properties:
         lookupId:
           type: string
+          description: Opaque, server-generated for resolve mode (pxl_-prefixed ULID).
         partyId:
           type: string
         method:
@@ -2629,10 +2683,13 @@ components:
           type: string
         proxyValue:
           type: string
+          description: Masked for a resolve-mode lookup.
         bankCode:
           type: string
+          description: Record-mode lookups only.
         accountNumber:
           type: string
+          description: Record-mode lookups only.
         payeeNameMasked:
           type: string
         onUs:
@@ -2648,6 +2705,14 @@ components:
         confirmedAt:
           type: string
           format: date-time
+      if:
+        required:
+        - method
+      then:
+        not:
+          anyOf:
+          - required: [bankCode]
+          - required: [accountNumber]
     QrDetails:
       type: object
       description: |
@@ -2871,7 +2936,8 @@ components:
         A proxy resolved by the method's plug-in: a PayNow mobile number, NRIC or FIN, or UEN through the proxy directory, or an SGQR payload
         through the QR decoder (which may in turn yield a proxy or an account). Send exactly one of `value` or `qrPayload`. `proxyLookupId` points at the
         confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: REQUIRED`), else
-        `422 NAME_CHECK_REQUIRED`. For an SGQR order the lookup must have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
+        `422 NAME_CHECK_REQUIRED`; a record-mode lookup never counts as a name check. The lookup must belong to the order's `partyId` and,
+        for an SGQR order, have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
         When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
         reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
       required:
