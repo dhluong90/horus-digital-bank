@@ -63,6 +63,26 @@ class OrderEventCorrelatorTest {
     }
 
     @Test
+    void correlatesTheV2FailedEventOnThePaymentIdWithTheIsoReasonFirst() {
+        List<String> calls = new ArrayList<>();
+        ProcessMessageCorrelator port = (tenantId, messageName, key, vars, idem) -> {
+            calls.add(tenantId + "|" + messageName + "|" + key + "|" + vars.get("status") + "|" + vars.get("reasonCode") + "|" + idem);
+            return CorrelationOutcome.DELIVERED;
+        };
+        OrderEventCorrelator correlator = new OrderEventCorrelator(
+                port, json, OrderEventCorrelator.DEFAULT_RETRY_BACKOFFS, d -> { });
+
+        Result result = correlator.handleMessage("""
+                {"specversion":"1.0","id":"evt_9","source":"/horus/dbk/payments","type":"%s","subject":"pmt_9",
+                "time":"2026-12-09T10:00:00Z","tenantid":"bank-a",
+                "data":{"paymentId":"pmt_9","status":"FAILED","reasonCode":"HUB_REJECTED","isoReasonCode":"AC04"}}
+                """.formatted(OrderEventCorrelator.FAILED_V2_EVENT_TYPE));
+
+        assertThat(result).isEqualTo(Result.CORRELATED);
+        assertThat(calls).containsExactly("bank-a|payments.order.failed.v2|pmt_9|FAILED|AC04|evt_9");
+    }
+
+    @Test
     void retriesOnNotCorrelatedAndCorrelatesOnceCatchIsArmed() {
         AtomicInteger attempts = new AtomicInteger();
         List<Map<String, Object>> deliveredVars = new ArrayList<>();

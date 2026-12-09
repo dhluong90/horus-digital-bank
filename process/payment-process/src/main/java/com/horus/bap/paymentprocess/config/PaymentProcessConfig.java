@@ -4,12 +4,14 @@ import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymentprocess.adapter.in.kafka.OrderEventConsumer;
+import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
 import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
 import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
 import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
 import com.horus.bap.paymentprocess.adapter.out.http.RestAccountDirectory;
 import com.horus.bap.paymentprocess.adapter.out.http.RestCustomerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestLedgerGateway;
+import com.horus.bap.paymentprocess.adapter.out.http.RestOrdersV2Gateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestScreeningGateway;
 import com.horus.bap.commons.web.ServiceTokenProvider;
@@ -20,28 +22,25 @@ import com.horus.bap.paymentprocess.adapter.out.process.StageToggleProperties;
 import com.horus.bap.paymentprocess.adapter.out.rules.EngineLimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
-import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
+import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
-import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
-import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
 import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort;
 import com.horus.bap.paymentprocess.application.service.AccountValidationService;
 import com.horus.bap.paymentprocess.application.service.EligibilityService;
-import com.horus.bap.paymentprocess.application.service.FundsReservationService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
-import com.horus.bap.paymentprocess.application.service.PostingService;
-import com.horus.bap.paymentprocess.application.service.RailOnUsService;
+import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
 import com.horus.bap.paymentprocess.application.service.RepairStubService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import io.github.dhluong90.bpm.process.api.MessageService;
@@ -65,6 +64,7 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 @EnableConfigurationProperties({
     DownstreamProperties.class,
+    HubWaitProperties.class,
     LimitProperties.class,
     OrderEventsProperties.class,
     StageToggleProperties.class
@@ -123,21 +123,6 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    FundsReservationSteps fundsReservationSteps(LedgerGateway ledger) {
-        return new FundsReservationService(ledger);
-    }
-
-    @Bean
-    RailOnUsSteps railOnUsSteps(LedgerGateway ledger) {
-        return new RailOnUsService(ledger);
-    }
-
-    @Bean
-    PostingSteps postingSteps(LedgerGateway ledger) {
-        return new PostingService(ledger);
-    }
-
-    @Bean
     NotifySteps notifySteps(CustomerGateway customers, LimitDecisionLookup decisions) {
         return new NotifyService(customers, decisions);
     }
@@ -175,40 +160,70 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, PaymentsGateway payments,
-                                  LedgerGateway ledger, LimitDecisionLookup decisions, Clock clock, LimitProperties limit) {
-        return new PaymentService(cases, launcher, accounts, payments, ledger, decisions, () -> Ulid.prefixed("pmt"), clock,
-                limit.zone());
+    PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
+                                  Clock clock, LimitProperties limit) {
+        return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone());
+    }
+
+    @Bean
+    OrdersV2Gateway ordersV2Gateway(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestOrdersV2Gateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
+        return new OrderV2StepsService(orders, customers,
+                new OrderV2StepsService.HubWaitPolicy(wait.statusTimeout(), wait.maxQueries(), wait.pendingDeadline()), clock);
+    }
+
+    @Bean
+    ServiceAdapter createOrderV2Step(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.create(steps);
+    }
+
+    @Bean
+    ServiceAdapter validateOrderStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.validate(steps);
+    }
+
+    @Bean
+    ServiceAdapter rejectOrderV2Step(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.reject(steps);
+    }
+
+    @Bean
+    ServiceAdapter reserveLimitStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.reserveLimit(steps);
+    }
+
+    @Bean
+    ServiceAdapter releaseLimitStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.releaseLimit(steps);
+    }
+
+    @Bean
+    ServiceAdapter authoriseOrderStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.authorise(steps);
+    }
+
+    @Bean
+    ServiceAdapter submitToHubStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.submitToHub(steps);
+    }
+
+    @Bean
+    ServiceAdapter hubCheckStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.hubCheck(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler echoStep() {
+        return OrderV2ProcessSteps.echo();
     }
 
     @Bean
     IdempotentExecutor idempotentExecutor(JdbcClient jdbc, PlatformTransactionManager tm, ObjectMapper json) {
         return new IdempotentExecutor(new Idempotency(jdbc, "prc_idempotency"), new TransactionTemplate(tm), json);
-    }
-
-    @Bean
-    ServiceAdapter createOrderStep(PaymentSteps steps) {
-        return PaymentProcessSteps.createOrder(steps);
-    }
-
-    @Bean
-    ServiceAdapter placeHoldStep(PaymentSteps steps) {
-        return PaymentProcessSteps.placeHold(steps);
-    }
-
-    @Bean
-    ServiceAdapter captureStep(PaymentSteps steps) {
-        return PaymentProcessSteps.capture(steps);
-    }
-
-    @Bean
-    ServiceAdapter completeOrderStep(PaymentSteps steps) {
-        return PaymentProcessSteps.completeOrder(steps);
-    }
-
-    @Bean
-    ServiceAdapter rejectOrderStep(PaymentSteps steps) {
-        return PaymentProcessSteps.rejectOrder(steps);
     }
 
     @Bean
@@ -304,21 +319,6 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler validationRecheckResultStep(AccountValidationSteps steps) {
         return SubprocessProcessSteps.validationRecheckResult(steps);
-    }
-
-    @Bean
-    ServiceAdapter reserveFundsStep(FundsReservationSteps steps) {
-        return SubprocessProcessSteps.reserveFunds(steps);
-    }
-
-    @Bean
-    ServiceAdapter onusCreditRecheckStep(RailOnUsSteps steps) {
-        return SubprocessProcessSteps.onUsCreditRecheck(steps);
-    }
-
-    @Bean
-    ServiceAdapter ledgerPostPaymentStep(PostingSteps steps) {
-        return SubprocessProcessSteps.postPayment(steps);
     }
 
     @Bean

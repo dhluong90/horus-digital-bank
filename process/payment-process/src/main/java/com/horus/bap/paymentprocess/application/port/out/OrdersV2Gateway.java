@@ -1,0 +1,81 @@
+package com.horus.bap.paymentprocess.application.port.out;
+
+import com.horus.bap.commons.money.Money;
+import java.time.Instant;
+
+/**
+ * Payment Order v2 in {@code payments} ({@code /api/v2/payment-orders}, ADR-0008) and its daily limit reservations. Every
+ * write carries the step's idempotency key. A refusal comes back as data; an unreachable service as
+ * {@link DownstreamUnavailableException}.
+ */
+public interface OrdersV2Gateway {
+
+    record NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
+                    String creditorAccountNumber, Money amount, String remittance, String endToEndId, String uetr) {
+    }
+
+    /** What the process reads from an order. {@code submittedAt} is null until the hub was called. */
+    record Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
+
+        public boolean settled() {
+            return "SETTLED".equals(status);
+        }
+
+        public boolean failed() {
+            return "FAILED".equals(status) || "REJECTED".equals(status) || "RETURNED".equals(status) || "EXPIRED".equals(status)
+                    || "BLOCKED".equals(status);
+        }
+
+        public boolean unknown() {
+            return "UNKNOWN".equals(status);
+        }
+    }
+
+    /** A transition {@code payments} refused: the code of its problem answer. */
+    record Refusal(String code, String message) {
+    }
+
+    sealed interface Outcome permits Done, Refused {
+    }
+
+    record Done(Order order) implements Outcome {
+    }
+
+    record Refused(Refusal refusal) implements Outcome {
+    }
+
+    sealed interface Reservation permits Reserved, Exceeded {
+    }
+
+    record Reserved(String reservationId) implements Reservation {
+    }
+
+    record Exceeded(String reasonCode, String reasonMessage) implements Reservation {
+    }
+
+    Order create(String tenantId, String key, NewOrder order);
+
+    Order get(String tenantId, String paymentId);
+
+    Order validate(String tenantId, String key, String paymentId);
+
+    Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
+    /** {@code 422 INSUFFICIENT_FUNDS} (pattern B) and {@code 409} come back as {@link Refused}. */
+    Outcome authorise(String tenantId, String key, String paymentId, String limitReservationId);
+
+    /** The single submission (D-082). {@code 503 HUB_UNAVAILABLE} is {@link DownstreamUnavailableException}: nothing was sent. */
+    Order submitToHub(String tenantId, String key, String paymentId);
+
+    Order queryHubStatus(String tenantId, String key, String paymentId);
+
+    /** {@code 409} (for example the hub reports the order pending) comes back as {@link Refused}. */
+    Outcome markStatusUnknown(String tenantId, String key, String paymentId);
+
+    Reservation reserveLimit(String tenantId, String key, String partyId, String limitType, String paymentId, Money amount,
+                             Money limit);
+
+    /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
+    void releaseLimit(String tenantId, String key, String reservationKey);
+}

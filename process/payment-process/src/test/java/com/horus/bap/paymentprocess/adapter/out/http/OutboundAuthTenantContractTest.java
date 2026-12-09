@@ -4,9 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
-import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
+import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway.AlertCommand;
-import com.horus.bap.paymentprocess.application.service.PaymentService;
+import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
 import com.sun.net.httpserver.HttpServer;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import java.io.IOException;
@@ -16,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -41,7 +40,7 @@ class OutboundAuthTenantContractTest {
                 os.write(json);
             }
         });
-        server.createContext("/api/v1/", exchange -> {
+        com.sun.net.httpserver.HttpHandler api = exchange -> {
             var h = exchange.getRequestHeaders();
             String path = exchange.getRequestURI().getPath();
             captured.add(new CapturedCall(path, h.getFirst("Authorization"), h.getFirst("X-Tenant-Id"),
@@ -60,10 +59,8 @@ class OutboundAuthTenantContractTest {
                         + "\"relationshipType\":\"OWNER\",\"mandateType\":\"SINGLE\",\"canDebit\":true}";
             } else if ("/api/v1/alerts".equals(path)) {
                 reply = "{\"alertId\":\"alt_1\",\"status\":\"SENT\"}";
-            } else if ("/api/v1/holds".equals(path)) {
-                reply = "{\"holdId\":\"hld_01JD0000000000000000000H01\"}";
-            } else if (path.endsWith(":capture")) {
-                reply = "{\"journalId\":\"jnl_01JD0000000000000000000J01\"}";
+            } else if ("/api/v1/limit-reservations".equals(path)) {
+                reply = "{\"reservationId\":\"lim_01JD00000000000000000000L1\"}";
             } else if (path.startsWith("/api/v1/proxy-lookups/") && path.endsWith(":confirm")) {
                 reply = "{\"lookupId\":\"pxl_1\",\"partyId\":\"C-2001\",\"proxyType\":\"MOBILE\","
                         + "\"proxyValue\":\"+6591234567\",\"bankCode\":\"HORUSSGSG\",\"accountNumber\":\"acc_B2\","
@@ -76,7 +73,8 @@ class OutboundAuthTenantContractTest {
                         + "\"settlementAccountId\":\"acc_SP01\",\"settlementBankCode\":\"HORUSSGSG\","
                         + "\"referenceRegex\":\"^[0-9]{10}$\",\"status\":\"ACTIVE\"}";
             } else {
-                reply = "{\"paymentId\":\"pmt_1\",\"status\":\"CREATED\",\"projectedDailyTotal\":{\"currency\":\"SGD\",\"amountMinor\":20000}}";
+                reply = "{\"paymentId\":\"pmt_1\",\"status\":\"INITIATED\",\"hubPending\":false,"
+                        + "\"projectedDailyTotal\":{\"currency\":\"SGD\",\"amountMinor\":20000}}";
             }
             byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -84,7 +82,9 @@ class OutboundAuthTenantContractTest {
             try (OutputStream os = exchange.getResponseBody()) {
                 os.write(bytes);
             }
-        });
+        };
+        server.createContext("/api/v1/", api);
+        server.createContext("/api/v2/", api);
         server.start();
         try {
             String base = "http://localhost:" + server.getAddress().getPort();
@@ -96,8 +96,9 @@ class OutboundAuthTenantContractTest {
             var customers = new RestCustomerGateway(RestClient.builder(), props, tokens);
             var payments = new RestPaymentsGateway(RestClient.builder(), props, tokens);
             var ledger = new RestLedgerGateway(RestClient.builder(), props, tokens);
-            var steps = new PaymentService(null, null, accounts, payments, ledger, null,
-                    () -> "pmt_1", Clock.systemUTC(), ZoneId.of("Asia/Singapore"));
+            var orders = new RestOrdersV2Gateway(RestClient.builder(), props, tokens);
+            var steps = new OrderV2StepsService(orders, customers,
+                    new OrderV2StepsService.HubWaitPolicy(Duration.ofSeconds(20), 3, Duration.ofMinutes(30)), Clock.systemUTC());
 
             // 1. Account & customer lookups carry token + X-Tenant-Id
             assertThat(accounts.accountsOf("bank-b", "C-2001")).hasSize(1);
@@ -108,27 +109,29 @@ class OutboundAuthTenantContractTest {
                     new AlertCommand("C-2001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Sent",
                             Money.ofMinor("SGD", 20000L), "R***", "pmt_1")).alertId()).isEqualTo("alt_1");
 
-            // 2. Every step adapter propagates process instance tenantId (from AdapterCall or tenantId variable)
-            PaymentProcessSteps.createOrder(steps).execute(new AdapterCall(
+            // 2. Every order step propagates the process instance tenantId (from AdapterCall or tenantId variable).
+            // Creating the order first reads the debtor's name from the customer service.
+            OrderV2ProcessSteps.create(steps).execute(new AdapterCall(
                     "bank-b", "inst-1", "create-order", "pmt_1", "job-1", "att-1", "tok-1", 1, Instant.now(),
-                    Map.of("paymentId", "pmt_1", "paymentType", "INTERNAL_TRANSFER", "customerId", "C-2001",
-                            "debtorAccountId", "acc_B1", "creditorAccountId", "acc_B2",
+                    Map.of("paymentId", "pmt_1", "paymentType", "OWN_TRANSFER", "customerId", "C-2001",
+                            "debtorAccountId", "acc_B1", "creditorAccountId", "acc_B2", "endToEndId", "E2E1",
                             "currency", "SGD", "amountMinor", 20000L, "uetr", "7c9e6679-7425-40de-944b-e07fc1f90ae7")));
 
-            PaymentProcessSteps.placeHold(steps).execute(new AdapterCall(
-                    "bank-b", "inst-1", "place-hold", "pmt_1", "job-2", "att-2", "tok-2", 1, Instant.now(),
-                    Map.of("paymentId", "pmt_1", "debtorAccountId", "acc_B1", "currency", "SGD", "amountMinor", 20000L)));
+            OrderV2ProcessSteps.validate(steps).execute(new AdapterCall(
+                    "bank-b", "inst-1", "validate-order", "pmt_1", "job-2", "att-2", "tok-2", 1, Instant.now(),
+                    Map.of("paymentId", "pmt_1")));
 
-            PaymentProcessSteps.capture(steps).execute(new AdapterCall(
-                    "bank-b", "inst-1", "capture", "pmt_1", "job-3", "att-3", "tok-3", 1, Instant.now(),
-                    Map.of("holdId", "hld_01JD0000000000000000000H01", "creditorAccountId", "acc_B2")));
+            OrderV2ProcessSteps.reserveLimit(steps).execute(new AdapterCall(
+                    "bank-b", "inst-1", "reserve-limit", "pmt_1", "job-3", "att-3", "tok-3", 1, Instant.now(),
+                    Map.of("paymentId", "pmt_1", "customerId", "C-2001", "paymentType", "OWN_TRANSFER", "limitType", "OWN_TRANSFER",
+                            "currency", "SGD", "amountMinor", 20000L,
+                            "dailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor("SGD", 20_000_000L))));
 
-            PaymentProcessSteps.completeOrder(steps).execute(new AdapterCall(
-                    "bank-b", "inst-1", "complete-order", "pmt_1", "job-4", "att-4", "tok-4", 1, Instant.now(),
-                    Map.of("paymentId", "pmt_1", "holdId", "hld_01JD0000000000000000000H01",
-                            "journalId", "jnl_01JD0000000000000000000J01")));
+            OrderV2ProcessSteps.authorise(steps).execute(new AdapterCall(
+                    "bank-b", "inst-1", "authorise-order", "pmt_1", "job-4", "att-4", "tok-4", 1, Instant.now(),
+                    Map.of("paymentId", "pmt_1", "limitReservationId", "lim_01JD00000000000000000000L1")));
 
-            PaymentProcessSteps.rejectOrder(steps).execute(new AdapterCall(
+            OrderV2ProcessSteps.reject(steps).execute(new AdapterCall(
                     "bank-b", "inst-1", "reject-order", "pmt_1", "job-5", "att-5", "tok-5", 1, Instant.now(),
                     Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit")));
 
@@ -137,13 +140,15 @@ class OutboundAuthTenantContractTest {
             assertThat(payments.fastParticipant("bank-b", "DBSSSGSG")).isPresent();
             assertThat(payments.biller("bank-b", "SP-SERVICES")).isPresent();
 
-            assertThat(captured).hasSize(13);
+            assertThat(captured).hasSize(14);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
-            assertThat(captured.subList(0, 9)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(captured.subList(0, 10)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             assertThat(captured.get(0).customer()).isEqualTo("C-2001");
-            assertThat(captured.get(9).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(10, 13)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
-            assertThat(captured.subList(4, 11)).allSatisfy(c -> assertThat(c.idempotencyKey()).isNotBlank());
+            assertThat(captured.get(5).path()).endsWith("/payment-facts");
+            assertThat(captured.get(6).path()).isEqualTo("/api/v2/payment-orders");
+            assertThat(captured.get(10).tenant()).isEqualTo("bank-c");
+            assertThat(captured.subList(11, 14)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(List.of(4, 6, 7, 8, 9, 10, 11)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }

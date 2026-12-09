@@ -69,9 +69,7 @@ horus:
           - classpath:processes/payment-order.bpmn
           - classpath:processes/pay-eligibility-v1.bpmn
           - classpath:processes/pay-account-validation-v1.bpmn
-          - classpath:processes/pay-funds-reservation-v1.bpmn
-          - classpath:processes/pay-rail-onus-v1.bpmn
-          - classpath:processes/pay-posting-v1.bpmn
+          - classpath:processes/pay-hub-submit-v1.bpmn
           - classpath:processes/pay-notify-v1.bpmn
       security:
         role-permissions:
@@ -102,6 +100,12 @@ payment-process:
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:payment-process-svc}
     client-secret: ${SERVICES_CLIENT_SECRET:}
+  hub-wait:
+    # pay-hub-submit-v1: first status query this long after the submission when no event settled the order, then up to
+    # max-queries queries before the order is marked UNKNOWN for repair; a pending order (PDNG) waits up to pending-deadline.
+    status-timeout: ${HUB_STATUS_TIMEOUT:PT20S}
+    max-queries: ${HUB_MAX_QUERIES:3}
+    pending-deadline: ${HUB_PENDING_DEADLINE:PT30M}
   events:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
     topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}

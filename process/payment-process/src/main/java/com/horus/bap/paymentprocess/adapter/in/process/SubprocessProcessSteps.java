@@ -3,10 +3,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps.RuleOutcomes;
 import com.horus.bap.paymentprocess.application.port.in.EligibilitySteps;
-import com.horus.bap.paymentprocess.application.port.in.FundsReservationSteps;
 import com.horus.bap.paymentprocess.application.port.in.NotifySteps;
-import com.horus.bap.paymentprocess.application.port.in.PostingSteps;
-import com.horus.bap.paymentprocess.application.port.in.RailOnUsSteps;
 import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
@@ -369,77 +366,6 @@ public final class SubprocessProcessSteps {
                 ProcessStepSupport.str(in, "payeeOutcome"),
                 ProcessStepSupport.str(in, "payeeReasonCode"),
                 ProcessStepSupport.str(in, "payeeConfirmationMode"));
-    }
-
-    /** Remote step placing a ledger hold for {@code pay-funds-reservation-v1}. */
-    public static ServiceAdapter reserveFunds(FundsReservationSteps steps) {
-        return new ServiceAdapter() {
-            @Override
-            public String name() {
-                return "ledger.reserveFunds";
-            }
-
-            @Override
-            public AdapterResult execute(AdapterCall call) {
-                Map<String, Object> in = call.inputs();
-                String key = ProcessStepSupport.stepKey(call, "pay-funds-reservation-v1", "hold");
-                SubprocessResult result = steps.reserveFunds(
-                        ProcessStepSupport.tenantId(call),
-                        key,
-                        ProcessStepSupport.str(in, "paymentId"),
-                        ProcessStepSupport.str(in, "debtorAccountId"),
-                        ProcessStepSupport.money(in, "currency", "amountMinor"));
-                return AdapterResult.completed(result.toMap());
-            }
-        };
-    }
-
-    /** Remote step re-checking creditor status in ledger for {@code pay-rail-onus-v1}. */
-    public static ServiceAdapter onUsCreditRecheck(RailOnUsSteps steps) {
-        return new ServiceAdapter() {
-            @Override
-            public String name() {
-                return "ledger.onusCreditRecheck";
-            }
-
-            @Override
-            public AdapterResult execute(AdapterCall call) {
-                ProcessStepSupport.stepKey(call, "pay-rail-onus-v1", "credit-recheck");
-                Map<String, Object> in = call.inputs();
-                int occurrence = ProcessStepSupport.integer(in, "occurrence", 1);
-                SubprocessResult result = steps.executeOnUs(
-                        ProcessStepSupport.tenantId(call),
-                        ProcessStepSupport.str(in, "uetr"),
-                        occurrence,
-                        ProcessStepSupport.str(in, "creditorAccountId"),
-                        ProcessStepSupport.str(in, "currency"));
-                return AdapterResult.completed(result.toMap());
-            }
-        };
-    }
-
-    /** Remote step capturing/posting funds against a posting scheme for {@code pay-posting-v1}. */
-    public static ServiceAdapter postPayment(PostingSteps steps) {
-        return new ServiceAdapter() {
-            @Override
-            public String name() {
-                return "ledger.postPayment";
-            }
-
-            @Override
-            public AdapterResult execute(AdapterCall call) {
-                String key = ProcessStepSupport.stepKey(call, "pay-posting-v1", "post");
-                Map<String, Object> in = call.inputs();
-                SubprocessResult result = steps.post(
-                        ProcessStepSupport.tenantId(call),
-                        key,
-                        ProcessStepSupport.str(in, "paymentType"),
-                        ProcessStepSupport.str(in, "holdId"),
-                        ProcessStepSupport.str(in, "postingScheme"),
-                        ProcessStepSupport.str(in, "creditorAccountId"));
-                return AdapterResult.completed(result.toMap());
-            }
-        };
     }
 
     /** Remote step dispatching a payer alert for {@code pay-notify-v1}. */

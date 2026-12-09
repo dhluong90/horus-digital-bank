@@ -33,12 +33,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * The payment-order process end to end: the real Process Engine and Rule Engine on a real PostgreSQL, with payments and
- * ledger stood in by {@link FakeDownstreams}. Amounts are Satish Kumar's (C-1001) from the rule card: S$200.00 goes through,
- * S$3,500.00 is declined by the pay-limits rule set before any hold is placed.
+ * The payment-order process end to end: the real Process Engine and Rule Engine on a real PostgreSQL, with payments (and
+ * the payment hub behind it), ledger and customer stood in by {@link FakeDownstreams}. Amounts are Satish Kumar's (C-1001)
+ * from the rule card: S$200.00 goes through, S$3,500.00 is declined by the pay-limits rule set before any reservation. The
+ * hub wait queries after one second here and marks the order unknown after one query.
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
-        "horus.bpm.processes.jobs.poll-interval=100ms", "logging.level.io.github.dhluong90.bpm.process=DEBUG"})
+        "horus.bpm.processes.jobs.poll-interval=100ms", "payment-process.hub-wait.status-timeout=PT1S",
+        "payment-process.hub-wait.max-queries=1"})
 @ActiveProfiles("dev")
 @AutoConfigureMockMvc
 class PaymentFlowTest {
@@ -106,7 +108,7 @@ class PaymentFlowTest {
     }
 
     private JsonNode awaitFinished(String paymentId) throws Exception {
-        long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        long end = System.nanoTime() + Duration.ofSeconds(40).toNanos();
         while (System.nanoTime() < end) {
             JsonNode c = json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish())).andReturn().getResponse()
                     .getContentAsString());
@@ -124,6 +126,10 @@ class PaymentFlowTest {
                 .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertThat(new com.horus.bap.paymentprocess.application.service.BpmnSubprocessLinter().lintParent(xml))
                 .isEmpty();
+        String hub = new org.springframework.core.io.ClassPathResource("processes/pay-hub-submit-v1.bpmn")
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(new com.horus.bap.paymentprocess.application.service.BpmnSubprocessLinter().lintSubprocess(hub))
+                .isEmpty();
     }
 
     @Test
@@ -138,14 +144,15 @@ class PaymentFlowTest {
         assertThat(done.at("/limitDecision/outcome").asString()).isEqualTo("ALLOW");
         assertThat(done.at("/limitDecision/ruleSet").asString()).isEqualTo("pay-limits");
         assertThat(done.at("/limitDecision/ruleSetVersion").asInt()).isEqualTo(1);
+        // The hub settles it; nothing is posted in the ledger by this process and the hub is called once.
         assertThat(downstream.calls).containsExactly(
-                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "placeHold", "accountFacts", "capture", "completeOrder", "sendAlert");
+                "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "validateOrder", "reserveLimit", "authorise", "submitToHub", "sendAlert");
         mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
     }
 
     @Test
-    void aTransferOverTheDailyLimitIsDeclinedBeforeAnyHold() throws Exception {
+    void aTransferOverTheDailyLimitIsDeclinedBeforeAnyReservation() throws Exception {
         MvcResult accepted = start("k-3500", body(350_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
 
@@ -155,8 +162,8 @@ class PaymentFlowTest {
         assertThat(done.at("/limitDecision/outcome").asString()).isEqualTo("DECLINE");
         assertThat(done.at("/limitDecision/ruleId").asString()).isEqualTo("LIM-INT-DAILY");
         assertThat(downstream.calls).containsExactly(
-                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "rejectOrder", "sendAlert");
+                "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "validateOrder", "rejectOrder", "sendAlert");
         // The S$3,500 order is the day's only one: S$0 used, the whole S$3,000 left, reset at the next Singapore midnight.
         assertThat(done.at("/limit/daily/currency").asString()).isEqualTo("SGD");
         assertThat(done.at("/limit/daily/amountMinor").asLong()).isEqualTo(300_000);
@@ -169,7 +176,7 @@ class PaymentFlowTest {
     }
 
     @Test
-    void aRefusedHoldRejectsThePayment() throws Exception {
+    void aRefusedChannelHoldRejectsThePaymentAndReleasesTheLimit() throws Exception {
         // Within the S$3,000 daily limit but above what the account holds: a distinct reason from LIMIT_EXCEEDED.
         downstream.everydayBalanceMinor = 100_000;
         MvcResult accepted = start("k-2000", body(200_000, FakeDownstreams.SAVINGS));
@@ -179,39 +186,63 @@ class PaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("REJECTED");
         assertThat(done.get("reasonCode").asString()).isEqualTo("INSUFFICIENT_FUNDS");
         assertThat(downstream.calls).containsExactly(
-                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "placeHold", "rejectOrder", "sendAlert");
+                "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "validateOrder", "reserveLimit", "authorise", "releaseLimit", "rejectOrder", "sendAlert");
     }
 
     @Test
-    void suspendedPartyAndClosedRailCreditorAreRejected() throws Exception {
+    void aSuspendedPartyIsRejectedBeforeTheHub() throws Exception {
         downstream.forcePartySuspended = true;
         MvcResult suspended = start("k-susp", body(10_000, FakeDownstreams.SAVINGS));
         String suspId = json.readTree(suspended.getResponse().getContentAsString()).get("paymentId").asString();
         JsonNode suspDone = awaitFinished(suspId);
         assertThat(suspDone.get("status").asString()).isEqualTo("REJECTED");
         assertThat(suspDone.get("reasonCode").asString()).isEqualTo("CUSTOMER_NOT_ELIGIBLE");
-        assertThat(downstream.calls).containsExactly("createOrder", "partyFacts", "rejectOrder", "sendAlert");
-
-        downstream.reset();
-        downstream.forceCreditorClosedOnRail = true;
-        MvcResult railFail = start("k-rail-closed", body(10_000, FakeDownstreams.SAVINGS));
-        String railId = json.readTree(railFail.getResponse().getContentAsString()).get("paymentId").asString();
-        JsonNode railDone = awaitFinished(railId);
-        assertThat(railDone.get("status").asString()).isEqualTo("REJECTED");
-        assertThat(railDone.get("reasonCode").asString()).isEqualTo("CREDITOR_CANNOT_RECEIVE");
-        assertThat(downstream.calls).containsExactly(
-                "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "placeHold", "accountFacts", "rejectOrder", "sendAlert");
+        assertThat(downstream.calls).containsExactly("partyFacts", "createOrder", "partyFacts", "rejectOrder", "sendAlert");
     }
 
     @Test
-    void forcedFailureAtGatewayRoutesToRepairStub() throws Exception {
-        downstream.forcePostingSyncPending = true;
+    void aHubRejectionReleasesTheLimitAndRejectsWithTheIsoReason() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.REJECT_AC04;
+        MvcResult accepted = start("k-ac04", body(10_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("AC04");
+        assertThat(downstream.calls).containsExactly(
+                "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "validateOrder", "reserveLimit", "authorise", "submitToHub", "releaseLimit", "sendAlert");
+    }
+
+    @Test
+    void aLostStatusIsRecoveredByAQueryNeverByASecondSubmission() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.LOST_STATUS;
+        MvcResult accepted = start("k-lost", body(10_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsExactly(
+                "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
+                "validateOrder", "reserveLimit", "authorise", "submitToHub", "hubQuery", "sendAlert");
+    }
+
+    @Test
+    void aPendingOrderIsNotQueriedAndCompletesWhenTheHubAccepts() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.PENDING_THEN_ACCEPT;
+        MvcResult accepted = start("k-pdng", body(10_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).doesNotContain("hubQuery", "markUnknown").containsOnlyOnce("submitToHub");
+    }
+
+    @Test
+    void aStatusTheHubNeverGivesGoesToRepairAsUnknown() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.SILENT;
         MvcResult accepted = start("k-repair", body(10_000, FakeDownstreams.SAVINGS));
         String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
 
-        long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        long end = System.nanoTime() + Duration.ofSeconds(40).toNanos();
         String stage = "";
         while (System.nanoTime() < end) {
             stage = jdbc.sql("SELECT stage FROM prc_payment_case WHERE payment_id = ?").param(id).query(String.class).single();
@@ -221,11 +252,13 @@ class PaymentFlowTest {
             Thread.sleep(100);
         }
         assertThat(stage).isEqualTo("REPAIR");
-        assertThat(downstream.calls).doesNotContain("completeOrder", "rejectOrder");
+        assertThat(downstream.calls).containsSubsequence("submitToHub", "hubQuery", "markUnknown")
+                .containsOnlyOnce("submitToHub").doesNotContain("rejectOrder", "releaseLimit");
     }
 
     @Test
     void theSameKeyReturnsTheSameAnswerAndStartsOneProcess() throws Exception {
+        long casesBefore = jdbc.sql("SELECT count(*) FROM prc_payment_case").query(Long.class).single();
         MvcResult first = start("k-replay", body(10_000, FakeDownstreams.SAVINGS));
         MvcResult second = start("k-replay", body(10_000, FakeDownstreams.SAVINGS));
         assertThat(second.getResponse().getStatus()).isEqualTo(200);
@@ -233,7 +266,7 @@ class PaymentFlowTest {
         assertThat(second.getResponse().getContentAsString()).isEqualTo(first.getResponse().getContentAsString());
         String id = json.readTree(first.getResponse().getContentAsString()).get("paymentId").asString();
         awaitFinished(id);
-        assertThat(jdbc.sql("SELECT count(*) FROM prc_payment_case").query(Long.class).single()).isEqualTo(1L);
+        assertThat(jdbc.sql("SELECT count(*) FROM prc_payment_case").query(Long.class).single()).isEqualTo(casesBefore + 1);
         assertThat(downstream.calls.stream().filter("createOrder"::equals).count()).isEqualTo(1);
     }
 

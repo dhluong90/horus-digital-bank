@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,8 +40,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * End-to-end Slice 0 acceptance test (W93a): exercises the real {@code payment-process} API, Process Engine, Rule
- * Engine, and REST gateways against stateful, idempotent downstream doubles for {@code payments}, {@code ledger}, and
- * {@code customer}.
+ * Engine, and REST gateways against stateful, idempotent downstream doubles for {@code payments} (Payment Order v2, with
+ * a hub that settles at submission), {@code customer} and the alerts endpoint.
  */
 @SpringBootTest(properties = {"horus.bpm.processes.jobs.poll-interval=50ms"})
 @AutoConfigureMockMvc
@@ -61,21 +60,22 @@ class SkeletonAcceptanceTest {
     static final Map<String, Long> AVAILABLE_BALANCE = new ConcurrentHashMap<>();
     static final Map<String, String> PAYMENT_ORDERS = new ConcurrentHashMap<>();
     static final Map<String, Long> ORDER_AMOUNTS = new ConcurrentHashMap<>();
-    static final Map<String, String> HOLD_ACCOUNTS = new ConcurrentHashMap<>();
-    static final Map<String, Long> HOLD_AMOUNTS = new ConcurrentHashMap<>();
+    static final Map<String, String> ORDER_DEBTORS = new ConcurrentHashMap<>();
+    static final Map<String, String> ORDER_CREDITORS = new ConcurrentHashMap<>();
+    static final List<String> RELEASED = new CopyOnWriteArrayList<>();
+    static final String ORDERS = "/api/v2/payment-orders";
     static final Map<String, String> IDEM_RESPONSES = new ConcurrentHashMap<>();
-    static final AtomicLong DAILY_TOTAL = new AtomicLong();
-    static final AtomicInteger HOLD_SEQ = new AtomicInteger();
-    static final AtomicInteger JOURNAL_SEQ = new AtomicInteger();
+    static final AtomicInteger RESERVATION_SEQ = new AtomicInteger();
+    static final AtomicInteger SUBMISSIONS = new AtomicInteger();
     static final AtomicInteger ALERT_SEQ = new AtomicInteger();
     static final List<String> DISPATCHED_ALERTS = new CopyOnWriteArrayList<>();
-    static final List<String> POSTED_SCHEMES = new CopyOnWriteArrayList<>();
 
     static {
         POSTGRES.start();
         try {
             DOWNSTREAM_SERVER = HttpServer.create(new InetSocketAddress(0), 0);
             DOWNSTREAM_SERVER.createContext("/api/v1/", SkeletonAcceptanceTest::handleDownstream);
+            DOWNSTREAM_SERVER.createContext("/api/v2/", SkeletonAcceptanceTest::handleDownstream);
             DOWNSTREAM_SERVER.start();
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -121,15 +121,14 @@ class SkeletonAcceptanceTest {
         AVAILABLE_BALANCE.put(A2, 100_000L);
         PAYMENT_ORDERS.clear();
         ORDER_AMOUNTS.clear();
-        HOLD_ACCOUNTS.clear();
-        HOLD_AMOUNTS.clear();
+        ORDER_DEBTORS.clear();
+        ORDER_CREDITORS.clear();
+        RELEASED.clear();
         IDEM_RESPONSES.clear();
-        DAILY_TOTAL.set(0);
-        HOLD_SEQ.set(0);
-        JOURNAL_SEQ.set(0);
+        RESERVATION_SEQ.set(0);
+        SUBMISSIONS.set(0);
         ALERT_SEQ.set(0);
         DISPATCHED_ALERTS.clear();
-        POSTED_SCHEMES.clear();
     }
 
     private static RequestPostProcessor satish() {
@@ -156,8 +155,8 @@ class SkeletonAcceptanceTest {
         assertThat(BOOKED_BALANCE.get(A1)).isEqualTo(480_000L);
         assertThat(AVAILABLE_BALANCE.get(A1)).isEqualTo(480_000L);
         assertThat(BOOKED_BALANCE.get(A2)).isEqualTo(120_000L);
-        assertThat(POSTED_SCHEMES).containsExactly("ONUS_TRANSFER");
-        assertThat(PAYMENT_ORDERS.get(okPaymentId)).isEqualTo("COMPLETED");
+        assertThat(SUBMISSIONS.get()).isEqualTo(1);
+        assertThat(PAYMENT_ORDERS.get(okPaymentId)).isEqualTo("SETTLED");
         assertThat(DISPATCHED_ALERTS).hasSize(1);
         assertThat(DISPATCHED_ALERTS.get(0)).contains("PAYMENT_COMPLETED");
 
@@ -172,10 +171,10 @@ class SkeletonAcceptanceTest {
         assertThat(replayed.getResponse().getContentAsString()).isEqualTo(firstAccepted.getResponse().getContentAsString());
         assertThat(BOOKED_BALANCE.get(A1)).isEqualTo(480_000L);
         assertThat(BOOKED_BALANCE.get(A2)).isEqualTo(120_000L);
-        assertThat(JOURNAL_SEQ.get()).isEqualTo(1);
+        assertThat(SUBMISSIONS.get()).isEqualTo(1);
         assertThat(ALERT_SEQ.get()).isEqualTo(1);
 
-        // 3. Over-limit refusal (S$3,500.00): ends REJECTED with LIMIT_EXCEEDED, no hold placed, balances unchanged
+        // 3. Over-limit refusal (S$3,500.00): ends REJECTED with LIMIT_EXCEEDED, no reservation, balances unchanged
         MvcResult overLimitAccepted = mvc.perform(post("/process/v1/payments").with(satish())
                         .header("Idempotency-Key", "w93a-limit-1")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -187,11 +186,11 @@ class SkeletonAcceptanceTest {
         JsonNode limitRejected = awaitFinished(overLimitId);
         assertThat(limitRejected.get("status").asString()).isEqualTo("REJECTED");
         assertThat(limitRejected.get("reasonCode").asString()).isEqualTo("LIMIT_EXCEEDED");
-        assertThat(PAYMENT_ORDERS.get(overLimitId)).isEqualTo("REJECTED");
-        assertThat(HOLD_SEQ.get()).isEqualTo(1);
+        assertThat(PAYMENT_ORDERS.get(overLimitId)).isEqualTo("FAILED");
+        assertThat(RESERVATION_SEQ.get()).isEqualTo(1);
         assertThat(BOOKED_BALANCE.get(A1)).isEqualTo(480_000L);
 
-        // 4. Insufficient-funds refusal (S$5,000 from balance S$4,800): wait, keep within daily limit S$3,000 by setting balance down
+        // 4. Insufficient-funds refusal: S$1,000.00 against a balance of S$500.00, within the daily limit. The limit is released.
         AVAILABLE_BALANCE.put(A1, 50_000L);
         BOOKED_BALANCE.put(A1, 50_000L);
         MvcResult insuffAccepted = mvc.perform(post("/process/v1/payments").with(satish())
@@ -205,7 +204,9 @@ class SkeletonAcceptanceTest {
         JsonNode insuffRejected = awaitFinished(insuffId);
         assertThat(insuffRejected.get("status").asString()).isEqualTo("REJECTED");
         assertThat(insuffRejected.get("reasonCode").asString()).isEqualTo("INSUFFICIENT_FUNDS");
-        assertThat(PAYMENT_ORDERS.get(insuffId)).isEqualTo("REJECTED");
+        assertThat(PAYMENT_ORDERS.get(insuffId)).isEqualTo("FAILED");
+        assertThat(RELEASED).containsExactly("pay:" + insuffId);
+        assertThat(SUBMISSIONS.get()).isEqualTo(1);
         assertThat(BOOKED_BALANCE.get(A1)).isEqualTo(50_000L);
         assertThat(BOOKED_BALANCE.get(A2)).isEqualTo(120_000L);
         assertThat(DISPATCHED_ALERTS).hasSize(3);
@@ -269,72 +270,63 @@ class SkeletonAcceptanceTest {
             return;
         }
 
-        if ("POST".equals(method) && "/api/v1/payment-orders".equals(path)) {
+        if ("GET".equals(method) && path.startsWith(ORDERS + "/")) {
+            sendJson(exchange, 200, orderJson(path.substring(ORDERS.length() + 1)));
+            return;
+        }
+        if ("POST".equals(method) && ORDERS.equals(path)) {
             JsonNode req = JSON.readTree(body);
             String paymentId = req.get("paymentId").asString();
-            long minor = req.get("instructedAmount").get("amountMinor").asLong();
-            ORDER_AMOUNTS.put(paymentId, minor);
-            PAYMENT_ORDERS.put(paymentId, "CREATED");
-            long projected = DAILY_TOTAL.get() + minor;
-            String reply = "{\"paymentId\":\"" + paymentId
-                    + "\",\"status\":\"CREATED\",\"projectedDailyTotal\":{\"currency\":\"SGD\",\"amountMinor\":"
-                    + projected + "}}";
-            IDEM_RESPONSES.put(path + "|" + key, reply);
-            sendJson(exchange, 201, reply);
+            ORDER_AMOUNTS.put(paymentId, req.get("amount").get("amountMinor").asLong());
+            ORDER_DEBTORS.put(paymentId, req.get("debtorAccount").get("accountId").asString());
+            ORDER_CREDITORS.put(paymentId, req.get("creditor").get("accountNumber").asString());
+            PAYMENT_ORDERS.put(paymentId, "INITIATED");
+            reply(exchange, path, key, 201, orderJson(paymentId));
             return;
         }
-        if ("POST".equals(method) && path.endsWith(":complete")) {
-            String paymentId = path.substring("/api/v1/payment-orders/".length(), path.length() - ":complete".length());
-            PAYMENT_ORDERS.put(paymentId, "COMPLETED");
-            DAILY_TOTAL.addAndGet(ORDER_AMOUNTS.getOrDefault(paymentId, 0L));
-            String reply = "{\"paymentId\":\"" + paymentId + "\",\"status\":\"COMPLETED\"}";
-            IDEM_RESPONSES.put(path + "|" + key, reply);
-            sendJson(exchange, 200, reply);
+        if ("POST".equals(method) && "/api/v1/limit-reservations".equals(path)) {
+            String reply = "{\"reservationId\":\"lrs_" + RESERVATION_SEQ.incrementAndGet() + "\",\"status\":\"RESERVED\"}";
+            reply(exchange, path, key, 201, reply);
             return;
         }
-        if ("POST".equals(method) && path.endsWith(":reject")) {
-            String paymentId = path.substring("/api/v1/payment-orders/".length(), path.length() - ":reject".length());
-            PAYMENT_ORDERS.put(paymentId, "REJECTED");
-            String reply = "{\"paymentId\":\"" + paymentId + "\",\"status\":\"REJECTED\"}";
-            IDEM_RESPONSES.put(path + "|" + key, reply);
-            sendJson(exchange, 200, reply);
+        if ("POST".equals(method) && "/api/v1/limit-reservations:release-by-key".equals(path)) {
+            RELEASED.add(JSON.readTree(body).get("reservationKey").asString());
+            reply(exchange, path, key, 200, "{\"status\":\"RELEASED\"}");
             return;
         }
-        if ("POST".equals(method) && "/api/v1/holds".equals(path)) {
-            JsonNode req = JSON.readTree(body);
-            String accountId = req.get("accountId").asString();
-            long minor = req.get("amount").get("amountMinor").asLong();
-            long avail = AVAILABLE_BALANCE.getOrDefault(accountId, 0L);
-            if (minor > avail) {
-                sendJson(exchange, 422, "{\"code\":\"INSUFFICIENT_FUNDS\",\"detail\":\"Insufficient funds\"}");
-                return;
+        if ("POST".equals(method) && path.startsWith(ORDERS + "/") && path.contains(":")) {
+            String paymentId = path.substring(ORDERS.length() + 1, path.indexOf(':'));
+            String action = path.substring(path.indexOf(':') + 1);
+            switch (action) {
+                case "validate" -> PAYMENT_ORDERS.put(paymentId, "VALIDATED");
+                case "authorise" -> {
+                    // Pattern B: the channel hold at authorise is refused when the balance does not cover the amount.
+                    long minor = ORDER_AMOUNTS.get(paymentId);
+                    if (minor > AVAILABLE_BALANCE.getOrDefault(ORDER_DEBTORS.get(paymentId), 0L)) {
+                        sendJson(exchange, 422, "{\"code\":\"INSUFFICIENT_FUNDS\",\"detail\":\"Insufficient funds\"}");
+                        return;
+                    }
+                    PAYMENT_ORDERS.put(paymentId, "AUTHORISED");
+                }
+                case "submit-to-hub" -> {
+                    // The simulated hub settles an own transfer at once: the core moves the money, payments records SETTLED.
+                    SUBMISSIONS.incrementAndGet();
+                    long minor = ORDER_AMOUNTS.get(paymentId);
+                    String from = ORDER_DEBTORS.get(paymentId);
+                    String to = ORDER_CREDITORS.get(paymentId);
+                    BOOKED_BALANCE.merge(from, -minor, Long::sum);
+                    AVAILABLE_BALANCE.merge(from, -minor, Long::sum);
+                    BOOKED_BALANCE.merge(to, minor, Long::sum);
+                    AVAILABLE_BALANCE.merge(to, minor, Long::sum);
+                    PAYMENT_ORDERS.put(paymentId, "SETTLED");
+                }
+                case "reject" -> PAYMENT_ORDERS.put(paymentId, "FAILED");
+                default -> {
+                    sendJson(exchange, 404, "{\"code\":\"NOT_FOUND\"}");
+                    return;
+                }
             }
-            AVAILABLE_BALANCE.put(accountId, avail - minor);
-            String holdId = "hld_" + HOLD_SEQ.incrementAndGet();
-            HOLD_ACCOUNTS.put(holdId, accountId);
-            HOLD_AMOUNTS.put(holdId, minor);
-            String reply = "{\"holdId\":\"" + holdId + "\",\"status\":\"PLACED\",\"expiresAt\":\"2026-11-29T12:00:00Z\"}";
-            IDEM_RESPONSES.put(path + "|" + key, reply);
-            sendJson(exchange, 201, reply);
-            return;
-        }
-        if ("POST".equals(method) && path.startsWith("/api/v1/holds/") && path.endsWith(":capture")) {
-            String holdId = path.substring("/api/v1/holds/".length(), path.length() - ":capture".length());
-            JsonNode req = JSON.readTree(body);
-            String creditAccountId = req.get("creditAccountId").asString();
-            String scheme = req.has("scheme") && !req.get("scheme").isNull()
-                    ? req.get("scheme").asString() : "ONUS_TRANSFER";
-            String debitAccountId = HOLD_ACCOUNTS.get(holdId);
-            long minor = HOLD_AMOUNTS.getOrDefault(holdId, 0L);
-            BOOKED_BALANCE.put(debitAccountId, BOOKED_BALANCE.get(debitAccountId) - minor);
-            BOOKED_BALANCE.put(creditAccountId, BOOKED_BALANCE.getOrDefault(creditAccountId, 0L) + minor);
-            AVAILABLE_BALANCE.put(creditAccountId, AVAILABLE_BALANCE.getOrDefault(creditAccountId, 0L) + minor);
-            POSTED_SCHEMES.add(scheme);
-            int seq = JOURNAL_SEQ.incrementAndGet();
-            String reply = "{\"journalId\":\"jnl_" + seq + "\",\"postingScheme\":\"" + scheme
-                    + "\",\"status\":\"POSTED\",\"coreSyncStatus\":\"SYNCED\",\"coreReference\":\"core_" + seq + "\"}";
-            IDEM_RESPONSES.put(path + "|" + key, reply);
-            sendJson(exchange, 200, reply);
+            reply(exchange, path, key, 200, orderJson(paymentId));
             return;
         }
         if ("POST".equals(method) && "/api/v1/alerts".equals(path)) {
@@ -346,6 +338,20 @@ class SkeletonAcceptanceTest {
             return;
         }
         sendJson(exchange, 404, "{\"code\":\"NOT_FOUND\",\"message\":\"" + path + "\"}");
+    }
+
+    private static String orderJson(String paymentId) {
+        String status = PAYMENT_ORDERS.getOrDefault(paymentId, "INITIATED");
+        String submission = "SETTLED".equals(status) ? ",\"submission\":{\"state\":\"SETTLED\",\"submittedAt\":\"2026-12-09T08:00:00Z\"}" : "";
+        return "{\"paymentId\":\"" + paymentId + "\",\"status\":\"" + status + "\",\"hubPending\":false" + submission
+                + ",\"projectedDailyTotal\":{\"currency\":\"SGD\",\"amountMinor\":" + ORDER_AMOUNTS.getOrDefault(paymentId, 0L) + "}}";
+    }
+
+    private static void reply(HttpExchange exchange, String path, String key, int status, String json) throws IOException {
+        if (key != null) {
+            IDEM_RESPONSES.put(path + "|" + key, json);
+        }
+        sendJson(exchange, status, json);
     }
 
     private static void sendJson(HttpExchange exchange, int status, String json) throws IOException {

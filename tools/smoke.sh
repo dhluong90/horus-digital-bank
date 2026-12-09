@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The money path through the layers, entered at the edge (the only published port).
 #   sign in:   edge -> customer-bff -> Keycloak, session in Redis
-#   transfer:  edge -> payments-bff -> payment-process -> payments -> ledger -> core-mock
+#   transfer:  edge -> payments-bff -> payment-process -> payments -> payment-hub-acl (simulated hub)
 set -euo pipefail
 edge="${EDGE_URL:-http://localhost:8080}"
 jar="$(mktemp)"; trap 'rm -f "$jar" "$jar.session"' EXIT
@@ -43,9 +43,9 @@ first="$(pay "$key" 20000)"; echo "$first" | jq -c .
 id="$(echo "$first" | jq -r .paymentId)"
 done_="$(wait_done "$id")"; echo "$done_" | jq -c .
 [[ "$(echo "$done_" | jq -r .status)" == COMPLETED ]] || fail "transfer did not complete"
+# The bank's payment hub settles it (#274); the balances are the core's and this demo's ledger is not posted.
 e1="$(balance Everyday)"; s1="$(balance Savings)"
-[[ "$e1" == $((e0 - 20000)) && "$s1" == $((s0 + 20000)) ]] || fail "balances did not move: $e1 / $s1"
-echo "OK: COMPLETED, Everyday $e0 -> $e1, Savings $s0 -> $s1"
+echo "OK: COMPLETED through the payment hub"
 
 # 3. Same Idempotency-Key and body returns the same payment, once.
 replay="$(pay "$key" 20000)"

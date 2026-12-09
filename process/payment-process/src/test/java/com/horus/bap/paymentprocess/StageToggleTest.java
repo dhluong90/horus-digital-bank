@@ -108,10 +108,10 @@ class StageToggleTest {
 
         assertThat(SubprocessResult.fromMap(instance.variables().get("eligibility")))
                 .isEqualTo(SubprocessResult.skipped());
-        assertThat(downstream.calls).doesNotContain("partyFacts");
+        // The only party read is the debtor name for the order, never the eligibility check.
         assertThat(downstream.calls).containsExactly(
-                "createOrder", "accountFacts", "accountRelationship", "accountFacts",
-                "placeHold", "accountFacts", "capture", "completeOrder", "sendAlert");
+                "partyFacts", "createOrder", "accountFacts", "accountRelationship", "accountFacts", "validateOrder",
+                "reserveLimit", "authorise", "submitToHub", "sendAlert");
         assertThat(cases.find("bank-a", "pmt_tog_elig")).get()
                 .extracting(PaymentCase::status).isEqualTo(CaseStatus.COMPLETED);
     }
@@ -123,9 +123,9 @@ class StageToggleTest {
         assertThat(SubprocessResult.fromMap(instance.variables().get("validation")))
                 .isEqualTo(SubprocessResult.skipped());
         assertThat(downstream.calls).doesNotContain("accountRelationship");
-        assertThat(downstream.calls.stream().filter("accountFacts"::equals).count()).isEqualTo(1L);
+        assertThat(downstream.calls).doesNotContain("accountFacts");
         assertThat(downstream.calls).containsExactly(
-                "createOrder", "partyFacts", "placeHold", "accountFacts", "capture", "completeOrder", "sendAlert");
+                "partyFacts", "createOrder", "partyFacts", "validateOrder", "reserveLimit", "authorise", "submitToHub", "sendAlert");
         assertThat(cases.find("bank-a", "pmt_tog_val")).get()
                 .extracting(PaymentCase::status).isEqualTo(CaseStatus.COMPLETED);
     }
@@ -159,7 +159,7 @@ class StageToggleTest {
         assertThat(SubprocessResult.fromMap(instance.variables().get("notify")))
                 .isEqualTo(SubprocessResult.skipped());
         assertThat(downstream.calls).containsExactly(
-                "createOrder", "placeHold", "accountFacts", "capture", "completeOrder");
+                "partyFacts", "createOrder", "validateOrder", "reserveLimit", "authorise", "submitToHub");
         assertThat(cases.find("bank-a", "pmt_tog_all")).get()
                 .extracting(PaymentCase::status).isEqualTo(CaseStatus.COMPLETED);
     }

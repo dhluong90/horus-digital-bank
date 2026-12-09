@@ -4,11 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.money.Money;
-import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
-import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.HoldResult;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.NewOrder;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.Order;
+import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
+import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
+import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
 import java.time.Instant;
@@ -40,73 +39,62 @@ class StepKeyTest {
     @Test
     void replayProducesIdenticalKeysAcrossDifferentJobIdsAndNewOccurrenceGetsDifferentKey() {
         List<String> keysSeen = new ArrayList<>();
-        var fake = new FakeDownstreams();
-        PaymentSteps recordingSteps = new PaymentSteps() {
+        OrderV2Steps recordingSteps = new OrderV2Steps() {
             @Override
-            public Order createOrder(String tenantId, String key, NewOrder order) {
+            public Order create(String tenantId, String key, NewOrder order) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Order validate(String tenantId, String key, String paymentId) {
                 keysSeen.add(key);
-                return fake.createOrder(tenantId, key, order);
+                return new Order(paymentId, "VALIDATED", false, null, null, null, null, null, null);
             }
 
             @Override
-            public HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
-                keysSeen.add(key);
-                return fake.placeHold(tenantId, key, paymentId, accountId, amount);
+            public Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
+                throw new UnsupportedOperationException();
             }
 
             @Override
-            public String capture(String tenantId, String key, String holdId, String creditAccountId) {
-                return fake.capture(tenantId, key, holdId, creditAccountId);
+            public Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId,
+                                                    Money amount, Money dailyLimit) {
+                throw new UnsupportedOperationException();
             }
 
             @Override
-            public Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
-                return fake.completeOrder(tenantId, key, paymentId, holdId, journalId);
+            public void releaseLimit(String tenantId, String key, String paymentId) {
+                throw new UnsupportedOperationException();
             }
 
             @Override
-            public Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
-                return fake.rejectOrder(tenantId, key, paymentId, reasonCode, reasonMessage);
+            public Map<String, Object> authorise(String tenantId, String key, String paymentId, String limitReservationId) {
+                throw new UnsupportedOperationException();
             }
 
             @Override
-            public void recordLimit(String tenantId, String paymentId, String decisionId, String outcome, Money dailyLimit,
-                                    Money projectedDailyTotal) {
+            public Order submitToHub(String tenantId, String key, String paymentId) {
+                throw new UnsupportedOperationException();
             }
 
             @Override
-            public void finish(String tenantId, String paymentId, String status, String reasonCode, String reasonMessage, String holdId,
-                               String journalId) {
+            public Map<String, Object> hubCheck(String tenantId, String paymentId, int queries) {
+                throw new UnsupportedOperationException();
             }
         };
 
-        var adapter = PaymentProcessSteps.placeHold(recordingSteps);
-        Map<String, Object> attempt1 = Map.of(
-                "paymentId", "pmt_99",
-                "subprocess", "pay-funds-reservation-v1",
-                "step", "hold",
-                "occurrence", 1,
-                "debtorAccountId", FakeDownstreams.EVERYDAY,
-                "currency", "SGD",
-                "amountMinor", 20_000L);
-        Map<String, Object> attempt2 = Map.of(
-                "paymentId", "pmt_99",
-                "subprocess", "pay-funds-reservation-v1",
-                "step", "hold",
-                "occurrence", 2,
-                "debtorAccountId", FakeDownstreams.EVERYDAY,
-                "currency", "SGD",
-                "amountMinor", 20_000L);
+        var adapter = OrderV2ProcessSteps.validate(recordingSteps);
+        Map<String, Object> attempt1 = Map.of("paymentId", "pmt_99", "occurrence", 1);
+        Map<String, Object> attempt2 = Map.of("paymentId", "pmt_99", "occurrence", 2);
 
         Instant deadline = Instant.parse("2026-11-28T12:00:00Z");
-        adapter.execute(new AdapterCall("bank-a", "inst-1", "hold-node", "pmt_99", "job-101", "att-1", "tok-1", 1, deadline, attempt1));
-        adapter.execute(new AdapterCall("bank-a", "inst-2", "hold-node", "pmt_99", "job-202", "att-2", "tok-2", 2, deadline, attempt1));
-        adapter.execute(new AdapterCall("bank-a", "inst-3", "hold-node", "pmt_99", "job-303", "att-3", "tok-3", 1, deadline, attempt2));
+        adapter.execute(new AdapterCall("bank-a", "inst-1", "validate-order", "pmt_99", "job-101", "att-1", "tok-1", 1, deadline, attempt1));
+        adapter.execute(new AdapterCall("bank-a", "inst-2", "validate-order", "pmt_99", "job-202", "att-2", "tok-2", 2, deadline, attempt1));
+        adapter.execute(new AdapterCall("bank-a", "inst-3", "validate-order", "pmt_99", "job-303", "att-3", "tok-3", 1, deadline, attempt2));
 
         assertThat(keysSeen).containsExactly(
-                "pmt_99:pay-funds-reservation-v1:hold:1",
-                "pmt_99:pay-funds-reservation-v1:hold:1",
-                "pmt_99:pay-funds-reservation-v1:hold:2");
-        assertThat(fake.calls).containsExactly("placeHold", "placeHold");
+                "pmt_99:payment-order:validate:1",
+                "pmt_99:payment-order:validate:1",
+                "pmt_99:payment-order:validate:2");
     }
 }

@@ -4,8 +4,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
- * Per-stage toggles for optional {@code payment-order} subprocesses. Mandatory money-safety stages
- * ({@code pay-funds-reservation-v1}, {@code pay-rail-onus-v1}, {@code pay-posting-v1}) stay enabled.
+ * Per-stage toggles for optional {@code payment-order} subprocesses. The hub submission
+ * ({@code pay-hub-submit-v1}) always runs.
  *
  * @param eligibilityEnabled whether {@code pay-eligibility-v1} runs (defaults to {@code true})
  * @param validationEnabled  whether {@code pay-account-validation-v1} runs (defaults to {@code true})

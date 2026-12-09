@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- payment-order: Slice 0 parent skeleton wiring six reusable subprocesses (W06a).
-     Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> check-limit -> pay-funds-reservation-v1
-           -> pay-rail-onus-v1 -> pay-posting-v1 -> complete-order -> finish-completed -> pay-notify-v1 -> end-completed.
-     Business refusals route via reject-* -> finish-rejected -> pay-notify-v1 -> end-rejected.
+<!-- payment-order: one payment on Payment Order v2 (#274, ADR-0008), with reusable subprocesses (W06a).
+     Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> validate-order -> check-limit -> reserve-limit
+           -> authorise-order -> pay-hub-submit-v1 -> finish-completed after notify.
+     The hub moves the money; this process keeps no ledger posting. A failure at the hub releases the limit reservation
+     and is notified as a rejection; an outcome the hub wait could not establish parks the case in repair.
+     Business refusals route via reject-* -> pay-notify-v1 -> finish-rejected -> end-rejected.
      Unexpected call outcomes fall through each gateway default flow to case.repairStub. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -13,7 +15,7 @@
   <bpmn:process id="payment-order" name="Payment order" isExecutable="true">
     <bpmn:startEvent id="start" name="Payment requested"/>
 
-    <bpmn:serviceTask id="create-order" name="Create the payment order" horus:mode="remote" horus:handler="payments.createOrder" horus:resultVariable="order">
+    <bpmn:serviceTask id="create-order" name="Create the payment order" horus:mode="remote" horus:handler="payments.createOrderV2" horus:resultVariable="order">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
@@ -64,6 +66,12 @@
     </bpmn:callActivity>
     <bpmn:exclusiveGateway id="val-gw" name="Accounts valid?" default="val-default-repair"/>
 
+    <bpmn:serviceTask id="validate-order" name="Record the order as validated" horus:mode="remote" horus:handler="payments.validateOrder" horus:resultVariable="validated">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
     <bpmn:businessRuleTask id="check-limit" name="Check the daily limit" horus:ruleSet="pay-limits" horus:resultVariable="limit">
       <bpmn:extensionElements>
         <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
@@ -80,70 +88,60 @@
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="limit-gw" name="Within the limit?" default="limit-declined"/>
 
-    <bpmn:callActivity id="call-funds-reservation" name="Funds reservation" calledElement="pay-funds-reservation-v1">
+    <bpmn:serviceTask id="reserve-limit" name="Reserve the daily limit" horus:mode="remote" horus:handler="payments.reserveLimit" horus:resultVariable="limitRes">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="uetr" value="${instance.uetr}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
-        <horus:input name="channel" value="${instance.channel}"/>
-        <horus:input name="tenantProfileVersion" value="${instance.tenantProfileVersion}"/>
-        <horus:input name="occurrence" value="${instance.occurrence}"/>
-        <horus:input name="stageEnabled" value="${instance.stageEnabled}"/>
-        <horus:input name="debtorAccountId" value="${instance.debtorAccountId}"/>
+        <horus:input name="limitType" value="${instance.limit.limitType}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
-        <horus:output name="reserve" from="result"/>
-      </bpmn:extensionElements>
-    </bpmn:callActivity>
-    <bpmn:exclusiveGateway id="reserve-gw" name="Funds held?" default="reserve-default-repair"/>
-
-    <bpmn:callActivity id="call-rail-onus" name="On-us rail dispatch" calledElement="pay-rail-onus-v1">
-      <bpmn:extensionElements>
-        <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="uetr" value="${instance.uetr}"/>
-        <horus:input name="paymentType" value="${instance.paymentType}"/>
-        <horus:input name="channel" value="${instance.channel}"/>
-        <horus:input name="tenantProfileVersion" value="${instance.tenantProfileVersion}"/>
-        <horus:input name="occurrence" value="${instance.occurrence}"/>
-        <horus:input name="stageEnabled" value="${instance.stageEnabled}"/>
-        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
-        <horus:input name="currency" value="${instance.currency}"/>
-        <horus:output name="rail" from="result"/>
-      </bpmn:extensionElements>
-    </bpmn:callActivity>
-    <bpmn:exclusiveGateway id="rail-gw" name="Rail accepted?" default="rail-default-repair"/>
-
-    <bpmn:callActivity id="call-posting" name="Posting" calledElement="pay-posting-v1">
-      <bpmn:extensionElements>
-        <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="uetr" value="${instance.uetr}"/>
-        <horus:input name="paymentType" value="${instance.paymentType}"/>
-        <horus:input name="channel" value="${instance.channel}"/>
-        <horus:input name="tenantProfileVersion" value="${instance.tenantProfileVersion}"/>
-        <horus:input name="occurrence" value="${instance.occurrence}"/>
-        <horus:input name="stageEnabled" value="${instance.stageEnabled}"/>
-        <horus:input name="holdId" value="${instance.reserve.facts.holdId}"/>
-        <horus:input name="postingScheme" value="${instance.postingScheme}"/>
-        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
-        <horus:output name="posting" from="result"/>
-      </bpmn:extensionElements>
-    </bpmn:callActivity>
-    <bpmn:exclusiveGateway id="posting-gw" name="Posted?" default="posting-default-repair"/>
-
-    <bpmn:serviceTask id="complete-order" name="Complete the order" horus:mode="remote" horus:handler="payments.completeOrder" horus:resultVariable="completed">
-      <bpmn:extensionElements>
-        <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="holdId" value="${instance.reserve.facts.holdId}"/>
-        <horus:input name="journalId" value="${instance.posting.facts.journalId}"/>
+        <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="reserve-gw" name="Limit reserved?" default="reserve-default-repair"/>
+
+    <bpmn:serviceTask id="authorise-order" name="Authorise the order" horus:mode="remote" horus:handler="payments.authoriseOrder" horus:resultVariable="auth">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="limitReservationId" value="${instance.limitRes.reservationId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="auth-gw" name="Authorised?" default="auth-default-repair"/>
+
+    <bpmn:callActivity id="call-hub-submit" name="Hub submission" calledElement="pay-hub-submit-v1">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="uetr" value="${instance.uetr}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="channel" value="${instance.channel}"/>
+        <horus:input name="tenantProfileVersion" value="${instance.tenantProfileVersion}"/>
+        <horus:input name="occurrence" value="${instance.occurrence}"/>
+        <horus:input name="stageEnabled" value="${instance.stageEnabled}"/>
+        <horus:output name="hub" from="result"/>
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:exclusiveGateway id="hub-gw" name="Settled at the hub?" default="hub-default-repair"/>
+
+    <bpmn:serviceTask id="release-limit" name="Release the limit reservation" horus:mode="remote" horus:handler="payments.releaseLimit" horus:resultVariable="released">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="release-gw" name="Released after?" default="release-after-hub"/>
+    <bpmn:serviceTask id="hub-rejection" name="Hub refusal as the rejection" horus:handler="case.echo" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="reasonCode" value="${instance.hub.reasonCode}"/>
+        <horus:input name="reasonMessage" value="The receiving bank or the payment hub refused the payment."/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    
 
     <bpmn:serviceTask id="finish-completed" name="Record completed case" horus:handler="case.finish">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="status" value="COMPLETED"/>
-        <horus:input name="holdId" value="${instance.reserve.facts.holdId}"/>
-        <horus:input name="journalId" value="${instance.posting.facts.journalId}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -175,7 +173,7 @@
     <bpmn:exclusiveGateway id="notify-comp-gw" name="Notify handled?" default="notify-comp-default-repair"/>
     <bpmn:endEvent id="end-completed" name="Transfer completed"/>
 
-    <bpmn:serviceTask id="reject-eligibility" name="Reject order (eligibility)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+    <bpmn:serviceTask id="reject-eligibility" name="Reject order (eligibility)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="${instance.eligibility.reasonCode}"/>
@@ -183,7 +181,7 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="reject-validation" name="Reject order (validation)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+    <bpmn:serviceTask id="reject-validation" name="Reject order (validation)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="${instance.validation.reasonCode}"/>
@@ -191,7 +189,7 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="reject-limit" name="Reject order (limit)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+    <bpmn:serviceTask id="reject-limit" name="Reject order (limit)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="${instance.limit.reasonCode}"/>
@@ -199,26 +197,19 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="reject-reserve" name="Reject order (hold)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+    <bpmn:serviceTask id="reject-reserve" name="Reject order (daily limit)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="reasonCode" value="${instance.reserve.reasonCode}"/>
-        <horus:input name="reasonMessage" value="${instance.reserve.reasonCode}"/>
+        <horus:input name="reasonCode" value="${instance.limitRes.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.limitRes.reasonMessage}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="build-reservations-rail" name="Collect reservations" horus:handler="case.buildReservations" horus:resultVariable="reservations">
-      <bpmn:extensionElements>
-        <horus:input name="limit" value="${instance.limit}"/>
-        <horus:input name="reserve" value="${instance.reserve}"/>
-        <horus:input name="screen" value="${instance.screen}"/>
-      </bpmn:extensionElements>
-    </bpmn:serviceTask>
-    <bpmn:serviceTask id="reject-rail" name="Reject order (rail)" horus:mode="remote" horus:handler="payments.rejectOrder" horus:resultVariable="rejected">
+    <bpmn:serviceTask id="reject-auth" name="Reject order (authorisation)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="reasonCode" value="${instance.rail.reasonCode}"/>
-        <horus:input name="reasonMessage" value="${instance.rail.reasonCode}"/>
+        <horus:input name="reasonCode" value="${instance.auth.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.auth.reasonMessage}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -272,7 +263,7 @@
     <bpmn:sequenceFlow id="elig-default-repair" sourceRef="elig-gw" targetRef="repair-stub"/>
 
     <bpmn:sequenceFlow id="f-val-gw" sourceRef="call-account-validation" targetRef="val-gw"/>
-    <bpmn:sequenceFlow id="val-ok" sourceRef="val-gw" targetRef="check-limit">
+    <bpmn:sequenceFlow id="val-ok" sourceRef="val-gw" targetRef="validate-order">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">validation.outcome in ['VALID', 'SKIPPED']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="val-refused" sourceRef="val-gw" targetRef="reject-validation">
@@ -282,36 +273,46 @@
 
     <bpmn:sequenceFlow id="f-check-rec" sourceRef="check-limit" targetRef="record-limit"/>
     <bpmn:sequenceFlow id="f-rec-limit-gw" sourceRef="record-limit" targetRef="limit-gw"/>
-    <bpmn:sequenceFlow id="limit-allow" sourceRef="limit-gw" targetRef="call-funds-reservation">
+    <bpmn:sequenceFlow id="f-validated-check" sourceRef="validate-order" targetRef="check-limit"/>
+    <bpmn:sequenceFlow id="limit-allow" sourceRef="limit-gw" targetRef="reserve-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limit.outcome == 'ALLOW'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="limit-declined" sourceRef="limit-gw" targetRef="reject-limit"/>
 
-    <bpmn:sequenceFlow id="f-reserve-gw" sourceRef="call-funds-reservation" targetRef="reserve-gw"/>
-    <bpmn:sequenceFlow id="reserve-held" sourceRef="reserve-gw" targetRef="call-rail-onus">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">reserve.outcome in ['HELD', 'STAND_IN_HELD']</bpmn:conditionExpression>
+    <bpmn:sequenceFlow id="f-reserve-gw" sourceRef="reserve-limit" targetRef="reserve-gw"/>
+    <bpmn:sequenceFlow id="reserve-ok" sourceRef="reserve-gw" targetRef="authorise-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'RESERVED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="reserve-refused" sourceRef="reserve-gw" targetRef="reject-reserve">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">reserve.outcome == 'REFUSED'</bpmn:conditionExpression>
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'EXCEEDED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="reserve-default-repair" sourceRef="reserve-gw" targetRef="repair-stub"/>
 
-    <bpmn:sequenceFlow id="f-rail-gw" sourceRef="call-rail-onus" targetRef="rail-gw"/>
-    <bpmn:sequenceFlow id="rail-accepted" sourceRef="rail-gw" targetRef="call-posting">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">rail.outcome == 'ACCEPTED'</bpmn:conditionExpression>
+    <bpmn:sequenceFlow id="f-auth-gw" sourceRef="authorise-order" targetRef="auth-gw"/>
+    <bpmn:sequenceFlow id="auth-ok" sourceRef="auth-gw" targetRef="call-hub-submit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">auth.outcome == 'AUTHORISED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="rail-rejected" sourceRef="rail-gw" targetRef="build-reservations-rail">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">rail.outcome == 'REJECTED'</bpmn:conditionExpression>
+    <bpmn:sequenceFlow id="auth-refused" sourceRef="auth-gw" targetRef="release-limit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">auth.outcome == 'REFUSED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="rail-default-repair" sourceRef="rail-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="auth-default-repair" sourceRef="auth-gw" targetRef="repair-stub"/>
 
-    <bpmn:sequenceFlow id="f-post-gw" sourceRef="call-posting" targetRef="posting-gw"/>
-    <bpmn:sequenceFlow id="posting-posted" sourceRef="posting-gw" targetRef="complete-order">
-      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">posting.outcome == 'POSTED'</bpmn:conditionExpression>
+    <bpmn:sequenceFlow id="f-hub-gw" sourceRef="call-hub-submit" targetRef="hub-gw"/>
+    <bpmn:sequenceFlow id="hub-settled" sourceRef="hub-gw" targetRef="resolve-notify-payee">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">hub.outcome == 'SETTLED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="posting-default-repair" sourceRef="posting-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="hub-failed" sourceRef="hub-gw" targetRef="release-limit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">hub.outcome == 'FAILED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="hub-default-repair" sourceRef="hub-gw" targetRef="repair-stub"/>
 
-    <bpmn:sequenceFlow id="f-complete-resolve-payee" sourceRef="complete-order" targetRef="resolve-notify-payee"/>
+    <bpmn:sequenceFlow id="f-release-gw" sourceRef="release-limit" targetRef="release-gw"/>
+    <bpmn:sequenceFlow id="release-after-auth" sourceRef="release-gw" targetRef="reject-auth">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">auth.outcome == 'REFUSED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="release-after-hub" sourceRef="release-gw" targetRef="hub-rejection"/>
+    <bpmn:sequenceFlow id="f-hub-rejection" sourceRef="hub-rejection" targetRef="call-notify-rejected"/>
+
     <bpmn:sequenceFlow id="f-resolve-payee-notify" sourceRef="resolve-notify-payee" targetRef="call-notify-completed"/>
     <bpmn:sequenceFlow id="f-notify-comp-gw" sourceRef="call-notify-completed" targetRef="notify-comp-gw"/>
     <bpmn:sequenceFlow id="notify-comp-done" sourceRef="notify-comp-gw" targetRef="finish-completed">
@@ -324,8 +325,7 @@
     <bpmn:sequenceFlow id="f-rej-val" sourceRef="reject-validation" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-rej-lim" sourceRef="reject-limit" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-rej-res" sourceRef="reject-reserve" targetRef="call-notify-rejected"/>
-    <bpmn:sequenceFlow id="f-res-rail-rej" sourceRef="build-reservations-rail" targetRef="reject-rail"/>
-    <bpmn:sequenceFlow id="f-rej-rail" sourceRef="reject-rail" targetRef="call-notify-rejected"/>
+    <bpmn:sequenceFlow id="f-rej-auth" sourceRef="reject-auth" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-notify-rej-gw" sourceRef="call-notify-rejected" targetRef="notify-rej-gw"/>
     <bpmn:sequenceFlow id="notify-rej-done" sourceRef="notify-rej-gw" targetRef="finish-rejected">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">notify.outcome in ['SENT', 'SKIPPED']</bpmn:conditionExpression>
