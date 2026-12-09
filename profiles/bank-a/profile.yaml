@@ -47,7 +47,7 @@ methods:
   PAYNOW_MOBILE: { plugin: PROXY_DIRECTORY, provider: hub, proxyType: MOBILE }   # proxy lookup through payment-hub-acl
   PAYNOW_NRIC:   { plugin: PROXY_DIRECTORY, provider: hub, proxyType: NRIC }
   PAYNOW_UEN:    { plugin: PROXY_DIRECTORY, provider: hub, proxyType: UEN }
-  SGQR:          { plugin: QR_DECODER, provider: sgqr, resolveWith: PAYNOW_MOBILE }   # decoded in payments; the proxy found in the payload is resolved through the hub
+  SGQR:          { plugin: QR_DECODER, provider: sgqr, resolveWith: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN } }   # decoded in payments; the proxy type found in the payload picks the method that resolves it through the hub (a merchant QR usually carries a UEN)
   BILLERS:       { plugin: BILLER_DIRECTORY, provider: local }
   XB_PROXY:      { plugin: PROXY_DIRECTORY, provider: hub, proxyType: FOREIGN }   # foreign proxy name lookup over the PayNow links
   FX_HUB:        { plugin: FX_QUOTE_PROVIDER, provider: hub, quoteValidity: PT60S }   # POST /hub/v1/fx-quotes

@@ -189,8 +189,10 @@ $defs:
         type: string
         description: For PROXY_DIRECTORY, the proxy type the provider resolves, for example MOBILE, NRIC, UEN, VPA.
       resolveWith:
-        type: string
-        description: For QR_DECODER, the method that resolves a proxy found in the QR payload.
+        type: object
+        description: For QR_DECODER, a map from the proxy type found in the QR payload (the `proxyType` of a PROXY_DIRECTORY method, for example MOBILE or UEN) to the method code that resolves it.
+        minProperties: 1
+        additionalProperties: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
       quoteValidity:
         type: string
         description: For FX_QUOTE_PROVIDER, how long a firm quote is valid (ISO 8601 duration); validUntil never outlives it.

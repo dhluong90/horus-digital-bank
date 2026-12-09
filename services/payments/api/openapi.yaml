@@ -769,6 +769,11 @@ paths:
       description: >-
         VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080). Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
+
+        Guard: screening review and step-up both return the order to `VALIDATED`, so the state alone does not show which controls passed.
+        `payments` refuses the call with `409 CONTROL_OUTCOME_MISSING` unless every control stage enabled for the payment type (profile stages
+        minus `disabledStages`) has a recorded outcome: screening cleared (or the stage disabled), step-up signed when the `pay-step-up`
+        rule set required it, name check confirmed when the type requires it. The response lists the stages still missing.
       security:
       - oidc:
         - payments:write
@@ -798,6 +803,7 @@ paths:
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
+      - CONTROL_OUTCOME_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v2/payment-orders/{paymentId}:reject:
@@ -1564,8 +1570,12 @@ paths:
       operationId: createProxyLookup
       tags:
       - proxy-lookups
-      summary: Store a proxy lookup record
-      description: Stores a resolved proxy lookup with an expiry timestamp for subsequent confirmation.
+      summary: Resolve a proxy or SGQR payload, or store a resolved lookup
+      description: >-
+        Resolve mode: takes a profile `method` and a `value` or an SGQR `qrPayload`, resolves it through the method's plug-in and returns the
+        registered name (masked) and any amount or reference the QR fixes, with an expiry, before the customer confirms. Record mode stores a
+        lookup the caller already resolved. An unknown method answers `422 PAYMENT_METHOD_UNKNOWN`, a payload that does not decode
+        `422 QR_PAYLOAD_INVALID`, a proxy the directory does not know `422 PROXY_NOT_FOUND`. See `CreateProxyLookupRequest`.
       security:
       - oidc:
         - payments:write
@@ -1607,6 +1617,9 @@ paths:
           $ref: '#/components/responses/Problem422'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - PAYMENT_METHOD_UNKNOWN
+      - QR_PAYLOAD_INVALID
+      - PROXY_NOT_FOUND
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/proxy-lookups/{lookupId}:
@@ -2496,18 +2509,38 @@ components:
       - EXPIRED
     CreateProxyLookupRequest:
       type: object
-      required:
-      - proxyType
-      - proxyValue
+      description: |
+        Two modes. Resolve mode (preferred): send `method`, a profile method code, plus exactly one of `value` (a proxy) or `qrPayload` (an
+        SGQR payload). `payments` resolves through the method's plug-in (for a QR payload it decodes first, then resolves the proxy type found in
+        the payload through the profile's `resolveWith` map, for example MOBILE for a person and UEN for a merchant) and returns the registered name,
+        masked, and any amount or reference the QR fixes, before the customer confirms. In resolve mode the caller must not send `bankCode`,
+        `accountNumber`, `payeeNameMasked` or `onUs` (`422`). Record mode (legacy): send `proxyType` and `proxyValue` with the already resolved
+        fields, and `payments` stores them as given. `method` takes the same codes as `creditor.method` on an order.
       properties:
         lookupId:
           type: string
         partyId:
           type: string
+        method:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        value:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Resolve mode, the proxy value (personal data; body only, never in a URL or an event).
+        qrPayload:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: Resolve mode, the raw SGQR (EMVCo merchant-presented) payload.
         proxyType:
           type: string
+          deprecated: true
+          description: Record mode only. In resolve mode it is derived from the method's profile `proxyType`.
         proxyValue:
           type: string
+          deprecated: true
+          description: Record mode only; use `value` in resolve mode.
         bankCode:
           type: string
         accountNumber:
@@ -2539,6 +2572,10 @@ components:
           type: string
         partyId:
           type: string
+        method:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        qr:
+          $ref: '#/components/schemas/QrDetails'
         proxyType:
           type: string
         proxyValue:
@@ -2562,6 +2599,33 @@ components:
         confirmedAt:
           type: string
           format: date-time
+    QrDetails:
+      type: object
+      description: |
+        What `payments` decoded from an SGQR payload, shown to the customer before they confirm. Present only for a lookup made from a
+        `qrPayload`. `resolvedMethod` is the profile method that resolved the proxy found in the payload (for example `PAYNOW_UEN` for a merchant);
+        it follows the payload, not a fixed method. A fixed `amount` or `reference` cannot be edited: an order with another value is refused
+        (`422 QR_AMOUNT_MISMATCH`, `422 QR_REFERENCE_MISMATCH`).
+      required:
+      - resolvedMethod
+      - amountEditable
+      properties:
+        resolvedMethod:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        merchantName:
+          type: string
+          maxLength: 140
+          description: Merchant name from the QR payload (tag 59), when present.
+        amount:
+          $ref: '#/components/schemas/Money'
+        reference:
+          type: string
+          maxLength: 35
+          description: Reference fixed by the QR (tag 62), when present.
+        amountEditable:
+          type: boolean
+          const: false
+          description: Always false when `amount` is present; the client shows the amount read-only.
     FastParticipant:
       type: object
       required:
@@ -2744,16 +2808,15 @@ components:
           type: string
           maxLength: 140
           description: Creditor name for the payee name check; never trusted for routing.
-        payeeId:
-          type: string
-          maxLength: 64
-          description: The saved payee in `customer` this account came from, when there is one.
     ProxyCreditor:
       type: object
       description: |
         A proxy resolved by the method's plug-in: a PayNow mobile number, NRIC or FIN, or UEN through the proxy directory, or an SGQR payload
-        through the QR decoder (which may in turn yield a proxy or an account). Send `value` or `qrPayload`. `proxyLookupId` points at the
-        confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: required`).
+        through the QR decoder (which may in turn yield a proxy or an account). Send exactly one of `value` or `qrPayload`. `proxyLookupId` points at the
+        confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: REQUIRED`), else
+        `422 NAME_CHECK_REQUIRED`. For an SGQR order the lookup must have been made from the same `qrPayload`, else `422 PROXY_LOOKUP_MISMATCH`.
+        When the QR payload fixes an amount or a reference, they are not editable: the order's `amount` must equal the QR amount and the
+        reference (`remittance.creditorReference`) the QR reference, else `422 QR_AMOUNT_MISMATCH` or `422 QR_REFERENCE_MISMATCH`.
       required:
       - kind
       - method
@@ -2779,11 +2842,17 @@ components:
           maxLength: 64
           description: The confirmed proxy lookup (`/api/v1/proxy-lookups`) behind this order.
           example: pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB
-      anyOf:
+      oneOf:
       - required:
         - value
+        not:
+          required:
+          - qrPayload
       - required:
         - qrPayload
+        not:
+          required:
+          - value
     BillerCreditor:
       type: object
       description: A registered biller from the biller directory plug-in; the biller's own settlement account never comes from the client.
@@ -3000,6 +3069,18 @@ components:
           minLength: 1
           maxLength: 64
           example: C-1001
+        payeeId:
+          type: string
+          maxLength: 64
+          description: |
+            The saved payee in `customer` this order pays, for any creditor kind (account, proxy, biller or overseas). Optional, and only a
+            claim: `payments` never trusts it to lower a control. The server decides "first payment to this payee" itself (`firstPaymentToPayee`,
+            passed to the `pay-step-up` and `pay-anti-scam` rule sets as a fact) from the `customer` payee record
+            (`GET /api/v1/payees/{payeeId}/facts`): the payee must belong to `partyId` and its stored creditor must match `creditor`, and the record's
+            `new` flag (cleared by the first completed payment) says whether this is the first. A `payeeId` that is unknown, owned by another
+            party or does not match `creditor` is ignored and the payment is treated as a first payment to a new payee, so the strictest step-up
+            applies. Without `payeeId` the same applies. The client cannot send `firstPaymentToPayee`.
+          example: pye_01JD0000000000000000000003
         debtorAccount:
           $ref: '#/components/schemas/DebtorAccount'
         amount:
