@@ -21,10 +21,13 @@ info:
       that payment; a retry is a new payment with a new `paymentId` (clarification of D-082).
     - Every submission carries `validUntil` (D-083), a receipt deadline, not an execution deadline. The ACL
       never sends a submission after it, and resends to its backend only when the backend declares native
-      idempotency on our key or end-to-end id. `NOT_FOUND` is `final: true` only after `validUntil` plus the
-      clock-skew grace, and only when the backend declares that its hub honours `validUntil` or the ACL
-      never forwarded the submission (`submissionSeen: false`). Otherwise `NOT_FOUND` is `final: false` and
-      the caller sends the order to the four-eyes repair queue at its resolution deadline.
+      idempotency on our key or end-to-end id. For a submission the ACL holds, `NOT_FOUND` is `final: true`
+      only after `validUntil` plus the clock-skew grace, and only when the backend declares that its hub
+      honours `validUntil` or the ACL never forwarded it; otherwise `final: false` and the caller sends the
+      order to the four-eyes repair queue at its resolution deadline. When the ACL holds no record at all
+      (`submissionSeen: false`) it does not know `validUntil` and answers `final: false`; the caller, which
+      owns `validUntil`, treats that answer as final once its own `validUntil` plus the grace has passed,
+      because the ACL forwards nothing after `validUntil`.
     - `PDNG` (stand-in, store-and-forward) proves the hub has the order. It ranks equal to `ACCP`; a later
       `ACCP`, `ACSP`, `ACSC` or `RJCT` still applies.
     - Reason codes for sanctions, regulatory and fraud refusals (`REGULATORY_REASON`, `FRAUD_SUSPECTED`)
@@ -56,7 +59,7 @@ paths:
         `422 VALID_UNTIL_PASSED`), and never resends one to a backend without native idempotency.
       security:
         - oidc:
-            - hub:write
+            - svc:payment-hub-acl.write
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -117,11 +120,13 @@ paths:
         capability `final` stays false: a submission sent before `validUntil` can still land at the hub (a
         call that timed out after receipt, an inbound queue, store-and-forward during core end of day), and
         the caller sends the order to the four-eyes repair queue instead (D-083). If the ACL holds no record
-        of the submission at all (`submissionSeen: false`), nothing was forwarded, and `final` is true after
-        `validUntil` plus the grace whatever the backend, because the ACL forwards nothing after `validUntil`.
+        of the submission at all (`submissionSeen: false`), nothing was forwarded, but the ACL does not know
+        `validUntil`: it answers `final: false` without `validUntil`, and the caller judges finality. The
+        caller treats it as final once its own `validUntil` plus the grace has passed, whatever the backend,
+        because the ACL checks `validUntil` immediately before it forwards and forwards nothing after it.
       security:
         - oidc:
-            - hub:read
+            - svc:payment-hub-acl.read
       parameters:
         - $ref: '#/components/parameters/EndToEndId'
       responses:
@@ -154,7 +159,7 @@ paths:
         accepted recall as `payment-hub.payment.returned.v1`.
       security:
         - oidc:
-            - hub:write
+            - svc:payment-hub-acl.write
       parameters:
         - $ref: '#/components/parameters/EndToEndId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -213,7 +218,7 @@ paths:
       description: The state of one recall request, for a query after a lost event.
       security:
         - oidc:
-            - hub:read
+            - svc:payment-hub-acl.read
       parameters:
         - $ref: '#/components/parameters/EndToEndId'
         - name: recallId
@@ -256,7 +261,7 @@ paths:
         answers `429` when the hub's own limit is reached.
       security:
         - oidc:
-            - hub:read
+            - svc:payment-hub-acl.read
       requestBody:
         required: true
         content:
@@ -303,7 +308,7 @@ paths:
         `REJECT` or `QUEUE`.
       security:
         - oidc:
-            - hub:read
+            - svc:payment-hub-acl.read
       parameters:
         - name: serviceLevel
           in: query
@@ -335,8 +340,8 @@ components:
         clientCredentials:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            hub:read: Query status, recalls, proxies and availability
-            hub:write: Submit payment orders and recall requests
+            svc:payment-hub-acl.read: Query status, recalls, proxies and availability
+            svc:payment-hub-acl.write: Submit payment orders and recall requests
   headers:
     IdempotencyReplayed:
       description: true when the answer is the stored answer of an earlier call with the same key.
@@ -703,6 +708,13 @@ components:
         acknowledgedAt:
           type: string
           format: date-time
+        holdConsumedByHub:
+          type: boolean
+          description: |
+            Present when the submission carried `holdReference`. True when the backend declares that its hub
+            consumes the channel hold when it debits (capability 6a). False when it cannot: the caller releases
+            the hold through `core-acl` once the hub accepts the order (`ACCP`), so the customer is not earmarked
+            twice. The caller never branches on the vendor, only on this field.
     PaymentOrderStatus:
       type: object
       description: Same fields as the payment-hub.payment.* events.
@@ -725,10 +737,10 @@ components:
           $ref: '#/components/schemas/HubStatus'
         final:
           type: boolean
-          description: True for ACSC, RJCT and RETURNED. True for NOT_FOUND only after validUntil plus the clock-skew grace, and only when the backend honours validUntil or submissionSeen is false; otherwise false (D-083). A return can still follow ACSC; it arrives as an event.
+          description: True for ACSC, RJCT and RETURNED. True for NOT_FOUND only for a submission the ACL holds, after its validUntil plus the clock-skew grace, and only when the backend honours validUntil or nothing was forwarded; otherwise false (D-083). With submissionSeen false it is always false and the caller judges finality from its own validUntil. A return can still follow ACSC; it arrives as an event.
         submissionSeen:
           type: boolean
-          description: False when the ACL holds no record of a submission for this endToEndId.
+          description: False when the ACL holds no record of a submission for this endToEndId. Then validUntil is absent and final is false; the caller decides finality from its own validUntil (see the operation).
         reasonCode:
           $ref: '#/components/schemas/ReasonCode'
         isoReasonCode:
@@ -956,18 +968,55 @@ components:
               message:
                 type: string
     HubProblem:
-      description: Problem details with the canonical reason when the hub refused.
-      allOf:
-        - $ref: '#/components/schemas/Problem'
-        - type: object
-          properties:
-            reasonCode:
-              $ref: '#/components/schemas/ReasonCode'
-            isoReasonCode:
-              type: string
-              pattern: ^[A-Z0-9]{4}$
-            hubReference:
-              type: string
+      type: object
+      description: |
+        Problem details with the canonical reason when the hub refused. The fields of `Problem` repeated
+        flat, not composed with `allOf`, so that strict response validation sees one closed object.
+      required:
+        - type
+        - title
+        - status
+        - code
+        - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+              - field
+              - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        hubReference:
+          type: string
       example:
         type: https://horus.dev/errors/hub-rejected
         title: The hub refused the payment
