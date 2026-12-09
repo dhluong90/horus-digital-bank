@@ -156,10 +156,10 @@ public final class OrderV2ProcessSteps {
             Map<String, Object> in = call.inputs();
             Object pending = in.get("pending");
             boolean isPending = pending instanceof Boolean b ? b : pending != null && Boolean.parseBoolean(pending.toString());
-            String explicit = text(in, "tenantId");
-            String tenantId = explicit != null ? explicit : call.tenantId();
+            // The tenant is always the instance's, from the token that started it; no process variable can pick another
+            // tenant's policy.
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("due", steps.hubTickDue(tenantId, instant(in, "readAt"), isPending));
+            out.put("due", steps.hubTickDue(call.tenantId(), instant(in, "readAt"), isPending));
             return HandlerResult.completed(out);
         });
     }

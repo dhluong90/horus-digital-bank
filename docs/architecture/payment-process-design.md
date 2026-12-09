@@ -599,6 +599,10 @@ Assumptions are marked [A]. They are planning estimates, not measurements.
 
 `pay-hub-submit-v1` waits for `payments.order.settled.v2` or `failed.v2`. Engine 1.0.0 takes literal timers only, so the subprocess has two literal **beats**: 5 s, or 1 minute while the hub reports the order pending (PDNG). On each beat a local step (no call, one engine transaction) checks whether the tenant's **tick** has passed since the last read, and only then reads the order from `payments`. Defaults, overridable per bank under `payment-process.hub-wait.tenants.<tenantId>`: `tick` 10 s (also the spacing of the status queries, as in the payment flow design's timeouts), `pending-tick` 1 minute, `status-timeout` 20 s, `max-queries` 3, `pending-deadline` 30 minutes. A tick shorter than its beat is rounded up to the beat. An order that was never submitted (`submittedAt` empty) goes to repair with `HUB_NOT_SUBMITTED` after `status-timeout`: nothing is queried and nothing is resubmitted (D-082). The decided end terminates the subprocess, so a submit step still retrying is cancelled.
 
+Every setting has a ceiling, checked for the defaults and every bank at startup, so a typo such as `PT30D` for `PT30M` cannot keep an order (and the customer's held funds) out of repair: `tick` and `pending-tick` at most 5 minutes, `status-timeout` at most 10 minutes, `pending-deadline` at most 24 hours, `max-queries` at most 10; the tick may not exceed the status timeout, nor the pending tick the pending deadline. The policy always belongs to the tenant of the token that started the case; no process variable picks it.
+
+Runbook note: a submit call that is still in flight when `status-timeout` passes sends the order to repair as `HUB_NOT_SUBMITTED`, although the hub may still accept it. Nothing is resubmitted, so this is safe, but repair must query the hub by `uetr` before any manual action (#368 tracks fencing the late submission).
+
 ```mermaid
 flowchart LR
   F["fork: submit once<br/>and arm the wait"] --> R{"race<br/>settled, failed, beat"}

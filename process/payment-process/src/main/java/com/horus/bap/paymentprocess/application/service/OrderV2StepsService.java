@@ -29,22 +29,42 @@ public class OrderV2StepsService implements OrderV2Steps {
      * @param pendingDeadline how long the hub may report the order pending (PDNG, stand-in) before it goes to repair
      * @param tick            time between two reads of a waiting order
      * @param pendingTick     time between two reads while the hub reports the order pending
+     *
+     * <p>Every value has a ceiling, so a typo such as {@code PT30D} for {@code PT30M} cannot keep an order (and the
+     * customer's held funds) out of repair: a tick or pending tick of at most {@link #MAX_TICK}, a status timeout of at
+     * most {@link #MAX_STATUS_TIMEOUT}, a pending deadline of at most {@link #MAX_PENDING_DEADLINE} and at most
+     * {@link #MAX_QUERIES} queries. The tick may not exceed the status timeout, nor the pending tick the pending deadline.
      */
     public record HubWaitPolicy(Duration statusTimeout, int maxQueries, Duration pendingDeadline, Duration tick,
                                 Duration pendingTick) {
+
+        public static final Duration MAX_TICK = Duration.ofMinutes(5);
+        public static final Duration MAX_STATUS_TIMEOUT = Duration.ofMinutes(10);
+        public static final Duration MAX_PENDING_DEADLINE = Duration.ofHours(24);
+        public static final int MAX_QUERIES = 10;
+
         public HubWaitPolicy {
-            requirePositive("statusTimeout", statusTimeout);
-            requirePositive("pendingDeadline", pendingDeadline);
-            requirePositive("tick", tick);
-            requirePositive("pendingTick", pendingTick);
-            if (maxQueries < 1) {
-                throw new IllegalArgumentException("maxQueries must be at least 1");
+            requireBetween("statusTimeout", statusTimeout, MAX_STATUS_TIMEOUT);
+            requireBetween("pendingDeadline", pendingDeadline, MAX_PENDING_DEADLINE);
+            requireBetween("tick", tick, MAX_TICK);
+            requireBetween("pendingTick", pendingTick, MAX_TICK);
+            if (maxQueries < 1 || maxQueries > MAX_QUERIES) {
+                throw new IllegalArgumentException("maxQueries must be between 1 and " + MAX_QUERIES + ", was " + maxQueries);
+            }
+            if (tick.compareTo(statusTimeout) > 0) {
+                throw new IllegalArgumentException("tick " + tick + " must not exceed statusTimeout " + statusTimeout);
+            }
+            if (pendingTick.compareTo(pendingDeadline) > 0) {
+                throw new IllegalArgumentException("pendingTick " + pendingTick + " must not exceed pendingDeadline " + pendingDeadline);
             }
         }
 
-        private static void requirePositive(String name, Duration d) {
+        private static void requireBetween(String name, Duration d, Duration max) {
             if (d == null || d.isNegative() || d.isZero()) {
                 throw new IllegalArgumentException(name + " must be a positive duration");
+            }
+            if (d.compareTo(max) > 0) {
+                throw new IllegalArgumentException(name + " must be at most " + max + ", was " + d);
             }
         }
     }
