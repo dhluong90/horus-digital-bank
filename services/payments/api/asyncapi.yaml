@@ -1,11 +1,17 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.1.0
-  description: Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
+  version: 0.2.0
+  description: |
+    Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
     including the hold register events, so all events of one payment stay in order. `payments.order.created.v1` is the `initiated` event of the
     payment flow design catalogue.
+
+    Payment Order v2 (ADR-0009): the order lifecycle events `payments.order.<event>.v2` (and `payments.order.authorised.v3`) carry the v2
+    order payload `OrderV2`: payment type as a bank profile code, the ADR-0008 states, a creditor summary without personal data, and
+    `holdReference` instead of `holdId` and `journalId`. `payments` publishes v1 and v2 side by side on this topic, with the same key, until
+    every consumer has moved; the v1 order events are deprecated and sunset on 2027-03-31 (AP-22).
 defaultContentType: application/json
 channels:
   payments_events_v1:
@@ -55,6 +61,8 @@ channels:
         $ref: '#/components/messages/OrderCompensated'
       HoldChanged:
         $ref: '#/components/messages/HoldChanged'
+      OrderEventV2:
+        $ref: '#/components/messages/OrderEventV2'
 operations:
   publishPaymentsEvents:
     action: send
@@ -66,7 +74,7 @@ components:
     OrderCreated:
       name: payments.order.created.v1
       title: A payment order was created
-      summary: A payment order was created
+      summary: Deprecated, sunset 2027-03-31; use payments.order.initiated.v2 (ADR-0009). A payment order was created
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeOrderCreated'
@@ -93,7 +101,7 @@ components:
     OrderCompleted:
       name: payments.order.completed.v1
       title: Money moved and the order is complete
-      summary: Money moved and the order is complete
+      summary: Deprecated, sunset 2027-03-31; use payments.order.settled.v2 (ADR-0009). Money moved and the order is complete
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeOrderCompleted'
@@ -120,7 +128,7 @@ components:
     OrderRejected:
       name: payments.order.rejected.v1
       title: No money moved; the order is rejected with a reason
-      summary: No money moved; the order is rejected with a reason
+      summary: Deprecated, sunset 2027-03-31; use payments.order.rejected.v2 (ADR-0009). No money moved; the order is rejected with a reason
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeOrderRejected'
@@ -147,14 +155,14 @@ components:
     OrderAuthorisationRequested:
       name: payments.order.authorisation-requested.v1
       title: Step-up authorisation requested for a payment order
-      summary: Published once when a payment order enters PENDING_AUTH
+      summary: Deprecated, sunset 2027-03-31; use payments.order.pending-auth.v2 (ADR-0009). Published once when a payment order enters PENDING_AUTH
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeOrderAuthorisationRequested'
     OrderAuthorised:
       name: payments.order.authorised.v1
       title: Payer authorised the payment order
-      summary: Published once when a non-terminal payment order is authorised, correlated on paymentId
+      summary: Deprecated, sunset 2027-03-31; use payments.order.signed.v2 (ADR-0009). Published once when a non-terminal payment order is authorised, correlated on paymentId
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeOrderAuthorised'
@@ -175,7 +183,7 @@ components:
     OrderValidated:
       name: payments.order.validated.v1
       title: Eligibility and validation passed
-      summary: The order moved INITIATED to VALIDATED.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.validated.v2 (ADR-0009). The order moved INITIATED to VALIDATED.
       contentType: application/json
       bindings:
         kafka:
@@ -199,7 +207,7 @@ components:
     OrderSigned:
       name: payments.order.signed.v1
       title: The customer signed the order with step-up
-      summary: Wakes the BPMN step-up wait (D-082). Same meaning as payments.order.authorised.v1, which is published in parallel until payment-process moves to this event.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.signed.v2 (ADR-0009). Wakes the BPMN step-up wait (D-082). Same meaning as payments.order.authorised.v1, which is published in parallel until payment-process moves to this event.
       contentType: application/json
       bindings:
         kafka:
@@ -223,7 +231,7 @@ components:
     OrderExpired:
       name: payments.order.expired.v1
       title: The step-up window passed
-      summary: The order moved PENDING_AUTH to EXPIRED.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.expired.v2 (ADR-0009). The order moved PENDING_AUTH to EXPIRED.
       contentType: application/json
       bindings:
         kafka:
@@ -247,7 +255,7 @@ components:
     OrderAuthorisedV2:
       name: payments.order.authorised.v2
       title: Controls passed; the order is AUTHORISED
-      summary: The order moved VALIDATED to AUTHORISED, with the optional channel hold placed (pattern B, D-080). A new major version because payments.order.authorised.v1 already means the customer signed (AP-22).
+      summary: Deprecated before first production use, sunset 2027-03-31; use payments.order.authorised.v3, the same meaning with the v2 order payload (ADR-0009). The order moved VALIDATED to AUTHORISED, with the optional channel hold placed (pattern B, D-080). A new major version because payments.order.authorised.v1 already means the customer signed (AP-22).
       contentType: application/json
       bindings:
         kafka:
@@ -271,7 +279,7 @@ components:
     OrderRouted:
       name: payments.order.routed.v1
       title: The hub accepted the order
-      summary: AUTHORISED or UNKNOWN to ROUTED, from payment-hub.payment.accepted.v1 or pending.v1 (ACCP or PDNG) or a status query. data.hubPending is true on PDNG.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.routed.v2 (ADR-0009). AUTHORISED or UNKNOWN to ROUTED, from payment-hub.payment.accepted.v1 or pending.v1 (ACCP or PDNG) or a status query. data.hubPending is true on PDNG.
       contentType: application/json
       bindings:
         kafka:
@@ -295,7 +303,7 @@ components:
     OrderHubPending:
       name: payments.order.hub-pending.v1
       title: The hub holds the order pending
-      summary: From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). The order is ROUTED with hubPending true (after routed.v1 when it came from AUTHORISED or UNKNOWN). payment-process swaps the status timer for the stand-in deadline; if that deadline passes (after one re-arm) with the hub still PDNG, the order stays ROUTED with hubPending and operations raise it to the bank; no status-unknown.v1 is published. The app shows queued by your bank.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.hub-pending.v2 (ADR-0009). From payment-hub.payment.pending.v1 (PDNG), for example during core end of day (D-081). The order is ROUTED with hubPending true (after routed.v1 when it came from AUTHORISED or UNKNOWN). payment-process swaps the status timer for the stand-in deadline; if that deadline passes (after one re-arm) with the hub still PDNG, the order stays ROUTED with hubPending and operations raise it to the bank; no status-unknown.v1 is published. The app shows queued by your bank.
       contentType: application/json
       bindings:
         kafka:
@@ -319,7 +327,7 @@ components:
     OrderHubResumed:
       name: payments.order.hub-resumed.v1
       title: The hub released a pending order
-      summary: ACCP after PDNG. The order stays ROUTED with hubPending false; payment-process re-arms the status timer.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.hub-resumed.v2 (ADR-0009). ACCP after PDNG. The order stays ROUTED with hubPending false; payment-process re-arms the status timer.
       contentType: application/json
       bindings:
         kafka:
@@ -343,7 +351,7 @@ components:
     OrderSent:
       name: payments.order.sent.v1
       title: The hub reports the order in settlement
-      summary: ROUTED or UNKNOWN to SENT (ACSP).
+      summary: Deprecated, sunset 2027-03-31; use payments.order.sent.v2 (ADR-0009). ROUTED or UNKNOWN to SENT (ACSP).
       contentType: application/json
       bindings:
         kafka:
@@ -367,7 +375,7 @@ components:
     OrderSettled:
       name: payments.order.settled.v1
       title: The hub settled the order
-      summary: ROUTED, SENT or UNKNOWN to SETTLED (ACSC). Terminal for the customer; a return may still follow.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.settled.v2 (ADR-0009). ROUTED, SENT or UNKNOWN to SETTLED (ACSC). Terminal for the customer; a return may still follow.
       contentType: application/json
       bindings:
         kafka:
@@ -391,7 +399,7 @@ components:
     OrderFailed:
       name: payments.order.failed.v1
       title: The hub refused or rejected the order, or never received it
-      summary: AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED, with the canonical reasonCode; NOT_RECEIVED_BY_HUB when a status query answers NOT_FOUND with final true (after validUntil plus the grace, only where the hub honours validUntil, D-083). Compensation follows. A hub reject is final; a retry is a new order.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.failed.v2 (ADR-0009). AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED, with the canonical reasonCode; NOT_RECEIVED_BY_HUB when a status query answers NOT_FOUND with final true (after validUntil plus the grace, only where the hub honours validUntil, D-083). Compensation follows. A hub reject is final; a retry is a new order.
       contentType: application/json
       bindings:
         kafka:
@@ -415,7 +423,7 @@ components:
     OrderStatusUnknown:
       name: payments.order.status-unknown.v1
       title: No hub status after the status queries
-      summary: AUTHORISED, ROUTED or SENT to UNKNOWN. The hold and limit counter stay until resolved; operations are alerted.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.status-unknown.v2 (ADR-0009). AUTHORISED, ROUTED or SENT to UNKNOWN. The hold and limit counter stay until resolved; operations are alerted.
       contentType: application/json
       bindings:
         kafka:
@@ -439,7 +447,7 @@ components:
     OrderReturned:
       name: payments.order.returned.v1
       title: A settled payment came back
-      summary: SETTLED to RETURNED, from payment-hub.payment.returned.v1.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.returned.v2 (ADR-0009). SETTLED to RETURNED, from payment-hub.payment.returned.v1.
       contentType: application/json
       bindings:
         kafka:
@@ -463,7 +471,7 @@ components:
     OrderCompensated:
       name: payments.order.compensated.v1
       title: The last compensation step finished
-      summary: Hold released and limit counter restored for a failed order.
+      summary: Deprecated, sunset 2027-03-31; use payments.order.compensated.v2 (ADR-0009). Hold released and limit counter restored for a failed order.
       contentType: application/json
       bindings:
         kafka:
@@ -511,6 +519,105 @@ components:
                   - payments.hold.consumed.v1
               data:
                 $ref: '#/components/schemas/HoldEvent'
+    OrderEventV2:
+      name: payments.order.v2
+      title: Payment Order v2 lifecycle event
+      summary: One event per Payment Order transition (ADR-0008, ADR-0009), with the v2 order payload. The type names the transition.
+      description: |
+        | Type | Transition |
+        |---|---|
+        | `payments.order.initiated.v2` | none or SCHEDULED to INITIATED |
+        | `payments.order.scheduled.v2` | created in SCHEDULED for a later execution date |
+        | `payments.order.validated.v2` | INITIATED to VALIDATED |
+        | `payments.order.screening-hold.v2` | VALIDATED to PENDING_REVIEW |
+        | `payments.order.screened.v2` | PENDING_REVIEW to VALIDATED |
+        | `payments.order.blocked.v2` | VALIDATED or PENDING_REVIEW to BLOCKED |
+        | `payments.order.pending-auth.v2` | VALIDATED to PENDING_AUTH |
+        | `payments.order.signed.v2` | PENDING_AUTH to VALIDATED (wakes the step-up wait) |
+        | `payments.order.expired.v2` | PENDING_AUTH to EXPIRED |
+        | `payments.order.authorised.v3` | VALIDATED to AUTHORISED (v3 because v2 already carries the v1 payload) |
+        | `payments.order.rejected.v2` | INITIATED or VALIDATED to REJECTED |
+        | `payments.order.routed.v2` | AUTHORISED or UNKNOWN to ROUTED (`hubPending` true on PDNG) |
+        | `payments.order.hub-pending.v2` | ROUTED, `hubPending` set |
+        | `payments.order.hub-resumed.v2` | ROUTED, `hubPending` cleared |
+        | `payments.order.sent.v2` | ROUTED or UNKNOWN to SENT |
+        | `payments.order.settled.v2` | ROUTED, SENT or UNKNOWN to SETTLED |
+        | `payments.order.failed.v2` | AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED |
+        | `payments.order.status-unknown.v2` | AUTHORISED, ROUTED or SENT to UNKNOWN |
+        | `payments.order.returned.v2` | SETTLED to RETURNED |
+        | `payments.order.compensated.v2` | the last compensation step of a FAILED, EXPIRED or REJECTED order finished |
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId (D-082)
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/PaymentEventEnvelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                enum:
+                  - payments.order.initiated.v2
+                  - payments.order.scheduled.v2
+                  - payments.order.validated.v2
+                  - payments.order.screening-hold.v2
+                  - payments.order.screened.v2
+                  - payments.order.blocked.v2
+                  - payments.order.pending-auth.v2
+                  - payments.order.signed.v2
+                  - payments.order.expired.v2
+                  - payments.order.authorised.v3
+                  - payments.order.rejected.v2
+                  - payments.order.routed.v2
+                  - payments.order.hub-pending.v2
+                  - payments.order.hub-resumed.v2
+                  - payments.order.sent.v2
+                  - payments.order.settled.v2
+                  - payments.order.failed.v2
+                  - payments.order.status-unknown.v2
+                  - payments.order.returned.v2
+                  - payments.order.compensated.v2
+              data:
+                $ref: '#/components/schemas/OrderV2'
+      examples:
+        - name: paynowRouted
+          payload:
+            specversion: '1.0'
+            id: 01JZ9K3Q7M8T3V5R4N6P2B1CG1
+            source: /horus/dbk/payments
+            type: payments.order.routed.v2
+            subject: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+            time: '2026-12-09T09:12:46Z'
+            datacontenttype: application/json
+            tenantid: bank-a
+            correlationid: 01JZ9K3Q7M8T3V5R4N6P2B1CFD
+            uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+            data:
+              paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+              partyId: C-1001
+              paymentType: SG_P2P
+              status: ROUTED
+              previousStatus: AUTHORISED
+              amount:
+                currency: SGD
+                amountMinor: 5000
+              creditor:
+                kind: PROXY
+                method: PAYNOW_MOBILE
+                maskedIdentifier: '+65****4567'
+                displayName: TAN W** M***
+              endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
+              hubPending: false
+              hubReference: HUB-20261209-000123
+              hubStatus: ACCP
+              statusAt: '2026-12-09T09:12:46Z'
   schemas:
     Money:
       type: object
@@ -622,6 +729,138 @@ components:
           type: string
           format: date-time
           description: When the hub set the status this event reports
+    OrderV2:
+      type: object
+      description: The Payment Order v2 as events carry it (ADR-0009). No personal data beyond masked display values (AP-20).
+      required:
+        - paymentId
+        - partyId
+        - paymentType
+        - amount
+        - status
+        - hubPending
+      properties:
+        paymentId:
+          type: string
+        partyId:
+          type: string
+          description: Customer id; lets a BFF route a push to its owner
+        paymentType:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]{1,39}$
+          description: A payment type code from the bank profile (not an enum)
+        family:
+          type: string
+          description: The process family the profile assigns to the type
+        profileVersion:
+          type: integer
+          format: int32
+        status:
+          type: string
+          description: ADR-0008 state. Consumers treat an unknown value as in progress.
+          enum:
+            - SCHEDULED
+            - INITIATED
+            - VALIDATED
+            - PENDING_REVIEW
+            - BLOCKED
+            - PENDING_AUTH
+            - EXPIRED
+            - AUTHORISED
+            - REJECTED
+            - ROUTED
+            - SENT
+            - SETTLED
+            - FAILED
+            - UNKNOWN
+            - RETURNED
+        previousStatus:
+          type: string
+          description: The state before this transition; absent on the first event
+        debtorAccountId:
+          type: string
+        creditor:
+          $ref: '#/components/schemas/CreditorSummary'
+        amount:
+          $ref: '#/components/schemas/Money'
+        requestedExecutionDate:
+          type: string
+          format: date
+        standingInstructionId:
+          type: string
+        limitReservationId:
+          type: string
+        holdReference:
+          type: string
+          description: The core's hold reference from core-acl (pattern B, D-080)
+        endToEndId:
+          type: string
+          maxLength: 35
+        hubReference:
+          type: string
+        hubStatus:
+          type: string
+          description: Last hub status applied (ACTC, ACCP, PDNG, ACSP, ACSC, RJCT, RETURNED, NOT_FOUND)
+        hubPending:
+          type: boolean
+          description: True while ROUTED and the hub reports PDNG (D-081)
+        serviceLevel:
+          type: string
+        validUntil:
+          type: string
+          format: date-time
+        returnedAmount:
+          $ref: '#/components/schemas/Money'
+        reasonCode:
+          type: string
+          description: Canonical reason; sanctions and fraud reasons are always PAYMENT_BLOCKED
+        isoReasonCode:
+          type: string
+        authMethod:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        statusAt:
+          type: string
+          format: date-time
+          description: When the state this event reports was set (by the hub for hub-driven transitions)
+    CreditorSummary:
+      type: object
+      description: Who receives the money, without personal data. The full creditor is read from GET /api/v2/payment-orders/{paymentId}.
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum:
+            - ACCOUNT
+            - PROXY
+            - BILLER
+            - OVERSEAS
+        method:
+          type: string
+          description: Profile method code for a proxy (for example PAYNOW_MOBILE)
+        maskedIdentifier:
+          type: string
+          description: Masked account number or proxy value
+        displayName:
+          type: string
+          description: Masked name from the name check or proxy lookup
+        bankCode:
+          type: string
+        billerCode:
+          type: string
+        route:
+          type: string
+          enum:
+            - PAYNOW_XB
+            - SWIFT
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        fxQuoteRef:
+          type: string
     EnvelopeOrderCreated:
       type: object
       required:

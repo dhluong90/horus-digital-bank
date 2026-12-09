@@ -1,19 +1,25 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.1.0
+  version: 0.2.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` only, with a service token
 
     (client `services`). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
 
     Every POST is idempotent on `(tenant, operation, key)` in this service''s database. Publishes `payments.events.v1` through its outbox.
 
+    Payment Order v2 (`/api/v2/payment-orders`, ADR-0009) is one contract for every payment method: the payment type is a bank profile code,
+    the creditor is chosen by kind, and the states are those of ADR-0008. The v1 order operations and `/api/v1/fast-participants` are
+    deprecated and sunset on 2027-03-31.
+
     `partyId` is a trusted field here because the caller is the Process layer; the tenant is never in a body (AP-17).
 
     '
 tags:
 - name: payment-orders
-  description: Create an order and record its outcome.
+  description: 'Deprecated: the ledger-era v1 order. Use payment-orders-v2.'
+- name: payment-orders-v2
+  description: Payment Order v2, one contract for every payment method (ADR-0009).
 - name: payment-controls
   description: Per-party kill switch, payment control evaluation, and control audit entries.
 - name: payment-blocks
@@ -23,13 +29,15 @@ tags:
 - name: proxy-lookups
   description: Store and confirm PayNow proxy lookups.
 - name: fast-participants
-  description: Singapore FAST participant banks and account format rules.
+  description: 'Deprecated: scheme participants belong to the bank''s payment hub (ADR-0008).'
 - name: billers
   description: Registered billers and their ONUS or FAST settlement configuration.
 paths:
   /api/v1/payment-orders:
     post:
       operationId: createPaymentOrder
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders
       summary: Create a payment order
@@ -87,6 +95,8 @@ paths:
   /api/v1/payment-orders/{paymentId}:
     get:
       operationId: getPaymentOrder
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders
       summary: Read a payment order
@@ -115,6 +125,8 @@ paths:
   /api/v1/payment-orders/{paymentId}:complete:
     post:
       operationId: completePaymentOrder
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders
       summary: Record that the money moved
@@ -158,6 +170,8 @@ paths:
   /api/v1/payment-orders/{paymentId}:reject:
     post:
       operationId: rejectPaymentOrder
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders
       summary: Record that no money moved
@@ -205,6 +219,8 @@ paths:
   /api/v1/payment-orders/{paymentId}:request-authorisation:
     post:
       operationId: requestOrderAuthorisation
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders
       summary: Move a payment order to PENDING_AUTH while awaiting step-up
@@ -245,6 +261,8 @@ paths:
   /api/v1/payment-orders/{paymentId}:authorise:
     post:
       operationId: authorisePaymentOrder
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - payment-orders
       summary: Record payer authorisation for a payment order
@@ -286,6 +304,690 @@ paths:
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders:
+    post:
+      operationId: createPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Create a Payment Order (v2, every payment method)
+      description: |
+        One request for every payment type (ADR-0009). `paymentType` is a code from the bank profile's `paymentTypes`; `creditor.kind` must be
+        one the type allows, and a proxy, biller or overseas creditor needs the plug-in method the type names. The order starts in `INITIATED`,
+        or in `SCHEDULED` when `requestedExecutionDate` is after today's business date in the bank's time zone. With `schedule.recurrence` and no
+        `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
+        Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
+        `Idempotency-Replayed: true`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentOrderRequestV2'
+            examples:
+              paynowMobile:
+                $ref: '#/components/examples/PayNowMobileOrder'
+              billPayment:
+                $ref: '#/components/examples/BillOrder'
+              overseasSwift:
+                $ref: '#/components/examples/SwiftOrder'
+              monthlyStandingOrder:
+                $ref: '#/components/examples/MonthlyAccountOrder'
+      responses:
+        '201':
+          description: Order created in INITIATED or SCHEDULED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrderV2'
+        '200':
+          $ref: '#/components/responses/OrderV2Replay'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_TYPE_UNKNOWN
+      - PAYMENT_TYPE_INACTIVE
+      - CREDITOR_KIND_NOT_ALLOWED
+      - PAYMENT_METHOD_NOT_ALLOWED
+      - SCHEDULE_NOT_ALLOWED
+      - CURRENCY_NOT_ALLOWED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+    get:
+      operationId: listPaymentOrdersV2
+      tags:
+      - payment-orders-v2
+      summary: List a party's Payment Orders, newest first
+      description: Order history of one party in the caller's tenant, newest first, with cursor pagination (AP-11).
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+          maxLength: 64
+      - name: status
+        in: query
+        required: false
+        description: Only orders in these states.
+        style: form
+        explode: false
+        schema:
+          type: array
+          maxItems: 15
+          items:
+            $ref: '#/components/schemas/OrderStateV2'
+      - name: cursor
+        in: query
+        required: false
+        description: Opaque cursor from the previous page's nextCursor.
+        schema:
+          type: string
+          maxLength: 200
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: One page of orders.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrderPageV2'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v2/payment-orders/{paymentId}:
+    get:
+      operationId: getPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Read a Payment Order (v2)
+      description: Returns the order of the caller's tenant. Another tenant's order answers `404`. A v1 order is readable here too; its
+        state is mapped (`CREATED` and `RESERVED` read as `INITIATED` and `AUTHORISED`, `COMPLETED` as `SETTLED`).
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+  /api/v2/payment-orders/{paymentId}:activate:
+    post:
+      operationId: activatePaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Start a scheduled order on its execution date
+      description: >-
+        SCHEDULED to INITIATED when the execution-date timer fires; every check runs again from the start. Emits `payments.order.initiated.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:validate:
+    post:
+      operationId: validatePaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Record that eligibility and account validation passed
+      description: >-
+        INITIATED to VALIDATED. Emits `payments.order.validated.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:hold-for-review:
+    post:
+      operationId: holdPaymentOrderForReviewV2
+      tags:
+      - payment-orders-v2
+      summary: Hold an order for a screening review
+      description: >-
+        VALIDATED to PENDING_REVIEW: the channel pre-check found a possible hit and a review case is open. Emits `payments.order.screening-hold.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:clear-review:
+    post:
+      operationId: clearPaymentOrderReviewV2
+      tags:
+      - payment-orders-v2
+      summary: Release an order after a cleared review
+      description: >-
+        PENDING_REVIEW to VALIDATED. Emits `payments.order.screened.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:block:
+    post:
+      operationId: blockPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Block an order
+      description: >-
+        VALIDATED or PENDING_REVIEW to BLOCKED: a true hit on the channel pre-check, or a kill switch or operator block. Customer text is always the generic `PAYMENT_BLOCKED`; the real reason stays internal. Emits `payments.order.blocked.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:request-authorisation:
+    post:
+      operationId: requestPaymentOrderAuthorisationV2
+      tags:
+      - payment-orders-v2
+      summary: Ask the customer to sign with step-up
+      description: >-
+        VALIDATED to PENDING_AUTH. Emits `payments.order.pending-auth.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:sign:
+    post:
+      operationId: signPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Record the customer's step-up signature
+      description: >-
+        PENDING_AUTH to VALIDATED, with the authentication evidence. Emits `payments.order.signed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:expire:
+    post:
+      operationId: expirePaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Expire an unsigned order
+      description: >-
+        PENDING_AUTH to EXPIRED when the step-up window passes. Emits `payments.order.expired.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:authorise:
+    post:
+      operationId: authorisePaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Record that every control passed
+      description: >-
+        VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080). Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthoriseOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:reject:
+    post:
+      operationId: rejectPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Record that a check refused the order
+      description: >-
+        INITIATED or VALIDATED to REJECTED, with the reason. No money moved and nothing reached the hub. Emits `payments.order.rejected.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:submit-to-hub:
+    post:
+      operationId: submitPaymentOrderToHubV2
+      tags:
+      - payment-orders-v2
+      summary: Hand the order to the bank's payment hub
+      description: >-
+        Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - PAYMENT_ALREADY_SUBMITTED
+      - HUB_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:query-hub-status:
+    post:
+      operationId: queryPaymentOrderHubStatusV2
+      tags:
+      - payment-orders-v2
+      summary: Ask the hub for the order's status
+      description: >-
+        Calls `GET /hub/v1/payment-orders/{endToEndId}` and applies the answer with the status ranking of ADR-0008 (ACTC < ACCP = PDNG < ACSP < ACSC; RJCT final). A "not found" is final (FAILED, `NOT_RECEIVED_BY_HUB`) only after `validUntil` plus the clock-skew grace and only where the backend honours `validUntil`; otherwise the state is unchanged. Emits the event of the transition applied, if any. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:mark-status-unknown:
+    post:
+      operationId: markPaymentOrderStatusUnknownV2
+      tags:
+      - payment-orders-v2
+      summary: Record that the hub status could not be found
+      description: >-
+        AUTHORISED (submission UNCONFIRMED), ROUTED or SENT to UNKNOWN after the profile's status queries found nothing. Not allowed while `hubPending` is set. Emits `payments.order.status-unknown.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:resolve:
+    post:
+      operationId: resolvePaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Resolve an unknown order from repair, four-eyes
+      description: >-
+        UNKNOWN to SETTLED or FAILED with hub evidence, after a maker and a different checker approved the repair item in `payment-process` (`pay-repair-v1`). `payments` refuses the call when maker and checker are the same user. Emits `payments.order.settled.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        allow answers `409 PAYMENT_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:repair
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/payment-controls/{partyId}:
@@ -979,6 +1681,8 @@ paths:
   /api/v1/fast-participants:
     get:
       operationId: listFastParticipants
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - fast-participants
       summary: List Singapore FAST participant banks
@@ -1007,6 +1711,8 @@ paths:
   /api/v1/fast-participants/{bankCode}:
     get:
       operationId: getFastParticipant
+      deprecated: true
+      x-sunset: '2027-03-31'
       tags:
       - fast-participants
       summary: Read a FAST participant by bank code
@@ -1100,6 +1806,7 @@ components:
           scopes:
             payments:write: Create payments and drive their order and ledger steps
             payments:read: Read payments and their status
+            payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
   parameters:
     PaymentId:
       name: paymentId
@@ -1216,6 +1923,36 @@ components:
     Problem422:
       description: Validation failed (VALIDATION_FAILED), the key was reused with a different body (IDEMPOTENCY_KEY_REUSE_MISMATCH), or a business
         rule refused the command.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    OrderV2:
+      description: The order after the transition, or the stored order on a replay (header Idempotency-Replayed true).
+      headers:
+        Idempotency-Replayed:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PaymentOrderV2'
+    OrderV2Replay:
+      description: Replay of an earlier request with the same key; the stored order.
+      headers:
+        Idempotency-Replayed:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/PaymentOrderV2'
+    Problem503:
+      description: The payment hub is unavailable and nothing was sent (HUB_UNAVAILABLE); the order is unchanged and the call may be repeated with the same key.
+      headers:
+        Retry-After:
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:
@@ -1905,3 +2642,743 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Biller'
+    PaymentTypeCode:
+      type: string
+      pattern: ^[A-Z][A-Z0-9_]{1,39}$
+      description: |
+        A payment type code defined in the bank profile's `paymentTypes` (for example `SG_P2P` in bank-a). Not an enum: a bank adds a type
+        by configuration (ADR-0009). An unknown code answers `422 PAYMENT_TYPE_UNKNOWN`; a disabled one `422 PAYMENT_TYPE_INACTIVE`.
+      example: SG_P2P
+    PaymentMethodCode:
+      type: string
+      pattern: ^[A-Z][A-Z0-9_]{1,39}$
+      description: |
+        A payment method code defined in the bank profile's `methods`, for example `PAYNOW_MOBILE`, `PAYNOW_NRIC`, `PAYNOW_UEN` or `SGQR` in
+        bank-a. The method names the plug-in that resolves the creditor (proxy directory, QR decoder). It must be listed in the payment type's
+        `methods`, else `422 PAYMENT_METHOD_NOT_ALLOWED`.
+      example: PAYNOW_MOBILE
+    OrderStateV2:
+      type: string
+      description: |
+        Payment Order state (ADR-0008, ADR-0009). Main path: INITIATED, VALIDATED, AUTHORISED, ROUTED, SENT, then SETTLED, FAILED or RETURNED.
+        ROUTED with `hubPending` true means the hub reported PDNG (stand-in). Side states: SCHEDULED (waits for its execution date),
+        PENDING_REVIEW (screening review open), BLOCKED (final), PENDING_AUTH (waits for step-up), EXPIRED (final), REJECTED (a check refused;
+        final), UNKNOWN (no hub status found; resolved by a hub event, a query or four-eyes repair). Final states: REJECTED, BLOCKED, EXPIRED,
+        FAILED, SETTLED, RETURNED (SETTLED is final unless a return arrives). Clients treat an unknown value as "in progress" (AP-05).
+      enum:
+      - SCHEDULED
+      - INITIATED
+      - VALIDATED
+      - PENDING_REVIEW
+      - BLOCKED
+      - PENDING_AUTH
+      - EXPIRED
+      - AUTHORISED
+      - REJECTED
+      - ROUTED
+      - SENT
+      - SETTLED
+      - FAILED
+      - UNKNOWN
+      - RETURNED
+    DebtorAccount:
+      type: object
+      description: The customer's account to debit, as known to the core through `core-acl`.
+      required:
+      - accountId
+      properties:
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Account id of the customer's account (the id `customer-bff` lists, resolved by `core-acl`).
+          example: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+    Remittance:
+      type: object
+      properties:
+        unstructured:
+          type: string
+          maxLength: 140
+          description: Free text the creditor sees (pain.001 RmtInf/Ustrd).
+          example: Dinner on Friday
+        creditorReference:
+          type: string
+          maxLength: 35
+          description: Structured reference the creditor reconciles on, when the creditor issued one (for a bill, use `creditor.billReference`).
+    Creditor:
+      description: Who receives the money. Exactly one shape, chosen by `kind`; the payment type's `creditorKinds` in the profile lists the kinds allowed.
+      oneOf:
+      - $ref: '#/components/schemas/AccountCreditor'
+      - $ref: '#/components/schemas/ProxyCreditor'
+      - $ref: '#/components/schemas/BillerCreditor'
+      - $ref: '#/components/schemas/OverseasCreditor'
+      discriminator:
+        propertyName: kind
+        mapping:
+          ACCOUNT: '#/components/schemas/AccountCreditor'
+          PROXY: '#/components/schemas/ProxyCreditor'
+          BILLER: '#/components/schemas/BillerCreditor'
+          OVERSEAS: '#/components/schemas/OverseasCreditor'
+    AccountCreditor:
+      type: object
+      description: A domestic account, at this bank (no `bankCode`) or at another bank.
+      required:
+      - kind
+      - accountNumber
+      properties:
+        kind:
+          type: string
+          const: ACCOUNT
+        accountNumber:
+          type: string
+          minLength: 1
+          maxLength: 34
+          description: The creditor's account number as the customer or the payee record gives it.
+          example: '0123456789'
+        bankCode:
+          type: string
+          maxLength: 11
+          description: Local clearing code or BIC of the creditor's bank; absent means an account at this bank.
+          example: DBSSSGSG
+        name:
+          type: string
+          maxLength: 140
+          description: Creditor name for the payee name check; never trusted for routing.
+        payeeId:
+          type: string
+          maxLength: 64
+          description: The saved payee in `customer` this account came from, when there is one.
+    ProxyCreditor:
+      type: object
+      description: |
+        A proxy resolved by the method's plug-in: a PayNow mobile number, NRIC or FIN, or UEN through the proxy directory, or an SGQR payload
+        through the QR decoder (which may in turn yield a proxy or an account). Send `value` or `qrPayload`. `proxyLookupId` points at the
+        confirmed lookup whose masked name the customer saw; the payment type may require it (profile `nameCheck: required`).
+      required:
+      - kind
+      - method
+      properties:
+        kind:
+          type: string
+          const: PROXY
+        method:
+          $ref: '#/components/schemas/PaymentMethodCode'
+        value:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The proxy value (personal data; body only, never in a URL or an event). Responses mask it.
+          example: '+6591234567'
+        qrPayload:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: The raw QR payload (EMVCo merchant-presented format for SGQR), decoded by the method's decoder plug-in.
+        proxyLookupId:
+          type: string
+          maxLength: 64
+          description: The confirmed proxy lookup (`/api/v1/proxy-lookups`) behind this order.
+          example: pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+      anyOf:
+      - required:
+        - value
+      - required:
+        - qrPayload
+    BillerCreditor:
+      type: object
+      description: A registered biller from the biller directory plug-in; the biller's own settlement account never comes from the client.
+      required:
+      - kind
+      - billerCode
+      - billReference
+      properties:
+        kind:
+          type: string
+          const: BILLER
+        billerCode:
+          type: string
+          minLength: 1
+          maxLength: 35
+          example: SPSERVICES
+        billReference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, checked against the biller's reference rule.
+          example: '8812345678'
+    OverseasCreditor:
+      type: object
+      description: |
+        An overseas beneficiary, executed by the hub over one of two routes (D-078): `PAYNOW_XB` (a PayNow cross-border link, proxy or account
+        at the destination) or `SWIFT` (the bank's correspondent network). `fxQuoteRef` is the firm quote the customer confirmed; a change of
+        route is a new quote and a new confirmation, never a silent fallback. Originator data comes from KYC, never from this request.
+      required:
+      - kind
+      - route
+      - country
+      - beneficiary
+      - fxQuoteRef
+      properties:
+        kind:
+          type: string
+          const: OVERSEAS
+        route:
+          type: string
+          enum:
+          - PAYNOW_XB
+          - SWIFT
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: ISO 3166-1 alpha-2 country of the beneficiary's account.
+          example: IN
+        beneficiary:
+          $ref: '#/components/schemas/OverseasBeneficiary'
+        bank:
+          $ref: '#/components/schemas/OverseasBank'
+        fxQuoteRef:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Firm FX quote from the FX quote provider plug-in, taken before the customer confirmed. An expired quote answers `422 FX_QUOTE_EXPIRED` at submission.
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+        purposeCode:
+          type: string
+          pattern: ^[A-Z]{4}$
+          description: ISO 20022 external purpose code, when the corridor requires one.
+          example: FAMI
+        chargeBearer:
+          type: string
+          description: Who pays the charges (SWIFT only). DEBT the customer, CRED the beneficiary, SHAR shared.
+          enum:
+          - DEBT
+          - CRED
+          - SHAR
+    OverseasBeneficiary:
+      type: object
+      description: The beneficiary in the shape the route needs. PAYNOW_XB needs `proxy` or `accountNumber`; SWIFT needs `name`, `address` and `accountNumber` or `iban`.
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+        address:
+          $ref: '#/components/schemas/PostalAddress'
+        accountNumber:
+          type: string
+          maxLength: 34
+        iban:
+          type: string
+          pattern: ^[A-Z]{2}[0-9]{2}[A-Z0-9]{1,30}$
+        proxy:
+          type: object
+          description: A foreign proxy for a PayNow cross-border link (for example a UPI virtual payment address), resolved with a name lookup.
+          required:
+          - method
+          - value
+          properties:
+            method:
+              $ref: '#/components/schemas/PaymentMethodCode'
+            value:
+              type: string
+              minLength: 1
+              maxLength: 128
+    OverseasBank:
+      type: object
+      description: The beneficiary's bank. SWIFT needs `bic` or `localClearingCode`.
+      properties:
+        bic:
+          type: string
+          pattern: ^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$
+        localClearingCode:
+          type: string
+          maxLength: 35
+          description: For example an IFSC code in India.
+        name:
+          type: string
+          maxLength: 140
+    PostalAddress:
+      type: object
+      properties:
+        streetName:
+          type: string
+          maxLength: 70
+        buildingNumber:
+          type: string
+          maxLength: 16
+        postCode:
+          type: string
+          maxLength: 16
+        townName:
+          type: string
+          maxLength: 35
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+    Schedule:
+      type: object
+      description: |
+        Makes the order recurring. The first occurrence runs on `requestedExecutionDate`. A request with `recurrence` and no
+        `standingInstructionId` creates the standing instruction in `payments`; a request with `standingInstructionId` is one occurrence the
+        instruction itself creates. Allowed only when the payment type's `schedule` setting permits it, else `422 SCHEDULE_NOT_ALLOWED`.
+      properties:
+        standingInstructionId:
+          type: string
+          pattern: ^sti_[0-9A-Z]{26}$
+          description: The standing instruction this order is an occurrence of.
+        occurrence:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Occurrence number within the standing instruction; set by `payments`.
+        recurrence:
+          $ref: '#/components/schemas/RecurrenceRule'
+    RecurrenceRule:
+      type: object
+      description: When the next occurrences run. The day of week or month comes from the first `requestedExecutionDate`.
+      required:
+      - frequency
+      properties:
+        frequency:
+          type: string
+          enum:
+          - DAILY
+          - WEEKLY
+          - MONTHLY
+          - YEARLY
+        interval:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 12
+          default: 1
+          description: Every n periods.
+        endDate:
+          type: string
+          format: date
+          description: No occurrence after this date. Absent with no `count` means until cancelled.
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 999
+          description: Number of occurrences, the first included.
+        businessDayRule:
+          type: string
+          description: What happens when an occurrence falls on a non-business day of the profile's calendar.
+          default: FOLLOWING
+          enum:
+          - FOLLOWING
+          - PRECEDING
+          - MODIFIED_FOLLOWING
+    PaymentOrderRequestV2:
+      type: object
+      description: |
+        One request for every payment type (ADR-0009): a common core plus a `creditor` chosen by kind and an optional `schedule`. The tenant
+        comes from the token (AP-17). `partyId` is trusted because the caller is the Process layer with a service token.
+      required:
+      - paymentId
+      - paymentType
+      - partyId
+      - debtorAccount
+      - amount
+      - creditor
+      - uetr
+      - endToEndId
+      properties:
+        paymentId:
+          type: string
+          pattern: ^pmt_[0-9A-Z]{26}$
+          description: Minted by the Process layer so a retry reuses it; the hub's Idempotency-Key.
+        paymentType:
+          $ref: '#/components/schemas/PaymentTypeCode'
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: C-1001
+        debtorAccount:
+          $ref: '#/components/schemas/DebtorAccount'
+        amount:
+          $ref: '#/components/schemas/Money'
+        creditor:
+          $ref: '#/components/schemas/Creditor'
+        remittance:
+          $ref: '#/components/schemas/Remittance'
+        uetr:
+          type: string
+          format: uuid
+          description: Minted by the digital bank and carried unchanged to the hub.
+        endToEndId:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The end-to-end id the hub and the creditor see; the hub status key.
+        requestedExecutionDate:
+          type: string
+          format: date
+          description: Absent or today means as soon as possible; a later business date creates the order in SCHEDULED.
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+    SubmissionV2:
+      type: object
+      description: The order's single hand-off to the hub (D-082).
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          description: SUBMITTED call in flight; ACKNOWLEDGED the hub answered; UNCONFIRMED the call timed out, resolve by status query only.
+          enum:
+          - SUBMITTED
+          - ACKNOWLEDGED
+          - UNCONFIRMED
+        serviceLevel:
+          type: string
+          maxLength: 20
+          description: The hub service level from the payment type's profile entry (for example INSTANT, XB_PAYNOW, SWIFT).
+        hubReference:
+          type: string
+          maxLength: 64
+        hubStatus:
+          type: string
+          maxLength: 12
+          description: Last hub status applied (ACTC, ACCP, PDNG, ACSP, ACSC, RJCT, RETURNED, NOT_FOUND).
+        validUntil:
+          type: string
+          format: date-time
+          description: The receipt deadline sent to the hub (D-083).
+        submittedAt:
+          type: string
+          format: date-time
+        statusAt:
+          type: string
+          format: date-time
+          description: When the hub set the status last applied.
+    PaymentOrderV2:
+      type: object
+      required:
+      - paymentId
+      - status
+      - paymentType
+      - partyId
+      - debtorAccount
+      - amount
+      - creditor
+      - uetr
+      - endToEndId
+      - hubPending
+      - createdAt
+      - updatedAt
+      properties:
+        paymentId:
+          type: string
+        status:
+          $ref: '#/components/schemas/OrderStateV2'
+        paymentType:
+          $ref: '#/components/schemas/PaymentTypeCode'
+        family:
+          type: string
+          maxLength: 64
+          description: The process family the profile assigns to the type (for example `payment-order`).
+        profileVersion:
+          type: integer
+          format: int32
+          description: Version of the bank profile the order was created under.
+        partyId:
+          type: string
+        debtorAccount:
+          $ref: '#/components/schemas/DebtorAccount'
+        amount:
+          $ref: '#/components/schemas/Money'
+        creditor:
+          $ref: '#/components/schemas/Creditor'
+        creditorDisplayName:
+          type: string
+          maxLength: 140
+          description: Masked creditor name as the name check or proxy lookup returned it, for display.
+        remittance:
+          $ref: '#/components/schemas/Remittance'
+        uetr:
+          type: string
+          format: uuid
+        endToEndId:
+          type: string
+        requestedExecutionDate:
+          type: string
+          format: date
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        projectedDailyTotal:
+          $ref: '#/components/schemas/Money'
+        limitReservationId:
+          type: string
+          pattern: ^lim_[0-9A-Z]{26}$
+        holdReference:
+          type: string
+          maxLength: 64
+          description: The core's reference of the channel hold placed through core-acl (pattern B, D-080); absent in pattern A.
+        hubPending:
+          type: boolean
+          description: True while the order is ROUTED and the hub reports PDNG (stand-in, D-081).
+        submission:
+          $ref: '#/components/schemas/SubmissionV2'
+        returnedAmount:
+          $ref: '#/components/schemas/Money'
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          description: Canonical reason for REJECTED, BLOCKED, EXPIRED, FAILED or RETURNED. Sanctions and fraud reasons are always `PAYMENT_BLOCKED` here.
+        reasonMessage:
+          type: string
+          maxLength: 200
+        isoReasonCode:
+          type: string
+          maxLength: 4
+          description: ISO 20022 code the hub reason was mapped from, when there is one.
+        authorisation:
+          $ref: '#/components/schemas/SignOrderV2'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        authorisedAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+    PaymentOrderPageV2:
+      type: object
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentOrderV2'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    ValidateOrderV2:
+      type: object
+      properties:
+        creditorDisplayName:
+          type: string
+          maxLength: 140
+          description: Masked creditor name from the payee name check, when the stage ran one.
+    ReviewOrderV2:
+      type: object
+      required:
+      - reviewCaseId
+      properties:
+        reviewCaseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+    BlockOrderV2:
+      type: object
+      required:
+      - reasonCode
+      properties:
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          description: Internal reason (for example SANCTIONS_HIT, DIGITAL_PAYMENTS_FROZEN). The order and its events show `PAYMENT_BLOCKED`.
+          example: DIGITAL_PAYMENTS_FROZEN
+        reviewCaseId:
+          type: string
+          maxLength: 64
+    SignOrderV2:
+      type: object
+      required:
+      - authorisationRef
+      - authMethod
+      properties:
+        authorisationRef:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Reference of the step-up assertion in `iam`.
+        authMethod:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: Step-up method as `iam` names it, for example PASSKEY.
+        signedAt:
+          type: string
+          format: date-time
+    AuthoriseOrderV2:
+      type: object
+      required:
+      - limitReservationId
+      properties:
+        limitReservationId:
+          type: string
+          pattern: ^lim_[0-9A-Z]{26}$
+          description: The limit counter reservation made for this order.
+        holdReference:
+          type: string
+          maxLength: 64
+          description: The core's hold reference from core-acl, only when the tenant uses pattern B (D-080).
+    RejectOrderV2:
+      type: object
+      required:
+      - reasonCode
+      - reasonMessage
+      properties:
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          example: LIMIT_EXCEEDED
+        reasonMessage:
+          type: string
+          maxLength: 200
+        ruleSet:
+          type: string
+          maxLength: 64
+          description: The rule set and version that refused, as written in the decision log (for example pay-limits@4).
+    ResolveOrderV2:
+      type: object
+      required:
+      - outcome
+      - evidenceRef
+      - repairItemId
+      - makerId
+      - checkerId
+      properties:
+        outcome:
+          type: string
+          enum:
+          - SETTLED
+          - FAILED
+        evidenceRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The hub evidence the checker approved (hub reference, status extract line or case number).
+        repairItemId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        makerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        checkerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Must differ from makerId (four-eyes), else `422 FOUR_EYES_REQUIRED`.
+        reasonCode:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          description: Required for FAILED.
+  examples:
+    PayNowMobileOrder:
+      summary: PayNow to a mobile number (SG_P2P, creditor kind PROXY)
+      value:
+        paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        paymentType: SG_P2P
+        partyId: C-1001
+        debtorAccount:
+          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+        amount:
+          currency: SGD
+          amountMinor: 5000
+        creditor:
+          kind: PROXY
+          method: PAYNOW_MOBILE
+          value: '+6591234567'
+          proxyLookupId: pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB
+        remittance:
+          unstructured: Dinner on Friday
+        uetr: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+        endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
+    BillOrder:
+      summary: Bill payment (SG_BILL, creditor kind BILLER)
+      value:
+        paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFC
+        paymentType: SG_BILL
+        partyId: C-1001
+        debtorAccount:
+          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+        amount:
+          currency: SGD
+          amountMinor: 12345
+        creditor:
+          kind: BILLER
+          billerCode: SPSERVICES
+          billReference: '8812345678'
+        uetr: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+        endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CG
+    SwiftOrder:
+      summary: Overseas transfer over SWIFT with a firm FX quote (SG_SWIFT_OUT, creditor kind OVERSEAS)
+      value:
+        paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFD
+        paymentType: SG_SWIFT_OUT
+        partyId: C-1001
+        debtorAccount:
+          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+        amount:
+          currency: SGD
+          amountMinor: 135000
+        creditor:
+          kind: OVERSEAS
+          route: SWIFT
+          country: GB
+          beneficiary:
+            name: Amelia Clarke
+            address:
+              streetName: Baker Street
+              buildingNumber: '221'
+              postCode: NW1 6XE
+              townName: London
+              country: GB
+            iban: GB29NWBK60161331926819
+          bank:
+            bic: NWBKGB2L
+          fxQuoteRef: fxq_01JZ9K3Q7M8T3V5R4N6P2B1CFE
+          creditAmount:
+            currency: GBP
+            amountMinor: 78000
+          purposeCode: FAMI
+          chargeBearer: SHAR
+        remittance:
+          unstructured: Tuition
+        uetr: 1b4e28ba-2fa1-41d2-883f-0016d3cca427
+        endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CH
+    MonthlyAccountOrder:
+      summary: Monthly standing order to an account at another bank, first run on 1 Jan 2027
+      value:
+        paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFF
+        paymentType: SG_FAST_ACCOUNT
+        partyId: C-1001
+        debtorAccount:
+          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+        amount:
+          currency: SGD
+          amountMinor: 150000
+        creditor:
+          kind: ACCOUNT
+          accountNumber: '0123456789'
+          bankCode: DBSSSGSG
+          name: Lim Mei Ling
+        remittance:
+          unstructured: Rent
+        uetr: 9a1c7f3e-5b2d-4e8f-a6c1-2d3e4f5a6b7c
+        endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CJ
+        requestedExecutionDate: '2027-01-01'
+        schedule:
+          recurrence:
+            frequency: MONTHLY
+            interval: 1
+            count: 12
+            businessDayRule: FOLLOWING

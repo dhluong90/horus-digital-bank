@@ -1,0 +1,223 @@
+# Bank profile schema (JSON Schema 2020-12, written in YAML). ADR-0009: one Payment Order for every payment method;
+# a payment type is configuration (family, creditor kinds, stages, rule sets) and every method is a plug-in.
+# tools/apply-profile.sh --check enforces the money-safety and consistency rules listed in the descriptions below.
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://horus.dev/schemas/digital-bank/profile/v2
+title: HORUS Digital Bank profile
+type: object
+required: [profile, version, market, currency, timeZone, calendar, stages, paymentTypes, methods, serviceLevels, acl]
+additionalProperties: false
+properties:
+  profile:
+    type: string
+    pattern: '^[a-z][a-z0-9-]{1,39}$'
+    description: Profile name; a name ending in -test (or test) marks a test profile, which may disable mandatory stages.
+  version:
+    type: integer
+    minimum: 1
+    description: Profile version, written on every payment case and order.
+  market: { type: string, pattern: '^[A-Z]{2}$' }
+  currency: { type: string, pattern: '^[A-Z]{3}$', description: Home currency (ISO 4217). }
+  timeZone: { type: string, description: IANA time zone of the bank's business day. }
+  calendar: { type: string, description: Business-day calendar id. }
+  stages:
+    type: object
+    description: |
+      Default stage toggles for every payment type (ADR-0007 section 9, SKIPPED contract). Mandatory money-safety stages
+      (pay-funds-reservation-v1 and pay-hub-submit-v1, ADR-0008) must stay enabled in a non-test profile. A new stage is on by default,
+      so a type opts out with disabledStages rather than opting in.
+    propertyNames: { pattern: '^pay-[a-z-]+-v[0-9]+$' }
+    additionalProperties:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+  features:
+    type: object
+    description: Optional customer-side features, each off unless set (safe default).
+    additionalProperties: false
+    properties:
+      duplicateCheck: { type: boolean, default: false }
+      coolingOff: { type: boolean, default: false }
+      scamSignals: { type: boolean, default: false }
+      moneyLock: { type: boolean, default: false, description: Needs a core lien with a release restriction (ADR-0008 capability matrix). }
+      amlMonitoringFeed: { type: boolean, default: false }
+      inboundReturns: { type: boolean, default: false }
+      recalls: { type: boolean, default: false }
+  ruleSets:
+    type: object
+    description: Default rule set per variation point. A payment type may override any entry in its own ruleSets.
+    $ref: '#/$defs/ruleSetMap'
+  paymentTypes:
+    type: object
+    description: Payment types by code. The code is what clients send as paymentType in /api/v2/payment-orders.
+    propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+    minProperties: 1
+    additionalProperties: { $ref: '#/$defs/paymentType' }
+  methods:
+    type: object
+    description: |
+      Plug-in methods by code. A method is one configured plug-in instance: a proxy directory, a QR decoder, a biller directory or an FX quote
+      provider. ProxyCreditor.method and OverseasBeneficiary.proxy.method name a method code.
+    propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+    additionalProperties: { $ref: '#/$defs/method' }
+  serviceLevels:
+    type: object
+    description: Hub service levels the bank offers (ADR-0008; the hub chooses the scheme). Replaces rails.
+    propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
+    additionalProperties: { $ref: '#/$defs/serviceLevel' }
+  holds:
+    type: object
+    description: Thin hold register in payments (D-080).
+    additionalProperties: false
+    properties:
+      pattern:
+        enum: [A, B]
+        default: A
+        description: A the hub checks funds (default); B a channel hold through core-acl for orders that wait.
+      expiry:
+        type: object
+        additionalProperties: { type: string, description: ISO 8601 duration }
+  closeOfBusiness:
+    type: object
+    description: What the channel does while the hub answers that a service level is closed (D-081). Stand-in is the bank's.
+    additionalProperties: false
+    properties:
+      policy: { enum: [REJECT, QUEUE], default: REJECT }
+  hubSubmission:
+    type: object
+    description: Hub submission settings (D-082, D-083).
+    additionalProperties: false
+    properties:
+      validUntil:
+        type: object
+        description: Receipt deadline per service level, an ISO 8601 duration or executionDateCutOff.
+        additionalProperties: { type: string }
+      validUntilCapsAtFxQuoteExpiry: { type: boolean, default: true }
+      clockSkewGrace: { type: string, default: PT60S }
+      hubPendingDeadline: { type: string, default: closeOfBusinessEnd+PT30M }
+  acl:
+    type: object
+    description: One anti-corruption layer per bank system, backend chosen here (D-079).
+    required: [core, paymentHub]
+    additionalProperties: false
+    properties:
+      core: { $ref: '#/$defs/aclBinding' }
+      paymentHub: { $ref: '#/$defs/aclBinding' }
+  adapters:
+    type: object
+    description: Other provider adapters by port.
+    additionalProperties: { type: string }
+  processes:
+    type: object
+    additionalProperties: false
+    properties:
+      historyLevel: { enum: [none, activity, audit, full], default: audit }
+      retentionDays: { type: integer, minimum: 1 }
+      repairSla: { type: string, description: ISO 8601 duration }
+$defs:
+  ruleSetMap:
+    type: object
+    propertyNames: { pattern: '^[a-z][a-zA-Z0-9]*$' }
+    additionalProperties: { type: string, pattern: '^[a-z][a-z0-9-]*(@[0-9]+)?$' }
+  paymentType:
+    type: object
+    required: [family]
+    additionalProperties: false
+    properties:
+      family:
+        type: string
+        description: Process family (BPMN definition) the type runs in, for example payment-order or payment-inbound-credit.
+      enabled: { type: boolean, default: true }
+      direction: { enum: [OUTBOUND, INBOUND], default: OUTBOUND }
+      creditorKinds:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        description: Creditor shapes this type accepts (outbound types only). Otherwise 422 CREDITOR_KIND_NOT_ALLOWED.
+        items: { enum: [ACCOUNT, PROXY, BILLER, OVERSEAS] }
+      methods:
+        type: array
+        uniqueItems: true
+        description: |
+          Plug-in methods this type may use; each must exist in methods. PROXY needs a PROXY_DIRECTORY or QR_DECODER method, BILLER a
+          BILLER_DIRECTORY, OVERSEAS an FX_QUOTE_PROVIDER.
+        items: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+      routes:
+        type: array
+        uniqueItems: true
+        description: For OVERSEAS, the routes allowed (D-078). A change of route is a new quote and a new confirmation.
+        items: { enum: [PAYNOW_XB, SWIFT] }
+      serviceLevel:
+        type: string
+        description: Hub service level for submission; must exist in serviceLevels.
+      currencies:
+        type: array
+        description: Currencies of the instructed amount; default the profile currency.
+        items: { type: string, pattern: '^[A-Z]{3}$' }
+      nameCheck: { enum: [REQUIRED, OPTIONAL, NONE], default: OPTIONAL }
+      fxQuote: { enum: [REQUIRED, NONE], default: NONE }
+      schedule:
+        enum: [NONE, ONE_OFF, RECURRING]
+        default: NONE
+        description: The most a client may ask for; RECURRING implies ONE_OFF. Otherwise 422 SCHEDULE_NOT_ALLOWED.
+      disabledStages:
+        type: array
+        uniqueItems: true
+        description: Stages switched off for this type only. Never a mandatory stage in a non-test profile.
+        items: { type: string, pattern: '^pay-[a-z-]+-v[0-9]+$' }
+      ruleSets:
+        $ref: '#/$defs/ruleSetMap'
+        description: Overrides of the profile's ruleSets for this type.
+      limits:
+        type: object
+        description: Parameters the limit rule set reads for this type (for example a corridor cap, D-078).
+        additionalProperties: { $ref: '#/$defs/money' }
+  method:
+    type: object
+    required: [plugin, provider]
+    additionalProperties: false
+    properties:
+      plugin:
+        enum: [PROXY_DIRECTORY, QR_DECODER, BILLER_DIRECTORY, FX_QUOTE_PROVIDER]
+        description: The plug-in port (SPI) in payments this method uses.
+      provider:
+        type: string
+        description: The implementation behind the port, for example hub (through payment-hub-acl), sgqr, local.
+      proxyType:
+        type: string
+        description: For PROXY_DIRECTORY, the proxy type the provider resolves, for example MOBILE, NRIC, UEN, VPA.
+      resolveWith:
+        type: string
+        description: For QR_DECODER, the method that resolves a proxy found in the QR payload.
+      quoteValidity:
+        type: string
+        description: For FX_QUOTE_PROVIDER, how long a firm quote is valid (ISO 8601 duration); validUntil never outlives it.
+  serviceLevel:
+    type: object
+    required: [enabled]
+    additionalProperties: false
+    properties:
+      enabled: { type: boolean }
+      currencies: { type: array, items: { type: string, pattern: '^[A-Z]{3}$' } }
+      maxAmount: { $ref: '#/$defs/money' }
+      hours: { type: string, description: always, or a calendar id. }
+      nameCheck: { type: boolean }
+      statusQuery: { type: boolean }
+      hubStatusTimeout: { type: string }
+      resolutionDeadline: { type: string }
+  aclBinding:
+    type: object
+    required: [service, backend]
+    additionalProperties: false
+    properties:
+      service: { type: string }
+      backend: { type: string, description: simulated, or a real backend once its code ships. }
+  money:
+    type: object
+    required: [currency, amountMinor]
+    additionalProperties: false
+    properties:
+      currency: { type: string, pattern: '^[A-Z]{3}$' }
+      amountMinor: { type: integer }

@@ -61,11 +61,25 @@ python3 - "$profile_path" <<'PY'
 import re
 import sys
 
+# ADR-0008 and ADR-0009: the earmark stage (limit counter, optional channel hold) and the single hub hand-off.
 MANDATORY_STAGES = (
     "pay-funds-reservation-v1",
-    "pay-route-and-execute-v1",
-    "pay-posting-v1",
+    "pay-hub-submit-v1",
 )
+
+# ADR-0009: creditor kinds of the Payment Order v2 contract, and the plug-in each kind needs.
+CREDITOR_KINDS = ("ACCOUNT", "PROXY", "BILLER", "OVERSEAS")
+KIND_NEEDS_PLUGIN = {
+    "PROXY": ("PROXY_DIRECTORY", "QR_DECODER"),
+    "BILLER": ("BILLER_DIRECTORY",),
+    "OVERSEAS": ("FX_QUOTE_PROVIDER",),
+}
+# Keys removed by ADR-0008, D-080 and D-081. A profile that still carries them is stale.
+STALE_TOP_LEVEL = {
+    "rails": "replaced by serviceLevels (ADR-0008)",
+    "ledger": "the ledger left the digital bank (D-080); use holds and closeOfBusiness",
+}
+STALE_FEATURES = {"standInCob": "stand-in belongs to the bank's hub or core (D-081)"}
 
 # D-079: the profile chooses the backend of each anti-corruption layer. Add a backend here when its code ships.
 REQUIRED_ACLS = ("core", "paymentHub")
@@ -251,7 +265,79 @@ for name in REQUIRED_ACLS:
             f"line {line}: acl.{name}.backend '{backend}' is not a known backend ({', '.join(KNOWN_ACL_BACKENDS)})"
         )
 
+# Second pass (ADR-0009): payment types against creditor kinds and plug-in methods, and stale keys.
+def entries(section_name):
+    """Children of a top-level section: name -> text of its line plus any deeper lines."""
+    out, current, inside = {}, None, False
+    for _, indent, content in lines:
+        if indent == 0:
+            inside = content.split(":", 1)[0].strip() == section_name
+            current = None
+            continue
+        if not inside:
+            continue
+        if indent == 2 and ":" in content and not content.startswith("-"):
+            current, rest = [x.strip() for x in content.split(":", 1)]
+            out[current] = rest
+        elif current is not None:
+            out[current] += " " + content
+    return out
+
+
+def flow_list(text, key):
+    m = re.search(r"\b" + key + r"\s*:\s*\[([^\]]*)\]", text)
+    return [x.strip().strip('"').strip("'") for x in m.group(1).split(",") if x.strip()] if m else None
+
+
+def flow_scalar(text, key):
+    m = re.search(r"\b" + key + r"\s*:\s*([^,}\s]+)", text)
+    return m.group(1).strip('"').strip("'") if m else None
+
+
+config_violations = []
+for lineno, indent, content in lines:
+    if indent == 0 and ":" in content:
+        key = content.split(":", 1)[0].strip()
+        if key in STALE_TOP_LEVEL:
+            config_violations.append(f"line {lineno}: '{key}' is stale: {STALE_TOP_LEVEL[key]}")
+for name, text in entries("features").items():
+    if name in STALE_FEATURES:
+        config_violations.append(f"features.{name} is stale: {STALE_FEATURES[name]}")
+
+methods = {name: flow_scalar(text, "plugin") for name, text in entries("methods").items()}
+service_levels = set(entries("serviceLevels"))
+for pt, text in entries("paymentTypes").items():
+    if (flow_scalar(text, "direction") or "OUTBOUND") == "INBOUND":
+        continue
+    kinds = flow_list(text, "creditorKinds")
+    if not kinds:
+        config_violations.append(f"paymentTypes.{pt}: creditorKinds is missing (ADR-0009)")
+        kinds = []
+    for kind in kinds:
+        if kind not in CREDITOR_KINDS:
+            config_violations.append(f"paymentTypes.{pt}: creditor kind '{kind}' is not one of {', '.join(CREDITOR_KINDS)}")
+    used = flow_list(text, "methods") or []
+    for m in used:
+        if m not in methods:
+            config_violations.append(f"paymentTypes.{pt}: method '{m}' is not defined in methods")
+    plugins = {methods.get(m) for m in used}
+    for kind, needed in KIND_NEEDS_PLUGIN.items():
+        if kind in kinds and not plugins.intersection(needed):
+            config_violations.append(
+                f"paymentTypes.{pt}: creditor kind {kind} needs a method with plugin {' or '.join(needed)}"
+            )
+    level = flow_scalar(text, "serviceLevel")
+    if level is None:
+        config_violations.append(f"paymentTypes.{pt}: serviceLevel is missing")
+    elif level not in service_levels:
+        config_violations.append(f"paymentTypes.{pt}: serviceLevel '{level}' is not defined in serviceLevels")
+
 failed = False
+if config_violations:
+    print(f"ERROR: Profile '{profile_path}' failed payment type configuration validation (ADR-0009):", file=sys.stderr)
+    for v in config_violations:
+        print(f"  - {v}", file=sys.stderr)
+    failed = True
 if not is_test_profile and violations:
     print(f"ERROR: Profile '{profile_path}' failed mandatory money-safety stage validation:", file=sys.stderr)
     for v in violations:

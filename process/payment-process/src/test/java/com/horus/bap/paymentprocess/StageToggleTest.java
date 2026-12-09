@@ -189,7 +189,7 @@ class StageToggleTest {
 
         Path tmpDir = Files.createTempDirectory("profile-check-test");
         try {
-            for (String mandatory : List.of("pay-funds-reservation-v1", "pay-route-and-execute-v1", "pay-posting-v1")) {
+            for (String mandatory : List.of("pay-funds-reservation-v1", "pay-hub-submit-v1")) {
                 Path badEnabled = tmpDir.resolve(mandatory + "-disabled.yaml");
                 Files.writeString(badEnabled, """
                         profile: bank-a

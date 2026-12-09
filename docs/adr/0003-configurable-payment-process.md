@@ -1,6 +1,6 @@
 # ADR-0003: One configurable payment process, variations in the Rule Engine
 
-- Status: Accepted for the MVP scope and the single `payment-order` definition (D-036, product owner, 26 Nov 2026). Proposed for the four-family split after the MVP. Composition, contracts, versioning and bank adaptation are refined by [ADR-0007](0007-reusable-payment-subprocesses-and-bank-adaptation.md)
+- Status: Accepted for the MVP scope and the single `payment-order` definition (D-036, product owner, 26 Nov 2026). Proposed for the four-family split after the MVP. Composition, contracts, versioning and bank adaptation are refined by [ADR-0007](0007-reusable-payment-subprocesses-and-bank-adaptation.md). The single Payment Order contract for every payment method, with payment types as profile codes and methods as plug-ins, is [ADR-0009](0009-one-payment-order-variation-by-configuration.md) (D-084, 9 Dec 2026)
 - Date: 2026-11-26
 - Deciders: product owner (decides), architecture (proposes)
 - Scope: `process/payment-process`, `services/payments`, rail adapters
