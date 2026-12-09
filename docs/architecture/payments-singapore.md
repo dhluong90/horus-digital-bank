@@ -3,7 +3,7 @@
 _Status: draft for review, 26 Nov 2026. Direction from the product owner: HORUS is the digital layer, not a core; a sub-ledger sits beside the core GL and syncs to it; adapters support several cores; web and PWA first; an MVP of a few Singapore payment journeys; one BIAN-aligned payment process with variations in the Rule Engine. Every number and every regulation detail is from memory and marked [VERIFY] until checked against the MAS, ABS and scheme rulebooks. Class of each rule: regulation (must), market practice (should), assumption (may). The service decomposition is in the [architecture overview](overview.md)._
 
 
-> **Amended by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (8 Dec 2026, D-076 to D-078).** HORUS Digital Bank is a digital channel that hands payments to the bank's payment hub. The landscape (section 1), the regulatory frame (section 2) and the variation matrix (section 4) remain valid domain knowledge, but in a bank with a hub the schemes, ISO 20022 messages, cut-offs, settlement, posting scheme (section 5) and reconciliation are the hub's and the core's, not HORUS's. Section 5 is kept as reference for the later HORUS Payment Hub accelerator and for model F. Stage changes are marked in section 3.
+> **Amended by [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) (8 Dec 2026, D-076 to D-078).** HORUS Digital Bank is a digital channel that hands payments to the bank's payment hub. The landscape (section 1), the regulatory frame (section 2) and the variation matrix (section 4, with columns 5, 7, 8 and 10 now hub-side reference) remain valid domain knowledge, but in a bank with a hub the schemes, ISO 20022 messages, cut-offs, settlement, posting scheme (section 5) and reconciliation are the hub's and the core's, not HORUS's. Section 5 is kept as reference for the later HORUS Payment Hub accelerator and for model F. Stage changes are marked in section 3.
 ## 1. Singapore payment landscape for a retail digital bank
 
 | Rail | Retail use case | Value limit | Hours | Settlement model | Message standard | Who connects |
@@ -45,20 +45,20 @@ flowchart TB
   S2["2. Validate and enrich<br/>payee, proxy, IBAN or BIC, calendar"]:::host
   S3["3. Screen<br/>sanctions, AML, fraud, scam signals"]:::engine
   S4["4. Authorise<br/>limits, step-up, approval matrix"]:::engine
-  S5["5. Reserve<br/>hub funds check or core earmark (Q1)"]:::host
+  S5["5. Reserve<br/>limit counter; hub funds check (A)<br/>or core earmark (B)"]:::host
   S6["6. Route<br/>on-us or hub service level, value date"]:::engine
   S7["7. Execute<br/>submit to the bank hub, hub status"]:::external
   S8["8. Settle and post<br/>by the bank hub and core"]:::db
   S9["9. Notify<br/>customer, approvers"]:::host
   S10["10. Status matching and exceptions<br/>hub returns, recall requests"]:::obs
   H["Compliance review<br/>user task"]:::client
-  C["Compensate<br/>release earmark, reverse post, refund"]:::host
+  C["Compensate<br/>release limit counter and earmark (B)"]:::host
   R["Rejected to customer<br/>reason and rule id"]:::client
   S1 --> S2 --> S3
   S3 -- "clear" --> S4
   S3 -- "possible hit" --> H
   H -- "false positive" --> S4
-  H -- "true hit: freeze, STR" --> R
+  H -- "true hit; freeze and STR by hub and core" --> R
   S4 -- "denied" --> R
   S4 -- "allowed" --> S5 --> S6 --> S7
   S7 -- "accepted" --> S8 --> S9 --> S10
@@ -80,7 +80,7 @@ flowchart TB
 | 2 Validate and enrich | System; proxy lookup is an external service task | Sync, budget 2 s | `pay-cutoff-value-date` (calendar) | `validated` or `rejected` | Proxy not found: reject with reason; CAS timeout: retry once, then ask the customer to retry, no order kept open |
 | 3 Screen | System; human user task on possible hit | Sync for instant (budget about 1 s); async wait for review | `pay-screening`, `pay-scam-signals` | `screened`, `screening-hold`, `blocked` | Screening down: instant payments fail closed (reject, retry later); batch waits |
 | 4 Authorise | System for limits; human for step-up (customer) and approvals (business approvers) | Sync for limits; async wait for step-up (5 min) and approval (to cut-off) | `pay-limits`, `pay-step-up`, `pay-cooling-off`, `pay-approval-matrix` | `authorised`, `approval-requested`, `approval-expired` | Step-up not completed in 5 min: order expires; approval not given by cut-off: expire or roll per rule |
-| 5 Reserve (ADR-0008: the hub checks funds by default; a channel core earmark is optional, Q1) | System, external to the core in model E | Sync, budget 1 s; TX1 claim, call outside any DB transaction, TX2 record | none | `funds-reserved` | Insufficient available: reject; core unavailable: model E rejects instant, queues batch; no reservation, no execution |
+| 5 Reserve (ADR-0008, D-080: limit counter always; the hub checks funds by default, pattern A; a channel core earmark through `core-acl` only in pattern B) | System | Sync, budget 1 s; TX1 claim, call outside any DB transaction, TX2 record | none | `authorised` (was `funds-reserved`) | Pattern A: the channel reserves no money; insufficient funds come back from the hub at submission as `AM04` (`INSUFFICIENT_FUNDS`). Pattern B: earmark refused: reject; core unavailable: reject, the customer retries; no earmark, no submission. Stand-in is the bank's (D-081) |
 | 6 Route | System (decision) | Sync, in transaction | `pay-hub-routing` (was `pay-rail-selection`), `pay-fee-fx`, `pay-cutoff-value-date` | `routed` | No eligible service level: reject and release; after cut-off: wait to next value date (timer). The hub chooses the scheme (ADR-0008) |
 | 7 Execute | System, external service task through `payment-hub-acl` (ADR-0008, D-079) | Async wait-state, correlated on `paymentId` and UETR | none | `routed`, `sent`, `settled`, `failed`, `status-unknown` | No hub answer within the hub status timeout: query hub status, never resubmit; still unknown: `status-unknown`, to status matching, earmark kept. Scheme timeouts and `pacs.028` are the hub's |
 | 8 Settle and post | The bank's hub and core (ADR-0008); the digital bank only receives the settled status | Hub event | none | `settled` | Posting failures, suspense and retries are the hub's and core's |
@@ -88,7 +88,7 @@ flowchart TB
 | 10 Status matching and exceptions | System matching of every order to one final hub status by T+1; human (operations) for breaks and recall requests; the hub runs scheme reconciliation, returns and gpi investigations (ADR-0008) | Async, long-running (days) | `pay-return-handling` | `returned`, `recall-requested`, `recall-answered` | Status break: T+1 to operations; settlement breaks and write-offs are the hub's |
 | Compensate | System; manual compensation raises an operations task | Async, LIFO over completed steps | `pay-return-handling` | `compensated`, `compensation-failed` | Each compensation is idempotent with its own key; failure raises an incident, never silently drops |
 
-Payment order lifecycle (names as of 28 Nov 2026; [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) sets the target lifecycle `INITIATED`, `VALIDATED`, `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED`, `FAILED`, `RETURNED`):
+Payment order lifecycle (names as of 28 Nov 2026; [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md) sets the target lifecycle `INITIATED`, `VALIDATED`, `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED`, `FAILED`, `RETURNED`; the full target state table, with `PDNG` and the rule for a final "not found", is the [payment flow design](payment-flow-design.md) section 4.4, which wins where this diagram differs):
 
 ```mermaid
 stateDiagram-v2
@@ -96,19 +96,20 @@ stateDiagram-v2
   INITIATED --> REJECTED: validation, screening block or limit denial
   INITIATED --> PENDING_REVIEW: possible sanctions or scam hit
   PENDING_REVIEW --> INITIATED: false positive cleared by compliance
-  PENDING_REVIEW --> BLOCKED: true hit, funds frozen, STR filed
+  PENDING_REVIEW --> BLOCKED: true hit, freeze and STR by hub and core
   INITIATED --> PENDING_APPROVAL: step-up or approval matrix
   PENDING_APPROVAL --> EXPIRED: step-up or approval not given in time
-  PENDING_APPROVAL --> RESERVED: authorised, earmark placed
+  PENDING_APPROVAL --> RESERVED: authorised, earmark in pattern B
   INITIATED --> RESERVED: authorised without challenge
   RESERVED --> SCHEDULED: value date later or after cut-off
   SCHEDULED --> RESERVED: value date reached, checks re-run
-  RESERVED --> SENT: handed to the hub
+  RESERVED --> SENT: hub accepted or pending (PDNG)
+  RESERVED --> UNKNOWN: submit timed out
   SENT --> COMPLETED: hub reports settled
-  SENT --> FAILED: hub rejected, earmark released
+  SENT --> FAILED: hub rejected, final, earmark released
   SENT --> UNKNOWN: no hub answer after status query
   UNKNOWN --> COMPLETED: status matching finds it settled
-  UNKNOWN --> FAILED: status matching finds it absent
+  UNKNOWN --> FAILED: rejected, or not found after validUntil where the hub honours it
   COMPLETED --> RETURNED: hub return or accepted recall, customer credited back by the hub
   REJECTED --> [*]
   EXPIRED --> [*]
@@ -119,18 +120,18 @@ stateDiagram-v2
 
 ## 4. Variation matrix
 
-Stages as in section 3. "Std" means the standard step with that payment type's parameters.
+Stages as in section 3. "Std" means the standard step with that payment type's parameters. Since ADR-0008, columns 7 (Execute), 8 (Settle and post) and 10 (Reconcile) are hub-side reference: the bank's hub and core do them, and HORUS only submits, receives statuses and matches them. Column 5 is a hub funds check in pattern A (the default) and a core earmark only in pattern B (D-080). A switch between journeys (for example from a PayNow link to SWIFT) is never silent: it is a new quote and a new confirmation by the customer, before step-up (D-078).
 
-| Payment type | 1 Initiate | 2 Validate | 3 Screen | 4 Authorise | 5 Reserve | 6 Route | 7 Execute | 8 Settle and post | 9 Notify | 10 Reconcile |
+| Payment type | 1 Initiate | 2 Validate | 3 Screen | 4 Authorise | 5 Reserve: hub funds check (A); core earmark only in pattern B | 6 Route | 7 Execute (hub-side) | 8 Settle and post (hub-side) | 9 Notify | 10 Reconcile (hub-side) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| PayNow to proxy (out) | Single, PWA | Proxy lookup, show masked name | Sync, fail closed; scam signals | Limits, step-up for new payee, cooling-off | Core earmark | Fixed: FAST | FAST adapter, seconds | Customer leg real time; GL micro-batch | Real-time alert | FAST cycle report |
-| FAST to account (out) | Single | Bank code and account format; no name check [VERIFY] | As PayNow | As PayNow | Core earmark | FAST if amount at or below cap | FAST adapter | As PayNow | Real-time | As PayNow |
+| PayNow to proxy (out) | Single, PWA | Proxy lookup, show masked name | Sync, fail closed; scam signals | Limits, step-up for new payee, cooling-off | Hub funds check (A); core earmark in pattern B | Fixed: FAST | FAST adapter, seconds | Customer leg real time; GL micro-batch | Real-time alert | FAST cycle report |
+| FAST to account (out) | Single | Bank code and account format; no name check [VERIFY] | As PayNow | As PayNow | Hub funds check (A); core earmark in pattern B | FAST if amount at or below cap | FAST adapter | As PayNow | Real-time | As PayNow |
 | GIRO credit batch (out, business) | File or bulk, maker | Per line validation; file accepted with line rejects | Per line, async | Approval matrix on file total | One earmark for the file total | GIRO by rule; value date by cut-off | GIRO file, next business day | Debit once, credit many | Approver and maker | Per line status, returned lines |
 | GIRO direct debit (in, mandate) | Mandate set up by customer (eDDA); debit initiated by the biller's bank | Mandate exists, within mandate limit | Light (domestic, known biller) | Mandate limit, no step-up | None (debit applied in batch) | Inbound, no routing | Receive file, apply, unpaid file back | Dr customer, Cr GIRO payable | Debit notice | Unpaid and returned items |
-| MEPS+ high value (out) | Single or business | Purpose code, beneficiary BIC | Sync with human review allowed | Approval matrix; step-up always | Core earmark | MEPS+ above FAST cap or by customer choice | MEPS+ adapter, business hours | Gross, final; real time | Real-time | MAS account camt.053 |
+| MEPS+ high value (out) | Single or business | Purpose code, beneficiary BIC | Sync with human review allowed | Approval matrix; step-up always | Hub funds check (A); core earmark in pattern B | MEPS+ above FAST cap or by customer choice | MEPS+ adapter, business hours | Gross, final; real time | Real-time | MAS account camt.053 |
 | Scheduled or recurring | Scheduler starts the instance on value date | Re-validate payee on each run | Re-screen each run | Limits on run date; no step-up (consented at set-up) | On run date | By rule on run date | Per resolved rail | Per rail | Pre-notice and result | Per rail |
-| Cross-border PayNow linkage (out) | Single | Foreign proxy lookup through linkage | Full, cross-border wire data | Corridor cap, step-up | Core earmark in SGD | Linkage if corridor and amount eligible, else SWIFT | Linkage adapter | FX at quoted rate; Dr customer SGD | Real-time with rate | Linkage settlement report |
-| SWIFT outbound | Single, charge option OUR, SHA, BEN | BIC, IBAN where needed, purpose | Full, human review common | Limits, step-up, approval for business | Core earmark incl. fee and FX | SWIFT; cut-off per currency | SWIFT adapter, gpi UETR | FX and fee; nostro on debit advice | gpi status updates | Nostro camt.053 and camt.054; investigations |
+| Cross-border PayNow linkage (out) | Single | Foreign proxy lookup through linkage | Full, cross-border wire data | Corridor cap, step-up | Hub funds check (A); core earmark in SGD in pattern B | Linkage if corridor and amount eligible; otherwise offer SWIFT as a new quote and a new confirmation, never a silent fallback | Linkage adapter | FX at quoted rate; Dr customer SGD | Real-time with rate | Linkage settlement report |
+| SWIFT outbound | Single, charge option OUR, SHA, BEN | BIC, IBAN where needed, purpose | Full, human review common | Limits, step-up, approval for business | Hub funds check (A); core earmark incl. fee and FX in pattern B | SWIFT; cut-off per currency | SWIFT adapter, gpi UETR | FX and fee; nostro on debit advice | gpi status updates | Nostro camt.053 and camt.054; investigations |
 | Inbound FAST or PayNow credit | Rail message in | Account or proxy owner, status open | Sync screening of payer name | none | none | none | Accept or reject in seconds | Credit customer at once; unmatched to suspense | Credit alert | FAST cycle report |
 | Inbound GIRO credit | File in | Per line | Batch | none | none | none | Apply on value date | Credit per line | Credit alert | GIRO settlement |
 | Inbound MEPS+ | Message in | Account | Sync, review allowed | none | none | none | Apply | Credit; gross | Credit alert | MAS camt.053 |
