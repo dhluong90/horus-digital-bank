@@ -4,7 +4,7 @@ The business capability model sets the direction for HORUS Digital Bank. The out
 
 | Document | What it holds |
 |---|---|
-| [capability-model.md](capability-model.md) | 16 capabilities, 99 sub-capabilities and 316 journeys for a Singapore retail digital bank; system of record and MVP coverage per sub-capability; cross-cutting enablers; Singapore regulatory notes; open questions DB-Q-01 to DB-Q-12 |
+| [capability-model.md](capability-model.md) | 16 capabilities, 99 sub-capabilities and 316 journeys for a Singapore retail digital bank; system of record and MVP coverage per sub-capability; cross-cutting enablers; Singapore regulatory notes; DB-Q-01 to DB-Q-12 (eight decided on 9 Dec 2026; 03, 04, 05 and 11 open) |
 
 How to use it:
 
