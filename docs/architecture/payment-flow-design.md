@@ -1,6 +1,6 @@
 # Payment flow design: request-response or event-driven?
 
-_Author: program architect. Date: 9 Dec 2026. Status: accepted by the product owner, 9 Dec 2026: section 8 decided as [D-082](../decisions.md) (the hybrid line), [D-080](../decisions.md) confirmed as pattern A by default, and [D-083](../decisions.md) (`validUntil`). Builds on [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md), D-076 to D-081. Nothing here is built yet; the ACL contracts follow from section 7._
+_Author: program architect. Date: 9 Dec 2026. Status: accepted by the product owner, 9 Dec 2026: section 8 decided as [D-082](../decisions.md) (the hybrid line), [D-080](../decisions.md) confirmed as pattern A by default, and [D-083](../decisions.md) (`validUntil`). Builds on [ADR-0008](../adr/0008-channel-stops-at-payment-hub.md), D-076 to D-081. Nothing here is built yet; the ACL contracts follow from section 7. Revised 9 Dec 2026 after the banking review of PR #267 (consistency fixes, no new decision): "not found" is final only where the hub honours `validUntil` (D-083), one submission per payment ever (clarification of D-082), and `PDNG` as `ROUTED` with `hubPending` (section 4.5)._
 
 ## 1. Recommendation
 
@@ -168,7 +168,7 @@ sequenceDiagram
   end
   HA--)PAY: payment-hub.payment.settled.v1
   rect rgba(232, 245, 233, 0.6)
-    Note over PAY: TX inbox, order SETTLED, hold CONSUMED, outbox
+    Note over PAY: TX inbox, order SETTLED, hold CONSUMED by the hub (or released at ACCP if the hub cannot consume it), outbox
   end
   PAY--)PP: payments.order.settled.v1, catch fires
   PAY--)BFF: payments.order.settled.v1
@@ -223,7 +223,7 @@ sequenceDiagram
 
 ### 4.3 No status (UNKNOWN): query, never resubmit
 
-Two cases lead here: the submit call times out without an acknowledgement, or the status timer fires with no final status. The hold and the limit counter stay in place until the payment is resolved.
+Two cases lead here: the submit call times out without an acknowledgement, or the status timer fires with no final status. The hold and the limit counter stay in place until the payment is resolved. "Not found" is final only when the backend declares that its hub honours `validUntil` (capability matrix) and `validUntil` plus a clock-skew grace (profile, default 60 s; the hub's clock where it reports one) has passed. The submission is never resent by `payments`; a hub `PDNG` at any point moves the order to `ROUTED` with `hubPending` (section 4.5).
 
 ```mermaid
 sequenceDiagram
@@ -265,9 +265,12 @@ sequenceDiagram
       HUB--)HA: webhook ACSC or RJCT
       HA--)PAY: payment-hub.payment.settled.v1 or rejected.v1
       PAY--)PP: settled or failed, flow continues
-    else not found after validUntil passed
-      Note over PAY: hub refuses anything older than validUntil, so not found is final
+    else not found after validUntil plus 60 s grace, backend honours validUntil
+      Note over PAY: the hub refuses anything it first sees after validUntil, so not found is final
       PAY--)PP: payments.order.failed.v1, reason NOT_RECEIVED_BY_HUB, compensation runs
+    else not found, backend does not honour validUntil
+      Note over PAY: not final: a submission sent in time may still land at the hub. Order stays UNKNOWN
+      PP->>OPS: four-eyes repair item at the resolution deadline, T+1 status matching
     else deadline passes, still unknown
       PP->>OPS: four-eyes repair item, T+1 status matching
     end
@@ -276,7 +279,7 @@ sequenceDiagram
 
 ### 4.4 Payment Order states
 
-`SCHEDULED`, `PENDING_REVIEW` and `BLOCKED` from the current model stay as they are and are left out of the diagram. New against ADR-0008: `AUTHORISED` can go to `UNKNOWN` (submit timed out with no acknowledgement), and `UNKNOWN` can go back to `ROUTED` or `SENT` when the hub reports the payment is still in progress.
+`SCHEDULED`, `PENDING_REVIEW` and `BLOCKED` from the current model stay as they are and are left out of the diagram. New against ADR-0008: `AUTHORISED` can go to `UNKNOWN` (submit timed out with no acknowledgement), and `UNKNOWN` can go back to `ROUTED` or `SENT` when the hub reports the payment is still in progress. `PDNG` is `ROUTED` with the flag `hubPending` rather than a new state, because the hub has the order exactly as after `ACCP` and every exit is the same; the flag only changes the timer (section 4.5) and the app's wording.
 
 | From | Trigger | To | Event `payments.order.*.v1` |
 |---|---|---|---|
@@ -288,12 +291,16 @@ sequenceDiagram
 | `PENDING_AUTH` | step-up window passes | `EXPIRED` | `expired` |
 | `VALIDATED` | controls pass, optional hold placed | `AUTHORISED` | `authorised` |
 | `AUTHORISED` | hub accepts (`ACCP`) | `ROUTED` | `routed` |
+| `AUTHORISED`, `UNKNOWN` | hub reports pending (`PDNG`): acknowledgement, event or query | `ROUTED`, `hubPending` set | `routed`, `hub-pending` |
+| `ROUTED` | hub reports pending (`PDNG`) | `ROUTED`, `hubPending` set | `hub-pending` |
+| `ROUTED` with `hubPending` | hub releases it (`ACCP`) | `ROUTED`, `hubPending` cleared | `hub-resumed` |
 | `AUTHORISED` | hub refuses at submission | `FAILED` | `failed` |
-| `AUTHORISED`, `ROUTED`, `SENT` | no answer after the queries | `UNKNOWN` | `status-unknown` |
+| `AUTHORISED`, `ROUTED`, `SENT` | no answer after the queries (while `hubPending`: after the stand-in deadline) | `UNKNOWN` | `status-unknown` |
 | `ROUTED`, `UNKNOWN` | hub in settlement (`ACSP`) | `SENT` | `sent` |
 | `UNKNOWN` | hub says accepted, not yet in settlement | `ROUTED` | `routed` |
 | `ROUTED`, `SENT`, `UNKNOWN` | hub settled (`ACSC`) | `SETTLED` | `settled` |
-| `ROUTED`, `SENT`, `UNKNOWN` | hub rejected (`RJCT`), or not found after `validUntil` | `FAILED` | `failed` |
+| `ROUTED`, `SENT`, `UNKNOWN` | hub rejected (`RJCT`), or not found after `validUntil` plus grace where the backend honours `validUntil` | `FAILED` | `failed` |
+| `UNKNOWN` | resolution deadline passes, or "not found" from a backend that does not honour `validUntil` | `UNKNOWN`, four-eyes repair item | none |
 | `SETTLED` | hub return or accepted recall | `RETURNED` | `returned` |
 
 ```mermaid
@@ -306,9 +313,10 @@ stateDiagram-v2
   PENDING_AUTH --> VALIDATED: signed
   PENDING_AUTH --> EXPIRED: window passed
   VALIDATED --> AUTHORISED: controls pass
-  AUTHORISED --> ROUTED: hub accepted
+  AUTHORISED --> ROUTED: hub accepted or pending
   AUTHORISED --> FAILED: hub refused
   AUTHORISED --> UNKNOWN: submit timed out
+  ROUTED --> ROUTED: PDNG sets hubPending, ACCP clears it
   ROUTED --> SENT: hub in settlement
   ROUTED --> SETTLED: hub settled
   SENT --> SETTLED: hub settled
@@ -316,16 +324,63 @@ stateDiagram-v2
   SENT --> FAILED: hub rejected
   ROUTED --> UNKNOWN: no answer
   SENT --> UNKNOWN: no answer
-  UNKNOWN --> ROUTED: hub still working
+  UNKNOWN --> ROUTED: hub accepted or pending
   UNKNOWN --> SENT: hub in settlement
   UNKNOWN --> SETTLED: hub settled
-  UNKNOWN --> FAILED: rejected or not found after validUntil
+  UNKNOWN --> FAILED: rejected, or not found after validUntil where honoured
   SETTLED --> RETURNED: return or recall
   REJECTED --> [*]
   EXPIRED --> [*]
   FAILED --> [*]
   SETTLED --> [*]
   RETURNED --> [*]
+```
+
+### 4.5 Bank in stand-in: `PDNG`
+
+During the core's close of business the hub may accept, store and forward, and answer `PDNG` (D-081). `PDNG` proves the hub has the order, so it ends any doubt about receipt. The `INSTANT` status timer would otherwise turn every such payment into `UNKNOWN` and then a repair item, so while `hubPending` is set the process pauses the service level's status timer and resolution deadline and waits on the stand-in deadline instead (profile `hubPendingDeadline`, default end of the bank's published close-of-business window plus 30 minutes [A]). `validUntil` is a receipt deadline: a hub that stored the order in time releases it after end of day without rejecting it for age (D-083 clarification).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant PP as payment-process
+  participant PAY as payments
+  participant HA as payment-hub-acl
+  participant HUB as Bank hub (simulated, end-of-day window)
+  rect rgba(232, 245, 233, 0.6)
+    Note over PP: TX arm catch and INSTANT status timer, create the submit job
+  end
+  PP->>PAY: submit, key pay_1 hub-submit 1
+  PAY->>HA: POST /hub/v1/payment-orders, Idempotency-Key pay_1, validUntil
+  HA->>HUB: hub-native order
+  HUB-->>HA: PDNG, stored for forwarding after core end of day
+  HA-->>PAY: 202, ackStatus PDNG
+  rect rgba(232, 245, 233, 0.6)
+    Note over PAY: TX order ROUTED, hubPending true, outbox routed and hub-pending
+  end
+  PAY--)PP: payments.order.hub-pending.v1
+  rect rgba(232, 245, 233, 0.6)
+    Note over PP: TX cancel INSTANT status timer, arm stand-in deadline hubPendingDeadline
+  end
+  Note over HUB: core reopens, hub releases the order
+  alt hub releases, then settles
+    HUB--)HA: ACCP
+    HA--)PAY: payment-hub.payment.accepted.v1
+    rect rgba(232, 245, 233, 0.6)
+      Note over PAY: TX hubPending false, outbox hub-resumed
+    end
+    PAY--)PP: payments.order.hub-resumed.v1, re-arm INSTANT status timer
+    HUB--)HA: ACSC
+    HA--)PAY: payment-hub.payment.settled.v1
+    PAY--)PP: payments.order.settled.v1, flow continues
+  else hub rejects after end of day, for example AM04
+    HUB--)HA: RJCT
+    HA--)PAY: payment-hub.payment.rejected.v1
+    PAY--)PP: payments.order.failed.v1, compensation runs
+  else stand-in deadline passes with no further status
+    PP->>PAY: status query, key pay_1 status n
+    Note over PP: still PDNG re-arms the stand-in deadline once, then UNKNOWN and repair as in 4.3
+  end
 ```
 
 ## 5. Event catalogue
@@ -340,7 +395,7 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 | `payment-hub.payment.sent.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:paymentId` | Hub in settlement (`ACSP`) |
 | `payment-hub.payment.settled.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:paymentId` | Hub settled (`ACSC`) |
 | `payment-hub.payment.rejected.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:paymentId` | Hub rejected (`RJCT`) with canonical reason |
-| `payment-hub.payment.returned.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:paymentId` | Return received by the hub (`pacs.004` or `camt.054`) |
+| `payment-hub.payment.returned.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:paymentId` | Return received by the hub (`pacs.004` or `camt.054`), with the returned amount, which may be less than the original (charges, FX) |
 | `payment-hub.recall.answered.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:paymentId` | Recall answer (`camt.029`) |
 | `payment-hub.credit.received.v1` | `payment-hub-acl` | `payments` | `payment-hub-acl.events.v1` | `tenantId:accountId` | Inbound credit advice (`camt.054`); no order exists |
 | `payments.order.initiated.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Order created |
@@ -350,13 +405,14 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 | `payments.order.signed.v1` (rename of today's `payment.authorised` message) | `payments` | `payment-process` | `payments.events.v1` | `tenantId:paymentId` | Customer signed with step-up |
 | `payments.order.expired.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Step-up window passed |
 | `payments.order.authorised.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Controls passed, optional hold placed |
-| `payments.order.routed.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub accepted |
-| `payments.order.hub-pending.v1` (new) | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub pending; app shows "queued by your bank" |
+| `payments.order.routed.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub accepted (`ACCP`) or pending (`PDNG`); carries `hubPending` |
+| `payments.order.hub-pending.v1` (new) | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub pending (`PDNG`); the process swaps the status timer for the stand-in deadline; app shows "queued by your bank" |
+| `payments.order.hub-resumed.v1` (new) | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub released a pending order (`ACCP` after `PDNG`); the process re-arms the status timer |
 | `payments.order.sent.v1` | `payments` | `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub in settlement |
 | `payments.order.settled.v1` | `payments` | `payment-process`, `payments-bff`, AML feed | `payments.events.v1` | `tenantId:paymentId` | Hub settled |
-| `payments.order.failed.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub rejected, or not found after `validUntil` |
+| `payments.order.failed.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub rejected, or not found after `validUntil` where the backend honours it |
 | `payments.order.status-unknown.v1` | `payments` | `payment-process`, `payments-bff`, operations alert | `payments.events.v1` | `tenantId:paymentId` | No answer after the queries |
-| `payments.order.returned.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub return or accepted recall |
+| `payments.order.returned.v1` | `payments` | `payment-process`, `payments-bff` | `payments.events.v1` | `tenantId:paymentId` | Hub return or accepted recall; carries the returned amount as reported by the hub |
 | `payments.order.compensated.v1` | `payments` | `payments-bff`, operations | `payments.events.v1` | `tenantId:paymentId` | Last compensation step done |
 | `payments.hold.placed.v1`, `released.v1`, `consumed.v1` (replace `ledger.hold.*`, D-080) | `payments` | operations, audit | `payments.events.v1` | `tenantId:paymentId` | Register row changes state |
 | `payments.inbound-credit.received.v1` | `payments` | `payment-process` (alert), `payments-bff` | `payments.events.v1` | `tenantId:accountId` | Hub credit advice applied |
@@ -371,12 +427,12 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 3. **Idempotency keys end to end.**
    - App to BFF to process: `Idempotency-Key` per customer intent; a replay returns the same `202` and the same `paymentId`.
    - Process to services: `{paymentId}:{subprocess}:{step}:{occurrence}` on every command, including compensation.
-   - `payments` to `payment-hub-acl`: `Idempotency-Key = paymentId`, plus `endToEndId` and `uetr`. One payment is submitted once, ever.
+   - `payments` to `payment-hub-acl`: `Idempotency-Key = paymentId`, plus `endToEndId` and `uetr`. One payment is submitted once, ever. A hub reject (`RJCT`, or `422` at submission) is final for that order; operations never re-release it, and a retry is a new Payment Order with fresh consent and step-up (clarification of D-082, 9 Dec 2026). An operations re-release (common for SWIFT and high value) would need a new end-to-end id, an attempt-scoped key, maker-checker and an amount threshold, and is a separate decision for later.
    - `payments` to `core-acl`: the step key on place, release and query of a hold; the register stores it before the call.
    - Consumers: dedup on CloudEvents `id`; the state machine also refuses a transition it has already made.
-4. **Ordering by order id.** Key `tenantId:paymentId` on every payment topic. One consumer thread per partition. Nobody relies on order across topics: `payment-process` and the BFF listen only to `payments.events.v1`, the single source of truth for the order. The hub may still send statuses out of order, so `payments` ranks them (`ACTC` < `ACCP` < `PDNG` < `ACSP` < `ACSC`, `RJCT` final before settlement, return only after settlement) and logs and drops a status that would go backwards. A return that arrives before its settlement records both.
+4. **Ordering by order id.** Key `tenantId:paymentId` on every payment topic. One consumer thread per partition. Nobody relies on order across topics: `payment-process` and the BFF listen only to `payments.events.v1`, the single source of truth for the order. The hub may still send statuses out of order, so `payments` ranks them (`ACTC` < `ACCP` = `PDNG` < `ACSP` < `ACSC`, `RJCT` final before settlement, return only after settlement) and logs and drops a status that would go backwards. Between the equal ranks `ACCP` and `PDNG`, the one with the higher `hubSequence` (else the later `statusTime`) sets or clears `hubPending`. A return that arrives before its settlement records both.
 5. **Retries and dead letter.**
-   - Sync commands from the process: retried with the same key (safe). Hub submission: **never retried by `payments`**. Only the ACL may retry to its backend, and only after a status query proves nothing arrived.
+   - Sync commands from the process: retried with the same key (safe). Hub submission: **never retried by `payments`**, and never re-released by repair. The ACL may resend to its backend only when that backend declares native idempotency on our key or end-to-end id, and never after `validUntil`. A "not found" before `validUntil` proves nothing, so it never justifies a resend.
    - Consumers: 3 attempts with back-off (1 s, 5 s, 30 s), then `<topic>.dlq` and an alert. A payment event in a DLQ is an incident, not a loss: the BPMN timer and its status query still resolve the order.
 6. **How a BPMN wait meets a Kafka event.** The catch is armed in the same transaction that creates the send job (parallel fork, spike W79); never put the catch after the send in sequence. A consumer in `payment-process` reads `payments.events.v1`, dedups in its inbox and correlates on `paymentId`. Engine 1.0.0 does not buffer a message, so the consumer retries a correlation 3 times over 5 s, then drops it. That is safe because every wait also has a timer, and a timer always ends in an authoritative read (status query or order read), never in "failed".
 7. **Timeouts** (profile defaults, per tenant and service level [A]).
@@ -386,25 +442,32 @@ Every event is CloudEvents with `tenantid`, `correlationid`, `causationid` and `
 | BFF to process, process to services | 2 s | Retry with the same key, then incident |
 | `payments` to ACL (submit, query, hold) | 5 s | Submit: mark `UNCONFIRMED`, no retry. Others: retry with the same key |
 | Status timer, `INSTANT` (PayNow, FAST) | 20 s, then 3 queries 10 s apart | `UNKNOWN` |
-| Status timer, `SWIFT` and cross-border | 2 business days | Query, then `UNKNOWN` |
-| `validUntil` on the submission | 15 minutes for `INSTANT` | After it, "not found" is final: `FAILED`, reason `NOT_RECEIVED_BY_HUB` |
-| UNKNOWN resolution deadline | 30 minutes for `INSTANT` | Four-eyes repair item; T+1 status matching |
+| Status timer, `XB_PAYNOW` | 60 s, then 3 queries 20 s apart | `UNKNOWN` |
+| Status timer, `HIGH_VALUE` (MEPS+) | 30 minutes, then 3 queries 5 minutes apart | `UNKNOWN` |
+| Status timer, `GIRO` | End of the execution date's GIRO cycle | Query, then `UNKNOWN` |
+| Status timer, `SWIFT` | 2 business days | Query, then `UNKNOWN` |
+| Stand-in deadline while `hubPending` (`PDNG`) | End of the bank's published close-of-business window plus 30 minutes; 4 hours if the window is not published | Query; still `PDNG` re-arms once, then `UNKNOWN` |
+| `validUntil` on the submission, a receipt deadline | `INSTANT` 15 minutes; `XB_PAYNOW` 15 minutes and never later than the FX quote's expiry; `HIGH_VALUE`, `GIRO`, `SWIFT` the cut-off of the requested execution date for that service level (and for `SWIFT` never later than the FX quote's expiry) | The ACL sends nothing after it. Where the backend honours it, "not found" after it plus the grace is final: `FAILED`, reason `NOT_RECEIVED_BY_HUB`. Otherwise "not found" is never final |
+| Clock-skew grace on `validUntil` | 60 s; the hub's clock where it reports one | "Not found" is read only after `validUntil` plus the grace |
+| UNKNOWN resolution deadline | `INSTANT` 30 minutes; `XB_PAYNOW` 60 minutes; `HIGH_VALUE` end of the business day; `GIRO` T+1 business day; `SWIFT` 5 business days. Always later than `validUntil` plus the grace | Four-eyes repair item; T+1 status matching |
 | Step-up | 300 s | `EXPIRED` |
 | Channel hold expiry at the core (pattern B) | Longer than the resolution deadline | Register sweep releases holds of terminal orders |
 
 ## 7. What this changes in the ACL contract
 
 1. **Submit is "accept and acknowledge", never "wait for settlement".** `POST /hub/v1/payment-orders` answers `202` with `hubReference` and `ackStatus` within the 5 s timeout, or `422` with a canonical reason, or `504 HUB_TIMEOUT` meaning "outcome not known". `Idempotency-Key = paymentId` is required.
-2. **New field `validUntil` on the submission.** The hub (or the ACL on its behalf) refuses any submission it first sees after that time. This is what lets "not found" become a safe, final failure.
-3. **Status is pushed as events first.** `payment-hub-acl` publishes the canonical events in section 5 whatever the backend. A backend with no push is polled by the ACL, which emits the same events, so `payments` never knows the difference (capability matrix row "Status push").
-4. **One status shape for events and queries.** `GET /hub/v1/payment-orders/{endToEndId}` returns the same fields as the events: `paymentId`, `endToEndId`, `uetr`, `hubReference`, `hubStatus`, canonical `reasonCode`, `statusTime`, `hubSequence`, and `NOT_FOUND` with `final: true` once `validUntil` has passed.
-5. **New `pending` status (`PDNG`)** and an `availability` answer that says whether the bank is in stand-in, so the app can say "queued by your bank" during core end of day (D-081).
-6. **The ACL has a small database:** inbox on the hub's message id, message log keyed by `paymentId` and UETR, outbox. It acknowledges a hub webhook only after that commit.
-7. **`core-acl` holds stay synchronous.** `POST /core/v1/holds` with a key, `GET /core/v1/holds?reference=` for query-before-retry, and `:release`, all keyed. No events from `core-acl` in the MVP.
-8. **The `simulated` backends get a control API for the event cases:** late, lost, duplicate and out-of-order statuses, a submit that times out but was received, "not found", `PDNG` during an end-of-day window, and a return after settlement.
+2. **New field `validUntil` on the submission, a receipt deadline, not an execution deadline.** A hub that honours it refuses any submission it first sees after that time, but may execute a stored-and-forwarded order it received in time after end of day. The ACL never sends after it. "Not found" is a safe, final failure only when the backend declares that its hub honours `validUntil`; the ACL alone cannot make it final, because a submission it sent in time can still land later. For cross-border service levels, `validUntil` is never later than the FX quote's expiry, so a late receipt never executes at a stale rate.
+3. **New optional field `holdReference` on the submission (pattern B).** A hub that can consume the channel hold does so on debit. A hub that cannot: `payments` releases the hold once the hub accepts (capability matrix row "Hub consumes a channel hold").
+4. **Status is pushed as events first.** `payment-hub-acl` publishes the canonical events in section 5 whatever the backend. A backend with no push is polled by the ACL, which emits the same events, so `payments` never knows the difference (capability matrix row "Status push").
+5. **One status shape for events and queries.** `GET /hub/v1/payment-orders/{endToEndId}` returns the same fields as the events: `paymentId`, `endToEndId`, `uetr` (the hub's, recorded against `paymentId`, where it assigns its own), `hubReference`, `hubStatus`, canonical `reasonCode`, `statusTime`, `hubSequence`, and `NOT_FOUND` with `final: true` only once `validUntil` plus the grace has passed and the backend honours `validUntil`; otherwise `final: false`.
+6. **New `pending` status (`PDNG`)**, ranked equal to `ACCP`, possible as the submit acknowledgement, an event or a query answer, and an `availability` answer that says whether the bank is in stand-in, so the app can say "queued by your bank" during core end of day (D-081).
+7. **Reason codes never tip off.** Sanctions, regulatory and fraud codes (`RR04`, `FRAD`, sanctions holds) map to the generic customer text `PAYMENT_BLOCKED`, as `pay-screening-v1` already does.
+8. **The ACL has a small database:** inbox on the hub's message id, message log keyed by `paymentId` and UETR, outbox. It acknowledges a hub webhook only after that commit.
+9. **`core-acl` holds stay synchronous.** `POST /core/v1/holds` with a key, `GET /core/v1/holds?reference=` for query-before-retry, and `:release`, all keyed. No events from `core-acl` in the MVP.
+10. **The `simulated` backends get a control API for the event cases:** late, lost, duplicate and out-of-order statuses, a submit that times out but was received, "not found" before and after `validUntil`, a hub that does or does not honour `validUntil`, `PDNG` as acknowledgement, event or query answer during an end-of-day window followed by `ACCP`, `ACSC` or `RJCT`, and a return after settlement.
 
 ## 8. Decisions needed from the product owner
 
 1. Approve the hybrid line in section 1: synchronous commands up to the hub's acknowledgement; events from the hub and from `payments` outward.
 2. Confirm that D-080 means the hub checks funds by default (pattern A) and a channel hold through `core-acl` is an optional tenant setting for orders that wait (approval or future date), as the D-077 proposal said.
-3. Accept `validUntil` as a contract rule: with it, an order the hub never received fails safely after the deadline; a bank hub that cannot honour it sends every such order to the four-eyes repair queue instead.
+3. Accept `validUntil` as a contract rule: with it, an order the hub never received fails safely after the deadline; a bank hub that cannot honour it sends every such order to the four-eyes repair queue instead. (Clarified 9 Dec 2026: the ACL alone cannot make "not found" final; see section 7 item 2.)

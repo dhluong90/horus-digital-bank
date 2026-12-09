@@ -32,8 +32,8 @@ What this means in practice:
 5. **Payment Hub accelerator, later.** Rails, settlement and a ledger become a separate HORUS "Payment Hub" accelerator for banks without a hub. It is built only when a bank needs it, and it implements the same `/hub/v1` API, so the digital bank does not change.
 6. **Ledger dropped (D-077, decided by D-080).** The double-entry sub-ledger leaves the digital bank; `payments` keeps a thin register (hold references, the idempotency keys we sent, limit counters, Money Lock requests with their lien references), with no balances and no postings. The hub checks funds by default (pattern A); a channel hold through `core-acl` is an optional tenant setting for orders that wait (pattern B). The three blocking ledger defects close as obsolete. The Ledger design is parked, not deleted, for a later "fintech on a partner bank" model (model F) and for the Payment Hub accelerator.
 7. **Account-level controls live in the core.** Money Lock is a core lien with a release restriction, and the kill switch is applied as an account-level digital debit block in the core or hub, because the hub, GIRO, cards and branch spend the same balance. The digital bank owns the customer journey (lock, unlock request with delay or four-eyes, kill switch trigger) and keeps the lien reference. Stand-in during core close-of-business is the bank's credit risk and belongs to the core or the hub; the digital bank only reads availability and either submits or tells the customer the payment is queued.
-8. **Overseas payments (D-078):** two journeys over one Payment Order model, both executed by the hub. PayNow cross-border links (UPI India, DuitNow Malaysia, PromptPay Thailand), instant, with a per-customer corridor cap that defaults to S$1,000 a day in the profile [VERIFY per corridor]. SWIFT remittance through the bank's correspondent network. For both, the digital bank supplies a firm FX quote id taken before the customer confirms (re-quoted on expiry), the send or receive amount, the purpose code, full originator data from KYC (never typed by the customer), and the beneficiary in the shape the corridor needs: a foreign proxy with a name lookup for the links; name, structured address, account or IBAN, BIC or local clearing code and charge bearer for SWIFT. The hub prices, screens, routes, generates or accepts the UETR, settles and tracks (gpi); the digital bank shows customer-friendly states.
-9. **Flow style (D-082).** Synchronous, keyed calls up to the hub's acknowledgement; events from the hub and from `payments` outward, keyed `tenantId:paymentId`. Every submission carries `validUntil` (D-083), so "not found" after that time is a safe, final failure. Detail: [payment flow design](../architecture/payment-flow-design.md).
+8. **Overseas payments (D-078):** two journeys over one Payment Order model, both executed by the hub. PayNow cross-border links (UPI India, DuitNow Malaysia, PromptPay Thailand), instant, with a per-customer corridor cap that defaults to S$1,000 a day in the profile [VERIFY per corridor]. SWIFT remittance through the bank's correspondent network. For both, the digital bank supplies a firm FX quote id taken before the customer confirms (re-quoted on expiry), the send or receive amount, the purpose code, full originator data from KYC (never typed by the customer), and the beneficiary in the shape the corridor needs: a foreign proxy with a name lookup for the links; name, structured address, account or IBAN, BIC or local clearing code and charge bearer for SWIFT. The hub prices, screens, routes, generates or accepts the UETR, settles and tracks (gpi); the digital bank shows customer-friendly states. Where the hub assigns its own UETR, the ACL records it against `paymentId` so gpi tracking and status matching still key correctly. There is no silent fallback between the two journeys: a switch from a PayNow link to SWIFT (or back) changes fee, FX, delivery time and charge bearer, so it is a new quote and a new confirmation by the customer, before step-up.
+9. **Flow style (D-082).** Synchronous, keyed calls up to the hub's acknowledgement; events from the hub and from `payments` outward, keyed `tenantId:paymentId`. A payment is submitted to the hub once, ever: a hub reject is final for that order, and the customer makes a new order with fresh consent and step-up (clarification of D-082, 9 Dec 2026). Every submission carries `validUntil` (D-083), a receipt deadline, not an execution deadline. "Not found" is final only when the backend declares that its hub honours `validUntil` and the deadline plus a clock-skew grace has passed; otherwise an unresolved order goes to the four-eyes repair queue. Detail: [payment flow design](../architecture/payment-flow-design.md).
 
 ### Context map
 
@@ -91,7 +91,7 @@ flowchart LR
 
 ### Payment Order lifecycle (agreed shape)
 
-The customer-facing lifecycle is `INITIATED → VALIDATED → AUTHORISED → ROUTED → SENT → SETTLED | FAILED | RETURNED`. `ROUTED` means the hub accepted the order (`pain.002` `ACCP`; a technical `ACTC` only records the hub reference); `SENT` means the hub reports it in settlement (`ACSP`); `SETTLED` is `ACSC`; `FAILED` is `RJCT` with the hub's reason code (for example `AC04`, `AM04`); `RETURNED` comes from a return or accepted recall event (`pacs.004` seen as a hub event or `camt.054`). These states come only from the hub. The hub may also report `PDNG` (pending, for example stand-in or store-and-forward during core end of day, D-081): `payment-hub-acl` publishes `payment-hub.payment.pending.v1`, and `payments` records it as `payments.order.hub-pending.v1` without a state change, so the app can say "queued by your bank". The side states of the current 13-state model stay (`PENDING_REVIEW`, `BLOCKED`, `PENDING_AUTH`, `EXPIRED`, `SCHEDULED`, `REJECTED`, `UNKNOWN`). Mapping from the current names: `RESERVED` becomes `AUTHORISED`, `COMPLETED` becomes `SETTLED`. The rename in code and events is a follow-up issue; events stay additive (D-054, D-055).
+The customer-facing lifecycle is `INITIATED → VALIDATED → AUTHORISED → ROUTED → SENT → SETTLED | FAILED | RETURNED`. `ROUTED` means the hub accepted the order (`pain.002` `ACCP`; a technical `ACTC` only records the hub reference); `SENT` means the hub reports it in settlement (`ACSP`); `SETTLED` is `ACSC`; `FAILED` is `RJCT` with the hub's reason code (for example `AC04`, `AM04`); `RETURNED` comes from a return or accepted recall event (`pacs.004` seen as a hub event or `camt.054`). These states come only from the hub. The hub may also report `PDNG` (pending, for example stand-in or store-and-forward during core end of day, D-081). `PDNG` proves the hub has the order, so it is `ROUTED` with a pending flag (`hubPending`), not a new state: the customer-facing meaning ("your bank has it") and every exit are the same as `ROUTED`, so a flag keeps the lifecycle and its consumers unchanged. From `AUTHORISED` or `UNKNOWN`, `PDNG` moves the order to `ROUTED` and sets the flag; from `ROUTED` it sets the flag. `payment-hub-acl` publishes `payment-hub.payment.pending.v1`, and `payments` emits `payments.order.hub-pending.v1`, so the app can say "queued by your bank". While the flag is set, the process pauses the service level's status timer and resolution deadline and arms the stand-in deadline instead (profile `hubPendingDeadline`, default end of the bank's close-of-business window plus 30 minutes). A later `ACCP` clears the flag (`payments.order.hub-resumed.v1`) and re-arms the status timer; a later `ACSP`, `ACSC` or `RJCT` moves the order as from `ROUTED`. Status ranking: `ACTC` < `ACCP` = `PDNG` < `ACSP` < `ACSC`; `RJCT` is final before settlement. The side states of the current 13-state model stay (`PENDING_REVIEW`, `BLOCKED`, `PENDING_AUTH`, `EXPIRED`, `SCHEDULED`, `REJECTED`, `UNKNOWN`). Mapping from the current names: `RESERVED` becomes `AUTHORISED`, `COMPLETED` becomes `SETTLED`. The rename in code and events is a follow-up issue; events stay additive (D-054, D-055).
 
 | From | Trigger | To | Event `payments.order.*.v1` |
 |---|---|---|---|
@@ -100,16 +100,19 @@ The customer-facing lifecycle is `INITIATED → VALIDATED → AUTHORISED → ROU
 | `INITIATED`, `VALIDATED` | a check refuses | `REJECTED` | `rejected` |
 | `VALIDATED` | controls, limits, screening and step-up pass; optional channel hold placed (pattern B, D-080) | `AUTHORISED` | `authorised` |
 | `AUTHORISED` | hub accepts the order (`ACCP`) | `ROUTED` | `routed` |
+| `AUTHORISED` | hub reports pending (`PDNG`), by acknowledgement, event or query | `ROUTED`, `hubPending` set | `routed`, `hub-pending` |
 | `AUTHORISED` | hub refuses at submission | `FAILED` | `failed` |
 | `AUTHORISED` | submit timed out with no acknowledgement and the status queries found nothing (D-082) | `UNKNOWN` | `status-unknown` |
-| `ROUTED`, `SENT`, `UNKNOWN` | hub reports pending (`PDNG`) | no change | `hub-pending` |
-| `ROUTED` | hub reports sent to the scheme or correspondent | `SENT` | `sent` |
+| `ROUTED` | hub reports pending (`PDNG`) | `ROUTED`, `hubPending` set | `hub-pending` |
+| `ROUTED` with `hubPending` | hub releases the order (`ACCP`) | `ROUTED`, `hubPending` cleared | `hub-resumed` |
+| `ROUTED` | hub reports sent to the scheme or correspondent (`ACSP`) | `SENT` | `sent` |
 | `ROUTED`, `SENT` | hub reports settled | `SETTLED` | `settled` |
 | `ROUTED`, `SENT` | hub reports rejected; optional hold and limit counter released by compensation | `FAILED` | `failed` |
-| `ROUTED`, `SENT` | no hub answer within the status timeout | `UNKNOWN` | `status-unknown` |
-| `UNKNOWN` | hub says accepted, not yet in settlement | `ROUTED` | `routed` |
+| `ROUTED`, `SENT` | no hub answer within the status timeout, or within the stand-in deadline while `hubPending` | `UNKNOWN` | `status-unknown` |
+| `UNKNOWN` | hub says accepted (`ACCP`) or pending (`PDNG`) | `ROUTED` (`hubPending` set on `PDNG`) | `routed` (and `hub-pending`) |
 | `UNKNOWN` | hub says in settlement (`ACSP`) | `SENT` | `sent` |
-| `UNKNOWN` | status matching: hub says settled, or rejected, or not found after `validUntil` (D-083, reason `NOT_RECEIVED_BY_HUB`) | `SETTLED`, `FAILED` | `settled`, `failed` |
+| `UNKNOWN` | status matching: hub says settled, or rejected, or not found after `validUntil` plus the clock-skew grace where the backend declares "honours `validUntil`" (D-083, reason `NOT_RECEIVED_BY_HUB`) | `SETTLED`, `FAILED` | `settled`, `failed` |
+| `UNKNOWN` | resolution deadline passes; or "not found" from a backend that does not honour `validUntil` (never final) | `UNKNOWN`, four-eyes repair item | none (repair item) |
 | `SETTLED` | hub reports a return or an accepted recall | `RETURNED` | `returned` |
 
 ```mermaid
@@ -119,20 +122,21 @@ stateDiagram-v2
   INITIATED --> REJECTED: check refuses
   VALIDATED --> REJECTED: control or limit refuses
   VALIDATED --> AUTHORISED: signed, optional hold placed
-  AUTHORISED --> ROUTED: hub accepted
+  AUTHORISED --> ROUTED: hub accepted or pending
   AUTHORISED --> FAILED: hub refused
   AUTHORISED --> UNKNOWN: submit timed out
+  ROUTED --> ROUTED: PDNG sets hubPending, ACCP clears it
   ROUTED --> SENT: hub sent to scheme
   ROUTED --> SETTLED: hub settled
   SENT --> SETTLED: hub settled
   ROUTED --> FAILED: hub rejected
   SENT --> FAILED: hub rejected
-  ROUTED --> UNKNOWN: no answer
+  ROUTED --> UNKNOWN: no answer by timer or stand-in deadline
   SENT --> UNKNOWN: no answer
-  UNKNOWN --> ROUTED: hub still working
+  UNKNOWN --> ROUTED: hub accepted or pending
   UNKNOWN --> SENT: hub in settlement
   UNKNOWN --> SETTLED: matched settled
-  UNKNOWN --> FAILED: rejected or not found after validUntil
+  UNKNOWN --> FAILED: rejected, or not found after validUntil where honoured
   SETTLED --> RETURNED: return or recall
   REJECTED --> [*]
   FAILED --> [*]
@@ -177,7 +181,7 @@ sequenceDiagram
   else status timer fires
     PP->>PAY: status query, key paymentId:pay-hub-submit-v1:status:n
     PAY->>HA: GET /hub/v1/payment-orders/{endToEndId}, never a resubmit
-    Note over PP: still no answer after the profile's retries: UNKNOWN, hold and counter kept; not found after validUntil is FAILED (D-083)
+    Note over PP: still no answer after the profile's retries: UNKNOWN, hold and counter kept; not found after validUntil is FAILED only where the hub honours validUntil, else repair (D-083)
   end
 ```
 
@@ -187,12 +191,12 @@ The contract lives in `libs/adapter-sdk/api/payment-hub-acl.yaml` (replacing `ra
 
 | # | Capability | Operation | Digital bank owns | Hub or core owns |
 |---|---|---|---|---|
-| 1 | Submit | `POST /hub/v1/payment-orders` | Canonical `PaymentInstruction` (pain.001 semantics, `validUntil` (D-083), `Money` in minor units, end-to-end id, `uetr` if the hub accepts ours, service level such as `INSTANT`, `GIRO`, `HIGH_VALUE`, `XB_PAYNOW`, `SWIFT`, requested execution date, FX quote id), `Idempotency-Key` = `paymentId`, step-up evidence and channel risk context | Scheme and account validation, funds control, sanctions screening, routing, debit, scheme message |
+| 1 | Submit | `POST /hub/v1/payment-orders` | Canonical `PaymentInstruction` (pain.001 semantics, `validUntil` (D-083), `Money` in minor units, end-to-end id, `uetr` if the hub accepts ours, service level such as `INSTANT`, `GIRO`, `HIGH_VALUE`, `XB_PAYNOW`, `SWIFT`, requested execution date, FX quote id, `holdReference` of the channel hold in pattern B), `Idempotency-Key` = `paymentId`, step-up evidence and channel risk context. Submitted once, ever: a reject is final | Scheme and account validation, funds control (consuming our `holdReference` where it can), sanctions screening, routing, debit, scheme message |
 | 2 | Acknowledgement | `202` with hub reference (or `ACTC`/`RJCT`) | Store the hub reference, show "processing" | Technical validation |
 | 3 | Status | Hub event (`pain.002` statuses by webhook or queue); `GET /hub/v1/payment-orders/{endToEndId}` as fallback | Map to order states; notify; **query after a timeout, never resubmit** | Status of record and reason codes |
 | 4 | Cancel before execution | `POST /hub/v1/payment-orders/{endToEndId}:cancel` (`camt.055` or proprietary) | Cancel window, customer confirmation; local cancel while scheduled or awaiting approval | Whether cancel is still possible |
 | 5 | Recall request | `POST /hub/v1/payment-orders/{endToEndId}:recall` (proprietary or `camt.055`) | Intake, reason, customer declaration, case reference, status shown | `camt.056` to the scheme, `camt.029` answer, follow-up, return posting |
-| 6 | Returns | Hub event with the original end-to-end id and reason (`pacs.004` received, or `camt.054`) | Order to `RETURNED`, notify, restore limit usage if the tenant policy says so | Receipt, crediting the customer, return fees |
+| 6 | Returns | Hub event with the original end-to-end id, reason and the returned amount, which may be less than the original (charges, FX) (`pacs.004` received, or `camt.054`) | Order to `RETURNED` with the returned amount, notify, restore limit usage if the tenant policy says so | Receipt, crediting the customer, return fees |
 | 7 | Proxy lookup | `POST /hub/v1/proxy-lookups` (PayNow and cross-border links) | Rate limit per customer against enumeration, show the masked name, **do not cache the name beyond the order** (PDPA) | Scheme participant connection to the addressing service |
 | 8 | Payee name check | Same-bank: core account inquiry; PayNow: from the proxy lookup; FAST to account number: none known [VERIFY] | Show the name before confirmation and record that the customer saw it | Name source |
 | 9 | Credit and debit advices | Hub or core event, `camt.054` | Real-time alerts | Posting of record |
@@ -214,11 +218,13 @@ The contract is designed from the digital bank's needs (the operations in the hu
 | Capability | When the backend lacks it, the ACL... | Feature toggled off when it cannot compensate |
 |---|---|---|
 | Status push (webhook or queue) | Polls `GET` status on the profile's interval until a final status | None |
-| Native idempotency (key or dedup on our end-to-end id) | Registers our unique reference before the call and queries status before any retry, never resends blind | If no status query either: submission goes to a manual check step after a timeout |
+| Native idempotency (key or dedup on our end-to-end id) | Registers our unique reference before the call and never resends: a timed-out submission is resolved by status query only. Only a backend that declares this capability may be resent to by the ACL, and never after `validUntil` | If no status query either: submission goes to the four-eyes repair queue after a timeout |
 | Holds or earmark API | Lets the hub do the funds check (pattern A) | Channel hold for approval-pending and future-dated orders (pattern B) |
+| Hub consumes a channel hold (`holdReference` on the submission) | `payments` releases the channel hold once the hub accepts the order (`ACCP`, or `ACSP` and later if `ACCP` is skipped), so the customer is not earmarked twice | Pattern B for that hub, if the hub's funds check counts our hold against the same order [VERIFY per bank] |
 | Money Lock lien with a release restriction | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) |
-| Reason codes | Maps vendor codes to the canonical ISO 20022 reasons (`AC04`, `AM04`, ...) in a backend table; unknown codes map to a generic failure and are logged | None |
-| Honours `validUntil` (D-083) | Refuses on the hub's behalf any submission it first sends after `validUntil`, and answers "not found" as final after it | If neither: every unresolved order goes to the four-eyes repair queue instead of failing safely |
+| Reason codes | Maps vendor codes to the canonical ISO 20022 reasons (`AC04`, `AM04`, ...) in a backend table; unknown codes map to a generic failure and are logged. Sanctions, regulatory and fraud codes (`RR04`, sanctions holds, `FRAD`) always map to the generic customer text `PAYMENT_BLOCKED`, never to a text that tips off | None |
+| Honours `validUntil` (D-083) as a receipt deadline | Never sends a submission (first send or resend) after `validUntil`. It never answers "not found" as final: a submission sent before `validUntil` can still reach the hub later (an HTTP call that timed out after receipt, an inbound queue, store-and-forward during core end of day) | Final "not found": every unresolved order goes to the four-eyes repair queue instead of `FAILED` |
+| Pending status (`PDNG`) | Without `PDNG` the order stays `ROUTED` (or `UNKNOWN`) until the next status; availability comes from the bank's published windows | None |
 | Runs through close of business | Answers `availability` as closed during the window; the tenant policy `REJECT` or `QUEUE` applies (Q3) | Instant payments during the window, if the policy is `REJECT` |
 
 All vendor rows are assumptions [A] from the banking domain note "Payment hub boundary" (8 Dec 2026), not checked against vendor manuals; each is verified with the bank that brings the backend.

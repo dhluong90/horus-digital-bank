@@ -9,7 +9,7 @@ _Status: proposed, 28 Nov 2026. Decision record: [ADR-0007](../adr/0007-reusable
 > - `payment-inbound-credit` shrinks to an alert on the hub's credit advice (section 3.2); `payment-inbound-return` becomes applying the hub's return event to the order.
 > - Recall becomes a recall request to the hub; `camt.056`, `camt.029`, `pacs.004` and `camt.053` are handled by the hub. Stand-in during core close-of-business is the bank's (core or hub, D-081), and Money Lock is a core lien (D-080).
 > - The order lifecycle follows ADR-0008 (`INITIATED`, `VALIDATED`, `AUTHORISED`, `ROUTED`, `SENT`, then `SETTLED`, `FAILED` or `RETURNED`, with the side states of section 3.3).
-> - **Decided on 9 Dec 2026 (D-080 to D-083).** `ledger` leaves the digital bank: `pay-posting-v1` and `pay-core-sync-v1` are dropped, and the earmark stage `pay-funds-reservation-v1` calls `payments`, which places an optional channel hold through `core-acl` (pattern B, a tenant setting) and keeps the reference in its register; by default the hub checks funds (pattern A). Stand-in is the bank's (D-081, superseding D-061). Calls are synchronous up to the hub's acknowledgement and events after it (D-082); the parent and the BFF listen only to `payments.events.v1`, keyed `tenantId:paymentId`; the step-up message is `payments.order.signed.v1`. Every hub submission carries `validUntil`, so "not found" after it is a final `FAILED` with `NOT_RECEIVED_BY_HUB` (D-083). The flows, event catalogue and timeouts are in the [payment flow design](payment-flow-design.md), which wins where this document conflicts.
+> - **Decided on 9 Dec 2026 (D-080 to D-083).** `ledger` leaves the digital bank: `pay-posting-v1` and `pay-core-sync-v1` are dropped, and the earmark stage `pay-funds-reservation-v1` calls `payments`, which places an optional channel hold through `core-acl` (pattern B, a tenant setting) and keeps the reference in its register; by default the hub checks funds (pattern A). Stand-in is the bank's (D-081, superseding D-061). Calls are synchronous up to the hub's acknowledgement and events after it (D-082); the parent and the BFF listen only to `payments.events.v1`, keyed `tenantId:paymentId`; the step-up message is `payments.order.signed.v1`. Every hub submission carries `validUntil`, a receipt deadline; "not found" after it is a final `FAILED` with `NOT_RECEIVED_BY_HUB` only where the backend declares that its hub honours `validUntil`, otherwise the order goes to the four-eyes repair queue (D-083). A payment is submitted to the hub once, ever: a hub reject is final, and `pay-repair-v1` has no retry into the hub submission stage (clarification of D-082, 9 Dec 2026). The flows, event catalogue and timeouts are in the [payment flow design](payment-flow-design.md), which wins where this document conflicts.
 > - Sections 5 and 8 are rewritten for the hub; the work breakdown in section 11 lists the items this makes obsolete or changes. Text elsewhere that still names rails, rail adapters, posting schemes or the sub-ledger describes the 28 Nov 2026 design and is superseded where it conflicts with ADR-0008.
 ## 1. What this document fixes
 
@@ -64,24 +64,24 @@ flowchart LR
 
 ### 2.1 Canonical `PaymentInstruction`
 
-It is defined once in `libs/adapter-sdk/api/rail-adapter.yaml` (an ADR-0006 obligation) and used by every rail adapter, `payments` and the process. Money is `{ currency, amountMinor }` (AP-12). ISO 20022 element meanings are written as camel case. There is no XML outside the adapters (AP-23).
+It is defined once in `libs/adapter-sdk/api/payment-hub-acl.yaml` (ADR-0008; was `rail-adapter.yaml`) and used by `payment-hub-acl`, `payments` and the process. Money is `{ currency, amountMinor }` (AP-12). ISO 20022 element meanings are written as camel case. There is no XML outside the adapters (AP-23).
 
 | Group | Fields | ISO source |
 |---|---|---|
-| Ids | `paymentId`, `endToEndId` (at most 35 characters), `uetr` (UUIDv4), `instructionId` (one per execution attempt) | pain.001 `PmtId`, pacs.008 `PmtId` |
+| Ids | `paymentId`, `endToEndId` (at most 35 characters), `uetr` (UUIDv4; the hub's where it assigns its own, recorded against `paymentId`), `instructionId` (one per payment: a payment is submitted to the hub once) | pain.001 `PmtId`, pacs.008 `PmtId` |
 | Debtor | `partyId`, `accountId`, `name` | `Dbtr`, `DbtrAcct` |
 | Creditor | `account { scheme: SG_ACCOUNT, IBAN or VN_ACCOUNT, id, bankId }`, `proxy { type, value }` (only until it is resolved), `name`, `nameConfirmedHash` | `Cdtr`, `CdtrAcct`, `CdtrAgt`, `Prxy` |
 | Amount | `instructedAmount`, `chargeBearer` (`SLEV` for domestic) | `InstdAmt`, `ChrgBr` |
 | Purpose and remittance | `purposeCode`, `remittance.unstructured` (at most 140 characters [VERIFY per scheme]), `remittance.reference` (biller reference) | `Purp`, `RmtInf` |
 | Method | `method { kind: ACCOUNT, PROXY, QR or BILLER, scheme, lookupId }` | none (HORUS) |
 | Dates | `requestedExecutionDate`, `valueDate` (stamped by route) | `ReqdExctnDt`, `IntrBkSttlmDt` |
-| Routing | `rail`, `railAttempt` | none (HORUS) |
+| Routing and hand-off | `serviceLevel` (`INSTANT`, `GIRO`, `HIGH_VALUE`, `XB_PAYNOW`, `SWIFT`), `validUntil` (receipt deadline, D-083), `fxQuoteId`, `holdReference` (pattern B only) | `SvcLvl` (HORUS codes) |
 
 ## 3. Parent processes
 
 ### 3.1 `payment-order` (single outbound credit transfer)
 
-Every box with a double border is a call activity. A gateway follows each call and routes on `result.outcome`. Every gateway has a default flow to `pay-repair-v1`, which is not drawn. Every call activity also has a timer boundary that routes to `pay-repair-v1` (section 3.4). `RETRY_STAGE` is the only way back into a stage (section 4, Idempotency). `create-order`, `reject-order` and `complete-order` are the parent's own remote service tasks on `payments`.
+Every box with a double border is a call activity. A gateway follows each call and routes on `result.outcome`. Every gateway has a default flow to `pay-repair-v1`, which is not drawn. Every call activity also has a timer boundary that routes to `pay-repair-v1` (section 3.4). `RETRY_STAGE` is the only way back into a stage, and only into `pay-funds-reservation-v1`: the hub submission stage is never re-entered (section 4, Idempotency; clarification of D-082). Redrawn on 9 Dec 2026 for ADR-0008, D-080 and D-081: no posting, no core sync, no channel stand-in. `create-order`, `reject-order` and `complete-order` are the parent's own remote service tasks on `payments`.
 
 ```mermaid
 flowchart TB
@@ -94,16 +94,14 @@ flowchart TB
   SC[["pay-screening-v1"]]
   AU[["pay-authentication-v1"]]
   RV[["pay-account-validation-v1<br/>occurrence 2, only after a wait"]]
-  FR[["pay-funds-reservation-v1"]]
-  RE[["pay-hub-submit-v1<br/>was pay-route-and-execute-v1"]]
+  FR[["pay-funds-reservation-v1<br/>counter; hold in pattern B only"]]
+  RE[["pay-hub-submit-v1<br/>submitted once, ever"]]
   UO[["pay-unknown-outcome-v1"]]
-  PO[["pay-posting-v1<br/>dropped, D-080"]]
-  CS[["pay-core-sync-v1<br/>dropped, D-080"]]
-  RP[["pay-repair-v1"]]
-  RT{"retry which stage<br/>facts.retryStage"}
+  RP[["pay-repair-v1<br/>release, resolve with hub evidence,<br/>raise to the bank"]]
+  RT{"retry funds reservation<br/>only"}
   CP[["pay-compensation-v1"]]
   NT[["pay-notify-v1"]]
-  OK(["complete-order<br/>COMPLETED"])
+  OK(["complete-order<br/>SETTLED"])
   NO(["reject-order<br/>REJECTED, EXPIRED, BLOCKED or FAILED"])
   S --> CO --> EL
   EL -- "ELIGIBLE or SKIPPED" --> AV
@@ -114,27 +112,22 @@ flowchart TB
   AU -- "NOT_REQUIRED or SKIPPED" --> FR
   AU -- "AUTHORISED" --> RV
   RV -- "VALID or SKIPPED" --> FR
-  FR -- "HELD or STAND_IN_HELD" --> RE
-  RE -- "SETTLED" --> PO
+  FR -- "HELD or SKIPPED (pattern A)" --> RE
+  RE -- "SETTLED" --> NT
   RE -- "UNKNOWN" --> UO
-  UO -- "SETTLED" --> PO
+  UO -- "SETTLED" --> NT
   UO -- "UNRESOLVED" --> RP
-  PO -- "POSTED" --> NT
-  PO -- "SYNC_PENDING or STAND_IN_PENDING" --> CS
-  PO -- "SUSPENSE" --> RP
-  CS -- "CONFIRMED or SKIPPED" --> NT
-  CS -- "FAILED" --> RP
-  RP -- "COMPLETED" --> NT
+  RP -- "COMPLETED, hub evidence of settlement" --> NT
   RP -- "RETRY_STAGE" --> RT
-  RT --> FR & RE & PO & CS
-  NT --> OK
+  RT --> FR
   REF{"refused, blocked<br/>or expired"}
   EL & AV & AS & LC & SC & AU & RV & FR --> REF
   REF --> CP
-  RE -- "REJECTED" --> CP
+  RE -- "REJECTED, final" --> CP
   UO -- "ABSENT" --> CP
-  RP -- "RELEASED" --> CP
+  RP -- "RELEASED, hub evidence of reject or absence" --> CP
   CP --> NO
+  NT --> OK
   classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
   classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
   classDef engine fill:#E0F2F1,stroke:#00796B,stroke-width:2px,color:#16231F
@@ -144,7 +137,7 @@ flowchart TB
   class S,OK,NO client
   class CO host
   class EL,AV,AS,LC,SC,AU,RV,REF engine
-  class FR,PO,CS db
+  class FR db
   class RE external
   class UO,RP,CP obs
   class NT host
@@ -152,7 +145,8 @@ flowchart TB
 
 Notes:
 - `reject-order` also calls `pay-notify-v1`, so the customer gets the refusal. The notification is drawn only once.
-- A `SCREENING` outcome of `BLOCKED` sends the case through `pay-compensation-v1` with `keepFreeze = true`. The sanctions freeze hold stays (section 4, `pay-screening-v1`).
+- A `SCREENING` outcome of `BLOCKED` (the optional channel name pre-check) sends the case through `pay-compensation-v1`. Sanctions freezes and suspicious transaction reports belong to the hub and the core (MAS sanctions regulations, Notice 626); the channel places no freeze and shows a hub screening hold as "processing".
+- `pay-repair-v1` `ESCALATED` (raise a case to the bank) leaves the item open; it is not drawn.
 - If the debit account is gone at re-validation (`occurrence = 2`), the result is `REJECTED`, and the only thing to release is the limit counter.
 - The engine compensation stack is not used in the parent (engine gap EG-4). `pay-compensation-v1` reads the `reservations` variable and runs in reverse order.
 
@@ -181,7 +175,7 @@ flowchart LR
 
 ### 3.3 Case and order status
 
-`payments` owns the order state and serves it (`GET /api/v1/payment-orders/{id}`, 13 states). ADR-0008 adds `VALIDATED` and `ROUTED`, and renames `RESERVED` to `AUTHORISED` and `COMPLETED` to `SETTLED`; the table below keeps the current names until that rename ships, and `SENT`, `FAILED`, `UNKNOWN` and `COMPLETED` are now driven by hub events. The process drives every transition through a step call (overview section 3.3) and keeps no copy. The case in `payment-process` holds only its own facts: `stage` (the active call activity), `attempts`, `reservations`, the profile version and the `uetr`.
+`payments` owns the order state and serves it (`GET /api/v1/payment-orders/{id}`, 13 states). ADR-0008 adds `VALIDATED` and `ROUTED`, and renames `RESERVED` to `AUTHORISED` and `COMPLETED` to `SETTLED`; the table below keeps the current names until that rename ships, and `SENT`, `FAILED`, `UNKNOWN` and `COMPLETED` are now driven by hub events. The target lifecycle, including `ROUTED`, `PDNG` as `ROUTED` with `hubPending`, and the rule for a final "not found", is the [payment flow design](payment-flow-design.md) section 4.4, which wins where this table differs. Updated 9 Dec 2026: no channel stand-in (D-081), no posting or core sync (D-080), no channel freeze. The process drives every transition through a step call (overview section 3.3) and keeps no copy. The case in `payment-process` holds only its own facts: `stage` (the active call activity), `attempts`, `reservations`, the profile version and the `uetr`.
 
 `GET /process/v1/payments/{id}` returns `{ stage, orderStatus, ... }`. `orderStatus` is read through from `payments` on each request with a 300 ms timeout. If `payments` is slow or down, the field is `null` and `stage` still returns, so the process endpoint never serves a stale order state. The BFFs read lists and the SSE feed from `payments` directly. This table replaces the three POC states (review finding D2).
 
@@ -191,18 +185,18 @@ flowchart LR
 | `INITIATED` | eligibility, validation, anti-scam, limit: refused | `REJECTED` | `rejected` |
 | `INITIATED` | screening: possible hit, review opened | `PENDING_REVIEW` | `screening-hold` |
 | `PENDING_REVIEW` | review: cleared | `INITIATED` | `screened` |
-| `PENDING_REVIEW` | review: true hit, freeze placed | `BLOCKED` | `blocked` |
+| `PENDING_REVIEW` | review: true hit on the channel pre-check (any freeze and STR are the hub's and core's) | `BLOCKED` | `blocked` |
 | `INITIATED` | authentication: step-up required | `PENDING_AUTH` | `authorisation-requested` |
 | `PENDING_AUTH` | authentication: 300 s timer | `EXPIRED` | `expired` |
 | `INITIATED` | scheduled payment created for a future run date | `SCHEDULED` | `scheduled` |
 | `SCHEDULED` | execution-date timer fires; re-run eligibility, validation, controls and limits | `INITIATED` | `initiated` |
-| `INITIATED`, `PENDING_AUTH` | funds-reservation: `HELD` or `STAND_IN_HELD` | `RESERVED` | `funds-reserved` |
+| `INITIATED`, `PENDING_AUTH` | funds-reservation: `HELD` (pattern B) or `SKIPPED` (pattern A); counter reserved | `RESERVED` (`AUTHORISED`) | `authorised` |
 | `INITIATED`, `PENDING_AUTH` | funds-reservation: refused | `REJECTED` | `rejected` |
-| `RESERVED` | rail: message out or on-us booking started | `SENT` | `sent` |
-| `SENT` | rail: rejected; compensation done | `FAILED` | `failed` |
-| `SENT` | rail: timer, no answer | `UNKNOWN` | `status-unknown` |
-| `UNKNOWN` | unknown-outcome: `ABSENT`; compensation done | `FAILED` | `failed` |
-| `SENT`, `UNKNOWN` | posting `POSTED`, or core-sync `CONFIRMED`, or repair `COMPLETED` | `COMPLETED` | `completed` |
+| `RESERVED` | hub accepted (`ACCP`) or pending (`PDNG`), or in settlement (`ACSP`) | `SENT` (`ROUTED`, then `SENT`, in ADR-0008) | `routed`, `sent` |
+| `SENT` | hub rejected (final; no resubmission); compensation done | `FAILED` | `failed` |
+| `RESERVED`, `SENT` | hub status timer, no answer after the queries | `UNKNOWN` | `status-unknown` |
+| `UNKNOWN` | unknown-outcome: `ABSENT` (rejected, or final "not found" where the hub honours `validUntil`); compensation done | `FAILED` | `failed` |
+| `SENT`, `UNKNOWN` | hub settled (`ACSC`), or repair `COMPLETED` with hub evidence | `COMPLETED` | `completed` (`settled`) |
 | `COMPLETED` (`SETTLED` in ADR-0008) | hub return event or accepted recall applied | `RETURNED` | `returned` |
 
 ```mermaid
@@ -216,15 +210,16 @@ stateDiagram-v2
   PENDING_REVIEW --> BLOCKED: true hit
   INITIATED --> PENDING_AUTH: step-up required
   PENDING_AUTH --> EXPIRED: 300 s
-  INITIATED --> RESERVED: held or stand-in held
-  PENDING_AUTH --> RESERVED: signed and held
+  INITIATED --> RESERVED: counter reserved, hold in pattern B
+  PENDING_AUTH --> RESERVED: signed, counter reserved
   INITIATED --> REJECTED: hold refused
   PENDING_AUTH --> REJECTED: hold refused
-  RESERVED --> SENT: executed
-  SENT --> FAILED: rail rejected
+  RESERVED --> SENT: hub accepted or pending
+  RESERVED --> UNKNOWN: submit timed out
+  SENT --> FAILED: hub rejected, final
   SENT --> UNKNOWN: no answer
-  UNKNOWN --> FAILED: found absent
-  SENT --> COMPLETED: posted
+  UNKNOWN --> FAILED: rejected, or final not found
+  SENT --> COMPLETED: hub settled
   UNKNOWN --> COMPLETED: found settled
   COMPLETED --> RETURNED: returned
   REJECTED --> [*]
@@ -241,7 +236,7 @@ stateDiagram-v2
 
 **Stage timeout.** Every call activity has an interrupting timer boundary, `stageTimeouts.<subprocess>` in the profile, default 60 s. It routes to `pay-repair-v1` with `case.stuckStage` set and opens a work item. Five calls are exempt because they carry their own deadline: authentication (300 s), screening (review SLA inside the child), unknown-outcome (resolution deadline), repair (SLA escalation) and the rail (`capability.timeout`). A technical failure in a child stays an incident there (ADR-0007 D2.3). The parent no longer waits on it for ever: the boundary fires, the token leaves the call, and any late result from the child is dropped. Every step is keyed, so a child that finishes late repeats nothing.
 
-**Money held by a stuck child.** If a child crashes between the ledger call and its result, the parent never learns the id. Compensation and repair therefore do not depend on ids alone. `release-hold` and `release-counter` accept the originating key `{paymentId}:{subprocess}:{step}:{occurrence}`, and `pay-compensation-v1` derives the key of every stage that may have started (a no-op if nothing was placed). Two sweeps are the last defence: the ledger hold expiry sweep (W32) and a counter reservation expiry sweep in `payments` (W94). The counter reservation carries `expires_at` = now + `limitReservationTtl` (profile, default the hold expiry plus the resolution deadline). The sweep releases a reservation only when its order is terminal and not `COMPLETED`, or never left `INITIATED`. `payments` owns both the counter and the order state, so the sweep reads no other service's data.
+**Money held by a stuck child.** If a child crashes between the `core-acl` hold call (made by `payments`) and its result, the parent never learns the id. Compensation and repair therefore do not depend on ids alone. `release-hold` and `release-counter` accept the originating key `{paymentId}:{subprocess}:{step}:{occurrence}`, and `pay-compensation-v1` derives the key of every stage that may have started (a no-op if nothing was placed). Two sweeps are the last defence: the hold expiry sweep of the register in `payments` (D-080; was the ledger's W32) and a counter reservation expiry sweep in `payments` (W94). The counter reservation carries `expires_at` = now + `limitReservationTtl` (profile, default the hold expiry plus the resolution deadline). The sweep releases a reservation only when its order is terminal and not `COMPLETED`, or never left `INITIATED`. `payments` owns both the counter and the order state, so the sweep reads no other service's data.
 
 **Waiting for a message.** Engine 1.0.0 does not buffer a message. One that arrives while no catch waits for it is refused with `MESSAGE_NOT_CORRELATED` and forgotten (spike W79, [result](spikes/w79-message-arming.md)). The pattern below is therefore required, not optional.
 
@@ -269,9 +264,9 @@ flowchart TB
 ```
 
 1. **Arm first.** The wait sits on a branch forked together with the send. The catch is armed in the same transaction that creates the send job, and the job runs only after commit. So the answer, even an immediate one from the mock FAST, finds the catch armed. Never put the catch after the send step in sequence: the answer would be refused (spike W79).
-2. **Authoritative read on timer.** A timer never means failure. It ends in a read: the status enquiry (rail), the order record (authentication: was it signed?), the sync status (core sync). A lost message costs latency only, and the 20 s timer cannot fire on a payment that succeeded without the read finding it.
-3. **Core sync reads first.** The ledger may confirm before the child starts, so `pay-core-sync-v1` reads the sync status first, then waits on the message or a poll timer (profile `coreSyncPoll`, default 5 s).
-4. **Consumer retry.** The engine refuses a message that finds no waiting catch and keeps nothing (spike W79), so this retry is required. The consumer of `payments.order.*` and `ledger.core-sync.*` retries a correlation that finds no waiting instance 3 times over 5 s before it logs and drops the message.
+2. **Authoritative read on timer.** A timer never means failure. It ends in a read: the hub status query, the order record (authentication: was it signed?). A lost message costs latency only, and the 20 s timer cannot fire on a payment that succeeded without the read finding it.
+3. **Hub status reads first after a gap.** A hub event may arrive before a child arms its catch, so `pay-unknown-outcome-v1` starts with a status query, then waits on the message or its retry timer. (Was "core sync reads first"; `pay-core-sync-v1` is dropped with the Ledger, D-080.)
+4. **Consumer retry.** The engine refuses a message that finds no waiting catch and keeps nothing (spike W79), so this retry is required. The consumer of `payments.order.*` retries a correlation that finds no waiting instance 3 times over 5 s before it logs and drops the message.
 
 Spike W79 result (engine 1.0.0, [details](spikes/w79-message-arming.md)): an answer sent inside the send step is delivered when the catch sits on a forked branch (armed in the start transaction), and is refused when the catch follows the send step in sequence. An answer before the instance exists, or after its timer fired, is refused. A send step and its catch are therefore never put in sequence. The poll loop on the authoritative read (timer 1 s, read, loop) also works with no message at all, so it stays as a second line, not as the plan.
 
@@ -292,27 +287,27 @@ Spike W79 result (engine 1.0.0, [details](spikes/w79-message-arming.md)): an ans
 - **Who owns the counter.** `occurrence` is an attempt counter per subprocess key, held in the case as `attempts[<subprocess>]`, starting at 1. The parent puts `attempts[<subprocess>]` in the envelope of each call.
 - **Replay and new attempt are different.** A crash, a redelivered job or a re-run child keeps `occurrence`, so the key replays. A new attempt has a new `occurrence`, so it has a new key and runs for real.
 - **Two places advance it.** The parent, on a deliberate second call of the same subprocess (re-validation is 2). And `pay-repair-v1` action `RETRY_STAGE`: the repair step bumps `attempts[<stage>]` in the case atomically, then returns `RETRY_STAGE` with `facts.retryStage`. The parent routes through the retry gateway to that stage's call activity with the new `occurrence`.
-- **Retryable stages.** Only `pay-funds-reservation-v1` and the hub submission stage (after ADR-0008; `pay-posting-v1` and `pay-core-sync-v1` are under review). A hub retry is a new submission only after a known hub `REJECTED`, never after `UNKNOWN`; the previous design follows. A rail retry is allowed only after a known `REJECTED` or `NOT_AVAILABLE`, or an `ABSENT` status enquiry, never after an unresolved `UNKNOWN`. A posting retry first reads the ledger by the previous key and is refused if that journal is `POSTED`.
-- **Rail retry identifiers.** `railAttempt` is the `occurrence` of the rail subprocess. The scheme message id and `instructionId` are `{uetr}-{railAttempt}`, so each attempt is unique at the scheme. The `uetr` never changes. The hold is untouched by a rail retry (its key and `occurrence` stay), so the same money stays reserved. The hold's own `occurrence` advances only after the hold was released or expired.
-- **Test.** W61c: a rejected `execute`, then a repair retry, must send a second pacs.008 with a new message id and the same uetr, while a replay of the first key still returns the rejection.
+- **Retryable stages.** Only `pay-funds-reservation-v1` (for example after `CORE_UNAVAILABLE` on the channel hold). The hub submission stage is never retried and never re-entered by repair: a payment is submitted to the hub once, ever, and a hub reject is final for that order; the customer makes a new order with fresh consent and step-up (clarification of D-082, 9 Dec 2026). `pay-posting-v1` and `pay-core-sync-v1` are dropped (D-080). An operations re-release, common for SWIFT and high-value payments, would need a new end-to-end id, an attempt-scoped idempotency key, maker-checker and an amount threshold, and is a separate decision for later.
+- **Hub identifiers.** `endToEndId`, `uetr` and `instructionId` are fixed per payment; the hub `Idempotency-Key` is `paymentId`. The hold's own `occurrence` advances only after the hold was released or expired. (The 28 Nov 2026 rail retry identifiers, `{uetr}-{railAttempt}`, are withdrawn with the rails.)
+- **Test.** W61c (rewritten): a hub reject, then a repair item, must offer no retry of the hub submission; a replay of the submit key returns the same rejection; a funds-reservation retry after `CORE_UNAVAILABLE` places the hold with a new `occurrence`.
 
 | Subprocess | Inputs (beyond the envelope) | `result.outcome` values and refusal codes | Remote steps (service, key step) | `facts` returned | Variation lives in |
 |---|---|---|---|---|---|
 | `pay-eligibility-v1` | `partyId`, `method.kind` | `ELIGIBLE`, `SKIPPED`; `REFUSED` with `CUSTOMER_NOT_ELIGIBLE`, `KYC_REVIEW_REQUIRED`, `ACCOUNT_RESTRICTED` (generic, no tipping-off), `PAYMENT_TYPE_NOT_ENTITLED`, `CHANNEL_NOT_ENTITLED`, `SEGMENT_NOT_ELIGIBLE` | `customer` party facts (`party-facts`) | `segment`, `kycState` | Rule set `pay-eligibility` (E1b grace per type, E3, E4); E1a, E1c and E2a are hard checks |
-| `pay-account-validation-v1` | `debtorAccountId`, `creditor` (canonical), `method`, `direction` (`OUTBOUND` or `INBOUND`), `scope` (`FULL` or `RECHECK`) | `VALID`, `SKIPPED` (recheck only when disabled); `REJECTED` with `ACCOUNT_NOT_FOUND`, `ACCOUNT_NOT_OWNED`, `MANDATE_INSUFFICIENT`, `ACCOUNT_NOT_ACTIVE`, `ACCOUNT_RESTRICTED`, `ACCOUNT_DORMANT`, `ACCOUNT_NOT_ELIGIBLE`, `CURRENCY_MISMATCH`, `SAME_ACCOUNT`, `CREDITOR_ACCOUNT_INVALID`, `CREDITOR_CANNOT_RECEIVE`, `PROXY_NOT_FOUND`, `PROXY_LOOKUP_UNAVAILABLE`, `BANK_CODE_INVALID`, `ACCOUNT_FORMAT_INVALID`, `BILLER_NOT_FOUND`, `BILL_REF_INVALID`, `BILL_AMOUNT_INVALID`, `PAYEE_NOT_CONFIRMED` | `ledger` debit account facts (`debit-facts`); `customer` relationship (`mandate`); by method: `ledger` creditor facts (`credit-facts`), `payments` proxy lookup confirm by `lookupId` (`proxy`), `payments` FAST participant check (`bank-code`), `payments` biller check (`biller`) | `creditorResolved` (canonical account, bank, `onUs`), `payeeNameMasked`, `debitAccountCurrency` | Rule sets `pay-account-validation` (formats, product codes per type E5a and E5b, mandate types) and `pay-payee-confirmation` (V9 per method); V1, V3, V4, V4b and V5 are hard checks. `RECHECK` re-runs V3 and V5 only |
+| `pay-account-validation-v1` | `debtorAccountId`, `creditor` (canonical), `method`, `direction` (`OUTBOUND` or `INBOUND`), `scope` (`FULL` or `RECHECK`) | `VALID`, `SKIPPED` (recheck only when disabled); `REJECTED` with `ACCOUNT_NOT_FOUND`, `ACCOUNT_NOT_OWNED`, `MANDATE_INSUFFICIENT`, `ACCOUNT_NOT_ACTIVE`, `ACCOUNT_RESTRICTED`, `ACCOUNT_DORMANT`, `ACCOUNT_NOT_ELIGIBLE`, `CURRENCY_MISMATCH`, `SAME_ACCOUNT`, `CREDITOR_ACCOUNT_INVALID`, `CREDITOR_CANNOT_RECEIVE`, `PROXY_NOT_FOUND`, `PROXY_LOOKUP_UNAVAILABLE`, `BANK_CODE_INVALID`, `ACCOUNT_FORMAT_INVALID`, `BILLER_NOT_FOUND`, `BILL_REF_INVALID`, `BILL_AMOUNT_INVALID`, `PAYEE_NOT_CONFIRMED` | `payments` debit account facts, read from `core-acl` `GET /core/v1/accounts/{id}` (`debit-facts`; was `ledger`, D-080); `customer` relationship (`mandate`); by method: on-us creditor facts from `core-acl` (`credit-facts`), `payments` proxy lookup confirm by `lookupId` (`proxy`), `payments` FAST participant check (`bank-code`), `payments` biller check (`biller`) | `creditorResolved` (canonical account, bank, `onUs`), `payeeNameMasked`, `debitAccountCurrency` | Rule sets `pay-account-validation` (formats, product codes per type E5a and E5b, mandate types) and `pay-payee-confirmation` (V9 per method); V1, V3, V4, V4b and V5 are hard checks. `RECHECK` re-runs V3 and V5 only |
 | `pay-anti-scam-v1` | `partyId`, `deviceId`, `payeeId`, `amount`, `duplicateConfirmed` | `ALLOWED`, `SKIPPED`; `HOLD_FOR_CALLBACK` (four-eyes scam call-back review); `DUPLICATE_CONFIRM_REQUIRED`; `BLOCKED` with `DIGITAL_PAYMENTS_FROZEN` (kill switch), `PAYMENT_BLOCKED` (operator block), `COOLING_OFF_ACTIVE`, `NEW_PAYEE_CAP_EXCEEDED`, `SCAM_SIGNAL_BLOCKED` | `payments` controls (`controls`) and duplicate fingerprint check (`duplicate-check`); `iam` device facts (`device`); `customer` payee facts (`payee`); `payment-process` `FraudPort` mule check (`fraud`) | `stepUpHint` (for example `NEW_PAYEE` or `SCAM_SCORE`), `alertRequired` | Rule sets `pay-cooling-off` (window and new-payee cap per type), `pay-duplicate-check` and `pay-scam-signals` (velocity, rapid balance drain, `FraudPort` mule list); the kill switch is a hard check |
 | `pay-limit-check-v1` | `partyId`, `amount`, `businessDate` | `WITHIN_LIMIT`, `SKIPPED`; `REFUSED` with `LIMIT_PER_TRANSACTION_EXCEEDED`, `LIMIT_DAILY_EXCEEDED` | `payments` atomic counter reserve (`counter`): `UPDATE ... SET used = used + :amount WHERE used + :amount <= :cap RETURNING` | `limitReservationId`, `remainingToday` | Rule set `pay-limits`: bank cap per type and channel, customer-set limit taken from facts, per-transaction cap. The counter is `(tenant, party, type, business date in the tenant's time zone)` |
-| `pay-screening-v1` | `direction`, `counterpartyName`, `remittance`, `amount` | `CLEAR`, `SKIPPED`; `BLOCKED` with `SANCTIONS_HIT` (shown to the customer as the generic `PAYMENT_BLOCKED`); `REJECTED` with `SCREENING_UNAVAILABLE` (fail closed on the instant path) | `payment-process` `ScreeningPort` (`screen`); on a true hit `ledger` freeze hold (`freeze`). A possible hit opens a compliance review task with four eyes (`horus:fourEyes="true"`) inside the subprocess | `screeningRef`, `freezeHoldId` | Rule set `pay-screening` (which checks per type, own-account skip, fail-closed flag); provider chosen per tenant by `ScreeningPort` adapter |
+| `pay-screening-v1` | `direction`, `counterpartyName`, `remittance`, `amount` | `CLEAR`, `SKIPPED`; `BLOCKED` with `SANCTIONS_HIT` (shown to the customer as the generic `PAYMENT_BLOCKED`); `REJECTED` with `SCREENING_UNAVAILABLE` (fail closed on the instant path) | `payment-process` `ScreeningPort` (`screen`), an optional channel name pre-check. A possible hit opens a compliance review task with four eyes (`horus:fourEyes="true"`) inside the subprocess. Sanctions screening of record, freezes and STRs belong to the hub and the core (MAS sanctions regulations, Notice 626); the channel places no freeze and shows a hub screening hold as pending | `screeningRef` | Rule set `pay-screening` (which checks per type, own-account skip, fail-closed flag); provider chosen per tenant by `ScreeningPort` adapter |
 | `pay-authentication-v1` | `amount`, `payeeHash`, `stepUpHint` | `NOT_REQUIRED`, `SKIPPED`, `AUTHORISED`; `EXPIRED` with `STEP_UP_EXPIRED`; `FAILED` with `STEP_UP_FAILED` | `payments` mark `PENDING_AUTH` (`pending-auth`); waits for `payments.order.signed.v1` (was the message `payment.authorised`, D-082) correlated on `paymentId`, with a timer boundary from the profile (300 s). Token binding is checked locally against the `iam` JWKS | `authMethod`, `stepUpChallengeId` (audit evidence, G26) | Rule set `pay-step-up` (triggers per type: new payee, amount threshold, scam hint) |
 | `pay-funds-reservation-v1` | `debtorAccountId`, `amount`, `fee` | `HELD` (pattern B), `SKIPPED` (pattern A, the default: the hub checks funds); `REFUSED` with `INSUFFICIENT_FUNDS`, `ACCOUNT_RESTRICTED`, `MONEY_LOCKED`, `CORE_UNAVAILABLE` | `payments` place hold (`hold`), which calls `POST /core/v1/holds` with the same key outside any transaction and records the core reference in its register (D-080) | `holdId`, `holdExpiresAt` | Pattern A or B and hold expiry are tenant settings in `payments` (`holds.pattern`, `holds.expiry`); no stand-in in the channel (D-081); the fee comes from rule set `pay-fee-fx` |
-| `pay-route-and-execute-v1` (dispatcher). **Replaced by `pay-hub-submit-v1` (ADR-0008):** submit to `/hub/v1` through `payments`, wait for the hub status event with a timer at `hubStatusTimeout`, query status on timeout, never resubmit; outcomes `SETTLED`, `REJECTED` (hub reason mapped), `UNKNOWN`; rule set `pay-hub-routing` | `instruction` (canonical), `creditorResolved` | `ACCEPTED`, `REJECTED` (rail reason mapped), `UNKNOWN` | none of its own. It evaluates `pay-rail-selection` (hit policy `collect`, rows ranked), then calls the rail subprocess for `rails[0]`. It tries `rails[1]` only if the first rail answered `NOT_AVAILABLE` before sending | `rail`, `railReference`, `valueDate`, `railDecision` | Rule sets `pay-rail-selection` and `pay-cutoff-value-date`; generated per tenant from the enabled rails (EG-6) |
+| `pay-route-and-execute-v1` (dispatcher). **Replaced by `pay-hub-submit-v1` (ADR-0008):** submit to `/hub/v1` through `payments`, wait for the hub status event with a timer at `hubStatusTimeout` (paused while the order is `ROUTED` with `hubPending`, when the stand-in deadline `hubPendingDeadline` applies instead), query status on timeout, never resubmit, never re-entered by repair; outcomes `SETTLED`, `REJECTED` (hub reason mapped), `UNKNOWN`; rule set `pay-hub-routing` | `instruction` (canonical), `creditorResolved` | `ACCEPTED`, `REJECTED` (rail reason mapped), `UNKNOWN` | none of its own. It evaluates `pay-rail-selection` (hit policy `collect`, rows ranked), then calls the rail subprocess for `rails[0]`. It tries `rails[1]` only if the first rail answered `NOT_AVAILABLE` before sending | `rail`, `railReference`, `valueDate`, `railDecision` | Rule sets `pay-rail-selection` and `pay-cutoff-value-date`; generated per tenant from the enabled rails (EG-6) |
 | **Rail plug-in contract** (withdrawn by ADR-0008, except `pay-rail-onus-v1` until Q2): `pay-rail-<code>-v1` | `instruction`, `capability` (timeout, status enquiry supported) | `ACCEPTED`, `REJECTED` with the canonical reason (for example `CREDITOR_ACCOUNT_INVALID` from AC01), `UNKNOWN` (timer fired), `NOT_AVAILABLE` (nothing sent) | `payments` execute (`execute`), which calls the rail adapter's `POST /rail/v1/credit-transfers`; a message catch on `payments.order.accepted.v1` or `rejected.v1`, correlated on `uetr`, with a timer boundary at `capability.timeout`. On-us: `ledger` creditor re-check only, because the booking is the posting | `railReference`, `schemeStatus` | The rail's own subprocess; its adapter's ISO 20022 mapping; its capability record. The contract is fixed, so any rail is swappable |
 | `pay-posting-v1` (**dropped, D-080**; kept for the Payment Hub accelerator) | `holdId` (none for inbound), `postingScheme` (`ONUS_TRANSFER`, `ONUS_BILL`, `FAST_OUT`, `INBOUND_CREDIT`, `UNAPPLIED`, `RETURN_CLEARING`), `creditorResolved` | `POSTED`, `SYNC_PENDING` (the core timed out, so the Ledger queries and retries), `STAND_IN_PENDING` (booked in sub-ledger during COB, queued for catch-up sync), `SUSPENSE` (the core refused after the rail accepted: Dr A-1910, Cr L-2320) | `ledger` capture or post with the scheme (`post`) | `journalId`, `coreJournalId` | The posting scheme maps to GL codes in the `ledger` GL mapping per tenant (review section 7) |
 | `pay-core-sync-v1` (**dropped, D-080**) | `journalId` | `CONFIRMED`, `SKIPPED`; `FAILED` | Waits for `ledger.core-sync.confirmed.v1` or `failed.v1` on `journalId`, with a timer boundary from the profile (including catch-up sync after COB ends) | `coreJournalId` | Timer duration in the profile; retry and stand-in catch-up policy in `ledger` |
 | `pay-notify-v1` | `partyId`, `event` (`COMPLETED`, `REJECTED`, `FAILED`, `EXPIRED`, `INBOUND_CREDITED`, `RETURNED`), `amount`, `payeeNameMasked` | `SENT`, `SKIPPED` (below threshold or stage disabled) | `customer` alerts `POST /api/v1/alerts` (`alert`) | `alertId` | Rule set `pay-notification` (threshold, channels per type); delivery adapter in `customer` (`NotificationPort`). The payment-status Web Push from `payments-bff` stays as it is |
-| `pay-compensation-v1` | `reservations { limitReservationId, holdId, freezeHoldId }` (any id may be absent after a child crash), `reason`, `keepFreeze` | `COMPENSATED`; `PARTIAL` (a release failed, so a repair item is opened) | Reverse order: `payments` release hold through `core-acl` (`release-hold`, pattern B only), then `payments` release counter (`release-counter`); by id, or by derived key when the id is absent; each is a no-op if nothing was placed | `released[]` | No variation; the reverse order is fixed |
-| `pay-unknown-outcome-v1` | `serviceLevel`, `uetr`, `holdId`, `validUntil` | `SETTLED`, `ABSENT` (rejected, or not found after `validUntil`, D-083), `UNRESOLVED` | `payments` status query (`status:<n>`), which calls `GET /hub/v1/payment-orders/{endToEndId}`, never a resubmit; an event-based gateway waits for a late order event or the retry timer. The channel hold (pattern B) expires after the resolution deadline by design | `resolution`, `enquiries` | Rule set `pay-unknown-resolution` (retries, back-off, deadline per rail) |
-| `pay-repair-v1` | `case` (status, history link), `allowedActions` | `COMPLETED`, `RELEASED`, `RETURNED`, `RETRY_STAGE` (with `facts.retryStage`) | Maker task (operations) chooses: retry, release hold, force complete with evidence, return (pacs.004), write to suspense. Checker task with four eyes. Then one remote step for the chosen action (`action:<name>`); `retry` also bumps `attempts` (see Idempotency). A non-interrupting timer escalates after the SLA (T+1) | `action`, `makerId`, `checkerId`, `evidenceRef` | Rule set `pay-repair-actions` (actions allowed per case state and amount, second checker above a threshold) |
+| `pay-compensation-v1` | `reservations { limitReservationId, holdId }` (any id may be absent after a child crash), `reason` | `COMPENSATED`; `PARTIAL` (a release failed, so a repair item is opened) | Reverse order: `payments` release hold through `core-acl` (`release-hold`, pattern B only), then `payments` release counter (`release-counter`); by id, or by derived key when the id is absent; each is a no-op if nothing was placed | `released[]` | No variation; the reverse order is fixed |
+| `pay-unknown-outcome-v1` | `serviceLevel`, `uetr`, `holdId`, `validUntil` | `SETTLED`, `ROUTED` (accepted or `PDNG`: back to the hub wait), `ABSENT` (rejected, or `NOT_FOUND` with `final: true`, given only where the hub honours `validUntil`, after the clock-skew grace, D-083), `UNRESOLVED` (including any non-final "not found") | `payments` status query (`status:<n>`), which calls `GET /hub/v1/payment-orders/{endToEndId}`, never a resubmit; an event-based gateway waits for a late order event or the retry timer. The channel hold (pattern B) expires after the resolution deadline by design | `resolution`, `enquiries` | Rule set `pay-unknown-resolution` (retries, back-off, deadline per rail) |
+| `pay-repair-v1` | `case` (status, history link), `allowedActions` | `COMPLETED` (hub evidence of settlement), `RELEASED` (hub evidence of reject or absence; compensation follows), `ESCALATED` (case raised to the bank), `RETRY_STAGE` (only `pay-funds-reservation-v1`) | Maker task (operations) chooses: release, mark resolved with hub evidence, raise a case to the bank, or retry the funds reservation. No resubmission to the hub, no `pacs.004`, no suspense (ADR-0008, D-080, clarification of D-082). Checker task with four eyes. Then one remote step for the chosen action (`action:<name>`); a funds-reservation retry also bumps `attempts` (see Idempotency). A non-interrupting timer escalates after the SLA (T+1) | `action`, `makerId`, `checkerId`, `evidenceRef` | Rule set `pay-repair-actions` (actions allowed per case state and amount, second checker above a threshold) |
 
 **The `reservations` variable.** The parent does not copy ids into a record. Each stage output (`limit`, `reserve`, `screen`) is already persisted by its output mapping. An object expression in a call input does not build a map in engine 1.0.0: it arrives as text. A flat path per id works, but a path to an id that was never set fails the step with `INPUT_VARIABLE_MISSING`, which would fail the compensation call exactly when it is needed (spike W80, [result](spikes/w80-reservations-input.md)). So the parent has a local step `build-reservations` (no network, no write to the case) that takes the whole stage results as inputs and returns the map of the ids that exist, and the call passes `${instance.reservations}`. The launcher starts each stage result (`limit`, `reserve`, `screen`) as an empty map, so a stage that never ran is not a gap. Because a crash can leave an id unreturned, release by key (section 3.4) stays the safety net.
 
@@ -373,8 +368,8 @@ sequenceDiagram
     alt hub says settled
       HA-->>PAY: SETTLED
       PAY--)PP: settled.v1, outcome SETTLED
-    else hub says rejected, or not found after validUntil
-      HA-->>PAY: REJECTED, or NOT_FOUND with final true
+    else hub says rejected, or not found after validUntil where the hub honours it
+      HA-->>PAY: REJECTED, or NOT_FOUND with final true (never final without the capability)
       PAY--)PP: failed, outcome ABSENT
       rect rgb(255,235,238)
         Note over PP: pay-compensation-v1: release hold, then release counter, each with its own key
@@ -476,15 +471,22 @@ methods:
 serviceLevels:          # ADR-0008: the hub chooses the scheme; was rails
   ONUS:           { enabled: true,  currencies: [SGD], hours: always, nameCheck: true }
   INSTANT:        { enabled: true,  currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 },
-                    hours: always, statusQuery: true, hubStatusTimeout: PT20S }
-  XB_PAYNOW:      { enabled: true,  currencies: [SGD], hours: always, statusQuery: true }
-  SWIFT:          { enabled: true,  currencies: [SGD, USD], hours: sg-banking, statusQuery: true }
+                    hours: always, statusQuery: true, hubStatusTimeout: PT20S, resolutionDeadline: PT30M }
+  XB_PAYNOW:      { enabled: true,  currencies: [SGD], hours: always, statusQuery: true,
+                    hubStatusTimeout: PT60S, resolutionDeadline: PT60M }
+  SWIFT:          { enabled: true,  currencies: [SGD, USD], hours: sg-banking, statusQuery: true,
+                    hubStatusTimeout: P2D, resolutionDeadline: P5D }   # business days
+  # GIRO and HIGH_VALUE: see the payment flow design section 6 rule 7 for defaults
 holds:                  # D-080: thin register in payments; no ledger
   pattern: A            # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait
   expiry: { instant: PT24H }
 closeOfBusiness: { policy: REJECT }   # D-081: hub availability answer, REJECT or QUEUE; stand-in is the bank's
-hubSubmission:
-  validUntil: { instant: PT15M }      # D-083: not found after this is final
+hubSubmission:          # D-083; validUntil is a receipt deadline, not an execution deadline
+  validUntil: { instant: PT15M, xbPaynow: PT15M, swift: executionDateCutOff, giro: executionDateCutOff, highValue: executionDateCutOff }
+  validUntilCapsAtFxQuoteExpiry: true # cross-border: never later than the FX quote's expiry
+  clockSkewGrace: PT60S               # "not found" is read only after validUntil plus this
+  hubPendingDeadline: closeOfBusinessEnd+PT30M   # PDNG (stand-in): replaces the status timer while pending
+  # "not found" is final only if the backend declares honoursValidUntil; otherwise repair
 acl:                    # D-079: one ACL per bank system, backend chosen here
   core:       { service: core-acl,        backend: simulated }   # later: t24, finacle, ...
   paymentHub: { service: payment-hub-acl, backend: simulated }   # later: aci, ...
@@ -498,7 +500,6 @@ processes:
   historyLevel: audit
   retentionDays: 30
   repairSla: P1D
-  coreSyncWait: PT5M
 ```
 
 ### 6.3 Rule sets in the profile
@@ -637,7 +638,7 @@ Every port model is a capability, not a technology (ADR-0002, HEX rules). No arr
 |---|---|---|---|
 | `payment-process` | 2 parents + return handling, 16 subprocesses with `stageEnabled`/`SKIPPED` toggle contract, 16 rule sets (`pay-duplicate-check`), step handlers, `ScreeningPort` and `FraudPort`, rail capability and payment-type read models, `attempts` and `reservations` on the case, stage timeouts, scheduled payment wait timer, profile `historyLevel` and daily partitioning | `GET /process/v1/payments/{id}` returns `stage` and the order status read through from `payments`; `GET /process/v1/payments/{id}/trace`; inbound starts from events | Consumes `payments.inbound-credit.received.v1`, `payments.order.*.v1` only (D-082; `ledger.core-sync.*.v1` dropped, D-080), `payments.rail-capability.activated.v1` |
 | `payments` | Atomic limit counters per type; duplicate payment fingerprint check; controls (kill switch, operator block applied at once and approved afterwards, lapsing); rail capability registry; `RailPort` per adapter; `ProxyDirectoryPort`; biller settlement mode (on-us or FAST); inbound credit record; status enquiry; `pacs.004` return application and four-eyes `camt.056` recall; scheduled payment store and due trigger; minimal recon of executions against the FAST cycle report; MAS Notice 626 AML monitoring feed | `POST /api/v1/limit-reservations` and `:release` (by id or by key), with an expiry sweep; `POST /api/v1/payment-orders:duplicate-check`; step handlers `create-order`, `reject-order`, `complete-order` and the `payment.authorised` endpoint; `GET /api/v1/payment-controls/{partyId}`; `GET /api/v1/proxy-lookups/{lookupId}`; `GET /api/v1/fast-participants/{bankCode}`; `GET`, `POST /api/v1/rail-capabilities` with maker-checker; `POST /api/v1/payment-orders/{id}:status-enquiry` and `:recall`; `POST /api/v1/inbound-credits/{id}:accept` and `:reject`; scheduled order endpoints | `payments.order.{status-unknown,expired,authorisation-requested,scheduled,returned}.v1`, `payments.inbound-credit.{received,accepted,rejected}.v1`, `payments.rail-capability.activated.v1`, `payments.control.*.v1`, `payments.aml-monitoring.v1` |
-| `ledger` (**dropped, D-080**; nothing below is built for the digital bank. Hold expiry, freeze holds and Money Lock requests move to the register in `payments` calling `core-acl`; the rest is parked for model F) | Hold expiry with sweep and extend; freeze hold type; Money Lock tranches; posting schemes per rail (`RETURN_CLEARING`); suspense (A-1910, L-2910); core sync state and `queryPosting`; close-of-business policy per tenant (`REJECT` or `STAND_IN` with catch-up sync); minimal and `camt.053` statement recon (sub-ledger to core, hold and suspense ageing) | `GET /api/v1/accounts/{id}/facts` (status, product, restrictions, masked name, money-lock exclusion); `POST /api/v1/accounts/{id}/money-locks` and four-eyes release; `POST /api/v1/holds/{id}:extend`; release by key; `POST /api/v1/postings` with `postingScheme`; `POST /api/v1/recon/statements`; `GET /api/v1/recon/breaks` | `ledger.hold.expired.v1`, `ledger.posting.suspended.v1` |
+| `ledger` (**dropped, D-080**; nothing below is built for the digital bank. Hold expiry and Money Lock requests move to the register (sanctions freezes are the hub's and core's) in `payments` calling `core-acl`; the rest is parked for model F) | Hold expiry with sweep and extend; freeze hold type; Money Lock tranches; posting schemes per rail (`RETURN_CLEARING`); suspense (A-1910, L-2910); core sync state and `queryPosting`; close-of-business policy per tenant (`REJECT` or `STAND_IN` with catch-up sync); minimal and `camt.053` statement recon (sub-ledger to core, hold and suspense ageing) | `GET /api/v1/accounts/{id}/facts` (status, product, restrictions, masked name, money-lock exclusion); `POST /api/v1/accounts/{id}/money-locks` and four-eyes release; `POST /api/v1/holds/{id}:extend`; release by key; `POST /api/v1/postings` with `postingScheme`; `POST /api/v1/recon/statements`; `GET /api/v1/recon/breaks` | `ledger.hold.expired.v1`, `ledger.posting.suspended.v1` |
 | `customer` | Party eligibility facts (status, KYC, restriction flag, segment); account relationships and mandates; payee facts (added at, third party); alerts module with `NotificationPort`; high-risk activity alerts to old and new contacts; 24x7 scam and dispute report case store with 21-business-day SLA timer | `GET /api/v1/parties/{id}/payment-facts`; `GET /api/v1/parties/{id}/account-relationships/{accountId}`; `GET /api/v1/payees/{id}/facts`; `POST /api/v1/alerts`; `POST /api/v1/disputes` | `customer.alert.{sent,failed}.v1`, `customer.contact.changed.v1`, `customer.dispute.opened.v1` |
 | `iam` | Device binding facts for cooling-off | `GET /api/v1/parties/{id}/devices/{deviceId}/facts` (activated at) | `iam.device.activated.v1` (alerts) |
 | `payment-hub-acl` (replaces `rail-fast`, ADR-0008) | Submit, status query, cancel, recall request, proxy lookup and name, FX quote, availability; hub events for acknowledged, accepted, pending, sent, settled, rejected, returned, recall answered and credit received; `validUntil` on submit (D-083); inbox, message log and outbox. No scheme messages: `pacs.*` and `camt.*` stay in the bank's hub | `POST /hub/v1/payment-orders`, `GET /hub/v1/payment-orders/{endToEndId}`, `:cancel`, `:recall`, `POST /hub/v1/proxy-lookups`, `POST /hub/v1/fx-quotes`, `GET /hub/v1/availability` | `payment-hub.payment.{acknowledged,accepted,pending,sent,settled,rejected,returned}.v1`, `payment-hub.recall.answered.v1`, `payment-hub.credit.received.v1` |
@@ -664,7 +665,7 @@ All provider-side contracts run in the one slim Java leg per pull request (fast 
 
 ## 11. Work breakdown for the delivery lead
 
-> **Re-plan after ADR-0008 (8 Dec 2026).** Obsolete for the digital bank (the bank's hub does them): W38a, W38b, W40, W41a, W41b, W41c, W42 (SGQR decode moves to `payments`; PayNow lookup goes through the hub), W44, W57, W63, W64, W66, W67a, W67b, W67c, W78a, W81a, W81b, W107a, W108a, W109. Dropped with the Ledger (D-077, decided by D-080; Money Lock W103a becomes a core lien request through `payments` and `core-acl`): W45, W46, W47, W48b, W48c, W49, W65, W68, W78c, W99, W103a, W106a, W106b. Changed: W05 (canonical order in `payment-hub-acl.yaml`), W35a, W35b, W88 (service-level capability record instead of the rail registry), W36 (`PaymentHubPort` instead of `RailPort`), W37 (`pay-hub-routing`), W43 (submit command and hub outcome events), W61b and W61c (repair retry is a new hub submission after a known reject; no pacs.004 or suspense actions), W69 (status matching with the hub instead of the FAST cycle report), W107b (apply the hub's return event; no return-clearing posting), W108b (recall request to the hub). New items for the delivery lead to create: the hub ACL contract and test kit, the hub simulator, `pay-hub-submit-v1`, the hub event consumer in `payments`, and the status matching job. The table below is kept as written on 28 Nov 2026 for traceability.
+> **Re-plan after ADR-0008 (8 Dec 2026).** Obsolete for the digital bank (the bank's hub does them): W38a, W38b, W40, W41a, W41b, W41c, W42 (SGQR decode moves to `payments`; PayNow lookup goes through the hub), W44, W57, W63, W64, W66, W67a, W67b, W67c, W78a, W81a, W81b, W107a, W108a, W109. Dropped with the Ledger (D-077, decided by D-080; Money Lock W103a becomes a core lien request through `payments` and `core-acl`): W45, W46, W47, W48b, W48c, W49, W65, W68, W78c, W99, W103a, W106a, W106b. Changed: W05 (canonical order in `payment-hub-acl.yaml`), W35a, W35b, W88 (service-level capability record instead of the rail registry), W36 (`PaymentHubPort` instead of `RailPort`), W37 (`pay-hub-routing`), W43 (submit command and hub outcome events), W61b and W61c (no retry into the hub submission stage: a payment is submitted once, ever, clarification of D-082; repair releases, resolves with hub evidence or raises a case to the bank; no pacs.004 or suspense actions; W61c becomes the "no resubmission" test of section 4), W69 (status matching with the hub instead of the FAST cycle report), W107b (apply the hub's return event; no return-clearing posting), W108b (recall request to the hub). New items for the delivery lead to create: the hub ACL contract and test kit, the hub simulator, `pay-hub-submit-v1`, the hub event consumer in `payments`, and the status matching job. The table below is kept as written on 28 Nov 2026 for traceability.
 
 Each id is one issue, sized for about one day of one engineer. "Needs" lists the ids that must merge first. An id with a letter (`W16a`) was split so that each part touches one service. The last column is the slice. Slices are built in order, and the work inside a slice runs in parallel.
 
@@ -807,8 +808,8 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W59 | Subprocess pay-unknown-outcome-v1 | payment-process | W01, W32, W58 | 3 |
 | W60 | Rule sets pay-unknown-resolution and repair actions | payment-process | none | 3 |
 | W61a | Subprocess pay-repair-v1: maker and checker tasks, SLA escalation timer, outcomes | payment-process | W01, W60 | 3 |
-| W61b | pay-repair-v1 actions: release hold, force complete, return, write to suspense, and `RETRY_STAGE` with the occurrence bump of section 4 | payment-process | W61a, W56, W58 | 3 |
-| W61c | Repair retry test: rejected execute, retry, second pacs.008 with a new message id and the same uetr; the old key still replays the rejection | payment-process | W61b, W44 | 3 |
+| W61b | pay-repair-v1 actions (**changed 9 Dec 2026**): release, mark resolved with hub evidence, raise a case to the bank, and `RETRY_STAGE` into `pay-funds-reservation-v1` only, with the occurrence bump of section 4. Was: force complete, return, write to suspense and retry of any stage | payment-process | W61a, W56, W58 | 3 |
+| W61c | **Rewritten 9 Dec 2026 (clarification of D-082):** no-resubmission test: a hub reject, then a repair item, offers no retry of the hub submission; the submit key still replays the rejection; a funds-reservation retry runs with a new occurrence. Was: a repair retry sending a second pacs.008 | payment-process | W61b, W44 | 3 |
 | W62 | Repair queue and four-eyes actions in back office | backoffice-bff | W61a | 3 |
 | W85 | Process trace API `GET /process/v1/payments/{id}/trace`: case, children by business key, order status, rule decisions | payment-process | W03a, W06a | 3 |
 | W86 | Back-office trace page `GET /v1/payments/{id}/trace` (the Q4 default and the only cockpit link) | backoffice-bff | W85 | 3 |
@@ -885,8 +886,8 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W104 | Schema-governed AML transaction monitoring event feed `payments.aml-monitoring.v1` (MAS Notice 626) on every terminal and hold state change | payments | W03b | 6 |
 | W105a | 24x7 scam and dispute report API (`POST /api/v1/disputes`) with optional immediate kill-switch trigger and 21-business-day SLA timer | customer | W19 | 6 |
 | W105b | Dispute and scam report queue and investigation status in back office | backoffice-bff | W105a | 6 |
-| W106a | 24x7 Stand-In mode during Core Close-of-Business (`policy: STAND_IN`, `standInLimit` reservation against sub-ledger shadow balance, and automatic catch-up core sync when COB ends) | ledger | W33, W47 | 6 |
-| W106b | Route `STAND_IN_HELD` in `pay-funds-reservation-v1` and `pay-posting-v1` to `pay-core-sync-v1` catch-up when core reopens | payment-process | W34, W49, W106a | 6 |
+| W106a | **Dropped (D-080, D-081): stand-in is the bank's.** Was: 24x7 Stand-In mode during Core Close-of-Business (`policy: STAND_IN`, `standInLimit` reservation against sub-ledger shadow balance, and automatic catch-up core sync when COB ends) | ledger | W33, W47 | 6 |
+| W106b | **Dropped (D-080, D-081).** Was: route `STAND_IN_HELD` in `pay-funds-reservation-v1` and `pay-posting-v1` to `pay-core-sync-v1` catch-up when core reopens | payment-process | W34, W49, W106a | 6 |
 | W107a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: `payment-hub.payment.returned.v1` event.** Was: Inbound `pacs.004` return message ingestion and `rail.credit-transfer.returned.v1` event | payment-hub-acl (was rail-fast) | W41b | 6 |
 | W107b | Apply inbound `pacs.004` return (`COMPLETED` to `RETURNED`), trigger return-clearing posting (`L-2930` to `L-2020`) and customer notification | payments | W45, W107a | 6 |
 | W108a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: `:recall` request and `payment-hub.recall.answered.v1`.** Was: Outbound `camt.056` recall request and `camt.029` recall answer endpoint and events | payment-hub-acl (was rail-fast) | W41a | 6 |

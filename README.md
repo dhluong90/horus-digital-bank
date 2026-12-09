@@ -4,7 +4,7 @@ A digital banking channel for a licensed bank, decoupled from the bank's core an
 
 ## What it is
 
-- **Four layers.** Edge (thin gateway), Experience (one BFF per channel, web and PWA first), Process (stateful journeys as BPMN on the HORUS Process Engine, decisions in the HORUS Rule Engine) and System (domain services and the two ACLs, `core-acl` and `payment-hub-acl`; the Ledger is paused and under review). Calls go downward only.
+- **Four layers.** Edge (thin gateway), Experience (one BFF per channel, web and PWA first), Process (stateful journeys as BPMN on the HORUS Process Engine, decisions in the HORUS Rule Engine) and System (domain services and the two ACLs, `core-acl` and `payment-hub-acl`; the Ledger leaves the digital bank by D-080, and `services/ledger` stays only as the POC path until `core-acl` replaces it). Calls go downward only.
 - **One configurable payment process.** Every payment runs the same `payment-order` process. Differences between payment types are rule sets, changed by bank staff under maker-checker with no release.
 - **Singapore payments first.** The MVP covers an own-account transfer, PayNow over FAST, and bill payment, on the `simulated` backends of the two ACLs (a stateful test core and payment hub, with PayNow lookup) and a mock biller registry. The demo bank is Harbour Bank.
 - **Decoupled from the core and the hub.** Payments go to the bank's payment hub through `payment-hub-acl`; balances and earmarks come from the core through `core-acl`. Each ACL speaks the HORUS contract inside and has one backend per bank system outside (`simulated` for dev, tests and demos; for example `t24` or `aci` when a bank arrives). A different core or hub means a different backend, not a different process.
