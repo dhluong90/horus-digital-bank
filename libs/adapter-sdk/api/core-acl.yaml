@@ -36,7 +36,7 @@ paths:
       description: Status, restrictions, balance and available balance (balance less active holds and liens) and the core business date.
       security:
         - oidc:
-            - core:read
+            - svc:core-acl.read
       parameters:
         - $ref: '#/components/parameters/AccountId'
       responses:
@@ -72,7 +72,7 @@ paths:
         and places nothing. `reference` is the payment id and is how the caller finds the hold after a timeout.
       security:
         - oidc:
-            - core:write
+            - svc:core-acl.write
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -132,7 +132,7 @@ paths:
         may retry the place call with the same key.
       security:
         - oidc:
-            - core:read
+            - svc:core-acl.read
       parameters:
         - name: reference
           in: query
@@ -183,7 +183,7 @@ paths:
         has moved, and the caller must not treat the payment as failed.
       security:
         - oidc:
-            - core:write
+            - svc:core-acl.write
       parameters:
         - $ref: '#/components/parameters/HoldId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -224,8 +224,8 @@ components:
         clientCredentials:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            core:read: Read accounts and holds
-            core:write: Place and release holds
+            svc:core-acl.read: Read accounts and holds
+            svc:core-acl.write: Place and release holds
   headers:
     IdempotencyReplayed:
       description: true when the answer is the stored answer of an earlier call with the same key.
