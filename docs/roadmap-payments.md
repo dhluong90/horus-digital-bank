@@ -1,6 +1,6 @@
 # Roadmap: Payments goal
 
-_Status: approved by the product owner on 9 Dec 2026 (D-085 to D-096). Author: Mai (product manager). Estimates are AI-team days at today's measured rate; the product owner's review time is outside them. Tiến creates the issues for M0 and M1 now and each later milestone one milestone ahead. An and Kiến review and approve every payments pull request (D-096). Re-planned on 9 Dec 2026 after the simulator check found nine gaps (D-097, section 4a); the estimate of about 21 days (range 18 to 23.5) was accepted by the product owner on 11 Dec 2026 (D-097), including four design-gap issues added to M1 (#369 to #372)._
+_Status: approved by the product owner on 9 Dec 2026 (D-085 to D-096). Author: Mai (product manager). Estimates are AI-team days at today's measured rate; the product owner's review time is outside them. Tiến creates the issues for M0 and M1 now and each later milestone one milestone ahead. An and Kiến review and approve every payments pull request (D-096). Re-planned on 9 Dec 2026 after the simulator check found nine gaps (D-097, section 4a); the estimate of about 21 days (range 18 to 23.5) was accepted by the product owner on 11 Dec 2026 (D-097), including four design-gap issues added to M1 (#369 to #372); #363 and #364 were added to M1 after An's review of the re-plan, with no change to the total._
 
 ## 1. The goal
 
@@ -47,7 +47,7 @@ Each milestone is a vertical slice that runs end to end against the simulated ba
 | # | Milestone | Outcome and what the demo shows | Days |
 |---|---|---|---|
 | M0 | Payments: One Standard Order Through the Hub | Payment Order v2 (Kiến, in progress): one contract, creditor as account, proxy, biller or overseas, payment type as a profile code, ADR-0008 states. `payments` wired to both ACLs (#274, #277), `bank-a` profile cleaned of `rail-fast` and ledger stages, smoke fixed (#278). Demo: an own transfer settles through the simulated hub; a lost status is recovered by query, never resubmitted | 1.5 |
-| M1 | Transfers: Pay Anyone in Singapore | Pay by account, PayNow proxy with name check, and SGQR, plus payees with first-payment step-up. Demo: three payment types run the same process; only the profile differs. Added by D-097: #369 to #372 (customer routes, Harbour Bank name, name check codes, step-up) | 2 (4.85 re-planned) |
+| M1 | Transfers: Pay Anyone in Singapore | Pay by account, PayNow proxy with name check, and SGQR, plus payees with first-payment step-up. Demo: three payment types run the same process; only the profile differs. Added by D-097: #369 to #372 (customer routes, Harbour Bank name, name check codes, step-up), #363 (CI: pin actions to SHAs, about 0.1 day) and #364 (proxy lookup abuse controls, already counted inside #292; must land before #292 and #293 ship, An's condition) | 2 (4.85 re-planned) |
 | M2 | Controls: Limits and Scam Protection That Hold | Limits per type with maker-checker, step-up, cooling-off, duplicate warning, scam scoring, kill switch, operator block, Money Lock as a core lien. Demo: a limit changed by maker-checker stops the next payment; Money Lock refuses a transfer from locked funds | 2 |
 | M3 | Payments: Pay Bills and Pay Later | Bill payment, scheduled and recurring payments with checks re-run on the day and an optional channel hold, cancel. Demo: a scheduled payment runs at a simulated date and is refused because the limit changed in between | 1.5 |
 | M4 | Status: Customers Always Know Where Money Is | Status push with "checking" and hub pending, recall request, returns, inbound credit alerts, receipt, history from the core. Demo: a payment is returned by the hub and the customer sees it and is alerted | 1.5 |
@@ -110,10 +110,11 @@ Decided on 9 Dec 2026 as recommended (PR #266). DB-Q-03, 04, 05 and 11 do not to
 |---|---|---|---|---|
 | PayNow proxy registration, NRIC seed, live directory | #346 | M1 | #292, #295 | 0.25 (the rest is inside D-094) |
 | Core liens: place, release, list | #347 | M2 | #306 | 0 (already inside #306) |
-| Hub and core share one balance | #348 | M2 | #306, #309, #320, #322 | 0.5 |
+| Hub and core share one balance (built without #347; independent of it) | #348 | M2 | #306, #309, #320, #322 | 0.5 |
 | GIRO mandates and eDDA calls, events, simulator | #350 | M3 | #313, #314, #341 | 0.25 (the rest is inside D-095) |
 | Core account entries with paging | #349 | M4 | #322 | 0.25 |
 | Simulated inbound credit | #275 | M4 | #321, #341 | 0 (already in M4) |
+| Demo setup: turn on the shared simulator balance (needs #348, #275, #347) | #373 | M2 | #309, #320, #322 | small, not counted |
 | Hub daily order status report | #351 | M5 | #330 | 0.25 |
 | Firm FX quotes and cross-border seeds | #352 | M6 | #333, #334, #335, #341 | 0.5 |
 | Simulator clock and overseas tracking | #353 | M6 | #336 | 0.5 |
@@ -146,11 +147,16 @@ flowchart LR
   M1 --> M2["M2 Limits and scam"]:::client
   M2 --> M5["M5 Repair, trace, match"]:::obs
   M5 --> M7["M7 Acceptance"]:::external
-  G347["Core liens #347"]:::obs --> G348["One balance #348"]:::obs
+  G347["Core liens #347"]:::obs --> M2
+  G348["One balance #348"]:::obs
   G348 --> M2
   G348 --> M4["M4 Status"]:::client
   G349["Core entries #349"]:::obs --> M4
   G275["Inbound credit #275"]:::obs --> M4
+  G347 --> G373["Demo setup #373"]:::obs
+  G348 --> G373
+  G275 --> G373
+  G373 --> M2
   G351["Hub daily report #351"]:::obs --> M5
   G352["FX quotes #352"]:::obs --> M6["M6 Overseas"]:::client
   G353["Clock and tracking #353"]:::obs --> M6
@@ -163,6 +169,8 @@ flowchart LR
 ```
 
 **Kill criterion 3 is measured on M1's original issues** (#291 to #294 and #296 to #298): the lane, #295, #355 and #191 are counted apart, so the rate check still compares like with like.
+
+**M1 additions after An's review (11 Dec 2026).** #363 (pin CI actions to SHAs, about 0.1 day, inside the rounding of the estimate) and #364 (proxy lookup abuse controls, already counted inside #292's work) are on the M1 milestone. #364 must land before #292 and #293 ship. The 21-day total is unchanged.
 
 **Decided by the product owner on 11 Dec 2026: option 1, extended.** He accepted the re-plan and the four design-gap issues Tiến added to M1: #369 (Payments BFF: customer routes for lookup, payees, PayNow), #370 (show the account name for Harbour Bank), #371 (name check timeout and unavailable codes) and #372 (customer step-up challenge and verify), about 1.6 days. #203 stays in M2. The 24x7 scam report and case queue (#208, #209) were not asked for and stay in the backlog. Original text follows.
 
