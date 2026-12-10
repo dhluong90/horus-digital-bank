@@ -98,6 +98,9 @@ public class OrderV2Service implements OrderV2UseCase {
         if (kind == null || !CREDITOR_KINDS.contains(kind.toString())) {
             throw ProblemException.validation("creditor.kind", "must be one of " + CREDITOR_KINDS);
         }
+        if (policy.nameCheckRequired(c.paymentType()) && !"PROXY".equals(kind)) {
+            throw new NameCheckRequired(); // a type that needs a name check pays only a PROXY creditor backed by a lookup
+        }
         if ("ACCOUNT".equals(kind) && blank(c.creditor().get("accountNumber"))) {
             throw ProblemException.validation("creditor.accountNumber", "is required for an ACCOUNT creditor");
         }
@@ -134,6 +137,9 @@ public class OrderV2Service implements OrderV2UseCase {
             throw new IllegalStateException("PROXY creditors need the proxy lookups");
         }
         ProxyLookup lookup = lookups.requireUsable(c.tenantId(), id.toString(), c.partyId(), nameCheck, false);
+        if (store.proxyLookupUsed(c.tenantId(), lookup.lookupId())) {
+            throw new ProxyLookupMismatch(); // one lookup backs one order; the unique index on pay_order is the backstop
+        }
         Object method = c.creditor().get("method");
         Object value = c.creditor().get("value");
         if (c.creditor().get("qrPayload") != null
@@ -232,9 +238,7 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View submitToHub(String tenantId, String paymentId, String key, String correlationId) {
-        PaymentOrderV2 before = load(tenantId, paymentId);
-        Route route = before.submission() == null ? route(before) : null;
-        PaymentOrderV2 claimed = tx.inTransaction(() -> {
+        Claim claim = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             SubmissionV2 s = order.submission();
             if (s != null) {
@@ -253,18 +257,19 @@ public class OrderV2Service implements OrderV2UseCase {
             } catch (IllegalTransition e) {
                 throw conflict(e.getMessage());
             }
+            Route route = route(order); // after the state check, so a state error is not hidden behind a missing lookup
             try {
                 limits.pinForSubmission(tenantId, order.limitReservationId(), paymentId);
             } catch (LimitReservationLapsed e) {
                 throw conflict(e.getMessage());
             }
             store.update(next);
-            return next;
+            return new Claim(next, route);
         });
-        if (claimed == null) {
+        if (claim == null) {
             return get(tenantId, paymentId);
         }
-        SubmitOutcome outcome = hub.submit(tenantId, instruction(claimed, route == null ? route(claimed) : route));
+        SubmitOutcome outcome = hub.submit(tenantId, instruction(claim.order(), claim.route()));
         View result = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             Instant now = clock.instant();
@@ -391,6 +396,10 @@ public class OrderV2Service implements OrderV2UseCase {
 
     /** Where the hub sends the money: the order's own creditor, or for PROXY the destination its lookup keeps (#292). */
     private record Route(String kind, String accountNumber, String bankCode, String name, String proxyLookupId) {
+    }
+
+    /** The order claimed for submission and where it goes, both read in the claim's transaction. */
+    private record Claim(PaymentOrderV2 order, Route route) {
     }
 
     /**

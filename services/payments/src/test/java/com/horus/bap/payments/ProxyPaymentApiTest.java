@@ -262,4 +262,44 @@ class ProxyPaymentApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content(p2p("C-1001", "", "").replace(",\"proxyLookupId\":\"\"", "")))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("NAME_CHECK_REQUIRED"));
     }
+
+    /**
+     * An SG_P2P order (profile nameCheck: REQUIRED) to a creditor that is not a PROXY skips the lookup, so it would skip the
+     * name check: Tan Wei Ming's SGD 50.00 to an account at DBS, to SP Services as a biller, or overseas to India answers
+     * 422 NAME_CHECK_REQUIRED and stores nothing.
+     */
+    @Test
+    void anSgP2pOrderToAnyOtherCreditorKindIsRefusedWithoutTheNameCheck() throws Exception {
+        String account = "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"7171998877\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Tan Wei Ming\"}";
+        String biller = "{\"kind\":\"BILLER\",\"billerCode\":\"SPSERVICES\",\"billReference\":\"8812345678\"}";
+        String overseas = "{\"kind\":\"OVERSEAS\",\"route\":\"SWIFT\",\"country\":\"IN\",\"beneficiary\":{\"name\":\"Priya Nair\"},"
+                + "\"fxQuoteRef\":\"fxq-1\"}";
+        int n = 0;
+        for (String creditor : java.util.List.of(account, biller, overseas)) {
+            String body = p2p("C-1001", "x", "")
+                    .replaceFirst("\"creditor\":\\{[^}]*}", "\"creditor\":" + java.util.regex.Matcher.quoteReplacement(creditor));
+            assertThat(body).contains(creditor);
+            mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "k" + n++)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                    .andExpect(jsonPath("$.code").value("NAME_CHECK_REQUIRED"));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isZero();
+        verify(hub, never()).submit(anyString(), any());
+    }
+
+    /** One name check backs one order: a second order of Tan Wei Ming that quotes the same lookup is refused. */
+    @Test
+    void oneLookupBacksOneOrder() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("r1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        createOrder(p2p("C-1001", id, "")).andExpect(status().isCreated());
+
+        String second = p2p("C-1001", id, "").replace(P1, "pmt_01JD00000000000000000000X2").replace(E2E, "E2E01JD00000000000000000000X2");
+        mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "c2")
+                        .contentType(MediaType.APPLICATION_JSON).content(second))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
 }

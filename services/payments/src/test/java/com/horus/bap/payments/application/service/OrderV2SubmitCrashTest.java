@@ -169,6 +169,12 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public boolean proxyLookupUsed(String tenantId, String proxyLookupId) {
+            return rows.values().stream().anyMatch(o -> o.tenantId().equals(tenantId) && "PROXY".equals(o.creditorKind())
+                    && proxyLookupId.equals(o.creditorField("proxyLookupId")));
+        }
+
+        @Override
         public Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId) {
             return find(tenantId, paymentId);
         }
