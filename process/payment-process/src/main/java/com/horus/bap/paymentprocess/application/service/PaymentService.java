@@ -15,7 +15,6 @@ import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -50,11 +49,10 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     public PaymentCase start(StartPayment c) {
         PaymentTypeCatalog.Settings type = types.find(c.paymentType()).orElseThrow(
                 () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "This payment type is not active."));
-        List<OwnedAccount> owned = accounts.accountsOf(c.tenantId(), c.customerId());
-        OwnedAccount debtor = owned.stream().filter(a -> a.accountId().equals(c.debtorAccountId())).findFirst()
+        OwnedAccount debtor = accounts.ownedAccount(c.tenantId(), c.customerId(), c.debtorAccountId())
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
         PaymentCase created = switch (type.creditor()) {
-            case OWN_ACCOUNT -> toOwnAccount(c, owned);
+            case OWN_ACCOUNT -> toOwnAccount(c);
             case OTHER_BANK_ACCOUNT -> toOtherBank(c);
         };
         if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
@@ -66,11 +64,11 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         return created;
     }
 
-    private PaymentCase toOwnAccount(StartPayment c, List<OwnedAccount> owned) {
+    private PaymentCase toOwnAccount(StartPayment c) {
         if (isBlank(c.creditorAccountId()) || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays one of your accounts: send creditorAccountId only.");
         }
-        if (owned.stream().noneMatch(a -> a.accountId().equals(c.creditorAccountId()))) {
+        if (accounts.ownedAccount(c.tenantId(), c.customerId(), c.creditorAccountId()).isEmpty()) {
             throw new PaymentFailure("ACCOUNT_NOT_OWNED", "An own transfer goes to one of your own accounts.");
         }
         if (c.debtorAccountId().equals(c.creditorAccountId())) {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.2.0
+  version: 0.3.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -52,8 +52,8 @@ paths:
               satishInternal:
                 value:
                   paymentType: INTERNAL_TRANSFER
-                  debtorAccountId: acc_01JZ0000000000000000000001
-                  creditorAccountId: acc_01JZ0000000000000000000002
+                  debtorAccountId: 100-200001-1
+                  creditorAccountId: 100-200002-9
                   instructedAmount:
                     currency: SGD
                     amountMinor: 20000
@@ -63,7 +63,7 @@ paths:
                 summary: Satish pays SGD 120.00 to an account at DBS; the name is the one he typed
                 value:
                   paymentType: SG_FAST_ACCOUNT
-                  debtorAccountId: acc_01JZ0000000000000000000001
+                  debtorAccountId: 100-200001-1
                   creditorAccount:
                     accountNumber: '0123456789'
                     bankCode: DBSSSGSG
@@ -145,8 +145,8 @@ paths:
                     paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
                     status: REJECTED
                     paymentType: INTERNAL_TRANSFER
-                    debtorAccountId: acc_01JZ0000000000000000000001
-                    creditorAccountId: acc_01JZ0000000000000000000002
+                    debtorAccountId: 100-200001-1
+                    creditorAccountId: 100-200002-9
                     instructedAmount:
                       currency: SGD
                       amountMinor: 350000
@@ -344,10 +344,10 @@ components:
           $ref: '#/components/schemas/PaymentType'
         debtorAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         creditorAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
           description: Another account of the customer at this bank.
         creditorAccount:
           $ref: '#/components/schemas/CreditorAccount'

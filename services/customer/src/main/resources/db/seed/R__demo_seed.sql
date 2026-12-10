@@ -1,5 +1,6 @@
 -- Demo seed (tenant bank-a). Repeatable and idempotent (W91a).
--- Account ids match services/ledger/src/main/resources/db/seed/R__demo_seed.sql.
+-- Account ids are the core's (#393): the same as acl.core.simulated.accounts in adapters/core-acl application.yml,
+-- where each account's customerId is the party below.
 
 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel, mobile, email) VALUES
   ('bank-a', 'C-1001', 'Satish Kumar',    'ACTIVE',    'CURRENT', 'PRESTIGE',   false, 'PWA', '+6591234567', 'satish@example.com'),
@@ -17,18 +18,20 @@ ON CONFLICT (tenant_id, party_id) DO UPDATE SET
   email      = EXCLUDED.email;
 
 INSERT INTO cus_account_relationship (tenant_id, party_id, account_id, relationship_type, mandate_type, can_debit) VALUES
-  ('bank-a', 'C-1001', 'acc_01JD00000000000000000000A1', 'OWNER', 'SINGLE', true),
-  ('bank-a', 'C-1001', 'acc_01JD00000000000000000000A2', 'OWNER', 'SINGLE', true),
-  ('bank-a', 'C-1002', 'acc_01JD00000000000000000000R1', 'OWNER', 'SINGLE', true),
-  ('bank-a', 'C-1002', 'acc_01JD00000000000000000000R2', 'OWNER', 'SINGLE', true)
+  ('bank-a', 'C-1001', '100-200001-1', 'OWNER', 'SINGLE', true),
+  ('bank-a', 'C-1001', '100-200002-9', 'OWNER', 'SINGLE', true),
+  ('bank-a', 'C-1002', '100-300001-5', 'OWNER', 'SINGLE', true),
+  ('bank-a', 'C-1002', '100-300002-3', 'OWNER', 'SINGLE', true),
+  ('bank-a', 'C-1003', '100-300003-1', 'OWNER', 'SINGLE', true),
+  ('bank-a', 'C-1004', '100-300004-9', 'OWNER', 'SINGLE', true)
 ON CONFLICT (tenant_id, party_id, account_id) DO UPDATE SET
   relationship_type = EXCLUDED.relationship_type,
   mandate_type      = EXCLUDED.mandate_type,
   can_debit         = EXCLUDED.can_debit;
 
 INSERT INTO cus_payee (tenant_id, payee_id, party_id, name, account_id, bank_code, proxy_type, proxy_value, third_party, added_at) VALUES
-  ('bank-a', 'pye_01JD0000000000000000000001', 'C-1001', 'Rohan Nair (Everyday)', 'acc_01JD00000000000000000000R1', 'HORUSSGSG', NULL, NULL, true, '2026-10-01T00:00:00Z'),
-  ('bank-a', 'pye_01JD0000000000000000000002', 'C-1001', 'Satish Savings',        'acc_01JD00000000000000000000A2', 'HORUSSGSG', NULL, NULL, false, '2026-10-01T00:00:00Z'),
+  ('bank-a', 'pye_01JD0000000000000000000001', 'C-1001', 'Rohan Nair (Everyday)', '100-300001-5', 'HORUSSGSG', NULL, NULL, true, '2026-10-01T00:00:00Z'),
+  ('bank-a', 'pye_01JD0000000000000000000002', 'C-1001', 'Satish Savings',        '100-200002-9', 'HORUSSGSG', NULL, NULL, false, '2026-10-01T00:00:00Z'),
   ('bank-a', 'pye_01JD0000000000000000000003', 'C-1001', 'Tan Wei Ming (PayNow)', '7171-998877-01',               'DBSSSGSG', 'PAYNOW_MOBILE', '+6591112222', true, '2026-11-28T00:00:00Z'),
   ('bank-a', 'pye_01JD0000000000000000000004', 'C-1002', 'SP Services Ltd',       'SP-UTIL-001',                  'HORUSSGSG', NULL, NULL, true, '2026-09-15T00:00:00Z')
 ON CONFLICT (tenant_id, payee_id) DO UPDATE SET

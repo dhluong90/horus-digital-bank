@@ -98,8 +98,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    AccountDirectory accountDirectory(DownstreamProperties props, ServiceTokenProvider tokens) {
-        return new RestAccountDirectory(RestClient.builder(), props, tokens);
+    AccountDirectory accountDirectory(AccountFactsGateway accountFacts) {
+        return new RestAccountDirectory(accountFacts);
     }
 
     @Bean

@@ -22,8 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
 @AutoConfigureStubRunner(ids = "com.horus.bap:payment-process:+:stubs", stubsMode = StubsMode.CLASSPATH)
 class PaymentProcessContractTest {
 
-    static final String EVERYDAY = "acc_01JD00000000000000000000A1";
-    static final String SAVINGS = "acc_01JD00000000000000000000A2";
+    static final String EVERYDAY = "100-200001-1";
+    static final String SAVINGS = "100-200002-9";
 
     @Configuration
     static class Empty {

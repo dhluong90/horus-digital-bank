@@ -68,7 +68,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                 return Optional.empty();
             }
             Instant now = clock.instant();
-            return Optional.of(new CoreAccount(a.id, a.currency, a.status, List.copyOf(a.restrictions),
+            return Optional.of(new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, List.copyOf(a.restrictions),
                     Money.ofMinor(a.currency, a.balanceMinor), Money.ofMinor(a.currency, c.available(a, now)), businessDate()));
         }
     }
@@ -231,7 +231,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             if (a == null) {
                 throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + ".");
             }
-            return new CoreAccount(a.id, a.currency, a.status, List.copyOf(a.restrictions), Money.ofMinor(a.currency, a.balanceMinor),
+            return new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, List.copyOf(a.restrictions), Money.ofMinor(a.currency, a.balanceMinor),
                     Money.ofMinor(a.currency, c.available(a, clock.instant())), businessDate());
         }
     }
@@ -307,6 +307,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
 
     private static final class Acc {
         final String id;
+        final String customerId;
+        final String productCode;
         final String currency;
         String status;
         List<String> restrictions;
@@ -314,6 +316,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
 
         Acc(SimulatedCoreProperties.Account seed) {
             this.id = seed.id();
+            this.customerId = seed.customerId();
+            this.productCode = seed.productCode();
             this.currency = seed.currency();
             this.status = seed.status();
             this.restrictions = new ArrayList<>(seed.restrictions());

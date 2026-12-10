@@ -61,7 +61,7 @@ class OrderV2SubmitCrashTest {
 
     /** Tan Wei Ming's SGD 250.00 own transfer, authorised against limit reservation LIM. */
     PaymentOrderV2 authorised() {
-        PaymentOrderV2 o = PaymentOrderV2.create(TENANT, P1, "OWN_TRANSFER", "C-1001", null, "acc_01JD00000000000000000000A1",
+        PaymentOrderV2 o = PaymentOrderV2.create(TENANT, P1, "OWN_TRANSFER", "C-1001", null, "100-200001-1",
                 Money.ofMinor("SGD", 25_000), Map.of("kind", "ACCOUNT", "accountNumber", "0123456789"), "Savings to current",
                 null, "7c9e6679-7425-40de-944b-e07fc1f90ae7", E2E, null, LocalDate.of(2026, 12, 9), T0);
         o = o.validated("T** W** M***", T0).order();

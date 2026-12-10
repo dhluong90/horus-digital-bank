@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ledger
-  version: 0.1.0
+  version: 0.2.0
   description: 'System domain service: the sub-ledger beside the bank core (ADR-0004, model E). The core owns customer balances and holds; the
     ledger
 
@@ -721,7 +721,7 @@ components:
       description: Account id, type-prefixed ULID.
       schema:
         type: string
-        pattern: ^acc_[0-9A-Z]{26}$
+        pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
     HoldId:
       name: holdId
       in: path
@@ -903,7 +903,7 @@ components:
           pattern: ^pmt_[0-9A-Z]{26}$
         accountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         amount:
           $ref: '#/components/schemas/Money'
         expiresAt:
@@ -1100,7 +1100,7 @@ components:
       properties:
         creditAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         scheme:
           type: string
           pattern: ^[A-Z0-9_]+$
@@ -1120,10 +1120,10 @@ components:
           pattern: ^[A-Z0-9_]+$
         debitAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         creditAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         amount:
           $ref: '#/components/schemas/Money'
     PostingSchemeRequest:

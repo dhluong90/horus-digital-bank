@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: customer-bff
-  version: 0.1.0
+  version: 0.2.0
   description: 'Channel shell BFF of the customer channel (service catalogue 2.2). Serves the PWA bundle and owns sign-in, the session,
 
     accounts and balances, and every customer path no journey BFF claims. Payments are in `payments-bff`.
@@ -104,7 +104,7 @@ paths:
                   value:
                     displayName: Satish
                     accounts:
-                    - accountId: acc_01JZ0000000000000000000001
+                    - accountId: 100-200001-1
                       name: Everyday
                       maskedNumber: '0001'
                       balance:
@@ -113,7 +113,7 @@ paths:
                       availableBalance:
                         currency: SGD
                         amountMinor: 500000
-                    - accountId: acc_01JZ0000000000000000000002
+                    - accountId: 100-200002-9
                       name: Savings
                       maskedNumber: '0002'
                       balance:
@@ -267,7 +267,7 @@ components:
       properties:
         accountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         name:
           type: string
           example: Everyday

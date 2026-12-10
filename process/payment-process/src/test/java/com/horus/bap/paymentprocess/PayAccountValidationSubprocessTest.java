@@ -45,7 +45,6 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class PayAccountValidationSubprocessTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
-    static final HttpServer LEDGER_SERVER;
     static final HttpServer CUSTOMER_SERVER;
     static final HttpServer PAYMENTS_SERVER;
     static final AtomicInteger DOWNSTREAM_CALLS = new AtomicInteger();
@@ -53,10 +52,10 @@ class PayAccountValidationSubprocessTest {
     static final Map<String, String> DYNAMIC_ACCOUNTS = new ConcurrentHashMap<>();
     static final Map<String, String> DYNAMIC_RELATIONSHIPS = new ConcurrentHashMap<>();
 
-    private static final String A1 = "acc_01JD00000000000000000000A1";
-    private static final String A2 = "acc_01JD00000000000000000000A2";
-    private static final String R1 = "acc_01JD00000000000000000000R1";
-    private static final String X1 = "acc_01JD00000000000000000000X1";
+    private static final String A1 = "100-200001-1";
+    private static final String A2 = "100-200002-9";
+    private static final String R1 = "100-300001-5";
+    private static final String X1 = "100-300004-9";
     private static final String CLOSED = "acc_CLOSED";
     private static final String DORMANT = "acc_DORMANT";
     private static final String USD = "acc_USD";
@@ -79,8 +78,9 @@ class PayAccountValidationSubprocessTest {
     static {
         POSTGRES.start();
         try {
-            LEDGER_SERVER = HttpServer.create(new InetSocketAddress(0), 0);
-            LEDGER_SERVER.createContext("/api/v1/accounts/", exchange -> {
+            // payments serves the account facts it reads from the core through core-acl (D-080).
+            PAYMENTS_SERVER = HttpServer.create(new InetSocketAddress(0), 0);
+            PAYMENTS_SERVER.createContext("/api/v1/accounts/", exchange -> {
                 DOWNSTREAM_CALLS.incrementAndGet();
                 String path = exchange.getRequestURI().getPath();
                 String accountId = path.substring("/api/v1/accounts/".length(), path.length() - "/facts".length());
@@ -91,8 +91,6 @@ class PayAccountValidationSubprocessTest {
                 }
                 sendJson(exchange, status, json);
             });
-            LEDGER_SERVER.start();
-
             CUSTOMER_SERVER = HttpServer.create(new InetSocketAddress(0), 0);
             CUSTOMER_SERVER.createContext("/api/v1/parties/", exchange -> {
                 DOWNSTREAM_CALLS.incrementAndGet();
@@ -115,7 +113,6 @@ class PayAccountValidationSubprocessTest {
             });
             CUSTOMER_SERVER.start();
 
-            PAYMENTS_SERVER = HttpServer.create(new InetSocketAddress(0), 0);
             PAYMENTS_SERVER.createContext("/api/v1/proxy-lookups/", exchange -> {
                 DOWNSTREAM_CALLS.incrementAndGet();
                 PROXY_CONFIRM_CALLS.incrementAndGet();
@@ -182,7 +179,6 @@ class PayAccountValidationSubprocessTest {
 
     @AfterAll
     static void stopServers() {
-        LEDGER_SERVER.stop(0);
         CUSTOMER_SERVER.stop(0);
         PAYMENTS_SERVER.stop(0);
     }
@@ -192,8 +188,6 @@ class PayAccountValidationSubprocessTest {
         r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=payment_process");
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
-        r.add("payment-process.downstream.ledger-url",
-                () -> "http://localhost:" + LEDGER_SERVER.getAddress().getPort());
         r.add("payment-process.downstream.customer-url",
                 () -> "http://localhost:" + CUSTOMER_SERVER.getAddress().getPort());
         r.add("payment-process.downstream.payments-url",
