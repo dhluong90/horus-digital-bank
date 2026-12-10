@@ -40,6 +40,8 @@ Every backend maps its hub's or core's codes to one canonical HORUS code and pas
 
 **No tipping-off.** Every backend table maps sanctions, regulatory and fraud codes (`RR04`, sanctions holds, `FRAD`, `FR01`, and any vendor code with that meaning) to `REGULATORY_REASON` or `FRAUD_SUSPECTED`, and the notification rule set shows both only as the generic `PAYMENT_BLOCKED` text, as `pay-screening-v1` already does. A new vendor code of that kind is never mapped to a specific text.
 
+Proxy registration codes (`/hub/v1/proxy-registrations`, all HORUS codes with no ISO 20022 source): `PROXY_ALREADY_REGISTERED` (422, the proxy is already linked at this bank), `PROXY_REGISTERED_AT_OTHER_BANK` (422, the proxy is linked at another participant; the customer removes it there first, and the other bank is not named), `PROXY_NOT_OWNED` (422, the registration belongs to another customer) and `PROXY_REGISTRATION_NOT_FOUND` (404).
+
 Recall reasons sent on `POST /hub/v1/payment-orders/{endToEndId}:recall` are the camt.056 codes `DUPL`, `FRAD`, `TECH`, `CUST`, `AC03` and `AM09`; answers come back with the canonical code above.
 
 ## 2. Capability matrix
@@ -59,7 +61,7 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 | 8 | Money Lock lien with a release restriction | core | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) | Yes (later operation) |
 | 9 | Reason codes | hub, core | Maps vendor codes in a backend table (section 1); unknown codes become `UNMAPPED` and are logged | None | ISO 20022 codes, mapped by the same table |
 | 10 | Recall request | hub | None | Recall (DBK-F-052) | Yes; accepted and rejected answers are control settings |
-| 11 | Proxy lookup | hub | None | PayNow by proxy, cross-border proxy payments | Yes; seeded directory |
+| 11 | Proxy lookup and registration (register, list and remove a customer's own MOBILE, NRIC or UEN) | hub | None | PayNow by proxy, cross-border proxy payments; PayNow registration (DBK #295) | Yes; a live directory per tenant, seeded with MOBILE, UEN and NRIC entries at other banks; registration and removal change what lookups answer, and a control call renames an entry (#346) |
 | 12 | Return events | hub | Polls returns where the hub offers an extract | Return notifications (customer still sees the credit in the core) | Yes |
 
 ## 3. Controls of the `simulated` backends

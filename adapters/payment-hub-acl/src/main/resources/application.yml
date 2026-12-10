@@ -73,7 +73,11 @@ acl:
         token-uri: ${ACL_SIMULATOR_CORE_LINK_TOKEN_URI:}
         client-id: ${ACL_SIMULATOR_CORE_LINK_CLIENT_ID:acl-demo}
         client-secret: ${ACL_SIMULATOR_CORE_LINK_CLIENT_SECRET:}
+      own-bank-code: HORUSSGSG
+      # Seeded entries are held at other banks. Satish's own mobile (+6591234567) is left free so he can register it (#295).
+      # Every seeded proxy is synthetic test data; NRIC S1234567D is a made-up number with a valid check letter, not a real person's.
       proxies:
-        - { type: MOBILE, value: "+6591234567", masked-name: "T** M** L**", bank-code: DBSSSGSG }
+        - { type: MOBILE, value: "+6591112222", masked-name: "T** W** M***", bank-code: DBSSSGSG }
         - { type: MOBILE, value: "+6598765432", masked-name: "P***** S***", bank-code: OCBCSGSG }
         - { type: UEN, value: "201912345K", masked-name: "H**** C**** P** L**", bank-code: UOVBSGSG }
+        - { type: NRIC, value: "S1234567D", masked-name: "L** K** H**", bank-code: UOVBSGSG }

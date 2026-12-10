@@ -47,7 +47,7 @@ class SharedBalanceTest {
 
     static SimulatedHubProperties props() {
         return new SimulatedHubProperties(false, null, null, null, Duration.ofMillis(20), Duration.ofMillis(200),
-                Duration.ofMillis(20), null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null));
+                Duration.ofMillis(20), null, null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null));
     }
 
     java.util.function.Supplier<HubInbound> inbound() {
@@ -159,7 +159,7 @@ class SharedBalanceTest {
 
     @Test
     void theLinkIsOffByDefault() {
-        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null);
+        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null);
         assertThat(defaults.controlEnabled()).isFalse();
         assertThat(defaults.coreLink().enabled()).isFalse();
     }
