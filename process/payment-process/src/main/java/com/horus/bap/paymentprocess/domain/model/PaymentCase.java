@@ -165,6 +165,16 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                 creditorBankCode, creditorName);
     }
 
+    /** The creditor account number and the typed name appear masked only, so a case never prints them in a log. */
+    @Override
+    public String toString() {
+        String creditor = creditorBankCode == null ? creditorAccountId : ExternalCreditor.maskAccountNumber(creditorAccountId);
+        return "PaymentCase[tenantId=" + tenantId + ", paymentId=" + paymentId + ", paymentType=" + paymentType + ", status=" + status
+                + ", stage=" + stage + ", debtorAccountId=" + debtorAccountId + ", creditorAccountId=" + creditor + ", creditorBankCode="
+                + creditorBankCode + ", creditorName=" + (creditorName == null ? null : ExternalCreditor.maskName(creditorName))
+                + ", amount=" + amount + ", reasonCode=" + reasonCode + "]";
+    }
+
     private void requirePending() {
         if (isFinished()) {
             throw new IllegalStateException("payment " + paymentId + " is " + status);

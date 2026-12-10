@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import java.time.Instant;
 
 /**
@@ -26,6 +27,14 @@ public interface OrdersV2Gateway {
         public NewOrder withEndToEndId(String id) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode,
                     creditorName, amount, remittance, id, uetr);
+        }
+
+        /** Names and account numbers appear masked only, so an order never prints them in a log. */
+        @Override
+        public String toString() {
+            return "NewOrder[paymentId=" + paymentId + ", paymentType=" + paymentType + ", debtorAccountId=" + debtorAccountId
+                    + ", creditorAccountNumber=" + ExternalCreditor.maskAccountNumber(creditorAccountNumber) + ", creditorBankCode="
+                    + creditorBankCode + ", amount=" + amount + ", uetr=" + uetr + "]";
         }
     }
 

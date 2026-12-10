@@ -141,7 +141,10 @@ class OtherBankPaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(done.get("paymentType").asString()).isEqualTo("SG_FAST_ACCOUNT");
         assertThat(done.at("/creditorAccount/bankCode").asString()).isEqualTo("DBSSSGSG");
-        assertThat(done.at("/creditorAccount/accountNumber").asString()).isEqualTo("0123456789");
+        // A case read shows the typed name and the other bank's account number masked only.
+        assertThat(done.at("/creditorAccount/accountNumberMasked").asString()).isEqualTo("***6789");
+        assertThat(done.at("/creditorAccount/nameMasked").asString()).isEqualTo("L*** M*** L***");
+        assertThat(done.toString()).doesNotContain("0123456789", "Lim Mei Ling");
         assertThat(done.has("creditorAccountId")).isFalse();
         mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
 
@@ -216,8 +219,72 @@ class OtherBankPaymentFlowTest {
     @Test
     void aTypeThatIsNotConfiguredIsInactive() throws Exception {
         String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_P2P");
-        mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-p2p")
+        MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-p2p")
                         .contentType(MediaType.APPLICATION_JSON).content(p2p))
-                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE"));
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE")).andReturn();
+        // The refusal does not echo what the caller sent as the type.
+        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_P2P");
+    }
+
+    private static String toDbs(String accountNumber, String bankCode, String name, String remittance, String endToEndId) {
+        return "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"creditorAccount\":{\"accountNumber\":" + json(accountNumber) + ",\"bankCode\":" + json(bankCode)
+                + ",\"name\":" + json(name) + "},\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":12000},"
+                + "\"remittanceInformation\":{\"unstructured\":" + json(remittance) + "}"
+                + (endToEndId == null ? "" : ",\"endToEndId\":" + json(endToEndId)) + "}";
+    }
+
+    private static String json(String s) {
+        StringBuilder sb = new StringBuilder("\"");
+        for (char ch : s.toCharArray()) {
+            if (ch == '"' || ch == '\\') {
+                sb.append('\\').append(ch);
+            } else if (ch < 0x20) {
+                sb.append(String.format("\\u%04x", (int) ch));
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.append('"').toString();
+    }
+
+    private void assertRefused(String key, String body, String field) throws Exception {
+        MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.violations[0].field").value("creditorAccount." + field)).andReturn();
+        assertThat(r.getResponse().getContentAsString()).doesNotContain("Mallory");
+    }
+
+    @Test
+    void theTypedAccountIsBoundedAndHasNoControlCharactersBeforeAnythingIsStored() throws Exception {
+        String name141 = "Lim Mei Ling " + "a".repeat(128);
+        assertRefused("k-name-141", toDbs("0123456789", "DBSSSGSG", name141, "Dinner", null), "name");
+        assertRefused("k-name-lf", toDbs("0123456789", "DBSSSGSG", "Lim Mei Ling\nMallory", "Dinner", null), "name");
+        assertRefused("k-name-cr", toDbs("0123456789", "DBSSSGSG", "Lim Mei Ling\r", "Dinner", null), "name");
+        assertRefused("k-name-tab", toDbs("0123456789", "DBSSSGSG", "Lim\tMei Ling", "Dinner", null), "name");
+        assertRefused("k-name-blank", toDbs("0123456789", "DBSSSGSG", "   ", "Dinner", null), "name");
+        assertRefused("k-acct-35", toDbs("1".repeat(35), "DBSSSGSG", "Lim Mei Ling", "Dinner", null), "accountNumber");
+        assertRefused("k-acct-dash", toDbs("012-345678-9", "DBSSSGSG", "Lim Mei Ling", "Dinner", null), "accountNumber");
+        assertRefused("k-bank-12", toDbs("0123456789", "DBSSSGSGXXXX", "Lim Mei Ling", "Dinner", null), "bankCode");
+        assertRefused("k-bank-lf", toDbs("0123456789", "DBSS\nSGSG", "Lim Mei Ling", "Dinner", null), "bankCode");
+        assertThat(downstream.calls).doesNotContain("createOrder");
+
+        // At the limits it is accepted: a 140-character name, a 34-character account and an 11-character bank code.
+        String name140 = "Lim Mei Ling " + "a".repeat(127);
+        MvcResult ok = start("k-at-limits", toDbs("1".repeat(34), "DBSSSGSGXXX", "  " + name140 + "  ", "Dinner", null));
+        assertThat(ok.getResponse().getStatus()).isEqualTo(202);
+    }
+
+    @Test
+    void aSeparatorInsideAFieldDoesNotMakeTwoRequestsLookTheSame() throws Exception {
+        // Joined with "|", both bodies would read "...|Dinner|E2E|X|...". The second is a different request.
+        MvcResult first = start("k-fingerprint", toDbs("0123456789", "DBSSSGSG", "Lim Mei Ling", "Dinner|E2E", "X"));
+        assertThat(first.getResponse().getStatus()).isEqualTo(202);
+        assertThat(start("k-fingerprint", toDbs("0123456789", "DBSSSGSG", "Lim Mei Ling", "Dinner", "E2E|X")).getResponse().getStatus())
+                .isEqualTo(422);
+        // Spaces around the typed name are removed before the fingerprint, as before storing: this is the same request.
+        assertThat(start("k-fingerprint", toDbs("0123456789", "DBSSSGSG", " Lim Mei Ling ", "Dinner|E2E", "X")).getResponse().getStatus())
+                .isEqualTo(200);
     }
 }

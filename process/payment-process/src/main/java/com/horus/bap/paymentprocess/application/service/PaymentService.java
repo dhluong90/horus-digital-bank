@@ -8,7 +8,7 @@ import com.horus.bap.paymentprocess.application.port.out.AccountDirectory.OwnedA
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
-import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.OtherBankAccount;
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
@@ -49,7 +49,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     @Override
     public PaymentCase start(StartPayment c) {
         PaymentTypeCatalog.Settings type = types.find(c.paymentType()).orElseThrow(
-                () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "Payment type " + c.paymentType() + " is not active."));
+                () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "This payment type is not active."));
         List<OwnedAccount> owned = accounts.accountsOf(c.tenantId(), c.customerId());
         OwnedAccount debtor = owned.stream().filter(a -> a.accountId().equals(c.debtorAccountId())).findFirst()
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
@@ -80,16 +80,18 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
                 c.creditorAccountId(), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 
-    /** The bank code and the account format are checked in the process (pay-account-validation-v1), not here. */
+    /**
+     * The typed values are already bounded and trimmed ({@link ExternalCreditor}). Whether the bank is a FAST participant and
+     * the account number fits its format is checked in the process (pay-account-validation-v1), not here.
+     */
     private PaymentCase toOtherBank(StartPayment c) {
-        OtherBankAccount to = c.creditorAccount();
-        if (c.creditorAccountId() != null || to == null || isBlank(to.accountNumber()) || isBlank(to.bankCode())
-                || isBlank(to.name())) {
+        ExternalCreditor to = c.creditorAccount();
+        if (c.creditorAccountId() != null || to == null) {
             throw new PaymentFailure("VALIDATION_FAILED",
                     "This payment type pays an account at another bank: send creditorAccount with accountNumber, bankCode and name.");
         }
         return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
-                to.accountNumber().trim(), to.bankCode().trim(), to.name().trim(), c.amount(), c.remittanceInformation(),
+                to.accountNumber(), to.bankCode(), to.name(), c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

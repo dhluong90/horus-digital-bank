@@ -268,12 +268,13 @@ components:
   schemas:
     PaymentType:
       type: string
-      enum:
+      x-extensible-enum:
       - INTERNAL_TRANSFER
       - SG_FAST_ACCOUNT
       description: 'Payment type code of the bank profile (ADR-0009). `INTERNAL_TRANSFER`: to another account of the customer here.
         `SG_FAST_ACCOUNT`: to an account at another bank in Singapore. The service accepts only the types it is configured for
-        (`payment-process.payment-types`); any other answers `422 PAYMENT_TYPE_INACTIVE`.'
+        (`payment-process.payment-types`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
+        unknown value as other (AP-05).'
     PaymentState:
       type: string
       enum:
@@ -292,20 +293,44 @@ components:
           type: string
           minLength: 1
           maxLength: 34
-          description: The account number. Its format is checked against the bank's FAST participant record in the process.
+          pattern: ^[A-Za-z0-9]+$
+          description: 'The account number, letters and digits only. Its format is checked
+            against the bank''s FAST participant record in the process.'
           example: '0123456789'
         bankCode:
           type: string
           minLength: 1
           maxLength: 11
-          description: BIC or local clearing code of the creditor's bank, from the FAST participant list.
+          pattern: ^[A-Za-z0-9]+$
+          description: BIC or local clearing code of the creditor's bank, from the FAST participant list. Letters and digits only.
           example: DBSSSGSG
         name:
           type: string
           minLength: 1
           maxLength: 140
-          description: The name the customer typed. It is not checked with the other bank yet, and is shown only masked.
+          description: 'The name the customer typed, in Unicode normal form C. Letters, digits, spaces and . , '' / & ( ) - only;
+            a tab, line break or other control character answers `422 VALIDATION_FAILED`. Leading and trailing spaces are removed.
+            It is not checked with the other bank yet, and a case read returns it only masked.'
           example: Lim Mei Ling
+    CreditorAccountView:
+      type: object
+      description: The account at another bank on a case read. The account number and the typed name are returned masked only.
+      required:
+      - accountNumberMasked
+      - bankCode
+      - nameMasked
+      properties:
+        accountNumberMasked:
+          type: string
+          description: The last four characters of the account number after three stars.
+          example: '***6789'
+        bankCode:
+          type: string
+          example: DBSSSGSG
+        nameMasked:
+          type: string
+          description: The first character of each word of the typed name, each followed by three stars.
+          example: L*** M*** L***
     PaymentCommand:
       type: object
       description: 'Send `creditorAccountId` for `INTERNAL_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination
@@ -417,7 +442,7 @@ components:
           type: string
           description: Present when the customer paid another of their accounts here.
         creditorAccount:
-          $ref: '#/components/schemas/CreditorAccount'
+          $ref: '#/components/schemas/CreditorAccountView'
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:

@@ -18,8 +18,9 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 - It ends COMPLETED when the hub settles it.
 - It ends REJECTED with the hub's reason code (for example `AC04`) and the limit reservation released.
 - An unknown bank code or a bad account format ends it REJECTED with `BANK_CODE_INVALID` or `ACCOUNT_FORMAT_INVALID` before anything is reserved.
-- The typed name is sent to the hub and shown only masked. It is not checked with the other bank yet (#362).
-- Its daily limit is the default rule of `pay-limits` (S$3,000.00) until the rule set gets its own FAST rule.
+- The typed account is checked before anything is stored: account number 1 to 34 letters or digits, bank code 1 to 11 letters or digits, and a name of 1 to 140 characters (letters, digits, spaces and . , ' / & ( ) -, Unicode form C). Anything else answers `422 VALIDATION_FAILED`.
+- The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).
+- Its daily limit is the default rule of `pay-limits` (S$3,000.00). The rule sets still match the older type name `SG_FAST`, so the FAST limit, scam and step-up rules do not apply to it yet (#379).
 
 ## Run locally
 

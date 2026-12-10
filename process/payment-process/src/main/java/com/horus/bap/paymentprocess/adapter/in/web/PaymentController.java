@@ -10,8 +10,9 @@ import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
-import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.OtherBankAccount;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
+import java.nio.charset.StandardCharsets;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -48,16 +49,9 @@ class PaymentController {
         Caller caller = Caller.current();
         String customer = caller.requireCustomer();
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
-        CreditorAccount to = b.creditorAccount();
-        OtherBankAccount creditorAccount = to == null ? null : new OtherBankAccount(to.accountNumber(), to.bankCode(), to.name());
-        // The request fingerprint of the idempotency key; an own-account body keeps its earlier form so stored keys still match.
-        String text = String.join("|", b.paymentType(), b.debtorAccountId(), String.valueOf(b.creditorAccountId()),
-                b.instructedAmount().currency(), String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance),
-                String.valueOf(b.endToEndId()));
-        if (to != null) {
-            text = String.join("|", text, String.valueOf(to.accountNumber()), String.valueOf(to.bankCode()), String.valueOf(to.name()));
-        }
-        Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key, text, 202, Accepted.class,
+        ExternalCreditor creditorAccount = creditor(b.creditorAccount());
+        Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key,
+                fingerprint(b, remittance, creditorAccount), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId()))));
@@ -67,6 +61,43 @@ class PaymentController {
             builder.header("Idempotency-Replayed", "true");
         }
         return builder.body(r.body());
+    }
+
+    /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
+    private static ExternalCreditor creditor(CreditorAccount to) {
+        if (to == null) {
+            return null;
+        }
+        try {
+            return ExternalCreditor.of(to.accountNumber(), to.bankCode(), to.name());
+        } catch (ExternalCreditor.Invalid e) {
+            throw ProblemException.validation("creditorAccount." + e.field(), e.getMessage());
+        }
+    }
+
+    /**
+     * The request fingerprint of the idempotency key. An own-account body keeps its earlier "|"-joined form, so keys stored
+     * before this release still match. A body with an account at another bank uses length-prefixed fields over the stored
+     * (trimmed) values, so no field value can be read as part of another.
+     */
+    private static String fingerprint(PaymentCommand b, String remittance, ExternalCreditor to) {
+        if (to == null) {
+            return String.join("|", b.paymentType(), b.debtorAccountId(), String.valueOf(b.creditorAccountId()),
+                    b.instructedAmount().currency(), String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance),
+                    String.valueOf(b.endToEndId()));
+        }
+        StringBuilder sb = new StringBuilder("v2");
+        for (String field : new String[] {b.paymentType(), b.debtorAccountId(), b.creditorAccountId(), b.instructedAmount().currency(),
+                String.valueOf(b.instructedAmount().amountMinor()), remittance, b.endToEndId(), to.accountNumber(), to.bankCode(),
+                to.name()}) {
+            sb.append(';');
+            if (field == null) {
+                sb.append("-1:");
+            } else {
+                sb.append(field.getBytes(StandardCharsets.UTF_8).length).append(':').append(field);
+            }
+        }
+        return sb.toString();
     }
 
     @GetMapping("/{paymentId}")
