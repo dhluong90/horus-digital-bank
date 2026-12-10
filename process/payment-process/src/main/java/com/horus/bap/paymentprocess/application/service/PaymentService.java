@@ -13,7 +13,6 @@ import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -44,10 +43,9 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
 
     @Override
     public PaymentCase start(StartPayment c) {
-        List<OwnedAccount> owned = accounts.accountsOf(c.tenantId(), c.customerId());
-        OwnedAccount debtor = owned.stream().filter(a -> a.accountId().equals(c.debtorAccountId())).findFirst()
+        OwnedAccount debtor = accounts.ownedAccount(c.tenantId(), c.customerId(), c.debtorAccountId())
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
-        if (owned.stream().noneMatch(a -> a.accountId().equals(c.creditorAccountId()))) {
+        if (accounts.ownedAccount(c.tenantId(), c.customerId(), c.creditorAccountId()).isEmpty()) {
             throw new PaymentFailure("ACCOUNT_NOT_OWNED", "An own transfer goes to one of your own accounts.");
         }
         if (c.debtorAccountId().equals(c.creditorAccountId())) {

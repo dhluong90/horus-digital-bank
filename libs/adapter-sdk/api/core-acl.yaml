@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: core-acl API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     The HORUS contract of `core-acl`, the anti-corruption layer to the bank's core (D-079, ADR-0008).
     Every backend of `core-acl` (`simulated` first, later one per core family such as `t24` or `finacle`)
@@ -33,7 +33,7 @@ paths:
       tags:
         - accounts
       summary: Read a core account
-      description: Status, restrictions, balance and available balance (balance less active holds and liens) and the core business date.
+      description: Owner, product, status, restrictions, balance and available balance (balance less active holds and liens) and the core business date.
       security:
         - oidc:
             - svc:core-acl.read
@@ -320,6 +320,16 @@ components:
         accountId:
           type: string
           example: 100-200001-1
+        customerId:
+          type: string
+          maxLength: 64
+          description: The owner as the core knows it (CIF). The channel uses it to check that an account is the signed-in customer's.
+          example: C-1001
+        productCode:
+          type: string
+          maxLength: 32
+          description: The core product of the account, for example EVERYDAY or SAVINGS. Payment rules allow or refuse a product per payment type.
+          example: EVERYDAY
         currency:
           type: string
           pattern: ^[A-Z]{3}$

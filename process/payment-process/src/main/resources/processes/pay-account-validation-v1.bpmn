@@ -12,7 +12,7 @@
     <bpmn:serviceTask id="mark-skipped" name="Stage disabled" horus:handler="subprocess.skipped" horus:resultVariable="result"/>
     <bpmn:endEvent id="end-skipped" name="Validation skipped"/>
 
-    <bpmn:serviceTask id="fetch-debit-facts" name="Fetch debit account facts" horus:mode="remote" horus:handler="ledger.debitAccountFacts" horus:resultVariable="debitFacts">
+    <bpmn:serviceTask id="fetch-debit-facts" name="Fetch debit account facts" horus:mode="remote" horus:handler="payments.debitAccountFacts" horus:resultVariable="debitFacts">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="occurrence" value="${instance.occurrence}"/>
@@ -82,8 +82,8 @@
 
     <bpmn:exclusiveGateway id="scope-gw" name="Validation scope?" default="flow-scope-full"/>
 
-    <bpmn:exclusiveGateway id="recheck-method-gw" name="Recheck creditor in ledger?" default="flow-recheck-non-ledger"/>
-    <bpmn:serviceTask id="fetch-recheck-credit-facts" name="Re-fetch creditor account facts" horus:mode="remote" horus:handler="ledger.creditAccountFacts" horus:resultVariable="creditFacts">
+    <bpmn:exclusiveGateway id="recheck-method-gw" name="Recheck creditor in the core?" default="flow-recheck-non-ledger"/>
+    <bpmn:serviceTask id="fetch-recheck-credit-facts" name="Re-fetch creditor account facts" horus:mode="remote" horus:handler="payments.creditAccountFacts" horus:resultVariable="creditFacts">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="occurrence" value="${instance.occurrence}"/>
@@ -217,7 +217,7 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
-    <bpmn:serviceTask id="fetch-credit-facts" name="Fetch creditor account facts" horus:mode="remote" horus:handler="ledger.creditAccountFacts" horus:resultVariable="creditFacts">
+    <bpmn:serviceTask id="fetch-credit-facts" name="Fetch creditor account facts" horus:mode="remote" horus:handler="payments.creditAccountFacts" horus:resultVariable="creditFacts">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="occurrence" value="${instance.occurrence}"/>

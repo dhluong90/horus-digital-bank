@@ -58,8 +58,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     }
 
     @Override
-    public List<OwnedAccount> accountsOf(String tenantId, String customerId) {
-        return List.of(new OwnedAccount(EVERYDAY, "SGD"), new OwnedAccount(SAVINGS, "SGD"));
+    public Optional<OwnedAccount> ownedAccount(String tenantId, String customerId, String accountId) {
+        return EVERYDAY.equals(accountId) || SAVINGS.equals(accountId) ? Optional.of(new OwnedAccount(accountId, "SGD"))
+                : Optional.empty();
     }
 
     @Override

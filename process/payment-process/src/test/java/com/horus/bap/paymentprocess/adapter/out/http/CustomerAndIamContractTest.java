@@ -39,7 +39,7 @@ class CustomerAndIamContractTest {
 
     private RestCustomerGateway customerGateway() {
         DownstreamProperties props = new DownstreamProperties(
-                "http://unused", "http://unused", "http://localhost:" + customerPort,
+                "http://unused", "http://localhost:" + customerPort,
                 null, "services", null, Duration.ofSeconds(2), Duration.ofSeconds(5));
         return new RestCustomerGateway(RestClient.builder(), props,
                 new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC()));

@@ -7,6 +7,8 @@ import com.horus.bap.payments.application.service.BillerNotFound;
 import com.horus.bap.payments.application.service.BlockNotFound;
 import com.horus.bap.payments.application.service.BlockStateConflict;
 import com.horus.bap.payments.application.service.ControlVersionConflict;
+import com.horus.bap.payments.application.port.out.CoreAccounts.CoreUnavailable;
+import com.horus.bap.payments.application.service.AccountNotFound;
 import com.horus.bap.payments.application.service.FastParticipantNotFound;
 import com.horus.bap.payments.application.service.FourEyesViolation;
 import com.horus.bap.payments.application.service.LimitExceeded;
@@ -88,6 +90,16 @@ class OrderErrors {
     @ExceptionHandler(FastParticipantNotFound.class)
     ResponseEntity<ProblemBody> fastParticipantNotFound(FastParticipantNotFound e, HttpServletRequest r) {
         return problems.problem(ProblemException.notFound("FAST_PARTICIPANT_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(AccountNotFound.class)
+    ResponseEntity<ProblemBody> accountNotFound(AccountNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("ACCOUNT_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(CoreUnavailable.class)
+    ResponseEntity<ProblemBody> coreUnavailable(CoreUnavailable e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unavailable("CORE_UNAVAILABLE", "The bank's core did not answer; try again."), r);
     }
 
     @ExceptionHandler(BillerNotFound.class)

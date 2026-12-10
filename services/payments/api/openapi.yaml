@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.3.0
+  version: 0.4.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` only, with a service token
 
     (client `services`). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -32,6 +32,8 @@ tags:
   description: 'Deprecated: scheme participants belong to the bank''s payment hub (ADR-0008).'
 - name: billers
   description: Registered billers and their ONUS or FAST settlement configuration.
+- name: accounts
+  description: Account facts read from the bank's core through core-acl (D-080).
 paths:
   /api/v1/payment-orders:
     post:
@@ -1777,6 +1779,38 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - FAST_PARTICIPANT_NOT_FOUND
+  /api/v1/accounts/{accountId}/facts:
+    get:
+      operationId: getAccountFacts
+      tags:
+      - accounts
+      summary: Read the facts of a core account
+      description: Owner, product, currency, status and restrictions of an account, read from the bank's core through core-acl in the
+        caller's tenant. Used by payment-process to validate the accounts of a payment. No balance is returned.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CoreAccountId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The account facts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountFacts'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
   /api/v1/billers:
     get:
       operationId: listBillers
@@ -1848,6 +1882,15 @@ components:
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
   parameters:
+    CoreAccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Core account id as the core knows it, for example 100-200001-1.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 34
     PaymentId:
       name: paymentId
       in: path
@@ -2743,6 +2786,42 @@ components:
           type: boolean
           const: false
           description: Always false when `amount` is present; the client shows the amount read-only.
+    AccountFacts:
+      type: object
+      required:
+      - accountId
+      - currency
+      - status
+      - restrictions
+      properties:
+        accountId:
+          type: string
+          example: 100-200001-1
+        partyId:
+          type:
+          - string
+          - 'null'
+          description: The owner as the core knows it (CIF). payment-process checks it against the signed-in customer.
+          example: C-1001
+        productCode:
+          type:
+          - string
+          - 'null'
+          description: The core product, for example EVERYDAY or SAVINGS.
+          example: EVERYDAY
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        status:
+          type: string
+          description: ACTIVE, DORMANT, RESTRICTED or CLOSED.
+          example: ACTIVE
+        restrictions:
+          type: array
+          items:
+            type: string
+          description: Restrictions the core reports, for example DEBIT_BLOCKED.
     FastParticipant:
       type: object
       required:

@@ -34,7 +34,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /** Verifies local build-reservations step constructs a Map object passed via ${instance.reservations} with zero network calls (W97). */
 @SpringBootTest(properties = {
         "payment-process.downstream.payments-url=http://unused",
-        "payment-process.downstream.ledger-url=http://unused",
+       
         "horus.bpm.processes.jobs.poll-interval=50ms",
         "horus.bpm.processes.definitions.locations[0]=classpath:bpmn-test/test-build-reservations.bpmn",
         "horus.bpm.processes.definitions.locations[1]=classpath:spike/spike-release-map.bpmn",

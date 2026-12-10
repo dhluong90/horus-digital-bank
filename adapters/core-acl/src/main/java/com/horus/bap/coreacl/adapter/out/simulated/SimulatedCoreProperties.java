@@ -32,12 +32,14 @@ public record SimulatedCoreProperties(boolean controlEnabled, Boolean nativeIdem
 
     /**
      * @param id           core account id, for example 100-200001-1
+     * @param customerId   the owner as the core knows it (CIF), for example C-1001
+     * @param productCode  the core product, for example EVERYDAY or SAVINGS
      * @param currency     ISO 4217 code
      * @param balanceMinor ledger balance in minor units
      * @param status       ACTIVE, DORMANT, RESTRICTED or CLOSED
      * @param restrictions DEBIT_BLOCKED, CREDIT_BLOCKED, DIGITAL_DEBIT_BLOCKED, LIEN_PRESENT
      */
-    public record Account(@NotBlank String id, @NotBlank String currency, @NotNull @PositiveOrZero Long balanceMinor,
+    public record Account(@NotBlank String id, String customerId, String productCode, @NotBlank String currency, @NotNull @PositiveOrZero Long balanceMinor,
                           String status, List<String> restrictions) {
 
         public Account {

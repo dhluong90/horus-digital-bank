@@ -1,0 +1,18 @@
+package com.horus.bap.payments.application.port.out;
+
+import com.horus.bap.payments.domain.model.AccountFacts;
+import java.util.Optional;
+
+/** Account reads from the bank's core through {@code core-acl} (D-080). Read only; called outside any transaction. */
+public interface CoreAccounts {
+
+    /** Empty when the core does not know the account in this tenant. Throws {@link CoreUnavailable} when the core cannot answer. */
+    Optional<AccountFacts> facts(String tenantId, String accountId);
+
+    /** The core or {@code core-acl} did not answer, or answered with a server error; a retry may succeed. */
+    final class CoreUnavailable extends RuntimeException {
+        public CoreUnavailable(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
