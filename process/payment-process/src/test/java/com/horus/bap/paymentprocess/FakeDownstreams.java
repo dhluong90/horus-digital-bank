@@ -38,6 +38,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     static final String SAVINGS = "acc_01JD00000000000000000000A2";
 
     final List<String> calls = new ArrayList<>();
+    /** How many times each payment was submitted to the hub, keyed by payment id. */
+    final Map<String, Integer> hubSubmissions = new HashMap<>();
     final Map<String, Object> byKey = new HashMap<>();
     final Map<String, Money> orderAmount = new HashMap<>();
     long everydayBalanceMinor = 500_000;
@@ -48,6 +50,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        hubSubmissions.clear();
         byKey.clear();
         orderAmount.clear();
         everydayBalanceMinor = 500_000;
@@ -208,6 +211,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized OrdersV2Gateway.Order submitToHub(String tenantId, String key, String paymentId) {
         calls.add("submitToHub");
+        hubSubmissions.merge(paymentId, 1, Integer::sum);
         if (hub == Hub.UNAVAILABLE) {
             throw new DownstreamUnavailableException("the payment hub is unavailable; nothing was sent", null);
         }
@@ -227,6 +231,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             default -> o.status = "ROUTED";
         }
         return view(paymentId, o);
+    }
+
+    synchronized int hubSubmissionsOf(String paymentId) {
+        return hubSubmissions.getOrDefault(paymentId, 0);
     }
 
     @Override
