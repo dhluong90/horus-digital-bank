@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.4.0
-  description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` only, with a service token
+  version: 0.5.0
+  description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
-    (client `services`). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
+    (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
 
     Every POST is idempotent on `(tenant, operation, key)` in this service''s database. Publishes `payments.events.v1` through its outbox.
 
@@ -33,7 +33,7 @@ tags:
 - name: billers
   description: Registered billers and their ONUS or FAST settlement configuration.
 - name: accounts
-  description: Account facts read from the bank's core through core-acl (D-080).
+  description: Account facts and balances read from the bank's core through core-acl (D-080, D-098); nothing is stored.
 paths:
   /api/v1/payment-orders:
     post:
@@ -1811,6 +1811,69 @@ paths:
       x-horus-error-codes:
       - ACCOUNT_NOT_FOUND
       - CORE_UNAVAILABLE
+  /api/v1/accounts/balances:query:
+    post:
+      operationId: queryAccountBalances
+      tags:
+      - accounts
+      summary: Read the balances of a customer's core accounts
+      description: Balance and available balance of up to 50 core accounts, read from the bank's core through core-acl on every call in the
+        caller's tenant (D-098). Nothing is stored. An id the core does not know, or whose owner is not `customerId`, is left out of the
+        reply without saying why, so the reply never tells one customer about another's account. When the caller names the customer it
+        acts for (`X-Customer-Id` with `svc:on-behalf`), `customerId` must be that customer. A core that does not answer is
+        `503 CORE_UNAVAILABLE` and no balance is returned, never a stale one. Read only; called by `customer-bff`.
+      x-horus-query: true
+      security:
+      - oidc:
+        - payments:balances-read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BalanceQuery'
+            examples:
+              satish:
+                value:
+                  customerId: C-1001
+                  accountIds:
+                  - 100-200001-1
+                  - 100-200002-9
+      responses:
+        '200':
+          description: The balances of the accounts the customer owns, in the order asked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountBalanceList'
+              examples:
+                satish:
+                  value:
+                    data:
+                    - accountId: 100-200001-1
+                      productCode: EVERYDAY
+                      currency: SGD
+                      balance:
+                        currency: SGD
+                        amountMinor: 500000
+                      available:
+                        currency: SGD
+                        amountMinor: 500000
+                      asOf: '2026-12-11T09:00:00Z'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - CUSTOMER_MISMATCH
+      - CORE_UNAVAILABLE
   /api/v1/billers:
     get:
       operationId: listBillers
@@ -1881,6 +1944,7 @@ components:
             payments:read: Read payments and their status
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
+            payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
     CoreAccountId:
       name: accountId
@@ -2822,6 +2886,69 @@ components:
           items:
             type: string
           description: Restrictions the core reports, for example DEBIT_BLOCKED.
+    BalanceQuery:
+      type: object
+      additionalProperties: false
+      required:
+      - customerId
+      - accountIds
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer (CIF) whose accounts are read; only accounts the core says this customer owns are answered.
+          example: C-1001
+        accountIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 34
+          description: Core account ids, at most 50, so one query is bounded.
+    AccountBalance:
+      type: object
+      required:
+      - accountId
+      - currency
+      - balance
+      - available
+      - asOf
+      properties:
+        accountId:
+          type: string
+          example: 100-200001-1
+        productCode:
+          type:
+          - string
+          - 'null'
+          description: The core product, for example EVERYDAY or SAVINGS; null when the core does not say.
+          example: EVERYDAY
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        balance:
+          $ref: '#/components/schemas/Money'
+        available:
+          $ref: '#/components/schemas/Money'
+        asOf:
+          type: string
+          format: date-time
+          description: When payments read the balance from the core (UTC).
+    AccountBalanceList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/AccountBalance'
     FastParticipant:
       type: object
       required:

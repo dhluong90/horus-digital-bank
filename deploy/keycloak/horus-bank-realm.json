@@ -237,6 +237,27 @@
       ]
     },
     {
+      "name": "svc:payments.balances.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (D-098). The read-only balances query of payments; held by customer-bff-svc only.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payment.start",
       "protocol": "openid-connect",
       "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
@@ -567,7 +588,7 @@
     },
     {
       "clientId": "customer-bff-svc",
-      "name": "customer-bff to ledger (service token)",
+      "name": "customer-bff to customer and payments (service token)",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -592,8 +613,8 @@
       "defaultClientScopes": [
         "profile",
         "roles",
-        "svc:ledger.read",
         "svc:customer.read",
+        "svc:payments.balances.read",
         "svc:on-behalf"
       ],
       "optionalClientScopes": []

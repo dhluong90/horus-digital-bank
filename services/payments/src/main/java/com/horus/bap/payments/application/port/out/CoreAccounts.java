@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.port.out;
 
+import com.horus.bap.payments.domain.model.AccountBalance;
 import com.horus.bap.payments.domain.model.AccountFacts;
 import java.util.Optional;
 
@@ -8,6 +9,12 @@ public interface CoreAccounts {
 
     /** Empty when the core does not know the account in this tenant. Throws {@link CoreUnavailable} when the core cannot answer. */
     Optional<AccountFacts> facts(String tenantId, String accountId);
+
+    /**
+     * The balance and owner of one account as the core reports them, for the balances query (D-098). Empty when the core does
+     * not know the account in this tenant. Throws {@link CoreUnavailable} when the core cannot answer.
+     */
+    Optional<AccountBalance> balance(String tenantId, String accountId);
 
     /** The core or {@code core-acl} did not answer, or answered with a server error; a retry may succeed. */
     final class CoreUnavailable extends RuntimeException {

@@ -13,6 +13,8 @@ public interface CustomerStore {
 
     Optional<AccountRelationship> accountRelationship(String tenantId, String partyId, String accountId);
 
+    List<AccountRelationship> accountRelationshipsOfParty(String tenantId, String partyId);
+
     List<Payee> payeesOfParty(String tenantId, String partyId);
 
     Optional<Payee> payee(String tenantId, String payeeId);

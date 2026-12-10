@@ -2,6 +2,7 @@ package com.horus.bap.customer.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
 import com.horus.bap.customer.adapter.in.web.Dtos.AccountRelationshipDto;
+import com.horus.bap.customer.adapter.in.web.Dtos.AccountRelationshipList;
 import com.horus.bap.customer.adapter.in.web.Dtos.PartyPaymentFactsDto;
 import com.horus.bap.customer.adapter.in.web.Dtos.PayeeDto;
 import com.horus.bap.customer.adapter.in.web.Dtos.PayeeList;
@@ -35,6 +36,14 @@ class PartyController {
     AccountRelationshipDto accountRelationship(@PathVariable String partyId, @PathVariable String accountId) {
         Caller caller = Caller.current();
         return AccountRelationshipDto.of(parties.relationshipOf(caller.tenantId(), partyId, accountId));
+    }
+
+    @GetMapping("/parties/{partyId}/account-relationships")
+    @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
+    AccountRelationshipList accountRelationships(@PathVariable String partyId) {
+        Caller caller = Caller.current();
+        return new AccountRelationshipList(parties.relationshipsOf(caller.tenantId(), partyId).stream()
+                .map(AccountRelationshipDto::of).toList());
     }
 
     @GetMapping("/parties/{partyId}/payees")

@@ -192,6 +192,20 @@ class CustomerApiTest {
     }
 
     @Test
+    void listsThePartysLinkedAccountsInTheTenantOfTheTokenOnly() throws Exception {
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].accountId").value("100-200001-1"))
+                .andExpect(jsonPath("$.data[1].accountId").value("100-200002-9"))
+                .andExpect(jsonPath("$.data[0].linked").value(true));
+
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-b")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
     void demoSeedIsIdempotentAndReadableThroughApi() throws Exception {
         jdbc.sql("TRUNCATE cus_payee, cus_account_relationship, cus_party").update();
         var populator = new ResourceDatabasePopulator(new ClassPathResource("db/seed/R__demo_seed.sql"));

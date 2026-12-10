@@ -18,7 +18,8 @@ import tools.jackson.databind.json.JsonMapper;
 class ServiceOnlyScopeTest {
 
     static final Path REALM = Path.of("../../deploy/keycloak/horus-bank-realm.json");
-    static final List<String> SERVICE_SCOPES = List.of("svc:payments.read", "svc:payments.write", "svc:payments.proxy-record");
+    static final List<String> SERVICE_SCOPES = List.of("svc:payments.read", "svc:payments.write", "svc:payments.proxy-record",
+            "svc:payments.balances.read");
 
     @Test
     void onlyServiceClientsHoldThePaymentsServiceScopes() throws Exception {
@@ -39,6 +40,6 @@ class ServiceOnlyScopeTest {
             assertThat(client.path("directAccessGrantsEnabled").asBoolean(true)).as(id + " has no password grant").isFalse();
             assertThat(client.path("implicitFlowEnabled").asBoolean(false)).as(id + " has no implicit flow").isFalse();
         }
-        assertThat(holders).contains("payment-process-svc");
+        assertThat(holders).contains("payment-process-svc", "customer-bff-svc");
     }
 }

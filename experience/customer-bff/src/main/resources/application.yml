@@ -46,9 +46,20 @@ customer-bff:
     client-id: ${KEYCLOAK_CLIENT_ID:customer-bff}
     # Required: the confidential client secret. Set KEYCLOAK_CLIENT_SECRET in the environment; there is no default.
     client-secret: ${KEYCLOAK_CLIENT_SECRET}
-  ledger:
-    url: ${LEDGER_URL:http://localhost:8083}
-    # The call to the ledger is made with this service's own token, never the customer's.
+  # The account list comes from the customer relationships and the balances from payments, which reads the core (D-098).
+  customer:
+    url: ${CUSTOMER_URL:http://localhost:8086}
+  payments:
+    url: ${PAYMENTS_URL:http://localhost:8082}
+  # Both calls are made with this service's own token, never the customer's (#48).
+  service-auth:
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:customer-bff-svc}
     client-secret: ${SERVICES_CLIENT_SECRET:}
+  # Account names from the core product code; the masked number is the last digits of the core id before its check digit.
+  accounts:
+    product-names:
+      EVERYDAY: Everyday
+      SAVINGS: Savings
+    masked-digits: 4
+    check-digit-suffix: true

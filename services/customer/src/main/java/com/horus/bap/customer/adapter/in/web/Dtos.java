@@ -39,6 +39,9 @@ final class Dtos {
         }
     }
 
+    record AccountRelationshipList(List<AccountRelationshipDto> data) {
+    }
+
     record PayeeDto(String payeeId, String partyId, String name, String accountId, String bankCode,
                     String proxyType, String proxyValue, boolean thirdParty, Instant addedAt) {
         static PayeeDto of(Payee p) {
