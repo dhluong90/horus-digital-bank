@@ -9,6 +9,8 @@ import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.HubRefu
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.OrderStatus;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.SubmitAck;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Availability;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistration;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistrationRequest;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyResolved;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
@@ -165,6 +167,55 @@ final class HubDtos {
         static ProxyLookupDto of(ProxyResolved r) {
             return new ProxyLookupDto(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt());
         }
+    }
+
+    /** Proxy formats a customer can register: E.164 mobile, NRIC/FIN, UEN. */
+    private static final Map<String, Pattern> REGISTRABLE = Map.of(
+            "MOBILE", Pattern.compile("^\\+[1-9][0-9]{7,14}$"),
+            "NRIC", Pattern.compile("^[STFGM][0-9]{7}[A-Z]$", Pattern.CASE_INSENSITIVE),
+            "UEN", Pattern.compile("^[0-9A-Z]{9,10}$", Pattern.CASE_INSENSITIVE));
+
+    record ProxyRegistrationRequestDto(String proxyType, String proxyValue, String customerId, String accountId,
+                                       String accountHolderName) {
+
+        /** Checks the contract's fields and the proxy's format; 400 VALIDATION_FAILED lists every violation. */
+        ProxyRegistrationRequest toDomain() {
+            List<ProblemBody.Violation> v = new ArrayList<>();
+            Pattern format = proxyType == null ? null : REGISTRABLE.get(proxyType);
+            if (format == null) {
+                v.add(new ProblemBody.Violation("proxyType", "INVALID", "must be MOBILE, NRIC or UEN"));
+            } else if (proxyValue == null || !format.matcher(proxyValue.strip()).matches()) {
+                v.add(new ProblemBody.Violation("proxyValue", "INVALID", "is not a valid " + proxyType));
+            }
+            required(v, "customerId", customerId, 64);
+            required(v, "accountId", accountId, 64);
+            required(v, "accountHolderName", accountHolderName, 140);
+            if (!v.isEmpty()) {
+                throw badRequest(v);
+            }
+            return new ProxyRegistrationRequest(proxyType, proxyValue.strip(), customerId, accountId, accountHolderName.strip());
+        }
+    }
+
+    record ProxyRegistrationDto(String registrationId, String proxyType, String proxyValue, String customerId, String accountId,
+                                String maskedName, Instant registeredAt) {
+        static ProxyRegistrationDto of(ProxyRegistration r) {
+            return new ProxyRegistrationDto(r.registrationId(), r.proxyType(), r.proxyValue(), r.customerId(), r.accountId(),
+                    r.maskedName(), r.registeredAt());
+        }
+    }
+
+    record ProxyRegistrationListDto(List<ProxyRegistrationDto> registrations) {
+    }
+
+    /** {@code customerId} on a list or a removal: required, at most 64 characters. */
+    static String customerId(String customerId) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        required(v, "customerId", customerId, 64);
+        if (!v.isEmpty()) {
+            throw badRequest(v);
+        }
+        return customerId;
     }
 
     record ServiceLevelAvailabilityDto(String serviceLevel, String state, boolean acceptsSubmissions, LocalDate businessDate,

@@ -1,5 +1,7 @@
 package com.horus.bap.coreacl.application.port.in;
 
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.coreacl.domain.model.CoreAccount;
 import java.util.List;
 
 /**
@@ -19,6 +21,26 @@ public interface CoreSimulatorControl {
 
     /** Sets an account's status, restrictions and ledger balance; a null leaves it unchanged. */
     void account(String tenantId, String accountId, String status, List<String> restrictions, Long balanceMinor);
+
+    /** The account as the simulated hub reads it for its funds check (#348); not the {@code /core/v1} product read. */
+    CoreAccount view(String tenantId, String accountId);
+
+    /**
+     * Books a debit or a credit that another simulator settled, once per {@code reference} (#348): the simulated hub
+     * books a settled payment with its hub reference and a return with the return reference. A replay of the same
+     * reference and body changes nothing and answers the stored booking; the same reference with another body is a
+     * conflict. A debit naming an active hold consumes that hold in the same step, so the money is not taken twice.
+     */
+    Booking book(String tenantId, String accountId, BookingRequest request);
+
+    /** A booking request. {@code direction} is DEBIT or CREDIT; {@code holdId} only on a debit. */
+    record BookingRequest(String reference, String direction, Money amount, String holdId) {
+    }
+
+    /** A stored booking and the account's balances right after it. {@code replayed} is true for a replay. */
+    record Booking(String reference, String accountId, String direction, Money amount, String holdId, boolean replayed,
+                   Money balance, Money availableBalance) {
+    }
 
     String describe(String tenantId);
 

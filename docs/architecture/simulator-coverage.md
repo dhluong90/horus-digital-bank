@@ -24,11 +24,11 @@ Reading the "Calls" column: `hub:` is `/hub/v1`, `core:` is `/core/v1`, `sim:` i
 | Pay SGD 120 to an account at another bank, settles (#291) | `hub:submitPaymentOrder` (creditor `ACCOUNT`, service level `INSTANT`), then status push; `sim:scriptHubOrder` `SETTLE` | Covered |
 | Hub rejects, or the answer is lost and recovered by query (#291) | `sim:scriptHubOrder` `REJECT_AT_SUBMIT`, `REJECT_AFTER_ACCEPT`, `LOST_STATUS`; `hub:getPaymentOrderStatus` | Covered |
 | Pay a PayNow mobile or UEN after the name check; an unknown number refused (#292) | `hub:lookupProxy` with the seeded `MOBILE` and `UEN` entries; `404 PROXY_NOT_FOUND` | Covered |
-| Pay by NRIC/FIN (#292) | `hub:lookupProxy` `NRIC`; the seeded directory has no NRIC entry | Gap, #346 |
-| The hub's name differs at submit, so `PROXY_LOOKUP_MISMATCH` (#292) | needs the directory to change while running; the directory is fixed configuration | Gap, #346 |
+| Pay by NRIC/FIN (#292) | `hub:lookupProxy` `NRIC`; the seeded directory had no NRIC entry. Now seeded: `S1234567D` | Covered by #346 |
+| The hub's name differs at submit, so `PROXY_LOOKUP_MISMATCH` (#292) | needs the directory to change while running; `sim:setHubProxy` renames an entry | Covered by #346 |
 | Scan an SGQR or PayNow QR carrying a UEN (#293) | decode is in `payments`; then `hub:lookupProxy` `UEN` (seeded `201912345K`) and `hub:submitPaymentOrder` | Covered |
 | Add, rename, delete a payee; step-up on the first payment (#294) | n/a | n/a |
-| Register my mobile, see the directory resolve it, remove it (#295) | no registration call on `payment-hub-acl.yaml` | Gap, #346 |
+| Register my mobile, see the directory resolve it, remove it (#295) | `hub:registerProxy`, `hub:listProxyRegistrations`, `hub:removeProxyRegistration`, then `hub:lookupProxy`; `PROXY_REGISTERED_AT_OTHER_BANK` for a proxy held elsewhere | Covered by #346 |
 | Own transfer (M0) | `hub:submitPaymentOrder`, `core:getCoreAccount` | Covered |
 
 ### M2 Limits and Scam Protection That Hold
@@ -98,7 +98,7 @@ Reading the "Calls" column: `hub:` is `/hub/v1`, `core:` is `/core/v1`, `sim:` i
 
 | Gap | Needed by | Issue |
 |---|---|---|
-| PayNow proxy registration, NRIC seed, directory that can change | M1 (#292, #295) | #346 |
+| PayNow proxy registration, NRIC seed, directory that can change | M1 (#292, #295) | #346 (closed by its pull request) |
 | Core lien (place, release, list) | M2 (#306) | #347 |
 | Hub and core share one balance (funds check, debit on settle, credit on return and inbound) | M2 (#306, #309), M4 (#320, #322) | #348 |
 | Core account entries with paging | M4 (#322) | #349 |
