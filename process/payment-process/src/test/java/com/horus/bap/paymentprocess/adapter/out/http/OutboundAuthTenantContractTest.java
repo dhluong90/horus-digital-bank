@@ -95,7 +95,7 @@ class OutboundAuthTenantContractTest {
             var accounts = new RestAccountDirectory(RestClient.builder(), props, tokens);
             var customers = new RestCustomerGateway(RestClient.builder(), props, tokens);
             var payments = new RestPaymentsGateway(RestClient.builder(), props, tokens);
-            var ledger = new RestLedgerGateway(RestClient.builder(), props, tokens);
+            var accountFacts = new RestAccountFactsGateway(RestClient.builder(), props, tokens);
             var orders = new RestOrdersV2Gateway(RestClient.builder(), props, tokens);
             var steps = new OrderV2StepsService(orders, customers,
                     new OrderV2StepsService.HubWaitPolicy(Duration.ofSeconds(20), 3, Duration.ofMinutes(30)), Clock.systemUTC());
@@ -104,7 +104,7 @@ class OutboundAuthTenantContractTest {
             assertThat(accounts.accountsOf("bank-b", "C-2001")).hasSize(1);
             assertThat(customers.partyFacts("bank-b", "C-2001")).isPresent();
             assertThat(customers.accountRelationship("bank-b", "C-2001", "acc_B1").linked()).isTrue();
-            assertThat(ledger.accountFacts("bank-b", "acc_B1")).isPresent();
+            assertThat(accountFacts.accountFacts("bank-b", "acc_B1")).isPresent();
             assertThat(customers.sendAlert("bank-b", "pmt_1:pay-notify-v1:alert:1",
                     new AlertCommand("C-2001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Sent",
                             Money.ofMinor("SGD", 20000L), "R***", "pmt_1")).alertId()).isEqualTo("alt_1");
