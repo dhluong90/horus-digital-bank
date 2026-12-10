@@ -16,12 +16,21 @@ import java.util.Set;
  * @param holdsAtChannel      true for pattern B: the channel places a hold through core-acl at authorisation (D-080)
  * @param holdTtl             how long a channel hold lives in the core before it expires by itself
  * @param holdReleaseLease    how long one replica owns a hold it is releasing before another may claim it again
+ * @param nameCheckTypes      payment types whose profile says {@code nameCheck: REQUIRED} (#292)
  */
 public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
                             Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
-                            Duration holdReleaseLease) {
+                            Duration holdReleaseLease, Set<String> nameCheckTypes) {
+
+    public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
+                         Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
+                         Duration holdReleaseLease) {
+        this(serviceLevels, inactiveTypes, validUntil, defaultValidUntil, clockSkewGrace, holdsAtChannel, holdTtl, holdReleaseLease,
+                Set.of());
+    }
 
     public OrderV2Policy {
+        nameCheckTypes = Set.copyOf(nameCheckTypes);
         serviceLevels = Map.copyOf(serviceLevels);
         inactiveTypes = Set.copyOf(inactiveTypes);
         validUntil = Map.copyOf(validUntil);
@@ -29,6 +38,10 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
 
     public Optional<String> serviceLevel(String paymentType) {
         return Optional.ofNullable(serviceLevels.get(paymentType));
+    }
+
+    public boolean nameCheckRequired(String paymentType) {
+        return nameCheckTypes.contains(paymentType);
     }
 
     public Duration validUntilFor(String serviceLevel) {

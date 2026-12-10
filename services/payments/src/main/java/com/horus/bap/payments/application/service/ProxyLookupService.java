@@ -1,6 +1,10 @@
 package com.horus.bap.payments.application.service;
 
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
+import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyFound;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyMissing;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyThrottled;
 import com.horus.bap.payments.application.port.out.ProxyLookupBudget;
 import com.horus.bap.payments.application.port.out.ProxyLookupStore;
 import com.horus.bap.payments.domain.model.ProxyLookup;
@@ -18,16 +22,34 @@ public class ProxyLookupService implements ProxyLookupUseCase {
     private final ProxyLookupStore store;
     private final ProxyLookupBudget budget;
     private final ProxyLookupPolicy policy;
+    private final PaymentHub hub;
     private final Clock clock;
     private final Supplier<String> ids;
 
-    public ProxyLookupService(ProxyLookupStore store, ProxyLookupBudget budget, ProxyLookupPolicy policy, Clock clock,
-                              Supplier<String> ids) {
+    public ProxyLookupService(ProxyLookupStore store, ProxyLookupBudget budget, ProxyLookupPolicy policy, PaymentHub hub,
+                              Clock clock, Supplier<String> ids) {
         this.store = store;
         this.budget = budget;
         this.policy = policy;
+        this.hub = hub;
         this.clock = clock;
         this.ids = ids;
+    }
+
+    @Override
+    public Resolution resolve(String tenantId, String method, String value) {
+        String proxyType = policy.proxyType(method).orElseThrow(PaymentMethodUnknown::new);
+        return switch (hub.lookupProxy(tenantId, proxyType, value.trim())) {
+            case ProxyFound f -> {
+                Instant ours = defaultExpiry();
+                Instant expiresAt = f.expiresAt().isBefore(ours) ? f.expiresAt() : ours;
+                boolean onUs = f.bankCode() != null && policy.onUsBankCodes().contains(f.bankCode());
+                yield new Resolution(method, proxyType, f.hubLookupId(), f.maskedName(), f.bankCode(), onUs, expiresAt);
+            }
+            case ProxyMissing m -> throw new ProxyNotFound();
+            case ProxyThrottled t -> throw new ProxyLookupRateLimited(
+                t.retryAfterSeconds() != null && t.retryAfterSeconds() > 0 ? t.retryAfterSeconds() : policy.window().toSeconds());
+        };
     }
 
     @Override
@@ -46,8 +68,17 @@ public class ProxyLookupService implements ProxyLookupUseCase {
 
     @Override
     public ProxyLookup requireUsable(String tenantId, String lookupId, String orderPartyId, boolean nameCheckRequired) {
-        ProxyLookup lookup = store.find(tenantId, lookupId).orElseThrow(ProxyLookupMismatch::new);
-        return switch (lookup.usableFor(orderPartyId, nameCheckRequired, clock.instant())) {
+        return requireUsable(tenantId, lookupId, orderPartyId, nameCheckRequired, nameCheckRequired);
+    }
+
+    @Override
+    public ProxyLookup requireUsable(String tenantId, String lookupId, String orderPartyId, boolean nameCheckRequired,
+                                     boolean confirmedRequired) {
+        if (lookupId == null || lookupId.isBlank()) {
+            throw new ProxyLookupMismatch();
+        }
+        ProxyLookup lookup = store.find(tenantId, lookupId.trim()).orElseThrow(ProxyLookupMismatch::new);
+        return switch (lookup.usableFor(orderPartyId, nameCheckRequired, confirmedRequired, clock.instant())) {
             case USABLE -> lookup;
             case OTHER_PARTY -> throw new ProxyLookupMismatch();
             case NOT_A_NAME_CHECK -> throw new NameCheckRequired();
@@ -75,7 +106,8 @@ public class ProxyLookupService implements ProxyLookupUseCase {
             c.payeeNameMasked(),
             c.onUs(),
             c.expiresAt(),
-            now
+            now,
+            c.hubLookupId()
         );
         store.insert(lookup);
         return lookup;

@@ -1,6 +1,7 @@
 package com.horus.bap.payments.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
+import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
@@ -8,9 +9,12 @@ import com.horus.bap.payments.adapter.in.web.Dtos.CreateProxyLookupRequest;
 import com.horus.bap.payments.adapter.in.web.Dtos.ProxyLookupDto;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
+import com.horus.bap.payments.application.service.PaymentMethodUnknown;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -22,8 +26,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.ObjectMapper;
 
-/** Proxy lookup record storage and single-use confirmation (W12). */
+/**
+ * Proxy lookups (W12): resolve mode through the hub (#292), record mode for an already resolved lookup, and single-use
+ * confirmation. In resolve mode the hub call runs outside any transaction; the lookup and its idempotent answer commit together.
+ */
 @RestController
 @RequestMapping("/api/v1/proxy-lookups")
 class ProxyLookupController {
@@ -33,13 +41,23 @@ class ProxyLookupController {
     /** Record mode stores caller-asserted payee data, so it needs its own scope (contract scope payments:proxy-record, issue #290). */
     static final String RECORD_MODE_AUTHORITY = "SCOPE_svc:payments.proxy-record";
 
+    /** Contract bound of {@code value} in resolve mode. */
+    private static final int MAX_VALUE_LENGTH = 128;
+
     private final ProxyLookupUseCase lookups;
     private final IdempotentExecutor idempotent;
+    private final Idempotency idempotency;
+    private final TransactionTemplate tx;
+    private final ObjectMapper json;
     private final Clock clock;
 
-    ProxyLookupController(ProxyLookupUseCase lookups, IdempotentExecutor idempotent, Clock clock) {
+    ProxyLookupController(ProxyLookupUseCase lookups, IdempotentExecutor idempotent, Idempotency idempotency,
+                          TransactionTemplate tx, ObjectMapper json, Clock clock) {
         this.lookups = lookups;
         this.idempotent = idempotent;
+        this.idempotency = idempotency;
+        this.tx = tx;
+        this.json = json;
         this.clock = clock;
     }
 
@@ -49,6 +67,9 @@ class ProxyLookupController {
         @RequestHeader("Idempotency-Key") String key,
         @RequestBody CreateProxyLookupRequest b
     ) {
+        if (b != null && b.resolveMode()) {
+            return resolve(key, b);
+        }
         if (b == null || isBlank(b.proxyType()) || isBlank(b.proxyValue())) {
             throw ProblemException.validation("body", "proxyType and proxyValue are required");
         }
@@ -85,10 +106,54 @@ class ProxyLookupController {
                 b.accountNumber(),
                 b.payeeNameMasked(),
                 onUs,
-                expiry.expiresAt()
+                expiry.expiresAt(),
+                null
             )))
         );
         return answer(result);
+    }
+
+    /**
+     * Resolve mode (#292): the budget is spent first and committed on its own, then the hub is asked outside any transaction,
+     * and the destination is stored bound to the new opaque {@code lookupId}. A replay answers the stored lookup without asking
+     * the hub again. Violations name the field only; none repeats the value.
+     */
+    private ResponseEntity<ProxyLookupDto> resolve(String key, CreateProxyLookupRequest b) {
+        if (b.hasRecordModeFields() || isBlank(b.partyId()) || isBlank(b.method()) || (b.value() == null) == (b.qrPayload() == null)) {
+            throw ProblemException.validation("body",
+                "resolve mode takes partyId, method and exactly one of value or qrPayload, and no record-mode field");
+        }
+        if (b.value() != null && (b.value().isBlank() || b.value().length() > MAX_VALUE_LENGTH)) {
+            throw ProblemException.validation("value", "must be 1 to " + MAX_VALUE_LENGTH + " characters");
+        }
+        Caller caller = Caller.current();
+        String tenant = caller.tenantId();
+        String partyId = b.partyId().trim();
+        String method = b.method().trim();
+        lookups.spendLookupBudget(tenant, partyId);
+        if (b.qrPayload() != null) {
+            // No QR method is configured for the proxy directory; decoding an SGQR payload in resolve mode is #293.
+            throw new PaymentMethodUnknown();
+        }
+        String value = b.value().trim();
+        String text = String.join("|", "resolveProxyLookup", partyId, method, value);
+        Idempotency.Claim claim = idempotency.claim(tenant, "createProxyLookup", key, Idempotency.hash(text));
+        if (claim.replay()) {
+            return answer(new Result<>(200, json.readValue(claim.body(), ProxyLookupDto.class), true));
+        }
+        try {
+            Resolution r = lookups.resolve(tenant, method, value);
+            ProxyLookupDto body = tx.execute(status -> {
+                ProxyLookupDto dto = ProxyLookupDto.of(lookups.create(new Create(tenant, null, partyId, r.method(), r.proxyType(),
+                    value, r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId())));
+                idempotency.complete(tenant, "createProxyLookup", key, 201, json.writeValueAsString(dto));
+                return dto;
+            });
+            return answer(new Result<>(201, body, false));
+        } catch (RuntimeException e) {
+            idempotency.abandon(tenant, "createProxyLookup", key);
+            throw e;
+        }
     }
 
     @GetMapping("/{lookupId}")

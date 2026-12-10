@@ -85,13 +85,7 @@ public class AccountValidationService implements AccountValidationSteps {
                 if ("EXPIRED".equalsIgnoreCase(lookup.status())) {
                     yield ProxyValidationView.refused("PROXY_LOOKUP_EXPIRED");
                 }
-                yield new ProxyValidationView(
-                        true,
-                        "OK",
-                        nonNull(lookup.accountNumber()),
-                        nonNull(lookup.bankCode()),
-                        nonNull(lookup.payeeNameMasked()),
-                        lookup.onUs());
+                yield new ProxyValidationView(true, "OK", nonNull(lookup.lookupId()), nonNull(lookup.payeeNameMasked()));
             }
             case ProxyConfirmResult.Refused refused ->
                     ProxyValidationView.refused(defaultCode(refused.reasonCode(), "PROXY_LOOKUP_NOT_FOUND"));
@@ -178,18 +172,16 @@ public class AccountValidationService implements AccountValidationSteps {
 
     @Override
     public SubprocessResult buildProxyResult(String tenantId, RuleOutcomes rules, String debitCurrency,
-                                             boolean proxyPassed, String proxyReasonCode, String accountNumber,
-                                             String bankCode, String payeeNameMasked, boolean onUs) {
+                                             boolean proxyPassed, String proxyReasonCode, String proxyLookupId,
+                                             String payeeNameMasked) {
         List<StageDecision> applied = collectRuleDecisions(tenantId, rules);
         if (!proxyPassed) {
             return SubprocessResult.refused("REJECTED", defaultCode(proxyReasonCode, "PROXY_LOOKUP_NOT_FOUND"),
                     applied, baseFacts(debitCurrency));
         }
-        String resolvedBank = isNotBlank(bankCode) ? bankCode : (onUs ? ON_US_BANK_CODE : "");
+        // The destination stays in payments, bound to the lookup; the order routes by proxyLookupId (#292).
         Map<String, Object> creditorResolved = Map.of(
-                "accountId", nonNull(accountNumber),
-                "bankCode", resolvedBank,
-                "onUs", onUs,
+                "proxyLookupId", nonNull(proxyLookupId),
                 "currency", nonNull(debitCurrency));
         return validResult(applied, creditorResolved, nonNull(payeeNameMasked), debitCurrency);
     }

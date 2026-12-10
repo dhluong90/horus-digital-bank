@@ -4,6 +4,7 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import java.time.Instant;
@@ -20,7 +21,7 @@ import java.util.Optional;
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway {
 
     /** What the simulated hub does with a submitted order. */
-    enum Hub { SETTLE, REJECT_AC04, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT }
+    enum Hub { SETTLE, REJECT_AC04, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
 
     /** A Payment Order v2 as the fake payments service keeps it. */
     static final class V2 {
@@ -100,8 +101,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized ProxyConfirmResult confirmProxyLookup(String tenantId, String key, String lookupId, String paymentId) {
         calls.add("confirmProxyLookup");
-        return new ProxyConfirmResult.Confirmed(new ProxyLookup(
-                lookupId, "C-1001", "MOBILE", "+6591234567", "HORUSSGSG", SAVINGS, "S***", true, "CONFIRMED"));
+        return new ProxyConfirmResult.Confirmed(new ProxyLookup(lookupId, "C-1001", "S***", "CONFIRMED"));
     }
 
     @Override
@@ -207,6 +207,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized OrdersV2Gateway.Order submitToHub(String tenantId, String key, String paymentId) {
         calls.add("submitToHub");
+        if (hub == Hub.UNAVAILABLE) {
+            throw new DownstreamUnavailableException("the payment hub is unavailable; nothing was sent", null);
+        }
         V2 o = order(paymentId);
         o.submittedAt = Instant.now();
         switch (hub) {

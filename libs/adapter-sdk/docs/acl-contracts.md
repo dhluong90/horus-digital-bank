@@ -40,6 +40,8 @@ Every backend maps its hub's or core's codes to one canonical HORUS code and pas
 
 **No tipping-off.** Every backend table maps sanctions, regulatory and fraud codes (`RR04`, sanctions holds, `FRAD`, `FR01`, and any vendor code with that meaning) to `REGULATORY_REASON` or `FRAUD_SUSPECTED`, and the notification rule set shows both only as the generic `PAYMENT_BLOCKED` text, as `pay-screening-v1` already does. A new vendor code of that kind is never mapped to a specific text.
 
+Proxy registration codes (`/hub/v1/proxy-registrations`, all HORUS codes with no ISO 20022 source): `PROXY_ALREADY_REGISTERED` (422, the proxy is already linked at this bank), `PROXY_REGISTERED_AT_OTHER_BANK` (422, the proxy is linked at another participant; the customer removes it there first, and the other bank is not named), `PROXY_NOT_OWNED` (422, the registration belongs to another customer) and `PROXY_REGISTRATION_NOT_FOUND` (404).
+
 Recall reasons sent on `POST /hub/v1/payment-orders/{endToEndId}:recall` are the camt.056 codes `DUPL`, `FRAD`, `TECH`, `CUST`, `AC03` and `AM09`; answers come back with the canonical code above.
 
 ## 2. Capability matrix
@@ -59,9 +61,14 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 | 8 | Money Lock lien with a release restriction | core | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) | Yes (later operation) |
 | 9 | Reason codes | hub, core | Maps vendor codes in a backend table (section 1); unknown codes become `UNMAPPED` and are logged | None | ISO 20022 codes, mapped by the same table |
 | 10 | Recall request | hub | None | Recall (DBK-F-052) | Yes; accepted and rejected answers are control settings |
-| 11 | Proxy lookup | hub | None | PayNow by proxy, cross-border proxy payments | Yes; seeded directory |
+| 11 | Proxy lookup and registration (register, list and remove a customer's own MOBILE, NRIC or UEN) | hub | None | PayNow by proxy, cross-border proxy payments; PayNow registration (DBK #295) | Yes; a live directory per tenant, seeded with MOBILE, UEN and NRIC entries at other banks; registration and removal change what lookups answer, and a control call renames an entry (#346) |
 | 12 | Return events | hub | Polls returns where the hub offers an extract | Return notifications (customer still sees the credit in the core) | Yes |
 
 ## 3. Controls of the `simulated` backends
 
 The `simulated` backends serve exactly the contracts above. A separate control API, for tests and demos only and never selected by a bank profile, scripts the cases of the payment flow design section 7 item 10 per `endToEndId` or per time window: late, lost, duplicate and out-of-order statuses; a submit that times out but was received; "not found" before and after `validUntil`, with a hub that does and does not honour `validUntil`; `PDNG` as acknowledgement, event or query answer during an end-of-day window, followed by `ACCP`, `ACSC` or `RJCT`; a return after settlement. Its contract is part of the simulated backend issue (#269), not of this contract set.
+
+**One bank in the simulator (#348).** The two `simulated` backends can share one set of books. This is a simulator-only setting (`acl.payment-hub.simulated.core-link.enabled`), off by default and never selected by a bank profile.
+- With it on, the simulated hub does the funds check of pattern A against the simulated core's available balance (balance less holds and liens), refusing with `AM04` when it is short.
+- It books a payment that reaches `ACSC` as a debit keyed by the hub reference, and a return or an inbound credit as a credit keyed by its own reference. Each is booked once.
+- The link uses the core simulator's control API (`adapters/core-acl/api/simulator-control.yaml`, scope `svc:core-acl.simulate`) and never a shared database. Each ACL still serves only its own contract, and the `/core/v1` contract keeps `payments` as its only consumer.

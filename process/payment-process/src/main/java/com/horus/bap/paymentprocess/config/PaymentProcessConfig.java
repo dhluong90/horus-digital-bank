@@ -172,8 +172,7 @@ class PaymentProcessConfig {
 
     @Bean
     OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
-        return new OrderV2StepsService(orders, customers,
-                new OrderV2StepsService.HubWaitPolicy(wait.statusTimeout(), wait.maxQueries(), wait.pendingDeadline()), clock);
+        return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
     }
 
     @Bean
@@ -214,6 +213,16 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter hubCheckStep(OrderV2Steps steps) {
         return OrderV2ProcessSteps.hubCheck(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler hubWaitStartStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.hubWaitStart(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler hubTickDueStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.hubTickDue(steps);
     }
 
     @Bean

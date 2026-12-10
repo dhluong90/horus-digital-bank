@@ -5,9 +5,11 @@ import java.util.Optional;
 /** The payments service directories used by account validation: proxy lookup confirmation, FAST participants, billers. The order lifecycle is {@link OrdersV2Gateway}. */
 public interface PaymentsGateway {
 
-    /** Confirmed or pending PayNow proxy lookup record returned by {@code payments}. */
-    record ProxyLookup(String lookupId, String partyId, String proxyType, String proxyValue,
-                       String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, String status) {
+    /**
+     * A confirmed PayNow proxy lookup as {@code payments} answers it. It carries no destination: the creditor's account, bank and
+     * on-us flag stay in {@code payments}, bound to {@code lookupId}, and the order routes by that id (#292).
+     */
+    record ProxyLookup(String lookupId, String partyId, String payeeNameMasked, String status) {
     }
 
     /** Typed outcome of single-use proxy lookup confirmation. */

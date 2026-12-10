@@ -268,10 +268,8 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "debitCurrency"),
                         ProcessStepSupport.bool(in, "proxyPassed", false),
                         ProcessStepSupport.str(in, "proxyReasonCode"),
-                        ProcessStepSupport.str(in, "proxyAccountNumber"),
-                        ProcessStepSupport.str(in, "proxyBankCode"),
-                        ProcessStepSupport.str(in, "proxyPayeeNameMasked"),
-                        ProcessStepSupport.bool(in, "proxyOnUs", false));
+                        ProcessStepSupport.str(in, "proxyLookupId"),
+                        ProcessStepSupport.str(in, "proxyPayeeNameMasked"));
                 return HandlerResult.completed(result.toMap());
             }
         };

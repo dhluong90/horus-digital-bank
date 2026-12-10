@@ -4,6 +4,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
@@ -13,11 +15,16 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param validity  how long a lookup stays usable before it must be made again; at most 24 hours (contract cap of 86400 s)
  * @param rateLimit the lookup budget of one party, against enumeration of registered proxies
+ * @param methods   the {@code PROXY_DIRECTORY} methods of the bank profile ({@code methods.*.proxyType}): method code to the proxy
+ *                  type sent to the hub; a method not listed answers 422 PAYMENT_METHOD_UNKNOWN in resolve mode
+ * @param onUsBankCodes bank codes of this bank; a proxy the hub resolves to one of them is on-us
  */
 @Validated
 @ConfigurationProperties("payments.proxy-lookup")
 public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration validity,
-                                    @Valid @NotNull @DefaultValue RateLimit rateLimit) {
+                                    @Valid @NotNull @DefaultValue RateLimit rateLimit,
+                                    @NotNull @DefaultValue Map<String, String> methods,
+                                    @NotNull @DefaultValue Set<String> onUsBankCodes) {
 
     /** The contract caps a lookup's validity at 86400 seconds. */
     public static final Duration MAX_VALIDITY = Duration.ofSeconds(86_400);

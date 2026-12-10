@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
+import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.ProxyLookupBudget;
 import com.horus.bap.payments.application.port.out.ProxyLookupStore;
 import com.horus.bap.payments.domain.model.ProxyLookup;
@@ -15,7 +17,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -95,12 +100,12 @@ class ProxyLookupServiceTest {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-29T01:00:00Z"));
         InMemoryProxyLookupStore store = new InMemoryProxyLookupStore();
         AtomicInteger seq = new AtomicInteger();
-        ProxyLookupService service = new ProxyLookupService(store, new InMemoryBudget(), POLICY, clock,
+        ProxyLookupService service = new ProxyLookupService(store, new InMemoryBudget(), POLICY, new StubHub(), clock,
             () -> String.format("%026d", seq.incrementAndGet()));
 
         ProxyLookup created = service.create(new Create(
             "bank-a", null, "C-1001", null, "MOBILE", "+6591234567",
-            "DBSSSGSG", "7171-998877-01", "BEN L**", false, clock.instant().plusSeconds(300)));
+            "DBSSSGSG", "7171-998877-01", "BEN L**", false, clock.instant().plusSeconds(300), null));
         assertThat(created.status()).isEqualTo(ProxyLookupStatus.PENDING);
 
         ProxyLookup confirmed = service.confirm("bank-a", created.lookupId());
@@ -114,7 +119,7 @@ class ProxyLookupServiceTest {
 
         ProxyLookup expiring = service.create(new Create(
             "bank-a", null, "C-1001", null, "UEN", "200012345A",
-            "OCBCSGSG", "5012345678", "ACME PTE LTD", false, clock.instant().plusSeconds(60)));
+            "OCBCSGSG", "5012345678", "ACME PTE LTD", false, clock.instant().plusSeconds(60), null));
         clock.advanceSeconds(61);
 
         assertThat(service.get("bank-a", expiring.lookupId()).status()).isEqualTo(ProxyLookupStatus.EXPIRED);
@@ -124,7 +129,7 @@ class ProxyLookupServiceTest {
 
     private static ProxyLookupService service(MutableClock clock, InMemoryProxyLookupStore store) {
         AtomicInteger seq = new AtomicInteger();
-        return new ProxyLookupService(store, new InMemoryBudget(), POLICY, clock, () -> String.format("%026d", seq.incrementAndGet()));
+        return new ProxyLookupService(store, new InMemoryBudget(), POLICY, new StubHub(), clock, () -> String.format("%026d", seq.incrementAndGet()));
     }
 
     @Test
@@ -161,9 +166,9 @@ class ProxyLookupServiceTest {
         Instant expiry = service.defaultExpiry();
 
         ProxyLookup resolved = service.create(new Create("bank-a", null, "C-1001", "PAYNOW_MOBILE", "MOBILE", "+6591234567",
-            "DBSSSGSG", "7171-998877-01", "TAN W** M***", false, expiry));
+            "DBSSSGSG", "7171-998877-01", "TAN W** M***", false, expiry, null));
         ProxyLookup recorded = service.create(new Create("bank-a", null, "C-1001", null, "MOBILE", "+6591234567",
-            "DBSSSGSG", "7171-998877-01", "TAN W** M***", false, expiry));
+            "DBSSSGSG", "7171-998877-01", "TAN W** M***", false, expiry, null));
 
         // Not yet confirmed: no name check
         assertThatThrownBy(() -> service.requireUsable("bank-a", resolved.lookupId(), "C-1001", true))
@@ -194,5 +199,76 @@ class ProxyLookupServiceTest {
         assertThat(POLICY.windowStart(Instant.parse("2026-12-09T09:00:59.900Z"))).isEqualTo(Instant.parse("2026-12-09T09:00:00Z"));
         assertThat(POLICY.secondsToWindowEnd(Instant.parse("2026-12-09T09:00:59.900Z"))).isEqualTo(1);
         assertThat(POLICY.secondsToWindowEnd(Instant.parse("2026-12-09T09:00:00Z"))).isEqualTo(60);
+    }
+
+    // ---- resolve mode (#292) -----------------------------------------------------------------------------------------
+
+    /** A hub that answers one scripted answer and records what it was asked. */
+    static final class StubHub implements PaymentHub {
+        PaymentHub.ProxyAnswer answer = new PaymentHub.ProxyMissing();
+        final List<String> asked = new ArrayList<>();
+
+        @Override
+        public PaymentHub.ProxyAnswer lookupProxy(String tenantId, String proxyType, String proxyValue) {
+            asked.add(tenantId + " " + proxyType + " " + proxyValue);
+            return answer;
+        }
+
+        @Override
+        public SubmitOutcome submit(String tenantId, Instruction instruction) {
+            throw new AssertionError("not used");
+        }
+
+        @Override
+        public StatusAnswer status(String tenantId, String endToEndId) {
+            throw new AssertionError("not used");
+        }
+    }
+
+    static final ProxyLookupPolicy RESOLVING = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1),
+        Map.of("PAYNOW_MOBILE", "MOBILE", "PAYNOW_NRIC", "NRIC", "PAYNOW_UEN", "UEN"), Set.of("HORUSSGSG"));
+
+    private static ProxyLookupService resolving(StubHub hub, Clock clock) {
+        return new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), RESOLVING, hub, clock, () -> "X");
+    }
+
+    @Test
+    void aResolvedProxyLivesNoLongerThanTheHubsLookupAndIsOnUsOnlyAtThisBank() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:00Z"));
+        StubHub hub = new StubHub();
+        ProxyLookupService service = resolving(hub, clock);
+
+        // Tan Wei Ming's mobile at DBS; the hub's lookup lasts 10 minutes, shorter than our 15
+        hub.answer = new PaymentHub.ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG", Instant.parse("2026-12-09T09:10:00Z"));
+        Resolution atDbs = service.resolve("bank-a", "PAYNOW_MOBILE", " +6591234567 ");
+        assertThat(atDbs).isEqualTo(new Resolution("PAYNOW_MOBILE", "MOBILE", "HUB-PXL-1", "TAN W** M***", "DBSSSGSG", false,
+            Instant.parse("2026-12-09T09:10:00Z")));
+        assertThat(hub.asked).containsExactly("bank-a MOBILE +6591234567");
+
+        // ACME Pte Ltd's UEN at this bank; the hub's lookup lasts an hour, ours caps it at 15 minutes
+        hub.answer = new PaymentHub.ProxyFound("HUB-PXL-2", "ACME P** L**", "HORUSSGSG", Instant.parse("2026-12-09T10:00:00Z"));
+        Resolution onUs = service.resolve("bank-a", "PAYNOW_UEN", "200012345A");
+        assertThat(onUs.onUs()).isTrue();
+        assertThat(onUs.expiresAt()).isEqualTo(Instant.parse("2026-12-09T09:15:00Z"));
+    }
+
+    @Test
+    void anUnknownMethodNeverReachesTheHubAndTheHubsAnswersMapToTheContractCodes() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:00Z"));
+        StubHub hub = new StubHub();
+        ProxyLookupService service = resolving(hub, clock);
+
+        assertThatThrownBy(() -> service.resolve("bank-a", "SG_FAST_ACCOUNT", "+6591234567")).isInstanceOf(PaymentMethodUnknown.class);
+        assertThat(hub.asked).isEmpty();
+
+        hub.answer = new PaymentHub.ProxyMissing();
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6599999999")).isInstanceOf(ProxyNotFound.class);
+
+        hub.answer = new PaymentHub.ProxyThrottled(30L);
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567"))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(30));
+        hub.answer = new PaymentHub.ProxyThrottled(null);
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567"))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(60));
     }
 }

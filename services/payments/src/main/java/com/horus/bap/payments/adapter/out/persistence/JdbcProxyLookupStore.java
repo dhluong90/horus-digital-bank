@@ -22,8 +22,8 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
         jdbc.sql("""
             INSERT INTO pay_proxy_lookup (
                 tenant_id, lookup_id, party_id, method, proxy_type, proxy_value, bank_code, account_number,
-                payee_name_masked, on_us, status, expires_at, created_at, confirmed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                payee_name_masked, on_us, status, expires_at, created_at, confirmed_at, hub_lookup_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(
                 l.tenantId(),
@@ -39,7 +39,8 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
                 l.status().name(),
                 Timestamp.from(l.expiresAt()),
                 Timestamp.from(l.createdAt()),
-                l.confirmedAt() == null ? null : Timestamp.from(l.confirmedAt())
+                l.confirmedAt() == null ? null : Timestamp.from(l.confirmedAt()),
+                l.hubLookupId()
             )
             .update();
     }
@@ -92,7 +93,8 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
             ProxyLookupStatus.valueOf(rs.getString("status")),
             rs.getTimestamp("expires_at").toInstant(),
             rs.getTimestamp("created_at").toInstant(),
-            confirmed == null ? null : confirmed.toInstant()
+            confirmed == null ? null : confirmed.toInstant(),
+            rs.getString("hub_lookup_id")
         );
     }
 }

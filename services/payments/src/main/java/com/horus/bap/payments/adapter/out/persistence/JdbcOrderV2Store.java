@@ -56,6 +56,12 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
+    public boolean proxyLookupUsed(String tenantId, String proxyLookupId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pay_order WHERE tenant_id = ? AND creditor->>'kind' = 'PROXY' "
+                        + "AND creditor->>'proxyLookupId' = ?)").params(tenantId, proxyLookupId).query(Boolean.class).single();
+    }
+
+    @Override
     public Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId) {
         return jdbc.sql("SELECT * FROM pay_order WHERE tenant_id = ? AND payment_id = ? FOR UPDATE").params(tenantId, paymentId)
                 .query(this::map).optional();

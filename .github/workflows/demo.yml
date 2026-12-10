@@ -53,10 +53,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Build the jars and the PWA bundle
-        run: make jars web
+      - name: Build the jars (installs the engines; the only step that gets the token)
+        run: make jars
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Build the PWA bundle
+        run: make web
       - name: Start the stack and wait until every container is healthy
         run: |
           mkdir -p demo-logs
@@ -76,7 +78,14 @@ jobs:
           done
       - name: Collect the last container logs of a failed run
         if: failure()
-        run: docker compose -f deploy/compose.yml logs --no-color --tail 200 > demo-logs/containers-tail.log 2>&1 || true
+        run: |
+          docker compose -f deploy/compose.yml logs --no-color --tail 200 > demo-logs/containers-tail.log 2>&1 || true
+          # Never upload a log that holds a token: drop the file and fail the step.
+          if grep -Eq 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|(Bearer|Authorization:) +[A-Za-z0-9._~+/=-]{20,}' demo-logs/containers-tail.log; then
+            rm -f demo-logs/containers-tail.log
+            echo "::error::token-like text found in the container log tail; file removed"
+            exit 1
+          fi
       - name: Upload the demo logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
