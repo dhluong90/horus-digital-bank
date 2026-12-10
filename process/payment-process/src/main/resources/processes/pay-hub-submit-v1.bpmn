@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- pay-hub-submit-v1: hands an AUTHORISED order to the bank's payment hub once and waits for its outcome (ADR-0008, D-082).
      The fork arms the wait in the same transaction that schedules the submission, so an event that comes back at once is
-     not lost. The wait races settled.v2, failed.v2 and a tick. Each tick reads the order; after the status timeout it asks
+     not lost. The wait races settled.v2, failed.v2 and a beat: five seconds, or one minute while the hub reports the order
+     pending. Beats are literal because the engine takes literal timers only; a local step decides whether the tenant's tick (payment-process.hub-wait.tick, or pending-tick
+     while the hub reports PDNG) has passed, and only then is the order read (#285). After the status timeout a read asks
      the hub, then marks the order UNKNOWN for repair. It never submits again. A pending order (PDNG, hubPending) is not
-     queried; it goes to repair only after the pending deadline. The tick is a literal: the engine takes literal timers only.
+     queried; it goes to repair only after the pending deadline. An order that was never submitted goes to repair after
+     the status timeout (HUB_NOT_SUBMITTED); the decided end terminates, so a submit step still retrying is cancelled.
      Result: outcome SETTLED, FAILED or REPAIR, with reasonCode. -->
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -16,13 +19,7 @@
   <bpmn:process id="pay-hub-submit-v1" name="Hub submission" isExecutable="true">
     <bpmn:startEvent id="start" name="Order authorised"/>
 
-    <bpmn:serviceTask id="init-wait" name="Start the wait" horus:handler="case.echo" horus:resultVariable="wait">
-      <bpmn:extensionElements>
-        <horus:input name="action" value="WAIT"/>
-        <horus:input name="queries" value="0"/>
-        <horus:input name="reasonCode" value=""/>
-      </bpmn:extensionElements>
-    </bpmn:serviceTask>
+    <bpmn:serviceTask id="init-wait" name="Start the wait" horus:handler="case.hubWaitStart" horus:resultVariable="wait"/>
     <bpmn:parallelGateway id="fork" name="Submit and wait"/>
 
     <bpmn:serviceTask id="submit" name="Submit to the hub" horus:mode="remote" horus:handler="payments.submitToHub" horus:resultVariable="submitted">
@@ -46,14 +43,42 @@
       </bpmn:extensionElements>
       <bpmn:messageEventDefinition messageRef="m-failed"/>
     </bpmn:intermediateCatchEvent>
-    <bpmn:intermediateCatchEvent id="tick" name="Tick">
+    <bpmn:intermediateCatchEvent id="tick" name="Beat">
       <bpmn:timerEventDefinition><bpmn:timeDuration>PT5S</bpmn:timeDuration></bpmn:timerEventDefinition>
     </bpmn:intermediateCatchEvent>
+
+    <bpmn:exclusiveGateway id="pace-gw" name="Pending at the hub?" default="pace-normal"/>
+    <bpmn:eventBasedGateway id="race-pending" name="Hub outcome while pending?"/>
+    <bpmn:intermediateCatchEvent id="catch-settled-pending" name="Order settled" horus:correlationKey="paymentId">
+      <bpmn:extensionElements>
+        <horus:output name="hubEvent" from="status"/>
+      </bpmn:extensionElements>
+      <bpmn:messageEventDefinition messageRef="m-settled"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="catch-failed-pending" name="Order failed" horus:correlationKey="paymentId">
+      <bpmn:extensionElements>
+        <horus:output name="hubEvent" from="status"/>
+        <horus:output name="failReason" from="reasonCode"/>
+      </bpmn:extensionElements>
+      <bpmn:messageEventDefinition messageRef="m-failed"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="tick-pending" name="Slow beat">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT1M</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+
+    <bpmn:serviceTask id="tick-due" name="Tick due?" horus:handler="case.hubTickDue" horus:resultVariable="beat">
+      <bpmn:extensionElements>
+        <horus:input name="readAt" value="${instance.wait.readAt}"/>
+        <horus:input name="pending" value="${instance.wait.pending}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="due-gw" name="Read now?" default="not-due"/>
 
     <bpmn:serviceTask id="hub-check" name="Read the order, query the hub when due" horus:mode="remote" horus:handler="payments.hubCheck" horus:resultVariable="wait">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="queries" value="${instance.wait.queries}"/>
+        <horus:input name="waitingSince" value="${instance.wait.waitingSince}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="wait-gw" name="Decided?" default="keep-waiting"/>
@@ -78,7 +103,9 @@
     </bpmn:serviceTask>
     <bpmn:endEvent id="end-settled" name="Settled"/>
     <bpmn:endEvent id="end-failed" name="Failed"/>
-    <bpmn:endEvent id="end-checked" name="Decided"/>
+    <bpmn:endEvent id="end-checked" name="Decided">
+      <bpmn:terminateEventDefinition/>
+    </bpmn:endEvent>
 
     <bpmn:sequenceFlow id="f-start" sourceRef="start" targetRef="init-wait"/>
     <bpmn:sequenceFlow id="f-init-fork" sourceRef="init-wait" targetRef="fork"/>
@@ -92,12 +119,27 @@
     <bpmn:sequenceFlow id="f-settled-end" sourceRef="settled-result" targetRef="end-settled"/>
     <bpmn:sequenceFlow id="f-failed" sourceRef="catch-failed" targetRef="failed-result"/>
     <bpmn:sequenceFlow id="f-failed-end" sourceRef="failed-result" targetRef="end-failed"/>
-    <bpmn:sequenceFlow id="f-tick-check" sourceRef="tick" targetRef="hub-check"/>
+    <bpmn:sequenceFlow id="f-tick-due" sourceRef="tick" targetRef="tick-due"/>
+    <bpmn:sequenceFlow id="f-due-gw" sourceRef="tick-due" targetRef="due-gw"/>
+    <bpmn:sequenceFlow id="due" sourceRef="due-gw" targetRef="hub-check">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">beat.due == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="not-due" sourceRef="due-gw" targetRef="pace-gw"/>
+    <bpmn:sequenceFlow id="pace-pending" sourceRef="pace-gw" targetRef="race-pending">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">wait.pending == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="pace-normal" sourceRef="pace-gw" targetRef="race"/>
+    <bpmn:sequenceFlow id="f-race-settled-pending" sourceRef="race-pending" targetRef="catch-settled-pending"/>
+    <bpmn:sequenceFlow id="f-race-failed-pending" sourceRef="race-pending" targetRef="catch-failed-pending"/>
+    <bpmn:sequenceFlow id="f-race-tick-pending" sourceRef="race-pending" targetRef="tick-pending"/>
+    <bpmn:sequenceFlow id="f-settled-pending" sourceRef="catch-settled-pending" targetRef="settled-result"/>
+    <bpmn:sequenceFlow id="f-failed-pending" sourceRef="catch-failed-pending" targetRef="failed-result"/>
+    <bpmn:sequenceFlow id="f-tick-pending-due" sourceRef="tick-pending" targetRef="tick-due"/>
     <bpmn:sequenceFlow id="f-check-gw" sourceRef="hub-check" targetRef="wait-gw"/>
     <bpmn:sequenceFlow id="decided" sourceRef="wait-gw" targetRef="check-result">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">wait.action in ['SETTLED', 'FAILED', 'REPAIR']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="keep-waiting" sourceRef="wait-gw" targetRef="race"/>
+    <bpmn:sequenceFlow id="keep-waiting" sourceRef="wait-gw" targetRef="pace-gw"/>
     <bpmn:sequenceFlow id="f-checked-end" sourceRef="check-result" targetRef="end-checked"/>
   </bpmn:process>
 </bpmn:definitions>

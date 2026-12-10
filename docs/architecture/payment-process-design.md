@@ -595,6 +595,38 @@ Assumptions are marked [A]. They are planning estimates, not measurements.
 | Lock contention | The parent row is locked per step, and only by that payment. The limit counter row is per party, type and day, so contention is per customer and negligible. GL hot accounts (L-2320) are the Ledger's concern: sharded or batched GL legs (ADR-0004) |
 | Kafka | About 14 events per payment (order states, holds, journal, rail) = 1,400 events/s at 100 payments a second, within one 3-broker cluster |
 
+### 9.1 Hub wait: tick, beat and load (#285)
+
+`pay-hub-submit-v1` waits for `payments.order.settled.v2` or `failed.v2`. Engine 1.0.0 takes literal timers only, so the subprocess has two literal **beats**: 5 s, or 1 minute while the hub reports the order pending (PDNG). On each beat a local step (no call, one engine transaction) checks whether the tenant's **tick** has passed since the last read, and only then reads the order from `payments`. Defaults, overridable per bank under `payment-process.hub-wait.tenants.<tenantId>`: `tick` 10 s (also the spacing of the status queries, as in the payment flow design's timeouts), `pending-tick` 1 minute, `status-timeout` 20 s, `max-queries` 3, `pending-deadline` 30 minutes. A tick shorter than its beat is rounded up to the beat. An order that was never submitted (`submittedAt` empty) goes to repair with `HUB_NOT_SUBMITTED` after `status-timeout`: nothing is queried and nothing is resubmitted (D-082). The decided end terminates the subprocess, so a submit step still retrying is cancelled.
+
+Every setting has a ceiling, checked for the defaults and every bank at startup, so a typo such as `PT30D` for `PT30M` cannot keep an order (and the customer's held funds) out of repair: `tick` and `pending-tick` at most 5 minutes, `status-timeout` at most 10 minutes, `pending-deadline` at most 24 hours, `max-queries` at most 10; the tick may not exceed the status timeout, nor the pending tick the pending deadline. The policy always belongs to the tenant of the token that started the case; no process variable picks it.
+
+Runbook note: a submit call that is still in flight when `status-timeout` passes sends the order to repair as `HUB_NOT_SUBMITTED`, although the hub may still accept it. Nothing is resubmitted, so this is safe, but repair must query the hub by `uetr` before any manual action (#368 tracks fencing the late submission).
+
+```mermaid
+flowchart LR
+  F["fork: submit once<br/>and arm the wait"] --> R{"race<br/>settled, failed, beat"}
+  R -- "beat (5 s, or 1 min if PDNG)" --> D{"tick due?<br/>local, no call"}
+  D -- "no" --> P{"pending?"}
+  D -- "yes" --> C["read the order<br/>query when due"]
+  C --> W{"decided?"}
+  W -- "WAIT" --> P
+  P --> R
+  W -- "SETTLED, FAILED, REPAIR" --> E(("terminate"))
+  R -- "settled or failed event" --> E2(("end"))
+```
+
+Load, at the design point of 100 payments a second [A]. Waiting orders follow Little's law: 30 s in flight during a hub brownout gives 3,000 waiting orders; a one-hour stand-in at night with 10 payments a second arriving [A] gives up to 36,000 pending orders.
+
+| Situation | Before (#282: read every 5 s) | After, defaults | Where the cost lands |
+|---|---|---|---|
+| Normal day, settled by event in 2 to 10 s [A] | One read at 5 s for orders still waiting, about half [A]: about 50 reads/s | The same: the first beat always reads; the tick only spaces the later reads | `payments` |
+| Brownout, 3,000 waiting | 600 order reads/s, 600 remote jobs/s | 300 reads/s (tick 10 s); 600 beats/s, each one local transaction of about 3 ms: about 2 busy connections | reads on `payments`, beats on `payment_process` |
+| Stand-in, 36,000 pending | 7,200 reads/s, 7,200 remote jobs/s | 600 reads/s (pending tick 1 min); 600 beats/s (slow beat 1 min) | same |
+| A bank tuned to `tick` 30 s, brownout | 600 reads/s | 100 reads/s; beats unchanged | same |
+
+The remaining cost is the 5-second beat of a non-pending wait. Removing it needs timer durations from expressions in the Process Engine, so the beat could follow the tenant's tick; until then a beat that is not due costs one local transaction and no call.
+
 ## 10. Impact
 
 ### 10.1 Components and ports

@@ -78,7 +78,17 @@ class StepKeyTest {
             }
 
             @Override
-            public Map<String, Object> hubCheck(String tenantId, String paymentId, int queries) {
+            public Map<String, Object> hubWaitStart() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public boolean hubTickDue(String tenantId, Instant readAt, boolean pending) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Map<String, Object> hubCheck(String tenantId, String paymentId, int queries, Instant waitingSince) {
                 throw new UnsupportedOperationException();
             }
         };

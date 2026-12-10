@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.application.port.in;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
+import java.time.Instant;
 import java.util.Map;
 
 /**
@@ -30,13 +31,26 @@ public interface OrderV2Steps {
     /** The single hub submission. */
     Order submitToHub(String tenantId, String key, String paymentId);
 
+    /** The wait variable at the start of the hub wait: no read yet, waiting since now. */
+    Map<String, Object> hubWaitStart();
+
+    /**
+     * Whether a beat of the engine timer should read the order: the tenant's tick has passed since the last read, or its
+     * pending tick while the hub reports the order pending. Reads nothing.
+     *
+     * @param readAt  when the order was last read, or null before the first read
+     * @param pending whether the last read found the order pending at the hub
+     */
+    boolean hubTickDue(String tenantId, Instant readAt, boolean pending);
+
     /**
      * One tick of the hub wait: reads the order and decides. Queries the hub once the status timeout has passed and the hub
-     * does not report the order pending, marks it UNKNOWN when the queries are used up, and sends a pending order to repair
-     * after the pending deadline.
+     * does not report the order pending, marks it UNKNOWN when the queries are used up, sends a pending order to repair
+     * after the pending deadline, and sends an order that was never submitted to repair after the status timeout.
      *
-     * @param queries status queries made so far
-     * @return action WAIT, SETTLED, FAILED or REPAIR, with queries, reasonCode and status
+     * @param queries      status queries made so far
+     * @param waitingSince when the wait started
+     * @return action WAIT, SETTLED, FAILED or REPAIR, with queries, reasonCode, status, pending, readAt and waitingSince
      */
-    Map<String, Object> hubCheck(String tenantId, String paymentId, int queries);
+    Map<String, Object> hubCheck(String tenantId, String paymentId, int queries, Instant waitingSince);
 }

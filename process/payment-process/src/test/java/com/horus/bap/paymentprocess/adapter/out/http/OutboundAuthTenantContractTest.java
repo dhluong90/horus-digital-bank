@@ -98,7 +98,8 @@ class OutboundAuthTenantContractTest {
             var accountFacts = new RestAccountFactsGateway(RestClient.builder(), props, tokens);
             var orders = new RestOrdersV2Gateway(RestClient.builder(), props, tokens);
             var steps = new OrderV2StepsService(orders, customers,
-                    new OrderV2StepsService.HubWaitPolicy(Duration.ofSeconds(20), 3, Duration.ofMinutes(30)), Clock.systemUTC());
+                    new OrderV2StepsService.HubWaitPolicy(Duration.ofSeconds(20), 3, Duration.ofMinutes(30),
+                            Duration.ofSeconds(10), Duration.ofMinutes(1)), Clock.systemUTC());
 
             // 1. Account & customer lookups carry token + X-Tenant-Id
             assertThat(accounts.accountsOf("bank-b", "C-2001")).hasSize(1);
