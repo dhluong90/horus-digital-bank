@@ -141,19 +141,6 @@
     </dependency>
     <dependency>
       <groupId>com.horus.bap</groupId>
-      <artifactId>ledger</artifactId>
-      <version>${project.version}</version>
-      <classifier>stubs</classifier>
-      <scope>test</scope>
-      <exclusions>
-        <exclusion>
-          <groupId>*</groupId>
-          <artifactId>*</artifactId>
-        </exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>com.horus.bap</groupId>
       <artifactId>customer</artifactId>
       <version>${project.version}</version>
       <classifier>stubs</classifier>
