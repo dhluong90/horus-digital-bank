@@ -14,13 +14,11 @@ final class ProcessStepSupport {
     }
 
     static String tenantId(AdapterCall call) {
-        String explicit = str(call.inputs(), "tenantId");
-        return isBlank(explicit) ? call.tenantId() : explicit;
+        return TenantGuard.of(call);
     }
 
     static String tenantId(ServiceCall call) {
-        String explicit = str(call.inputs(), "tenantId");
-        return isBlank(explicit) ? call.tenantId() : explicit;
+        return TenantGuard.of(call);
     }
 
     static String stepKey(AdapterCall call, String subprocess, String step) {

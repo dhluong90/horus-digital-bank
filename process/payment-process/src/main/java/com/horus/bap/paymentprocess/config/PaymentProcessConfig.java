@@ -67,6 +67,7 @@ import tools.jackson.databind.ObjectMapper;
     HubWaitProperties.class,
     LimitProperties.class,
     OrderEventsProperties.class,
+    PaymentTypeProperties.class,
     StageToggleProperties.class
 })
 class PaymentProcessConfig {
@@ -133,8 +134,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages) {
-        return new EngineProcessLauncher(engine, stages);
+    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types) {
+        return new EngineProcessLauncher(engine, stages, types.catalog());
     }
 
     @Bean
@@ -161,8 +162,9 @@ class PaymentProcessConfig {
 
     @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                                  Clock clock, LimitProperties limit) {
-        return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone());
+                                  Clock clock, LimitProperties limit, PaymentTypeProperties types) {
+        return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
+                types.catalog());
     }
 
     @Bean

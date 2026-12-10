@@ -4,6 +4,24 @@ Runs the `payment-order` process on the HORUS Process Engine and applies the `pa
 
 Flow of an internal transfer: record the case, create the v2 order, check eligibility and the accounts, validate the order, evaluate `pay-limits` (over the daily limit: reject, nothing reserved), reserve the limit, authorise the order, then `pay-hub-submit-v1`: submit to the hub once and wait for `payments.order.settled.v2` or `payments.order.failed.v2`. The wait reads the order every tick (an engine beat of 5 s checks whether the tick is due); after the status timeout it queries the hub, and after the last query it marks the order UNKNOWN and parks the case in repair. An order that was never submitted goes to repair after the status timeout (`HUB_NOT_SUBMITTED`). A PDNG order (`hubPending`) is not queried; it goes to repair only after the pending deadline. A refusal at authorise or a hub failure releases the limit reservation and rejects the case. This process posts nothing to a ledger. Every start is idempotent on `Idempotency-Key`.
 
+## Payment types
+
+The types this process runs are configuration (`payment-process.payment-types` in `application.yml`, from the bank profile's `paymentTypes`). There is no code branch per type. A type that is not listed answers `422 PAYMENT_TYPE_INACTIVE`.
+
+| Type | Who is paid | Creditor in the command | Creditor check in `pay-account-validation-v1` |
+|---|---|---|---|
+| `INTERNAL_TRANSFER` | Another account of the customer here | `creditorAccountId` | Ledger account facts (`ON_US_ACCOUNT`) |
+| `SG_FAST_ACCOUNT` | An account at another bank in Singapore | `creditorAccount`: `accountNumber`, `bankCode` and the `name` the customer typed | FAST participant and account format (`FAST_ACCOUNT`) |
+
+An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub chooses FAST or MEPS+.
+
+- It ends COMPLETED when the hub settles it.
+- It ends REJECTED with the hub's reason code (for example `AC04`) and the limit reservation released.
+- An unknown bank code or a bad account format ends it REJECTED with `BANK_CODE_INVALID` or `ACCOUNT_FORMAT_INVALID` before anything is reserved.
+- The typed account is checked before anything is stored: account number 1 to 34 letters or digits, bank code 1 to 11 letters or digits, and a name of 1 to 140 characters (letters, digits, spaces and . , ' / & ( ) -, Unicode form C). Anything else answers `422 VALIDATION_FAILED`.
+- The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).
+- The rule sets treat it exactly as `SG_FAST`, with the same values: the FAST limits of `pay-limits` (retail S$50,000.00 a day and S$20,000.00 a payment), and the scam, screening fail-closed, step-up, cooling-off, eligibility and SGD-account rules.
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
@@ -35,4 +53,22 @@ The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resourc
 curl -s -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: k1' -H 'Content-Type: application/json' \
   -d '{"paymentType":"INTERNAL_TRANSFER","debtorAccountId":"acc_...","creditorAccountId":"acc_...","instructedAmount":{"currency":"SGD","amountMinor":10000}}' \
   localhost:8081/process/v1/payments        # 202, replay 200 with Idempotency-Replayed: true
+
+# Satish pays S$120.00 to an account at DBS
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: k2' -H 'Content-Type: application/json' \
+  -d '{"paymentType":"SG_FAST_ACCOUNT","debtorAccountId":"acc_...","creditorAccount":{"accountNumber":"0123456789","bankCode":"DBSSSGSG","name":"Lim Mei Ling"},"instructedAmount":{"currency":"SGD","amountMinor":12000}}' \
+  localhost:8081/process/v1/payments        # 202; GET the case until COMPLETED, or REJECTED with the hub's reason code
 ```
+
+## Step error codes
+
+A remote step that cannot finish returns a failure with one of these codes. The engine retries only the retryable one.
+
+| Code | Retryable | Meaning |
+|---|---|---|
+| `DOWNSTREAM_UNAVAILABLE` | yes | The downstream service did not answer. |
+| `DOWNSTREAM_REJECTED` | no | The downstream service answered with an error status. |
+| `STEP_ERROR` | no | The step raised an unexpected error; the detail is the exception class only. |
+| `TENANT_MISMATCH` | no | The tenant of the step cannot be trusted: a `tenantId` process variable disagrees with the token tenant (case counts), or the token has no tenant. No downstream call is made. The log and the detail hold no tenant value and no payment data. |
+
+The tenant of every step is the token's. Only `TenantGuard` reads the `tenantId` variable, and an architecture test keeps it so. Local steps raise the same refusal as an exception that fails the instance.

@@ -364,6 +364,12 @@ class PayAccountValidationSubprocessTest {
         assertThat(passed.facts().get("creditorResolved")).isInstanceOfSatisfying(Map.class, resolved ->
                 assertThat(resolved).containsEntry("accountId", "1234567890").containsEntry("bankCode", "DBSSSGSG").containsEntry("onUs", false));
 
+        // #291: the name Satish typed for the other bank's account is only ever shown masked.
+        SubprocessResult named = runWithExtras("pmt_val_fast5", "SG_FAST_ACCOUNT", true, "C-1001", A1, "1234567890", "SGD",
+                "FAST_ACCOUNT", true, "FULL", 1, Map.of("bankCode", "DBSSSGSG", "creditorName", "Lim Mei Ling"));
+        assertThat(named.outcome()).isEqualTo("VALID");
+        assertThat(named.facts()).containsEntry("payeeNameMasked", "L*** M*** L***");
+
         assertThat(runWithExtras("pmt_val_fast2", "SG_FAST", true, "C-1001", A1, "1234567890", "SGD",
                 "FAST_ACCOUNT", true, "FULL", 1, Map.of("bankCode", "UNKNOWNBK")))
                 .extracting(SubprocessResult::outcome, SubprocessResult::reasonCode)
@@ -486,6 +492,7 @@ class PayAccountValidationSubprocessTest {
         inputs.put("methodKind", methodKind);
         inputs.put("nameConfirmed", nameConfirmed);
         inputs.put("scope", scope);
+        inputs.put("creditorName", ""); // the payment-order parent always passes it; blank for an account at this bank
         inputs.putAll(extras);
         try {
             return kit.run("pay-account-validation-v1", paymentId, env, inputs);

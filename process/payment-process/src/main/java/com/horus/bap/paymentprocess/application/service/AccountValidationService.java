@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.application.service;
 
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway.AccountFacts;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
@@ -343,25 +344,12 @@ public class AccountValidationService implements AccountValidationSteps {
             return "";
         }
         if (isNotBlank(creditorName)) {
-            return maskName(creditorName.trim());
+            return ExternalCreditor.maskName(creditorName);
         }
         if (isNotBlank(accountId) && accountId.length() > 4) {
             return "***" + accountId.substring(accountId.length() - 4);
         }
         return "***";
-    }
-
-    private static String maskName(String fullName) {
-        String[] parts = fullName.split("\\s+");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < parts.length; i++) {
-            if (i > 0) {
-                sb.append(' ');
-            }
-            String p = parts[i];
-            sb.append(p.charAt(0)).append("***");
-        }
-        return sb.toString();
     }
 
     private static AccountFactsView toAccountView(AccountFacts f) {

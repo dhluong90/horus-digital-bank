@@ -4,7 +4,7 @@ description: Extra authentication trigger rules by payment type, amount, payee n
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
   - { name: amount, type: money, description: "Instructed payment amount" }
   - { name: payeeNew, type: boolean, description: "Whether payee has not been paid before" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
@@ -32,21 +32,21 @@ rules:
       reasonCode: "'SCAM_HINT'"
       reasonMessage: "'Step-up authentication required due to risk signal.'"
   - id: SU-NEW-PAYEE-FLAG
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT']", payeeNew: "== true" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", payeeNew: "== true" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authMethod: "'PASSKEY'"
       reasonCode: "'NEW_PAYEE'"
       reasonMessage: "'Step-up authentication required for a new payee.'"
   - id: SU-NEW-PAYEE-AGE
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", payeeAgeHours: "< 24" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authMethod: "'PASSKEY'"
       reasonCode: "'NEW_PAYEE'"
       reasonMessage: "'Step-up authentication required within 24 hours of adding payee.'"
   - id: SU-P2P-FAST-THRESHOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", amount: ">= 1000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: ">= 1000 SGD" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authMethod: "'PASSKEY'"

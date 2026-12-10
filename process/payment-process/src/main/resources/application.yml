@@ -84,6 +84,11 @@ horus:
           ROLE_PAYMENT_OPS: [rules:read, rules:log:read]
 
 payment-process:
+  # The payment types this process runs (profile paymentTypes, ADR-0009); a type not listed answers PAYMENT_TYPE_INACTIVE.
+  # method-kind picks the creditor check of pay-account-validation-v1; creditor says what the command carries.
+  payment-types:
+    INTERNAL_TRANSFER: { method-kind: ON_US_ACCOUNT, creditor: OWN_ACCOUNT }
+    SG_FAST_ACCOUNT: { method-kind: FAST_ACCOUNT, creditor: OTHER_BANK_ACCOUNT }
   stages:
     eligibility-enabled: ${STAGE_ELIGIBILITY_ENABLED:true}
     validation-enabled: ${STAGE_VALIDATION_ENABLED:true}

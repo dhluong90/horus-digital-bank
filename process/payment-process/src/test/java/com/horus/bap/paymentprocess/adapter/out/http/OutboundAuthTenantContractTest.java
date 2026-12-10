@@ -110,7 +110,7 @@ class OutboundAuthTenantContractTest {
                     new AlertCommand("C-2001", "PUSH", "COMPLETED", "PAYMENT_COMPLETED", "Sent",
                             Money.ofMinor("SGD", 20000L), "R***", "pmt_1")).alertId()).isEqualTo("alt_1");
 
-            // 2. Every order step propagates the process instance tenantId (from AdapterCall or tenantId variable).
+            // 2. Every order step propagates the process instance tenantId (from the AdapterCall only).
             // Creating the order first reads the debtor's name from the customer service.
             OrderV2ProcessSteps.create(steps).execute(new AdapterCall(
                     "bank-b", "inst-1", "create-order", "pmt_1", "job-1", "att-1", "tok-1", 1, Instant.now(),
@@ -132,26 +132,27 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "authorise-order", "pmt_1", "job-4", "att-4", "tok-4", 1, Instant.now(),
                     Map.of("paymentId", "pmt_1", "limitReservationId", "lim_01JD00000000000000000000L1")));
 
-            OrderV2ProcessSteps.reject(steps).execute(new AdapterCall(
+            // A tenantId variable naming another bank is refused before any call is made (#376).
+            assertThat(OrderV2ProcessSteps.reject(steps).execute(new AdapterCall(
                     "bank-b", "inst-1", "reject-order", "pmt_1", "job-5", "att-5", "tok-5", 1, Instant.now(),
-                    Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit")));
+                    Map.of("tenantId", "bank-c", "paymentId", "pmt_1", "reasonCode", "LIMIT", "reasonMessage", "Over limit"))))
+                    .isInstanceOfSatisfying(io.github.dhluong90.bpm.process.spi.AdapterResult.Failed.class,
+                            f -> assertThat(f.errorCode()).isEqualTo("TENANT_MISMATCH"));
 
             assertThat(payments.confirmProxyLookup("bank-b", "pmt_1:pay-account-validation-v1:proxy:1", "pxl_1", "pmt_1"))
                     .isNotNull();
             assertThat(payments.fastParticipant("bank-b", "DBSSSGSG")).isPresent();
             assertThat(payments.biller("bank-b", "SP-SERVICES")).isPresent();
 
-            assertThat(captured).hasSize(15);
+            assertThat(captured).hasSize(14);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
-            assertThat(captured.subList(0, 11)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(captured).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             // Ownership is read from the core's account facts at payments (D-080), with the service's own identity only.
             assertThat(captured.get(0).path()).isEqualTo("/api/v1/accounts/acc_B1/facts");
             assertThat(captured.get(0).customer()).isNull();
             assertThat(captured.get(6).path()).endsWith("/payment-facts");
             assertThat(captured.get(7).path()).isEqualTo("/api/v2/payment-orders");
-            assertThat(captured.get(11).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(12, 15)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
-            assertThat(List.of(5, 7, 8, 9, 10, 11, 12)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
+            assertThat(List.of(5, 7, 8, 9, 10, 11)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }
