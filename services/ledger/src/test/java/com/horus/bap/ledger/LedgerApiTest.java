@@ -64,9 +64,9 @@ class LedgerApiTest {
         }
     }
 
-    static final String SATISH_EVERYDAY = "acc_01JD00000000000000000000A1";
-    static final String SATISH_SAVINGS = "acc_01JD00000000000000000000A2";
-    static final String ROHAN_EVERYDAY = "acc_01JD00000000000000000000R1";
+    static final String SATISH_EVERYDAY = "100-200001-1";
+    static final String SATISH_SAVINGS = "100-200002-9";
+    static final String ROHAN_EVERYDAY = "100-300001-5";
     static final String SPEC = "api/openapi.yaml";
 
     @Autowired MockMvc mvc;
@@ -238,7 +238,7 @@ class LedgerApiTest {
                 .andExpect(jsonPath("$.productCode").value("EVERYDAY"))
                 .andExpect(jsonPath("$.restrictions.length()").value(0));
 
-        mvc.perform(get("/api/v1/accounts/acc_01JD00000000000000009999ZZ/facts").with(service()))
+        mvc.perform(get("/api/v1/accounts/100-999999-9/facts").with(service()))
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
     }
@@ -299,7 +299,7 @@ class LedgerApiTest {
 
     @Test
     void closeOfBusinessPolicyRejectsHoldsPerTenantAndDifferentiatesTenants() throws Exception {
-        String bankBAccount = "acc_01JD00000000000000000000B1";
+        String bankBAccount = "100-900001-1";
         jdbc.sql("""
                 INSERT INTO led_account (tenant_id, account_id, party_id, core_account_id, name, masked_number, currency)
                 VALUES ('bank-b', ?, 'C-2001', '100-400001-1', 'Everyday', '****4001', 'SGD')
@@ -431,14 +431,14 @@ class LedgerApiTest {
                 .andExpect(jsonPath("$.dailyLimit.amountMinor").value(500000))
                 .andExpect(jsonPath("$.perTxLimit.amountMinor").value(300000));
 
-        mvc.perform(get("/api/v1/accounts/acc_01JD00000000000000000000M1/facts").with(service()))
+        mvc.perform(get("/api/v1/accounts/100-300003-1/facts").with(service()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.partyId").value("C-1003"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.dailyLimit.amountMinor").value(100000))
                 .andExpect(jsonPath("$.perTxLimit.amountMinor").value(50000));
 
-        mvc.perform(get("/api/v1/accounts/acc_01JD00000000000000000000X1/facts").with(service()))
+        mvc.perform(get("/api/v1/accounts/100-300004-9/facts").with(service()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.partyId").value("C-1004"))
                 .andExpect(jsonPath("$.status").value("FROZEN"))

@@ -10,6 +10,7 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcControlStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcFastParticipantStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcLimitStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupBudget;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupStore;
 import com.horus.bap.payments.application.port.in.BillerUseCase;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
@@ -22,15 +23,19 @@ import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.FastParticipantStore;
 import com.horus.bap.payments.application.port.out.LimitStore;
 import com.horus.bap.payments.application.port.out.OrderStore;
+import com.horus.bap.payments.application.port.out.ProxyLookupBudget;
 import com.horus.bap.payments.application.port.out.ProxyLookupStore;
 import com.horus.bap.payments.application.service.BillerService;
 import com.horus.bap.payments.application.service.ControlService;
 import com.horus.bap.payments.application.service.FastParticipantService;
 import com.horus.bap.payments.application.service.LimitService;
 import com.horus.bap.payments.application.service.OrderService;
+import com.horus.bap.payments.application.service.ProxyLookupPolicy;
 import com.horus.bap.payments.application.service.ProxyLookupService;
+import com.horus.bap.payments.domain.model.qr.SgqrDecoder;
 import java.time.Clock;
 import java.time.ZoneId;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -40,7 +45,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties(PaymentsProperties.class)
+@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class})
 class PaymentsConfig {
 
     @Bean
@@ -88,9 +93,24 @@ class PaymentsConfig {
         return new JdbcProxyLookupStore(jdbc);
     }
 
+    /** The default counts in PostgreSQL; a bean of this type (for example on Redis) replaces it. */
     @Bean
-    ProxyLookupUseCase proxyLookupUseCase(ProxyLookupStore store, Clock clock) {
-        return new ProxyLookupService(store, clock, Ulid::next);
+    @ConditionalOnMissingBean
+    ProxyLookupBudget proxyLookupBudget(JdbcClient jdbc, PlatformTransactionManager transactions) {
+        return new JdbcProxyLookupBudget(jdbc, transactions);
+    }
+
+    @Bean
+    ProxyLookupUseCase proxyLookupUseCase(ProxyLookupStore store, ProxyLookupBudget budget, ProxyLookupProperties props,
+                                          Clock clock) {
+        ProxyLookupPolicy policy = new ProxyLookupPolicy(props.validity(), props.rateLimit().maxLookups(),
+            props.rateLimit().window());
+        return new ProxyLookupService(store, budget, policy, clock, Ulid::next);
+    }
+
+    @Bean
+    SgqrDecoder sgqrDecoder() {
+        return new SgqrDecoder();
     }
 
     @Bean

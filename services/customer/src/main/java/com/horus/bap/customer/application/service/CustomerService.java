@@ -42,6 +42,11 @@ public class CustomerService implements PartyQuery, AlertUseCase {
     }
 
     @Override
+    public List<AccountRelationship> relationshipsOf(String tenantId, String partyId) {
+        return store.accountRelationshipsOfParty(tenantId, partyId);
+    }
+
+    @Override
     public List<Payee> payeesOf(String tenantId, String partyId) {
         return store.payeesOfParty(tenantId, partyId);
     }

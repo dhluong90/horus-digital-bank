@@ -33,7 +33,15 @@ public interface HubSimulatorControl {
     /** The hub's current capabilities and window, for the demo script. */
     String describe(String tenantId);
 
-    /** Forgets every order, script and window of the tenant and restores the default mode. */
+    /**
+     * Changes the name (and, when {@code bankCode} is set, the bank) of a directory entry, or adds an entry, which then
+     * needs {@code bankCode}. A changed name makes the next lookup disagree with an earlier one.
+     *
+     * @return true when the entry was added
+     */
+    boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode);
+
+    /** Forgets every order, script and window of the tenant, restores the default mode and the seeded proxy directory. */
     void reset(String tenantId);
 
     /**

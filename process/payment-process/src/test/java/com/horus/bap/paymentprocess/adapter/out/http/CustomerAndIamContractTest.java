@@ -39,7 +39,7 @@ class CustomerAndIamContractTest {
 
     private RestCustomerGateway customerGateway() {
         DownstreamProperties props = new DownstreamProperties(
-                "http://unused", "http://unused", "http://localhost:" + customerPort,
+                "http://unused", "http://localhost:" + customerPort,
                 null, "services", null, Duration.ofSeconds(2), Duration.ofSeconds(5));
         return new RestCustomerGateway(RestClient.builder(), props,
                 new ServiceTokenProvider(null, "services", null, RestClient.builder(), Clock.systemUTC()));
@@ -64,7 +64,7 @@ class CustomerAndIamContractTest {
         assertThat(party.segment()).isEqualTo("PRESTIGE");
         assertThat(party.restricted()).isFalse();
 
-        AccountRelationship rel = customer.accountRelationship("bank-a", "C-1001", "acc_01JD00000000000000000000A1");
+        AccountRelationship rel = customer.accountRelationship("bank-a", "C-1001", "100-200001-1");
         assertThat(rel.linked()).isTrue();
         assertThat(rel.relationshipType()).isEqualTo("OWNER");
         assertThat(rel.mandateType()).isEqualTo("SINGLE");

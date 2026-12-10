@@ -1,0 +1,28 @@
+# Experience customer-bff -> customer (CT-05, D-098). Consumer: RestCustomerAccounts.accountIdsOf, the customer's account list.
+name: relationships_satish
+description: Lists Satish's linked accounts, Everyday and Savings, with their core ids
+request:
+  method: GET
+  url: /api/v1/parties/C-1001/account-relationships
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    data:
+      - partyId: C-1001
+        accountId: 100-200001-1
+        linked: true
+        relationshipType: OWNER
+        mandateType: SINGLE
+        canDebit: true
+      - partyId: C-1001
+        accountId: 100-200002-9
+        linked: true
+        relationshipType: OWNER
+        mandateType: SINGLE
+        canDebit: true
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

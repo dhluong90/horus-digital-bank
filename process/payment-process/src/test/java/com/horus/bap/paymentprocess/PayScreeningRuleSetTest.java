@@ -131,4 +131,19 @@ class PayScreeningRuleSetTest {
         assertThat(r.output("reasonCode", String.class)).isEqualTo("SCREENING_UNAVAILABLE");
         assertThat(r.output("failClosed", Boolean.class)).isTrue();
     }
+
+    /** #379: when screening is down, a payment to another bank's account (SG_FAST_ACCOUNT) fails closed like SG_FAST. */
+    @Test
+    void anOtherBankAccountPaymentFailsClosedWhenScreeningIsDown(RuleSetUnderTest rules) {
+        for (String status : new String[] {"UNAVAILABLE", "ERROR"}) {
+            DecisionResult r = rules.evaluate(Map.of(
+                    "paymentType", "SG_FAST_ACCOUNT",
+                    "direction", "OUTBOUND",
+                    "screeningStatus", status));
+            assertThat(r.matchedRuleIds()).containsExactly("SCR-INSTANT-UNAVAILABLE-REJECT");
+            assertThat(r.output("outcome", String.class)).isEqualTo("REJECT");
+            assertThat(r.output("reasonCode", String.class)).isEqualTo("SCREENING_UNAVAILABLE");
+            assertThat(r.output("failClosed", Boolean.class)).isTrue();
+        }
+    }
 }

@@ -43,8 +43,7 @@ public final class PaymentProcessSteps {
     }
 
     private static String serviceTenantId(ServiceCall call) {
-        String explicit = text(call.inputs(), "tenantId");
-        return explicit != null ? explicit : call.tenantId();
+        return TenantGuard.of(call);
     }
 
     public static ServiceTaskHandler buildReservations() {

@@ -107,7 +107,7 @@ class OrderV2ApiTest {
     static String ownTransfer() {
         return """
                 {"paymentId":"%s","paymentType":"OWN_TRANSFER","partyId":"C-1001",
-                 "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
+                 "debtorAccount":{"accountId":"100-200001-1","name":"Tan Wei Ming"},
                  "amount":{"currency":"SGD","amountMinor":25000},
                  "creditor":{"kind":"ACCOUNT","accountNumber":"0123456789"},
                  "remittance":{"unstructured":"Savings to current"},

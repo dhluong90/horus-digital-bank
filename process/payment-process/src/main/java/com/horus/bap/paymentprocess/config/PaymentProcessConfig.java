@@ -49,6 +49,7 @@ import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import io.github.dhluong90.bpm.rules.api.DecisionLogService;
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -67,13 +68,26 @@ import tools.jackson.databind.ObjectMapper;
     HubWaitProperties.class,
     LimitProperties.class,
     OrderEventsProperties.class,
+    PaymentTypeProperties.class,
     StageToggleProperties.class
 })
 class PaymentProcessConfig {
 
+    /**
+     * The clock of this service and of both embedded engines, which take the host's {@link Clock} bean. It ticks in
+     * microseconds, the precision PostgreSQL stores. With the system clock's nanoseconds (Linux), an instant in the
+     * last half microsecond of a millisecond is rounded up into the next millisecond when stored, so a Rule Engine
+     * decision whose ULID carries the earlier millisecond is never found by id; the payment step reading it back then
+     * fails on every retry and the payment stops in an incident (#291).
+     */
     @Bean
     Clock clock() {
-        return Clock.systemUTC();
+        return storablePrecision(Clock.systemUTC());
+    }
+
+    /** A clock reading {@code source} truncated to whole microseconds, so every instant is stored exactly as read. */
+    static Clock storablePrecision(Clock source) {
+        return Clock.tick(source, Duration.ofNanos(1_000));
     }
 
     @Bean
@@ -97,8 +111,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    AccountDirectory accountDirectory(DownstreamProperties props, ServiceTokenProvider tokens) {
-        return new RestAccountDirectory(RestClient.builder(), props, tokens);
+    AccountDirectory accountDirectory(AccountFactsGateway accountFacts) {
+        return new RestAccountDirectory(accountFacts);
     }
 
     @Bean
@@ -133,8 +147,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages) {
-        return new EngineProcessLauncher(engine, stages);
+    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types) {
+        return new EngineProcessLauncher(engine, stages, types.catalog());
     }
 
     @Bean
@@ -161,8 +175,9 @@ class PaymentProcessConfig {
 
     @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                                  Clock clock, LimitProperties limit) {
-        return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone());
+                                  Clock clock, LimitProperties limit, PaymentTypeProperties types) {
+        return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
+                types.catalog());
     }
 
     @Bean
@@ -172,8 +187,7 @@ class PaymentProcessConfig {
 
     @Bean
     OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
-        return new OrderV2StepsService(orders, customers,
-                new OrderV2StepsService.HubWaitPolicy(wait.statusTimeout(), wait.maxQueries(), wait.pendingDeadline()), clock);
+        return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
     }
 
     @Bean
@@ -214,6 +228,16 @@ class PaymentProcessConfig {
     @Bean
     ServiceAdapter hubCheckStep(OrderV2Steps steps) {
         return OrderV2ProcessSteps.hubCheck(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler hubWaitStartStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.hubWaitStart(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler hubTickDueStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.hubTickDue(steps);
     }
 
     @Bean

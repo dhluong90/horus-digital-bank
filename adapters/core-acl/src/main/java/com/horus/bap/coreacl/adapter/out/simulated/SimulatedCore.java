@@ -25,7 +25,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The {@code simulated} backend of {@code core-acl}: a core in memory, one per tenant, seeded with the demo accounts.
- * Available balance is the ledger balance less active holds. A restart is a reset of the test bank.
+ * Available balance is the ledger balance less active holds. The simulated hub, when linked (#348), reads that balance
+ * and books settled payments and returns through the control API, never through a shared database. A restart is a reset
+ * of the test bank.
  */
 public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
 
@@ -66,7 +68,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                 return Optional.empty();
             }
             Instant now = clock.instant();
-            return Optional.of(new CoreAccount(a.id, a.currency, a.status, List.copyOf(a.restrictions),
+            return Optional.of(new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, List.copyOf(a.restrictions),
                     Money.ofMinor(a.currency, a.balanceMinor), Money.ofMinor(a.currency, c.available(a, now)), businessDate()));
         }
     }
@@ -222,11 +224,77 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
     }
 
     @Override
+    public CoreAccount view(String tenantId, String accountId) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            Acc a = c.accounts.get(accountId);
+            if (a == null) {
+                throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + ".");
+            }
+            return new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, List.copyOf(a.restrictions), Money.ofMinor(a.currency, a.balanceMinor),
+                    Money.ofMinor(a.currency, c.available(a, clock.instant())), businessDate());
+        }
+    }
+
+    @Override
+    public Booking book(String tenantId, String accountId, BookingRequest request) {
+        if (request.reference() == null || request.reference().isBlank() || request.reference().length() > 64) {
+            throw ProblemException.validation("reference", "must be 1 to 64 characters");
+        }
+        if (!Set.of("DEBIT", "CREDIT").contains(request.direction())) {
+            throw ProblemException.validation("direction", "must be DEBIT or CREDIT");
+        }
+        if (request.amount() == null || request.amount().minorUnits() <= 0) {
+            throw ProblemException.validation("amount", "must be greater than zero");
+        }
+        if (request.holdId() != null && !"DEBIT".equals(request.direction())) {
+            throw ProblemException.validation("holdId", "only a debit consumes a hold");
+        }
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            Acc a = c.accounts.get(accountId);
+            if (a == null) {
+                throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + ".");
+            }
+            Instant now = clock.instant();
+            BookingRequest stored = c.bookings.get(request.reference());
+            if (stored != null) {
+                if (!stored.equals(request) || !accountId.equals(c.bookedOn.get(request.reference()))) {
+                    throw ProblemException.conflict("CORE_BOOKING_REFERENCE_CONFLICT",
+                            "Reference " + request.reference() + " was booked with another body.");
+                }
+                return booking(c, a, request, true, now);
+            }
+            if (!a.currency.equals(request.amount().currency().getCurrencyCode())) {
+                throw ProblemException.unprocessable("CORE_CURRENCY_MISMATCH", "Currency mismatch", "The account is in " + a.currency + ".");
+            }
+            long minor = request.amount().minorUnits();
+            if ("DEBIT".equals(request.direction())) {
+                Hold h = request.holdId() == null ? null : c.holds.get(request.holdId());
+                if (h != null && h.accountId().equals(a.id) && c.current(h, now).status() == HoldStatus.ACTIVE) {
+                    c.holds.put(h.holdId(), h.withStatus(HoldStatus.CONSUMED)); // the debit takes the earmarked money
+                }
+                a.balanceMinor -= minor;
+            } else {
+                a.balanceMinor += minor;
+            }
+            c.bookings.put(request.reference(), request);
+            c.bookedOn.put(request.reference(), accountId);
+            return booking(c, a, request, false, now);
+        }
+    }
+
+    private static Booking booking(TenantCore c, Acc a, BookingRequest r, boolean replayed, Instant now) {
+        return new Booking(r.reference(), a.id, r.direction(), r.amount(), r.holdId(), replayed, Money.ofMinor(a.currency, a.balanceMinor),
+                Money.ofMinor(a.currency, c.available(a, now)));
+    }
+
+    @Override
     public String describe(String tenantId) {
         TenantCore c = core(tenantId);
         synchronized (c) {
             return "available=" + c.available + " nativeIdempotency=" + c.nativeIdempotency + " nextPlaceTimeout="
-                    + (c.nextPlaceTimeout == null ? "none" : c.nextPlaceTimeout) + " holds=" + c.holds.size();
+                    + (c.nextPlaceTimeout == null ? "none" : c.nextPlaceTimeout) + " holds=" + c.holds.size() + " bookings=" + c.bookings.size();
         }
     }
 
@@ -239,6 +307,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
 
     private static final class Acc {
         final String id;
+        final String customerId;
+        final String productCode;
         final String currency;
         String status;
         List<String> restrictions;
@@ -246,6 +316,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
 
         Acc(SimulatedCoreProperties.Account seed) {
             this.id = seed.id();
+            this.customerId = seed.customerId();
+            this.productCode = seed.productCode();
             this.currency = seed.currency();
             this.status = seed.status();
             this.restrictions = new ArrayList<>(seed.restrictions());
@@ -257,6 +329,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
         final Map<String, Acc> accounts = new LinkedHashMap<>();
         final Map<String, Hold> holds = new LinkedHashMap<>();
         final Map<String, String> byKey = new HashMap<>();
+        final Map<String, BookingRequest> bookings = new HashMap<>();
+        final Map<String, String> bookedOn = new HashMap<>();
         boolean available = true;
         boolean nativeIdempotency;
         String nextPlaceTimeout;

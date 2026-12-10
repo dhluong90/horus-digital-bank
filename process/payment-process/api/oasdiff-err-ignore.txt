@@ -1,0 +1,1 @@
+GET /process/v1/payments/{paymentId} response-property-became-not-enum removed the enum constraint from the `paymentType` response property for the response status `200`

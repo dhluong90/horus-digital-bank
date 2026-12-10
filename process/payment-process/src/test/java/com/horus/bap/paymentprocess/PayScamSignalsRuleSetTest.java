@@ -115,4 +115,24 @@ class PayScamSignalsRuleSetTest {
         assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
         assertThat(r.output("scamHint", String.class)).isEqualTo("NONE");
     }
+
+    /** #379: a payment to another bank's account (SG_FAST_ACCOUNT) hits the same scam rules as SG_FAST. */
+    @Test
+    void anOtherBankAccountPaymentHitsTheSameScamRules(RuleSetUnderTest rules) {
+        DecisionResult drain = rules.evaluate(inputs("SG_FAST_ACCOUNT", 500_000, 6, 85, 2, 15, false));
+        assertThat(drain.matchedRuleIds()).containsExactly("SS-RAPID-DRAIN-NEW-PAYEE-BLOCK");
+        assertThat(drain.output("outcome", String.class)).isEqualTo("BLOCK");
+        assertThat(drain.output("scamHint", String.class)).isEqualTo("RAPID_DRAIN");
+
+        DecisionResult hold = rules.evaluate(inputs("SG_FAST_ACCOUNT", 150_000, 120, 90, 2, 11, false));
+        assertThat(hold.matchedRuleIds()).containsExactly("SS-RAPID-DRAIN-HOLD");
+        assertThat(hold.output("outcome", String.class)).isEqualTo("HOLD_FOR_CALLBACK");
+
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, 120, 10, 12, 15, false)).matchedRuleIds())
+                .isEqualTo(rules.evaluate(inputs("SG_FAST", 10_000, 120, 10, 12, 15, false)).matchedRuleIds());
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, 6, 10, 1, 3, false)).matchedRuleIds())
+                .isEqualTo(rules.evaluate(inputs("SG_FAST", 10_000, 6, 10, 1, 3, false)).matchedRuleIds());
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 150_000, 6, 10, 1, 15, false)).matchedRuleIds())
+                .isEqualTo(rules.evaluate(inputs("SG_FAST", 150_000, 6, 10, 1, 15, false)).matchedRuleIds());
+    }
 }

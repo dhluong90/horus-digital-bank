@@ -1,6 +1,6 @@
 # core-acl
 
-Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read, and the place, find-by-reference and release of channel holds. Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
+Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read (status, restrictions, balances, and the owner `customerId` and `productCode` the core knows), and the place, find-by-reference and release of channel holds. Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
 
 The backend is chosen by the bank profile (`acl.core.backend`). The only backend today is `simulated`: a core in memory, one per tenant, seeded with the demo core's accounts, with a control API (`api/simulator-control.yaml`). A restart resets the test core. `ledger` still uses the Node demo core (`core-mock`) until it is removed.
 
@@ -12,6 +12,10 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
   - If the core has native idempotency (capability 2), the ACL resends the call with the same key.
   - If it does not (the "old core"), the ACL first looks the hold up by reference (capability 7), and places it only if the core never received the first call.
 - Releasing a hold that is already released is a `200` no-op. A consumed or expired hold is `409 CORE_HOLD_STATE_CONFLICT`.
+- **The simulated hub shares this core's books (#348).** When the hub's core link is on, the hub reads `GET /core/v1/simulator/accounts/{id}` for its funds check and books settled payments, returns and inbound credits with `POST /core/v1/simulator/accounts/{id}/bookings`. Both calls are on the control API, need `svc:core-acl.simulate` and act on the caller's tenant.
+  - Each booking reference is booked once: a replay answers `200` with `replayed: true`, and the same reference with another body is `409 CORE_BOOKING_REFERENCE_CONFLICT`.
+  - A debit that names an active hold consumes it.
+  - A booking never refuses a debit for funds and can take the balance below zero: the funds check is the hub's, at submission. `POST /core/v1/simulator:reset` forgets the tenant's bookings with its holds.
 
 ## Run locally
 
@@ -31,6 +35,8 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
 
 The seeded accounts and the default capabilities are in `acl.core.simulated.*` in `application.yml`.
 
+**Simulator switches refuse to start outside a simulator run.** `ACL_SIMULATOR_CONTROL_ENABLED` may be `true` only when the backend is `simulated` **and** the Spring profile `simulator` is active (`SPRING_PROFILES_ACTIVE=simulator`). Otherwise the service fails at startup with a message naming the switch (`SimulatorGuard`). The control API controller also carries `@Profile("simulator")`. `deploy/compose.yml` sets the profile for the laptop demo; no bank deploy should.
+
 Scopes: `svc:core-acl.read`, `svc:core-acl.write` (contract), `svc:core-acl.simulate` (control API).
 
 ## Sample requests
@@ -43,4 +49,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -H
   -d '{"accountId":"100-200001-1","amount":{"currency":"SGD","amountMinor":12500},"reference":"pmt_DEMO1"}' \
   http://localhost:8091/core/v1/holds
 curl -s -H "Authorization: Bearer $TOKEN" 'http://localhost:8091/core/v1/holds?reference=pmt_DEMO1'
+# Control API (ACL_SIMULATOR_CONTROL_ENABLED=true): what the linked hub books when HUB-20261209-000001 settles
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"reference":"HUB-20261209-000001","direction":"DEBIT","amount":{"currency":"SGD","amountMinor":12000}}' \
+  http://localhost:8091/core/v1/simulator/accounts/100-200001-1/bookings
 ```

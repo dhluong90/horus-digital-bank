@@ -14,6 +14,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payments database | PostgreSQL connection |
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
+| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc` | token audience and the clients (`azp`) that may call |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
 | `PAYMENT_HUB_ACL_URL`, `CORE_ACL_URL` | localhost:8092, localhost:8091 | the two anti-corruption layers |
@@ -22,9 +23,24 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_HOLD_PATTERN` | A | `holds.pattern` of the bank profile: A, the hub checks funds; B, a channel hold through core-acl at authorise |
 | `PAYMENTS_HOLD_RELEASE_LEASE` | PT1M | pattern B: how long one replica owns a hold it claimed for release before another replica may claim it |
 | `PAYMENTS_VALID_UNTIL_INSTANT`, `PAYMENTS_CLOCK_SKEW_GRACE` | PT15M, PT60S | `validUntil` of an instant submission and the grace before a "not found" is final |
+| `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
+| `PAYMENTS_PROXY_LOOKUP_MAX`, `PAYMENTS_PROXY_LOOKUP_WINDOW` | 10, PT1M | lookup budget of one party per tenant; the next lookup in the window answers `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After` |
 
 A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
 never gives back the amount of a payment in flight. It becomes `CONSUMED` when the order settles (and stays consumed on a
 return) and is released when the order fails, is rejected or expires, in the same transaction as the order's state change.
 
-The service is called with the service-client token of `payment-process` (scopes `svc:payments.read` and `svc:payments.write`, audience `payments`, client `payment-process-svc`; env `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS`). See `api/openapi.yaml`. Storing an already resolved proxy lookup (record mode of `POST /api/v1/proxy-lookups`) also needs `svc:payments.proxy-record`, which no client holds by default; grant it only to a tool that seeds lookups, never to a channel-facing client.
+Account facts for payment validation (`GET /api/v1/accounts/{accountId}/facts`: owner, product, currency, status, restrictions; no balance) are read from the bank's core through `core-acl` on every call, in the caller's tenant; nothing is stored. An account the core does not know is `404 ACCOUNT_NOT_FOUND`; a core that does not answer is `503 CORE_UNAVAILABLE` (D-080, #355). Only `payment-process-svc` holds `svc:payments.read` (`ServiceOnlyScopeTest` checks the demo realm), because that scope is what separates "not found" from "owned by someone else". Residual risks: the core names one owner per account, so joint accounts are not modelled; the endpoint has no per-client rate limit and no read audit yet, tracked in #390.
+
+Balances for the customer app (`POST /api/v1/accounts/balances:query`, D-098, #403): `customer-bff` names a `customerId` and up to 50 core account ids; `payments` reads each one from the core through `core-acl` in the token's tenant and answers balance, available balance, product and `asOf` for the accounts whose core owner is that customer. Other ids are left out silently. Nothing is stored (D-080 stands). A down core is `503 CORE_UNAVAILABLE` with no balance. Only `customer-bff-svc` holds `svc:payments.balances.read` (`ServiceOnlyScopeTest`); when the caller names the customer in `X-Customer-Id` (with `svc:on-behalf`), `customerId` must match or the answer is `403 CUSTOMER_MISMATCH`. `OIDC_ALLOWED_CLIENTS` defaults to `payment-process-svc,customer-bff-svc`. One core read per id; a batch read in `core-acl` is a follow-up if a real core needs it.
+
+The service is called with the service-client token of `payment-process` (scopes `svc:payments.read` and `svc:payments.write`, audience `payments`, client `payment-process-svc`; env `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS`). See `api/openapi.yaml`. Storing an already resolved proxy lookup (record mode of `POST /api/v1/proxy-lookups`) also needs `svc:payments.proxy-record`, which no client holds by default; grant it only to a tool that seeds lookups, never to a channel-facing client. Contract scopes map to Spring authorities by prefix: `payments:read` is `SCOPE_svc:payments.read`, `payments:write` is `SCOPE_svc:payments.write` and `payments:proxy-record` is `SCOPE_svc:payments.proxy-record`. The record-mode scope is also listed on the operation as `x-horus-required-scopes-record-mode`, because the `security` block can only show the scope every call needs.
+
+## Proxy and QR lookup controls
+
+- **Lookup budget.** Every lookup with a `partyId` spends one unit of that party's budget, counted per tenant in PostgreSQL (`pay_proxy_lookup_budget`, one atomic upsert per attempt, committed on its own so a lookup that then fails still counts). A replacement store is a `ProxyLookupBudget` bean.
+- **One "not found".** An unknown proxy and a known one that cannot be name-checked both answer `422 PROXY_NOT_FOUND` with the same fixed body.
+- **No echo.** Problem `detail` and violations of every lookup error are fixed texts. They never contain the proxy value, the QR payload, a merchant name or a payee name, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the supported proxy types. `QR_PAYLOAD_INVALID` names only `FORMAT`, `CRC` or `LENGTH`, in the violation code.
+- **Closed QR decoder** (`SgqrDecoder`). Length bound (1024), CRC-16/CCITT-FALSE of tag 63 before any tag is read, every TLV length inside its value, two levels at most, no I/O.
+- **Party binding.** An order may use only a lookup of its own `partyId` (`422 PROXY_LOOKUP_MISMATCH`). A record-mode, unconfirmed or expired lookup never counts where the payment type has `nameCheck: REQUIRED` (`422 NAME_CHECK_REQUIRED`).
+

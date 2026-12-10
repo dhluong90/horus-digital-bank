@@ -8,7 +8,7 @@ request:
     Idempotency-Key: contract-hold-too-much
   body:
     paymentId: pmt_01JD00000000000000000000P2
-    accountId: acc_01JD00000000000000000000A1
+    accountId: 100-200001-1
     amount:
       currency: SGD
       amountMinor: 500001

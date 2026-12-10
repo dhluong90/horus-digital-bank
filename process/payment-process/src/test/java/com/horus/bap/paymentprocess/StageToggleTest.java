@@ -43,7 +43,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  */
 @SpringBootTest(properties = {
         "payment-process.downstream.payments-url=http://unused",
-        "payment-process.downstream.ledger-url=http://unused",
+       
         "payment-process.downstream.customer-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=50ms",
         "horus.bpm.processes.security.role-permissions.ROLE_TEST=processes:start,processes:read"

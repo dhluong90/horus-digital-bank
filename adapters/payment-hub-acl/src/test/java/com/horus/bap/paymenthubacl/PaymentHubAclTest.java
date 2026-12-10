@@ -30,6 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,6 +50,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "acl.payment-hub.simulated.control-enabled=true", "acl.payment-hub.simulated.step-delay=100ms",
         "acl.payment-hub.simulated.late-delay=1500ms", "acl.payment-hub.simulated.recall-delay=200ms"})
 @AutoConfigureMockMvc
+@ActiveProfiles("simulator")
 class PaymentHubAclTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
@@ -493,10 +495,125 @@ class PaymentHubAclTest {
     @Test
     void aSeededProxyResolvesAndAnUnknownOneIs404() throws Exception {
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591234567\"}"))
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\"}"))
                 .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"));
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6500000000\"}"))
                 .andExpect(status().isNotFound()).andExpect(contract());
+    }
+
+    // ---- PayNow proxy registration (#346) ----------------------------------------------------------------------
+
+    static final String SATISH_MOBILE = """
+            {"proxyType":"MOBILE","proxyValue":"+6591234567","customerId":"C-1001","accountId":"100-200001-1",
+             "accountHolderName":"Satish Kumar"}""";
+
+    ResultActions register(String key, String body) throws Exception {
+        return mvc.perform(post("/hub/v1/proxy-registrations").with(payments(tenant)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    ResultActions lookup(String type, String value) throws Exception {
+        return mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"proxyType\":\"%s\",\"proxyValue\":\"%s\"}".formatted(type, value)));
+    }
+
+    String registrationId(ResultActions r) throws Exception {
+        return com.jayway.jsonpath.JsonPath.read(r.andReturn().getResponse().getContentAsString(), "$.registrationId");
+    }
+
+    @Test
+    void satishRegistersHisMobileAndALookupThenResolvesItToHim() throws Exception {
+        lookup("MOBILE", "+6591234567").andExpect(status().isNotFound()).andExpect(contract());
+
+        ResultActions first = register("reg-1", SATISH_MOBILE).andExpect(status().isCreated()).andExpect(contract())
+                .andExpect(header().string("Idempotency-Replayed", "false"))
+                .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.customerId").value("C-1001"));
+        String id = registrationId(first);
+
+        lookup("MOBILE", "+6591234567").andExpect(status().isOk()).andExpect(contract())
+                .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.bankCode").value("HORUSSGSG"));
+        register("reg-1", SATISH_MOBILE).andExpect(status().isCreated()).andExpect(contract())
+                .andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.registrationId").value(id));
+        mvc.perform(get("/hub/v1/proxy-registrations").param("customerId", "C-1001").with(payments(tenant)))
+                .andExpect(status().isOk()).andExpect(contract())
+                .andExpect(jsonPath("$.registrations[0].registrationId").value(id))
+                .andExpect(jsonPath("$.registrations.length()").value(1));
+    }
+
+    @Test
+    void aProxyHeldHereOrAtAnotherBankIsRefusedWithItsOwnCode() throws Exception {
+        register("reg-1", SATISH_MOBILE).andExpect(status().isCreated());
+
+        register("reg-2", SATISH_MOBILE.replace("C-1001", "C-1002")).andExpect(status().isUnprocessableEntity()).andExpect(contract())
+                .andExpect(jsonPath("$.code").value("PROXY_ALREADY_REGISTERED"));
+        register("reg-3", """
+                {"proxyType":"NRIC","proxyValue":"S1234567D","customerId":"C-1001","accountId":"100-200001-1",
+                 "accountHolderName":"Satish Kumar"}""").andExpect(status().isUnprocessableEntity()).andExpect(contract())
+                .andExpect(jsonPath("$.code").value("PROXY_REGISTERED_AT_OTHER_BANK"));
+        register("reg-4", SATISH_MOBILE.replace("+6591234567", "91234567")).andExpect(status().isBadRequest()).andExpect(contract())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        register("reg-1", SATISH_MOBILE.replace("100-200001-1", "100-200001-9")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+    }
+
+    @Test
+    void onlyTheOwnerRemovesTheProxyAndTheLookupThenFindsNothing() throws Exception {
+        String id = registrationId(register("reg-1", SATISH_MOBILE).andExpect(status().isCreated()));
+
+        mvc.perform(delete("/hub/v1/proxy-registrations/" + id).param("customerId", "C-1002").with(payments(tenant))
+                        .header("Idempotency-Key", "rm-0"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(contract()).andExpect(jsonPath("$.code").value("PROXY_NOT_OWNED"));
+        lookup("MOBILE", "+6591234567").andExpect(status().isOk());
+
+        mvc.perform(delete("/hub/v1/proxy-registrations/" + id).param("customerId", "C-1001").with(payments(tenant))
+                        .header("Idempotency-Key", "rm-1"))
+                .andExpect(status().isNoContent()).andExpect(contract()).andExpect(header().string("Idempotency-Replayed", "false"));
+        mvc.perform(delete("/hub/v1/proxy-registrations/" + id).param("customerId", "C-1001").with(payments(tenant))
+                        .header("Idempotency-Key", "rm-1"))
+                .andExpect(status().isNoContent()).andExpect(header().string("Idempotency-Replayed", "true"));
+        mvc.perform(delete("/hub/v1/proxy-registrations/" + id).param("customerId", "C-1001").with(payments(tenant))
+                        .header("Idempotency-Key", "rm-2"))
+                .andExpect(status().isNotFound()).andExpect(contract()).andExpect(jsonPath("$.code").value("PROXY_REGISTRATION_NOT_FOUND"));
+        lookup("MOBILE", "+6591234567").andExpect(status().isNotFound()).andExpect(contract());
+        mvc.perform(get("/hub/v1/proxy-registrations").param("customerId", "C-1001").with(payments(tenant)))
+                .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.registrations.length()").value(0));
+    }
+
+    @Test
+    void theSeedHasAnNricAndARenameMakesTheNextLookupDisagree() throws Exception {
+        lookup("NRIC", "S1234567D").andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.maskedName").value("L** K** H**"));
+        lookup("MOBILE", "+6591112222").andExpect(status().isOk()).andExpect(jsonPath("$.maskedName").value("T** W** M***"));
+
+        mvc.perform(put("/hub/v1/simulator/proxies").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\",\"maskedName\":\"T** W** L***\"}"))
+                .andExpect(status().isNoContent());
+
+        lookup("MOBILE", "+6591112222").andExpect(status().isOk()).andExpect(contract())
+                .andExpect(jsonPath("$.maskedName").value("T** W** L***")).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"));
+        mvc.perform(post("/hub/v1/simulator:reset").with(operator(tenant))).andExpect(status().isNoContent());
+        lookup("MOBILE", "+6591112222").andExpect(status().isOk()).andExpect(jsonPath("$.maskedName").value("T** W** M***"));
+    }
+
+    @Test
+    void theDirectoryControlNeedsTheSimulateScopeAndRegistrationNeedsTheWriteScope() throws Exception {
+        mvc.perform(put("/hub/v1/simulator/proxies").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\",\"maskedName\":\"X\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/hub/v1/proxy-registrations").with(operator(tenant)).header("Idempotency-Key", "reg-x")
+                        .contentType(MediaType.APPLICATION_JSON).content(SATISH_MOBILE))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/hub/v1/simulator/proxies").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6590000001\",\"maskedName\":\"N** E***\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void anotherTenantNeverSeesTheRegistration() throws Exception {
+        register("reg-1", SATISH_MOBILE).andExpect(status().isCreated());
+
+        mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant + "-other")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591234567\"}"))
+                .andExpect(status().isNotFound());
     }
 }

@@ -8,12 +8,13 @@ import com.horus.bap.paymentprocess.application.port.out.AccountDirectory.OwnedA
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
+import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -30,9 +31,10 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final Supplier<String> paymentIds;
     private final Clock clock;
     private final ZoneId limitZone;
+    private final PaymentTypeCatalog types;
 
     public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone) {
+                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types) {
         this.cases = cases;
         this.launcher = launcher;
         this.accounts = accounts;
@@ -40,28 +42,59 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         this.paymentIds = paymentIds;
         this.clock = clock;
         this.limitZone = limitZone;
+        this.types = types;
     }
 
     @Override
     public PaymentCase start(StartPayment c) {
-        List<OwnedAccount> owned = accounts.accountsOf(c.tenantId(), c.customerId());
-        OwnedAccount debtor = owned.stream().filter(a -> a.accountId().equals(c.debtorAccountId())).findFirst()
+        PaymentTypeCatalog.Settings type = types.find(c.paymentType()).orElseThrow(
+                () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "This payment type is not active."));
+        OwnedAccount debtor = accounts.ownedAccount(c.tenantId(), c.customerId(), c.debtorAccountId())
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
-        if (owned.stream().noneMatch(a -> a.accountId().equals(c.creditorAccountId()))) {
+        PaymentCase created = switch (type.creditor()) {
+            case OWN_ACCOUNT -> toOwnAccount(c);
+            case OTHER_BANK_ACCOUNT -> toOtherBank(c);
+        };
+        if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
+            throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
+        }
+        cases.insert(created);
+        String instanceId = launcher.start(created);
+        cases.setInstanceId(c.tenantId(), created.paymentId(), instanceId);
+        return created;
+    }
+
+    private PaymentCase toOwnAccount(StartPayment c) {
+        if (isBlank(c.creditorAccountId()) || c.creditorAccount() != null) {
+            throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays one of your accounts: send creditorAccountId only.");
+        }
+        if (accounts.ownedAccount(c.tenantId(), c.customerId(), c.creditorAccountId()).isEmpty()) {
             throw new PaymentFailure("ACCOUNT_NOT_OWNED", "An own transfer goes to one of your own accounts.");
         }
         if (c.debtorAccountId().equals(c.creditorAccountId())) {
             throw new PaymentFailure("SAME_ACCOUNT", "Choose a different account to pay into.");
         }
-        if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
-            throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
-        }
-        PaymentCase created = PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
+        return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 c.creditorAccountId(), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
-        cases.insert(created);
-        String instanceId = launcher.start(created);
-        cases.setInstanceId(c.tenantId(), created.paymentId(), instanceId);
-        return created;
+    }
+
+    /**
+     * The typed values are already bounded and trimmed ({@link ExternalCreditor}). Whether the bank is a FAST participant and
+     * the account number fits its format is checked in the process (pay-account-validation-v1), not here.
+     */
+    private PaymentCase toOtherBank(StartPayment c) {
+        ExternalCreditor to = c.creditorAccount();
+        if (c.creditorAccountId() != null || to == null) {
+            throw new PaymentFailure("VALIDATION_FAILED",
+                    "This payment type pays an account at another bank: send creditorAccount with accountNumber, bankCode and name.");
+        }
+        return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
+                to.accountNumber(), to.bankCode(), to.name(), c.amount(), c.remittanceInformation(),
+                c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     @Override

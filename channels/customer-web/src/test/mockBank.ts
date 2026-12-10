@@ -33,8 +33,8 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
     signedIn = false;
     usedToday = 0;
     accounts = [
-      acct('acc_01JZ0000000000000000000001', 'Everyday', '0001', 500000),
-      acct('acc_01JZ0000000000000000000002', 'Savings', '0002', 1000000),
+      acct('100-200001-1', 'Everyday', '0001', 500000),
+      acct('100-200002-9', 'Savings', '0002', 1000000),
     ];
     byKey.clear();
     payments.clear();

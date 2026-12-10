@@ -112,8 +112,8 @@ class CustomerApiTest {
         jdbc.sql("""
                 INSERT INTO cus_account_relationship (tenant_id, party_id, account_id, relationship_type, mandate_type, can_debit)
                 VALUES
-                  ('bank-a', 'C-1001', 'acc_01JD00000000000000000000A1', 'OWNER', 'SINGLE', true),
-                  ('bank-a', 'C-1001', 'acc_01JD00000000000000000000A2', 'JOINT_OWNER', 'JOINT_ALL', false)
+                  ('bank-a', 'C-1001', '100-200001-1', 'OWNER', 'SINGLE', true),
+                  ('bank-a', 'C-1001', '100-200002-9', 'JOINT_OWNER', 'JOINT_ALL', false)
                 """).update();
     }
 
@@ -162,14 +162,14 @@ class CustomerApiTest {
 
     @Test
     void returnsAccountRelationshipMandateAndNegativeResultWhenUnlinked() throws Exception {
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1").with(reader("bank-a")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/100-200001-1").with(reader("bank-a")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.linked").value(true))
                 .andExpect(jsonPath("$.relationshipType").value("OWNER"))
                 .andExpect(jsonPath("$.mandateType").value("SINGLE"))
                 .andExpect(jsonPath("$.canDebit").value(true));
 
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A2").with(reader("bank-a")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/100-200002-9").with(reader("bank-a")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.linked").value(true))
                 .andExpect(jsonPath("$.relationshipType").value("JOINT_OWNER"))
@@ -177,7 +177,7 @@ class CustomerApiTest {
                 .andExpect(jsonPath("$.canDebit").value(false));
 
         // Unlinked account returns clear negative answer
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000R1").with(reader("bank-a")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/100-300001-5").with(reader("bank-a")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.linked").value(false))
                 .andExpect(jsonPath("$.relationshipType").value("NONE"))
@@ -185,10 +185,24 @@ class CustomerApiTest {
                 .andExpect(jsonPath("$.canDebit").value(false));
 
         // Cross-tenant query is isolated
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1").with(reader("bank-b")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/100-200001-1").with(reader("bank-b")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.linked").value(false))
                 .andExpect(jsonPath("$.canDebit").value(false));
+    }
+
+    @Test
+    void listsThePartysLinkedAccountsInTheTenantOfTheTokenOnly() throws Exception {
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-a")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].accountId").value("100-200001-1"))
+                .andExpect(jsonPath("$.data[1].accountId").value("100-200002-9"))
+                .andExpect(jsonPath("$.data[0].linked").value(true));
+
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-b")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(0));
     }
 
     @Test
@@ -200,8 +214,9 @@ class CustomerApiTest {
 
         assertThat(jdbc.sql("SELECT count(*) FROM cus_party WHERE tenant_id = 'bank-a'").query(Integer.class).single())
                 .isEqualTo(4);
+        // One owner per seeded core account, the same owners as the simulated core (#393).
         assertThat(jdbc.sql("SELECT count(*) FROM cus_account_relationship WHERE tenant_id = 'bank-a'").query(Integer.class).single())
-                .isEqualTo(4);
+                .isEqualTo(6);
         assertThat(jdbc.sql("SELECT count(*) FROM cus_payee WHERE tenant_id = 'bank-a'").query(Integer.class).single())
                 .isEqualTo(4);
 
@@ -210,7 +225,7 @@ class CustomerApiTest {
                 .andExpect(jsonPath("$.fullName").value("Satish Kumar"))
                 .andExpect(jsonPath("$.segment").value("PRESTIGE"));
 
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1").with(reader("bank-a")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships/100-200001-1").with(reader("bank-a")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.linked").value(true))
                 .andExpect(jsonPath("$.mandateType").value("SINGLE"))

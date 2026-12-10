@@ -5,19 +5,21 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,8 +52,8 @@ class SkeletonAcceptanceTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
 
-    private static final String A1 = "acc_01JD00000000000000000000A1";
-    private static final String A2 = "acc_01JD00000000000000000000A2";
+    private static final String A1 = "100-200001-1";
+    private static final String A2 = "100-200002-9";
 
     static final HttpServer DOWNSTREAM_SERVER;
     static final ObjectMapper JSON = new ObjectMapper();
@@ -94,7 +96,6 @@ class SkeletonAcceptanceTest {
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
         r.add("payment-process.downstream.payments-url", () -> base);
-        r.add("payment-process.downstream.ledger-url", () -> base);
         r.add("payment-process.downstream.customer-url", () -> base);
     }
 
@@ -110,9 +111,20 @@ class SkeletonAcceptanceTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
+    @Autowired CaseStore cases;
+    @Autowired ProcessEngine engine;
+
+    private PaymentProcessDrain processes;
+
+    /** No payment of this test may still be running, and calling the downstream doubles, after it ends. */
+    @AfterEach
+    void drain() {
+        processes.drain();
+    }
 
     @BeforeEach
     void resetState() {
+        processes = new PaymentProcessDrain(cases, engine, mapper);
         BOOKED_BALANCE.clear();
         AVAILABLE_BALANCE.clear();
         BOOKED_BALANCE.put(A1, 500_000L);
@@ -142,11 +154,11 @@ class SkeletonAcceptanceTest {
     void onUsTransferCompletesReplayChangesNothingAndRefusalEndsRejected() throws Exception {
         // 1. Happy path: S$200.00 Everyday (A1) -> Savings (A2)
         String transferBody = transferPayload(A1, A2, 20_000L);
-        MvcResult firstAccepted = mvc.perform(post("/process/v1/payments").with(satish())
+        MvcResult firstAccepted = processes.track(mvc.perform(post("/process/v1/payments").with(satish())
                         .header("Idempotency-Key", "w93a-ok-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(transferBody))
-                .andReturn();
+                .andReturn());
         assertThat(firstAccepted.getResponse().getStatus()).isEqualTo(202);
         String okPaymentId = mapper.readTree(firstAccepted.getResponse().getContentAsString()).get("paymentId").asString();
 
@@ -161,11 +173,11 @@ class SkeletonAcceptanceTest {
         assertThat(DISPATCHED_ALERTS.get(0)).contains("PAYMENT_COMPLETED");
 
         // 2. Replay with identical key & body: returns same paymentId, zero state change
-        MvcResult replayed = mvc.perform(post("/process/v1/payments").with(satish())
+        MvcResult replayed = processes.track(mvc.perform(post("/process/v1/payments").with(satish())
                         .header("Idempotency-Key", "w93a-ok-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(transferBody))
-                .andReturn();
+                .andReturn());
         assertThat(replayed.getResponse().getStatus()).isEqualTo(200);
         assertThat(replayed.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
         assertThat(replayed.getResponse().getContentAsString()).isEqualTo(firstAccepted.getResponse().getContentAsString());
@@ -175,11 +187,11 @@ class SkeletonAcceptanceTest {
         assertThat(ALERT_SEQ.get()).isEqualTo(1);
 
         // 3. Over-limit refusal (S$3,500.00): ends REJECTED with LIMIT_EXCEEDED, no reservation, balances unchanged
-        MvcResult overLimitAccepted = mvc.perform(post("/process/v1/payments").with(satish())
+        MvcResult overLimitAccepted = processes.track(mvc.perform(post("/process/v1/payments").with(satish())
                         .header("Idempotency-Key", "w93a-limit-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(transferPayload(A1, A2, 350_000L)))
-                .andReturn();
+                .andReturn());
         assertThat(overLimitAccepted.getResponse().getStatus()).isEqualTo(202);
         String overLimitId = mapper.readTree(overLimitAccepted.getResponse().getContentAsString()).get("paymentId").asString();
 
@@ -193,11 +205,11 @@ class SkeletonAcceptanceTest {
         // 4. Insufficient-funds refusal: S$1,000.00 against a balance of S$500.00, within the daily limit. The limit is released.
         AVAILABLE_BALANCE.put(A1, 50_000L);
         BOOKED_BALANCE.put(A1, 50_000L);
-        MvcResult insuffAccepted = mvc.perform(post("/process/v1/payments").with(satish())
+        MvcResult insuffAccepted = processes.track(mvc.perform(post("/process/v1/payments").with(satish())
                         .header("Idempotency-Key", "w93a-insuff-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(transferPayload(A1, A2, 100_000L)))
-                .andReturn();
+                .andReturn());
         assertThat(insuffAccepted.getResponse().getStatus()).isEqualTo(202);
         String insuffId = mapper.readTree(insuffAccepted.getResponse().getContentAsString()).get("paymentId").asString();
 
@@ -213,18 +225,11 @@ class SkeletonAcceptanceTest {
         assertThat(DISPATCHED_ALERTS.get(2)).contains("PAYMENT_NOT_COMPLETED");
     }
 
+    /** Waits for the whole payment-order process to end (see {@link PaymentProcessDrain}), then reads the case. */
     private JsonNode awaitFinished(String paymentId) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-        while (System.nanoTime() < deadline) {
-            String body = mvc.perform(get("/process/v1/payments/" + paymentId).with(satish()))
-                    .andReturn().getResponse().getContentAsString();
-            JsonNode node = mapper.readTree(body);
-            if (!"PENDING".equals(node.path("status").asString())) {
-                return node;
-            }
-            Thread.sleep(100);
-        }
-        throw new AssertionError("payment " + paymentId + " remained PENDING");
+        processes.awaitEnded(paymentId);
+        return mapper.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish()))
+                .andReturn().getResponse().getContentAsString());
     }
 
     private static String transferPayload(String from, String to, long amountMinor) {
@@ -239,11 +244,6 @@ class SkeletonAcceptanceTest {
         String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 
-        if ("GET".equals(method) && "/api/v1/accounts".equals(path)) {
-            sendJson(exchange, 200, "{\"data\":[{\"accountId\":\"" + A1 + "\",\"currency\":\"SGD\"},{\"accountId\":\""
-                    + A2 + "\",\"currency\":\"SGD\"}]}");
-            return;
-        }
         if ("GET".equals(method) && path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
             String accountId = path.substring("/api/v1/accounts/".length(), path.length() - "/facts".length());
             String product = A2.equals(accountId) ? "SAVINGS" : "EVERYDAY";

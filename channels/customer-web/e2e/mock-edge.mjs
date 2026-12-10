@@ -23,8 +23,8 @@ const streams = new Set();
 const sessions = new Set();
 function reset() {
   accounts = [
-    { accountId: 'acc_01JZ0000000000000000000001', name: 'Everyday', maskedNumber: '0001', balance: { currency: 'SGD', amountMinor: 500000 }, availableBalance: { currency: 'SGD', amountMinor: 500000 } },
-    { accountId: 'acc_01JZ0000000000000000000002', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
+    { accountId: '100-200001-1', name: 'Everyday', maskedNumber: '0001', balance: { currency: 'SGD', amountMinor: 500000 }, availableBalance: { currency: 'SGD', amountMinor: 500000 } },
+    { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
   ];
   usedToday = 0;
   payments.clear();

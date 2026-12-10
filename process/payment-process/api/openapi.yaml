@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.1.0
+  version: 0.3.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -27,6 +27,12 @@ paths:
 
         create the order, check the limit rule set `pay-limits`, place a hold, post and sync to the core, complete or reject.
 
+        The payment type says who is paid. `INTERNAL_TRANSFER` pays another account of the customer here (`creditorAccountId`).
+        `SG_FAST_ACCOUNT` pays an account at another bank (`creditorAccount`); the order goes once to the payment hub, which chooses
+        the scheme, and the case ends COMPLETED when the hub settles it or REJECTED with the hub''s reason code (for example `AC04`).
+        The bank code and the account format are checked in the process; a bad one ends the case REJECTED with `BANK_CODE_INVALID`
+        or `ACCOUNT_FORMAT_INVALID`. The name is not checked with the other bank yet.
+
         The business key is `(tenant, paymentType, Idempotency-Key)`: a replay returns the original answer.
 
         '
@@ -46,13 +52,27 @@ paths:
               satishInternal:
                 value:
                   paymentType: INTERNAL_TRANSFER
-                  debtorAccountId: acc_01JZ0000000000000000000001
-                  creditorAccountId: acc_01JZ0000000000000000000002
+                  debtorAccountId: 100-200001-1
+                  creditorAccountId: 100-200002-9
                   instructedAmount:
                     currency: SGD
                     amountMinor: 20000
                   remittanceInformation:
                     unstructured: Top up savings
+              satishOtherBank:
+                summary: Satish pays SGD 120.00 to an account at DBS; the name is the one he typed
+                value:
+                  paymentType: SG_FAST_ACCOUNT
+                  debtorAccountId: 100-200001-1
+                  creditorAccount:
+                    accountNumber: '0123456789'
+                    bankCode: DBSSSGSG
+                    name: Lim Mei Ling
+                  instructedAmount:
+                    currency: SGD
+                    amountMinor: 12000
+                  remittanceInformation:
+                    unstructured: Dinner
       responses:
         '202':
           description: Accepted and recorded.
@@ -97,6 +117,7 @@ paths:
       - IDEMPOTENCY_IN_FLIGHT
       - ACCOUNT_NOT_OWNED
       - SAME_ACCOUNT
+      - CURRENCY_MISMATCH
       - PAYMENT_TYPE_INACTIVE
   /process/v1/payments/{paymentId}:
     get:
@@ -124,8 +145,8 @@ paths:
                     paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
                     status: REJECTED
                     paymentType: INTERNAL_TRANSFER
-                    debtorAccountId: acc_01JZ0000000000000000000001
-                    creditorAccountId: acc_01JZ0000000000000000000002
+                    debtorAccountId: 100-200001-1
+                    creditorAccountId: 100-200002-9
                     instructedAmount:
                       currency: SGD
                       amountMinor: 350000
@@ -247,31 +268,89 @@ components:
   schemas:
     PaymentType:
       type: string
-      enum:
+      x-extensible-enum:
       - INTERNAL_TRANSFER
-      description: Payment type code. PayNow and bill payment types arrive in the MVP as configuration.
+      - SG_FAST_ACCOUNT
+      description: 'Payment type code of the bank profile (ADR-0009). `INTERNAL_TRANSFER`: to another account of the customer here.
+        `SG_FAST_ACCOUNT`: to an account at another bank in Singapore. The service accepts only the types it is configured for
+        (`payment-process.payment-types`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
+        unknown value as other (AP-05).'
     PaymentState:
       type: string
       enum:
       - PENDING
       - COMPLETED
       - REJECTED
+    CreditorAccount:
+      type: object
+      description: An account at another bank, as the customer typed it.
+      required:
+      - accountNumber
+      - bankCode
+      - name
+      properties:
+        accountNumber:
+          type: string
+          minLength: 1
+          maxLength: 34
+          pattern: ^[A-Za-z0-9]+$
+          description: 'The account number, letters and digits only. Its format is checked
+            against the bank''s FAST participant record in the process.'
+          example: '0123456789'
+        bankCode:
+          type: string
+          minLength: 1
+          maxLength: 11
+          pattern: ^[A-Za-z0-9]+$
+          description: BIC or local clearing code of the creditor's bank, from the FAST participant list. Letters and digits only.
+          example: DBSSSGSG
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: 'The name the customer typed, in Unicode normal form C. Letters, digits, spaces and . , '' / & ( ) - only;
+            a tab, line break or other control character answers `422 VALIDATION_FAILED`. Leading and trailing spaces are removed.
+            It is not checked with the other bank yet, and a case read returns it only masked.'
+          example: Lim Mei Ling
+    CreditorAccountView:
+      type: object
+      description: The account at another bank on a case read. The account number and the typed name are returned masked only.
+      required:
+      - accountNumberMasked
+      - bankCode
+      - nameMasked
+      properties:
+        accountNumberMasked:
+          type: string
+          description: The last four characters of the account number after three stars.
+          example: '***6789'
+        bankCode:
+          type: string
+          example: DBSSSGSG
+        nameMasked:
+          type: string
+          description: The first character of each word of the typed name, each followed by three stars.
+          example: L*** M*** L***
     PaymentCommand:
       type: object
+      description: 'Send `creditorAccountId` for `INTERNAL_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination
+        answers `422 VALIDATION_FAILED`.'
       required:
       - paymentType
       - debtorAccountId
-      - creditorAccountId
       - instructedAmount
       properties:
         paymentType:
           $ref: '#/components/schemas/PaymentType'
         debtorAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         creditorAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
+          description: Another account of the customer at this bank.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccount'
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:
@@ -361,6 +440,9 @@ components:
           type: string
         creditorAccountId:
           type: string
+          description: Present when the customer paid another of their accounts here.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccountView'
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:

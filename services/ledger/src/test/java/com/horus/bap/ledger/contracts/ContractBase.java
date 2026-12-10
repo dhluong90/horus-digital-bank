@@ -30,7 +30,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 public abstract class ContractBase {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
-    static final String SATISH_EVERYDAY = "acc_01JD00000000000000000000A1";
+    static final String SATISH_EVERYDAY = "100-200001-1";
     static final String HELD = "hld_01JD0000000000000000000H01";
 
     static {

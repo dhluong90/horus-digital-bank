@@ -2,26 +2,39 @@ package com.horus.bap.paymentprocess.adapter.out.process;
 
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
+import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.api.StartRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Starts the {@code payment-order} process in the embedded Process Engine, in the caller's transaction. */
+/**
+ * Starts the {@code payment-order} process in the embedded Process Engine, in the caller's transaction. What differs between
+ * payment types (the creditor validation method) comes from the {@link PaymentTypeCatalog}, never from a branch on the type.
+ */
 public class EngineProcessLauncher implements ProcessLauncher {
 
     public static final String DEFINITION_KEY = "payment-order";
 
+    /** The validation method of a type the catalogue does not list: a payment to an account at this bank. */
+    static final String DEFAULT_METHOD_KIND = "ON_US_ACCOUNT";
+
     private final ProcessEngine engine;
     private final StageToggleProperties stages;
+    private final PaymentTypeCatalog types;
 
     public EngineProcessLauncher(ProcessEngine engine) {
         this(engine, StageToggleProperties.defaults());
     }
 
     public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages) {
+        this(engine, stages, new PaymentTypeCatalog(Map.of()));
+    }
+
+    public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types) {
         this.engine = engine;
         this.stages = stages == null ? StageToggleProperties.defaults() : stages;
+        this.types = types;
     }
 
     @Override
@@ -33,6 +46,8 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("customerId", c.customerId());
         vars.put("debtorAccountId", c.debtorAccountId());
         vars.put("creditorAccountId", c.creditorAccountId());
+        vars.put("bankCode", c.creditorBankCode() == null ? "" : c.creditorBankCode());
+        vars.put("creditorName", c.creditorName() == null ? "" : c.creditorName());
         vars.put("currency", c.amount().currency().getCurrencyCode());
         vars.put("amountMinor", c.amount().minorUnits());
         vars.put("remittance", c.remittanceInformation() == null ? "" : c.remittanceInformation());
@@ -45,7 +60,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("eligibilityEnabled", stages.eligibilityEnabled());
         vars.put("validationEnabled", stages.validationEnabled());
         vars.put("notifyEnabled", stages.notifyEnabled());
-        vars.put("methodKind", methodKind(c.paymentType()));
+        vars.put("methodKind", types.find(c.paymentType()).map(PaymentTypeCatalog.Settings::methodKind).orElse(DEFAULT_METHOD_KIND));
         vars.put("nameConfirmed", true);
         vars.put("scope", "FULL");
         vars.put("postingScheme", postingScheme(c.paymentType()));
@@ -65,13 +80,6 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("notify", Map.of());
         return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(vars)
                 .withIdempotencyKey("pay:" + c.paymentId())).id();
-    }
-
-    private static String methodKind(String paymentType) {
-        if ("OWN_TRANSFER".equals(paymentType) || "SG_INTERNAL_OWN".equals(paymentType)) {
-            return "OWN_ACCOUNT";
-        }
-        return "ON_US_ACCOUNT";
     }
 
     private static String postingScheme(String paymentType) {

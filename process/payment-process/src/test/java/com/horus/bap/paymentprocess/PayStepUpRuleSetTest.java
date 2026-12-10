@@ -108,4 +108,19 @@ class PayStepUpRuleSetTest {
         assertThat(r.output("authMethod", String.class)).isEqualTo("NONE");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
     }
+
+    /** #379: a payment to another bank's account (SG_FAST_ACCOUNT) asks for step-up exactly as SG_FAST does. */
+    @Test
+    void anOtherBankAccountPaymentHitsTheSameStepUpRules(RuleSetUnderTest rules) {
+        DecisionResult newPayee = rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, true, 0, "NONE"));
+        assertThat(newPayee.matchedRuleIds()).containsExactly("SU-NEW-PAYEE-FLAG");
+        assertThat(newPayee.output("reasonCode", String.class)).isEqualTo("NEW_PAYEE");
+
+        DecisionResult recent = rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, false, 12, "NONE"));
+        assertThat(recent.matchedRuleIds()).containsExactly("SU-NEW-PAYEE-AGE");
+        assertThat(recent.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
+
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 100_000, false, 240, "NONE")).matchedRuleIds())
+                .isEqualTo(rules.evaluate(inputs("SG_FAST", 100_000, false, 240, "NONE")).matchedRuleIds());
+    }
 }

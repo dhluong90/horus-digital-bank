@@ -8,8 +8,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 /**
- * Reads account facts over HTTP. Until an account read exists behind {@code core-acl} (D-080), the facts come from
- * {@code GET /api/v1/accounts/{accountId}/facts} at {@code payment-process.downstream.ledger-url}; this adapter makes no write call.
+ * Reads account facts from {@code payments} ({@code GET /api/v1/accounts/{accountId}/facts}), which reads them from the bank's
+ * core through {@code core-acl} (D-080). This adapter makes no write call.
  */
 public class RestAccountFactsGateway implements AccountFactsGateway {
 
@@ -17,7 +17,7 @@ public class RestAccountFactsGateway implements AccountFactsGateway {
     private final ServiceTokenProvider tokens;
 
     public RestAccountFactsGateway(RestClient.Builder builder, DownstreamProperties props, ServiceTokenProvider tokens) {
-        this.client = HttpSupport.client(builder, props.ledgerUrl(), props);
+        this.client = HttpSupport.client(builder, props.paymentsUrl(), props);
         this.tokens = tokens;
     }
 
@@ -28,7 +28,7 @@ public class RestAccountFactsGateway implements AccountFactsGateway {
     @Override
     public Optional<AccountFacts> accountFacts(String tenantId, String accountId) {
         try {
-            AccountFactsReply r = HttpSupport.call("ledger", () -> client.get()
+            AccountFactsReply r = HttpSupport.call("payments", () -> client.get()
                     .uri("/api/v1/accounts/{accountId}/facts", accountId)
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
                     .retrieve()

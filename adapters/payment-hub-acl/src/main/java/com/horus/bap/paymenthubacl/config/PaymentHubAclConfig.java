@@ -6,6 +6,9 @@ import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymenthubacl.adapter.out.outbox.OutboxHubEvents;
 import com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcAnswerStore;
 import com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcMessageLog;
+import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymenthubacl.adapter.out.simulated.RestSimulatedCoreLink;
+import com.horus.bap.paymenthubacl.adapter.out.simulated.SimulatedCoreLink;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.SimulatedHub;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.SimulatedHubProperties;
 import com.horus.bap.paymenthubacl.application.port.in.HubInbound;
@@ -18,9 +21,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
@@ -36,8 +41,29 @@ class PaymentHubAclConfig {
     /** The backend chosen by the bank profile ({@code acl.paymentHub.backend}); the MVP has only {@code simulated}. */
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(prefix = "acl.payment-hub", name = "backend", havingValue = "simulated")
-    SimulatedHub simulatedHub(SimulatedHubProperties props, ObjectProvider<HubInbound> inbound, Clock clock) {
-        return new SimulatedHub(props, inbound::getObject, clock);
+    SimulatedHub simulatedHub(SimulatedHubProperties props, ObjectProvider<HubInbound> inbound, Clock clock, SimulatedCoreLink core) {
+        return new SimulatedHub(props, inbound::getObject, clock, core);
+    }
+
+    /** The link to the simulated core (#348), simulator-only and off unless {@code acl.payment-hub.simulated.core-link.enabled=true}. */
+    @Bean
+    @Profile(SimulatorGuard.PROFILE)
+    @ConditionalOnProperty(prefix = "acl.payment-hub.simulated.core-link", name = "enabled", havingValue = "true")
+    SimulatedCoreLink restSimulatedCoreLink(SimulatedHubProperties props, ObjectProvider<RestClient.Builder> builders, Clock clock) {
+        RestClient.Builder builder = builders.getIfAvailable(RestClient::builder);
+        SimulatedHubProperties.CoreLink link = props.coreLink();
+        if (link.baseUrl() == null || link.baseUrl().isBlank()) {
+            throw new IllegalStateException("acl.payment-hub.simulated.core-link.base-url is required when the core link is on");
+        }
+        ServiceTokenProvider tokens = new ServiceTokenProvider(link.tokenUri(), link.clientId(), link.clientSecret(), builder.clone(), clock);
+        return new RestSimulatedCoreLink(builder.clone(), link.baseUrl(), link.timeout(), tokens);
+    }
+
+    /** Without the link the hub keeps no books: no funds check and no booking. */
+    @Bean
+    @ConditionalOnMissingBean
+    SimulatedCoreLink simulatedCoreLinkOff() {
+        return SimulatedCoreLink.OFF;
     }
 
     @Bean
