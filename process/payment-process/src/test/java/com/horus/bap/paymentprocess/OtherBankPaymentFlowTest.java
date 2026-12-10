@@ -8,10 +8,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
-import java.time.Duration;
+import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -91,11 +93,22 @@ class OtherBankPaymentFlowTest {
     @Autowired MockMvc mvc;
     @Autowired RecordingDownstreams downstream;
     @Autowired ObjectMapper json;
+    @Autowired CaseStore cases;
+    @Autowired ProcessEngine engine;
+
+    private PaymentProcessDrain processes;
 
     @BeforeEach
     void reset() {
         downstream.reset();
         downstream.created.clear();
+        processes = new PaymentProcessDrain(cases, engine, json);
+    }
+
+    /** No payment of this test may still be running, and calling the shared fakes, when the next test starts. */
+    @AfterEach
+    void drain() {
+        processes.drain();
     }
 
     static RequestPostProcessor satish() {
@@ -112,8 +125,8 @@ class OtherBankPaymentFlowTest {
     }
 
     private MvcResult start(String key, String body) throws Exception {
-        return mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
-                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+        return processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
     }
 
     private String paymentId(MvcResult accepted) throws Exception {
@@ -121,17 +134,11 @@ class OtherBankPaymentFlowTest {
         return json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
     }
 
+    /** Waits for the whole payment-order process to end (see {@link PaymentProcessDrain}), then reads the case. */
     private JsonNode awaitFinished(String paymentId) throws Exception {
-        long end = System.nanoTime() + Duration.ofSeconds(40).toNanos();
-        while (System.nanoTime() < end) {
-            JsonNode c = json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish())).andReturn().getResponse()
-                    .getContentAsString());
-            if (!"PENDING".equals(c.path("status").asString())) {
-                return c;
-            }
-            Thread.sleep(150);
-        }
-        throw new AssertionError("payment " + paymentId + " did not finish");
+        processes.awaitEnded(paymentId);
+        return json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish())).andReturn().getResponse()
+                .getContentAsString());
     }
 
     @Test
@@ -181,6 +188,7 @@ class OtherBankPaymentFlowTest {
         JsonNode done = awaitFinished(id);
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.calls).containsSubsequence("submitToHub", "hubQuery", "sendAlert").containsOnlyOnce("submitToHub");
+        assertThat(downstream.hubSubmissionsOf(id)).as("hub submissions of %s", id).isEqualTo(1);
     }
 
     @Test
