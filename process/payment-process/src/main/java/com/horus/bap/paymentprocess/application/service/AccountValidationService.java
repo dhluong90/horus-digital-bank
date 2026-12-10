@@ -1,14 +1,14 @@
 package com.horus.bap.paymentprocess.application.service;
 
 import com.horus.bap.paymentprocess.application.port.in.AccountValidationSteps;
+import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway.AccountFacts;
+import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway.AccountFacts;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
-import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.Biller;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.FastParticipant;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.ProxyConfirmResult;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.domain.model.StageDecision;
 import com.horus.bap.paymentprocess.domain.model.SubprocessResult;
 import java.util.ArrayList;
@@ -18,19 +18,19 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-/** Coordinates ledger/customer/payments lookups, hard validation checks, and rule result assembly for {@code pay-account-validation-v1}. */
+/** Coordinates account facts, customer and payments lookups, hard validation checks, and rule result assembly for {@code pay-account-validation-v1}. */
 public class AccountValidationService implements AccountValidationSteps {
 
     private static final String ON_US_BANK_CODE = "HORUSSGSG";
 
-    private final LedgerGateway ledger;
+    private final AccountFactsGateway accounts;
     private final CustomerGateway customers;
     private final PaymentsGateway payments;
     private final LimitDecisionLookup decisions;
 
-    public AccountValidationService(LedgerGateway ledger, CustomerGateway customers, PaymentsGateway payments,
+    public AccountValidationService(AccountFactsGateway accounts, CustomerGateway customers, PaymentsGateway payments,
                                     LimitDecisionLookup decisions) {
-        this.ledger = ledger;
+        this.accounts = accounts;
         this.customers = customers;
         this.payments = payments;
         this.decisions = decisions;
@@ -38,7 +38,7 @@ public class AccountValidationService implements AccountValidationSteps {
 
     @Override
     public AccountFactsView fetchAccountFacts(String tenantId, String accountId) {
-        return ledger.accountFacts(tenantId, accountId)
+        return accounts.accountFacts(tenantId, accountId)
                 .map(AccountValidationService::toAccountView)
                 .orElseGet(() -> AccountFactsView.notFound(accountId));
     }

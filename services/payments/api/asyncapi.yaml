@@ -545,7 +545,7 @@ components:
         | `payments.order.failed.v2` | AUTHORISED, ROUTED, SENT or UNKNOWN to FAILED |
         | `payments.order.status-unknown.v2` | AUTHORISED, ROUTED or SENT to UNKNOWN |
         | `payments.order.returned.v2` | SETTLED to RETURNED |
-        | `payments.order.compensated.v2` | the last compensation step of a FAILED, EXPIRED or REJECTED order finished |
+        | `payments.order.compensated.v2` | the last compensation step of a FAILED, EXPIRED or REJECTED order finished: the limit reservation is released and, under holds pattern B, the channel hold too. Emitted once per order, in the transaction of the last release; not emitted for an order that held nothing. Not a transition, so `previousStatus` is absent |
       contentType: application/json
       bindings:
         kafka:
@@ -776,7 +776,7 @@ components:
             - RETURNED
         previousStatus:
           type: string
-          description: The state before this transition; absent on the first event
+          description: The state before this transition; absent on the first event and on payments.order.compensated.v2
         debtorAccountId:
           type: string
         creditor:
