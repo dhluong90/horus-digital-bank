@@ -2,7 +2,6 @@ package com.horus.bap.paymentprocess;
 
 import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,12 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
-import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
-import java.time.Duration;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,10 +24,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -104,36 +96,19 @@ class OtherBankPaymentFlowTest {
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
 
-    /** Every payment a test started; each must have finished its process before the next test resets the fakes. */
-    private final Set<String> started = ConcurrentHashMap.newKeySet();
+    private PaymentProcessDrain processes;
 
     @BeforeEach
     void reset() {
         downstream.reset();
         downstream.created.clear();
+        processes = new PaymentProcessDrain(cases, engine, json);
     }
 
-    /**
-     * A payment left running would keep calling the shared fakes during the next test, so its hub submission would be
-     * counted there. Wait until the process of every payment this test started has ended.
-     */
+    /** No payment of this test may still be running, and calling the shared fakes, when the next test starts. */
     @AfterEach
     void drain() {
-        started.forEach(this::awaitProcessEnded);
-    }
-
-    /** Waits until the payment-order process of this payment is no longer running, read from the engine itself. */
-    private void awaitProcessEnded(String paymentId) {
-        Jwt jwt = Jwt.withTokenValue("t").header("alg", "none").claim("tenant_id", "bank-a").claim("sub", "test").build();
-        SecurityContextHolder.getContext().setAuthentication(
-                new JwtAuthenticationToken(jwt, List.of(new SimpleGrantedAuthority("ROLE_PAYMENT_OPS"))));
-        try {
-            await("payment-order process of " + paymentId).atMost(Duration.ofSeconds(40)).pollInterval(Duration.ofMillis(100))
-                    .pollInSameThread().until(() -> cases.find("bank-a", paymentId).map(PaymentCase::instanceId)
-                            .map(instanceId -> !"RUNNING".equals(engine.instance(instanceId).status())).orElse(false));
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
+        processes.drain();
     }
 
     static RequestPostProcessor satish() {
@@ -150,13 +125,8 @@ class OtherBankPaymentFlowTest {
     }
 
     private MvcResult start(String key, String body) throws Exception {
-        MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
-                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
-        int status = r.getResponse().getStatus();
-        if (status == 202 || status == 200) {
-            started.add(json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString());
-        }
-        return r;
+        return processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
     }
 
     private String paymentId(MvcResult accepted) throws Exception {
@@ -164,12 +134,9 @@ class OtherBankPaymentFlowTest {
         return json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
     }
 
-    /**
-     * Waits for the whole payment-order process to end, not only for the case to leave PENDING: the case is recorded
-     * as completed before the completion alert is sent, so the case status alone does not mean every call was made.
-     */
+    /** Waits for the whole payment-order process to end (see {@link PaymentProcessDrain}), then reads the case. */
     private JsonNode awaitFinished(String paymentId) throws Exception {
-        awaitProcessEnded(paymentId);
+        processes.awaitEnded(paymentId);
         return json.readTree(mvc.perform(get("/process/v1/payments/" + paymentId).with(satish())).andReturn().getResponse()
                 .getContentAsString());
     }
