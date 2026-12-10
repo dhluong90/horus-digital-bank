@@ -181,7 +181,8 @@ services:
   # Anti-corruption layers to the bank's core and payment hub (ADR-0008, D-079), on their simulated backends.
   # ACL_CORE_BACKEND and ACL_PAYMENT_HUB_BACKEND mirror acl.core.backend and acl.paymentHub.backend in
   # profiles/bank-a/profile.yaml; tools/apply-profile.sh --check rejects a backend that is not known. Change both together.
-  # The control API is on for the laptop demo only; tools/demo-acl.sh drives it.
+  # The control API is on for the laptop demo only; tools/demo-acl.sh drives it. A simulator switch needs the
+  # Spring profile `simulator` and the `simulated` backend, or the ACL refuses to start (review of #366).
   core-acl:
     <<: *service
     build:
@@ -194,6 +195,7 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       ACL_CORE_BACKEND: simulated
       ACL_SIMULATOR_CONTROL_ENABLED: "true"
+      SPRING_PROFILES_ACTIVE: simulator
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     ports: ["127.0.0.1:8091:8091"]
@@ -218,6 +220,7 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       ACL_PAYMENT_HUB_BACKEND: simulated
       ACL_SIMULATOR_CONTROL_ENABLED: "true"
+      SPRING_PROFILES_ACTIVE: simulator
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     ports: ["127.0.0.1:8092:8092"]

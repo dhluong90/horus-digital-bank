@@ -42,6 +42,10 @@ import org.slf4j.LoggerFactory;
  * cases of payment flow design 7.8 per end-to-end id or per time window. A restart is a reset of the test bank.
  *
  * <p>Pushes go to {@link HubInbound} like a webhook: one thread, in order, retried while the ACL cannot take them.
+ *
+ * <p>With the {@link SimulatedCoreLink} on (#348) the hub and the simulated core share one set of books: a submission is
+ * refused with AM04 when the debtor's available balance is short (AC06 when the account blocks debits), a payment that
+ * reaches ACSC is debited once with its hub reference, and a return is credited once with its return reference.
  */
 public final class SimulatedHub implements PaymentHubBackend, HubSimulatorControl, AutoCloseable {
 
@@ -57,6 +61,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     private final SimulatedHubProperties props;
     private final Supplier<HubInbound> inbound;
     private final Clock clock;
+    private final SimulatedCoreLink core;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "simulated-hub");
         t.setDaemon(true);
@@ -64,11 +69,18 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     });
     private final Map<String, TenantHub> tenants = new ConcurrentHashMap<>();
     private final AtomicLong messages = new AtomicLong();
+    private final SimulatedProxyDirectory directory;
 
     public SimulatedHub(SimulatedHubProperties props, Supplier<HubInbound> inbound, Clock clock) {
+        this(props, inbound, clock, SimulatedCoreLink.OFF);
+    }
+
+    public SimulatedHub(SimulatedHubProperties props, Supplier<HubInbound> inbound, Clock clock, SimulatedCoreLink core) {
         this.props = props;
         this.inbound = inbound;
         this.clock = clock;
+        this.core = core;
+        this.directory = new SimulatedProxyDirectory(props.proxies(), props.ownBankCode(), clock);
     }
 
     private TenantHub hub(String tenantId) {
@@ -88,6 +100,10 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     @Override
     public SubmitOutcome submit(String tenantId, PaymentInstruction in) {
         TenantHub th = hub(tenantId);
+        SubmitOutcome refused = checkFunds(tenantId, th, in);
+        if (refused != null) {
+            return refused;
+        }
         Instant now = clock.instant();
         Order order;
         Plan script;
@@ -143,6 +159,45 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             return new TimedOut(); // the hub holds it, the answer never reaches the ACL
         }
         return new Acknowledged(order.hubReference, HubStatus.ACTC, now);
+    }
+
+    /** Scripted outcomes that never reach the hub's funds check: the submission is refused or lost before it. */
+    private static final Set<Scenario> BEFORE_FUNDS_CHECK =
+            EnumSet.of(Scenario.REJECT_AT_SUBMIT, Scenario.UNAVAILABLE, Scenario.NOT_RECEIVED, Scenario.LANDS_LATE);
+
+    /**
+     * The hub's funds check in the linked core (pattern A, D-080), made outside the hub's lock. Null means go on. A
+     * submission that carries a {@code holdReference} is covered by the channel hold (pattern B) and is not checked again;
+     * a replay, a scripted refusal and a closed window answer as they would without the link.
+     */
+    private SubmitOutcome checkFunds(String tenantId, TenantHub th, PaymentInstruction in) {
+        if (core == SimulatedCoreLink.OFF || in.holdReference() != null) {
+            return null;
+        }
+        synchronized (th) {
+            Plan script = th.scripts.get(in.endToEndId());
+            Window window = th.windowFor(in.serviceLevel(), clock.instant());
+            if (th.orders.containsKey(in.endToEndId()) || (script != null && BEFORE_FUNDS_CHECK.contains(script.scenario()))
+                    || (window != null && "CLOSED".equals(window.state))) {
+                return null;
+            }
+        }
+        SubmitOutcome refused = switch (core.checkFunds(tenantId, in.debtorAccountId(), in.amount())) {
+            case SimulatedCoreLink.Sufficient ok -> null;
+            case SimulatedCoreLink.NotChecked n -> null;
+            case SimulatedCoreLink.Insufficient i -> new Rejected("AM04", null);
+            case SimulatedCoreLink.Blocked b -> new Rejected("AC06", null);
+            case SimulatedCoreLink.CoreUnreachable u -> {
+                LOG.warn("simulated hub could not check funds for {}: {}", in.endToEndId(), u.why());
+                yield new Unavailable();
+            }
+        };
+        if (refused instanceof Rejected) {
+            synchronized (th) {
+                th.scripts.remove(in.endToEndId()); // refused at submission, like REJECT_AT_SUBMIT: the script is used up
+            }
+        }
+        return refused;
     }
 
     @Override
@@ -206,12 +261,25 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
 
     @Override
     public ProxyOutcome lookupProxy(String tenantId, ProxyQuery query) {
-        return props.proxies().stream()
-                .filter(p -> p.type().equals(query.proxyType()) && p.value().equals(query.proxyValue()))
-                .findFirst()
+        return directory.lookup(tenantId, query.proxyType(), query.proxyValue())
                 .<ProxyOutcome>map(p -> new ProxyResolved(Ulid.prefixed("plk"), p.maskedName(), p.bankCode(),
                         clock.instant().plus(props.proxyLookupTtl())))
                 .orElseGet(ProxyNotFound::new);
+    }
+
+    @Override
+    public RegistrationOutcome registerProxy(String tenantId, ProxyRegistrationRequest request) {
+        return directory.register(tenantId, request);
+    }
+
+    @Override
+    public List<ProxyRegistration> proxyRegistrations(String tenantId, String customerId) {
+        return directory.registrations(tenantId, customerId);
+    }
+
+    @Override
+    public RemovalOutcome removeProxy(String tenantId, String registrationId, String customerId) {
+        return directory.remove(tenantId, registrationId, customerId);
     }
 
     @Override
@@ -323,7 +391,13 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     @Override
+    public boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode) {
+        return directory.set(tenantId, proxyType, proxyValue, maskedName, bankCode);
+    }
+
+    @Override
     public void reset(String tenantId) {
+        directory.reset(tenantId);
         TenantHub old = tenants.remove(tenantId);
         if (old != null && old.window != null && old.window.closer != null) {
             old.window.closer.cancel(false);
@@ -407,10 +481,14 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         Instant now = clock.instant();
         HubMessage message;
         boolean push;
+        boolean settles;
+        boolean consumeHold;
         synchronized (th) {
             if (th.orders.get(o.endToEndId) != o) {
                 return; // reset meanwhile
             }
+            settles = !o.status.isFinal() && s.status == HubStatus.ACSC; // only the first move to ACSC debits
+            consumeHold = th.consumesHold && o.holdReference != null;
             // The status of record never leaves a final status; a stale push still goes out, as a real hub may send it.
             if (!o.status.isFinal()) {
                 o.set(s.status, s.iso, now);
@@ -419,6 +497,11 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             }
             message = HubMessage.status(nextMessageId(), o.endToEndId, o.hubReference, s.status, s.iso, o.sequence, now);
             push = s.push && th.push;
+        }
+        if (settles) {
+            // Settled: the core is debited once, keyed by the hub reference, before the status goes out.
+            String holdId = consumeHold ? o.holdReference : null;
+            deliver(() -> core.debit(tenantId, o.debtorAccountId, o.amount, o.hubReference, holdId));
         }
         if (push) {
             deliver(() -> inbound.get().receive(tenantId, message));
@@ -443,6 +526,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                     o.amount, "RTN-" + o.hubReference, fromRecall ? recallId : null);
             push = th.push;
         }
+        // The money comes back: the core is credited once, keyed by the return reference.
+        deliver(() -> core.credit(tenantId, o.debtorAccountId, o.amount, message.returnReference()));
         if (push) {
             deliver(() -> inbound.get().receive(tenantId, message));
         }
@@ -549,6 +634,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         final com.horus.bap.commons.money.Money amount;
         final Instant acknowledgedAt;
         final String holdReference;
+        final String debtorAccountId;
         final Plan script;
         final Map<String, RecallView> recalls = new HashMap<>();
         HubStatus ackStatus = HubStatus.ACTC;
@@ -564,6 +650,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             this.amount = in.amount();
             this.acknowledgedAt = now;
             this.holdReference = in.holdReference();
+            this.debtorAccountId = in.debtorAccountId();
             this.statusAt = now;
             this.script = script;
         }
