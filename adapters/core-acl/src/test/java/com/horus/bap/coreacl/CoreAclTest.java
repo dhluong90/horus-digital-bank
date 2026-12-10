@@ -140,6 +140,18 @@ class CoreAclTest {
     }
 
     @Test
+    void theAccountReadNamesTheOwnerAndTheProductTheCoreKnows() throws Exception {
+        mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments(tenant))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.customerId").value("C-1001"))
+                .andExpect(jsonPath("$.productCode").value("EVERYDAY"))
+                .andExpect(jsonPath("$.currency").value("SGD"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        mvc.perform(get("/core/v1/accounts/100-999999-9").with(payments(tenant))).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("CORE_ACCOUNT_NOT_FOUND"));
+    }
+
+    @Test
     void theCoreRefusesInsufficientFundsAndRestrictedAccountsAndTheRefusalIsReplayed() throws Exception {
         place("k-funds", hold(ROHAN, 50000, payment)).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("CORE_INSUFFICIENT_FUNDS"));
