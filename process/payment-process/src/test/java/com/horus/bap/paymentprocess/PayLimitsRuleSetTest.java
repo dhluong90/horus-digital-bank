@@ -170,4 +170,28 @@ class PayLimitsRuleSetTest {
         assertThat(slice0Allow.output("reasonCode", String.class)).isEqualTo("OK");
         assertThat(slice0Allow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
     }
+
+    /** #379: a payment to another bank's account (profile type SG_FAST_ACCOUNT) gets exactly the FAST limits of SG_FAST. */
+    @Test
+    void anOtherBankAccountPaymentGetsTheSameFastLimits(RuleSetUnderTest rules) {
+        DecisionResult retail = rules.evaluate(inputs("SG_FAST_ACCOUNT", "PWA", "RETAIL", 500_000));
+        assertThat(retail.matchedRuleIds()).containsExactly("LIM-FAST-RETAIL");
+        assertThat(retail.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 5_000_000));
+        assertThat(retail.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 2_000_000));
+        assertThat(retail.output("limitType", String.class)).isEqualTo("SG_FAST");
+
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", "PWA", "PRESTIGE", 500_000)).matchedRuleIds())
+                .containsExactly("LIM-FAST-PRESTIGE");
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", "API", "RETAIL", 500_000)).matchedRuleIds())
+                .containsExactly("LIM-FAST-API");
+        for (String channel : new String[] {"PWA", "API"}) {
+            for (String segment : new String[] {"RETAIL", "PRESTIGE", "MINOR", "BASIC_ONLY"}) {
+                DecisionResult fast = rules.evaluate(inputs("SG_FAST", channel, segment, 500_000));
+                DecisionResult account = rules.evaluate(inputs("SG_FAST_ACCOUNT", channel, segment, 500_000));
+                assertThat(account.matchedRuleIds()).isEqualTo(fast.matchedRuleIds());
+                assertThat(account.output("dailyLimit", Money.class)).isEqualTo(fast.output("dailyLimit", Money.class));
+                assertThat(account.output("perTxnLimit", Money.class)).isEqualTo(fast.output("perTxnLimit", Money.class));
+            }
+        }
+    }
 }

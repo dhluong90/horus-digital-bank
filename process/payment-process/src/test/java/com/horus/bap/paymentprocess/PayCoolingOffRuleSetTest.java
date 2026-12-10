@@ -93,4 +93,21 @@ class PayCoolingOffRuleSetTest {
         assertThat(r.output("stepUpHint", String.class)).isEqualTo("NONE");
         assertThat(r.output("coolingOffCap", Money.class)).isEqualTo(Money.ofMinor("SGD", 20_000_000));
     }
+
+    /** #379: a payment to another bank's account (SG_FAST_ACCOUNT) gets the same cooling-off rules and caps as SG_FAST. */
+    @Test
+    void anOtherBankAccountPaymentGetsTheSameCoolingOff(RuleSetUnderTest rules) {
+        DecisionResult device = rules.evaluate(inputs("SG_FAST_ACCOUNT", 11, 48, 100_000));
+        assertThat(device.matchedRuleIds()).containsExactly("CO-NEW-DEVICE-COOLING-STEP-UP");
+        assertThat(device.output("coolingOffCap", Money.class)).isEqualTo(Money.ofMinor("SGD", 100_000));
+
+        DecisionResult payee = rules.evaluate(inputs("SG_FAST_ACCOUNT", 72, 12, 600_000));
+        assertThat(payee.matchedRuleIds()).containsExactly("CO-NEW-PAYEE-CAP-EXCEEDED");
+        assertThat(payee.output("coolingOffCap", Money.class)).isEqualTo(Money.ofMinor("SGD", 500_000));
+
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 11, 48, 200_000)).matchedRuleIds())
+                .isEqualTo(rules.evaluate(inputs("SG_FAST", 11, 48, 200_000)).matchedRuleIds());
+        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 72, 12, 100_000)).matchedRuleIds())
+                .isEqualTo(rules.evaluate(inputs("SG_FAST", 72, 12, 100_000)).matchedRuleIds());
+    }
 }

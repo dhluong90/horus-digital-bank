@@ -4,7 +4,7 @@ description: Anti-scam cooling-off window and new-payee cap rules by payment typ
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
   - { name: deviceAgeHours, type: integer, description: "Hours elapsed since current device binding activation" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
   - { name: amount, type: money, description: "Instructed payment amount" }
@@ -26,7 +26,7 @@ rules:
       coolingOffCap: "200000 SGD"
       stepUpHint: "'NONE'"
   - id: CO-NEW-DEVICE-HIGH-RISK-BLOCK
-    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST']", amount: "> 1000 SGD" }
+    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: "> 1000 SGD" }
     then:
       outcome: "'BLOCK'"
       reasonCode: "'COOLING_OFF_ACTIVE'"
@@ -34,7 +34,7 @@ rules:
       coolingOffCap: "1000 SGD"
       stepUpHint: "'NEW_DEVICE'"
   - id: CO-NEW-DEVICE-COOLING-STEP-UP
-    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT', 'INTERNAL_TRANSFER']" }
+    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT', 'INTERNAL_TRANSFER']" }
     then:
       outcome: "'STEP_UP'"
       reasonCode: "'COOLING_OFF_STEP_UP'"
@@ -42,7 +42,7 @@ rules:
       coolingOffCap: "1000 SGD"
       stepUpHint: "'NEW_DEVICE'"
   - id: CO-NEW-PAYEE-CAP-EXCEEDED
-    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST']", amount: "> 5000 SGD" }
+    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: "> 5000 SGD" }
     then:
       outcome: "'BLOCK'"
       reasonCode: "'NEW_PAYEE_CAP_EXCEEDED'"
@@ -50,7 +50,7 @@ rules:
       coolingOffCap: "5000 SGD"
       stepUpHint: "'NEW_PAYEE'"
   - id: CO-NEW-PAYEE-STEP-UP
-    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST']" }
+    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
     then:
       outcome: "'STEP_UP'"
       reasonCode: "'OK'"

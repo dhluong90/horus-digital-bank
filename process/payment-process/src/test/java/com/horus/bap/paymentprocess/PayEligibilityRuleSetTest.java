@@ -93,4 +93,18 @@ class PayEligibilityRuleSetTest {
         assertThat(r.output("outcome", String.class)).isEqualTo("ELIGIBLE");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
     }
+
+    /** #379: a payment to another bank's account (SG_FAST_ACCOUNT) has the same eligibility rules as SG_FAST. */
+    @Test
+    void anOtherBankAccountPaymentHasTheSameEligibility(RuleSetUnderTest rules) {
+        for (String[] kv : new String[][] {{"kycState", "OVERDUE"}, {"segment", "BASIC_ONLY"}, {"segment", "MINOR"}}) {
+            var fast = with(kv[0], kv[1]);
+            fast.put("paymentType", "SG_FAST");
+            var account = with(kv[0], kv[1]);
+            account.put("paymentType", "SG_FAST_ACCOUNT");
+            DecisionResult r = rules.evaluate(account);
+            assertThat(r.output("outcome", String.class)).isEqualTo("REFUSED");
+            assertThat(r.matchedRuleIds()).isEqualTo(rules.evaluate(fast).matchedRuleIds());
+        }
+    }
 }
