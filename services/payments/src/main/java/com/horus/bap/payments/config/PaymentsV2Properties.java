@@ -5,6 +5,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import com.horus.bap.commons.money.Money;
 import java.time.Duration;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -44,10 +46,24 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
                                    @Valid @NotNull @DefaultValue Balances balances) {
 
     /**
-     * @param serviceLevel the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
-     * @param active       false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     * @param serviceLevel          the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
+     * @param active                false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     * @param signatureRequiredFrom amount and currency, such as {@code 1000.00 SGD}, from which {@code :authorise} refuses an
+     *                              order without the customer's signed step-up (409 CONTROL_OUTCOME_MISSING); empty leaves the
+     *                              decision to the orchestrator's {@code pay-step-up} rule set. Keep it at or below the rule
+     *                              set's amount threshold for the type.
      */
-    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active) {
+    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
+                              @Pattern(regexp = "^$|^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") @DefaultValue("") String signatureRequiredFrom) {
+
+        /** The floor as money, or null when the type has none. */
+        public Money signatureFloor() {
+            if (signatureRequiredFrom.isEmpty()) {
+                return null;
+            }
+            String[] parts = signatureRequiredFrom.split(" ");
+            return Money.of(parts[1], parts[0]);
+        }
     }
 
     /**

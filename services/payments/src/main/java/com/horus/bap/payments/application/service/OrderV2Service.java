@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
@@ -205,6 +206,7 @@ public class OrderV2Service implements OrderV2UseCase {
             if (current.status() != OrderStateV2.VALIDATED) {
                 throw conflict("Order " + paymentId + " is " + current.status() + " and cannot be authorised.");
             }
+            requireSignatureWhenDue(current);
             // The hold is placed before the transaction below. If that transaction fails, the hold stays in the core
             // until its TTL; a retry finds the same hold, because its reference and Idempotency-Key are the paymentId.
             CoreHolds.PlaceOutcome placed = holds.place(tenantId, paymentId, current.debtorAccountId(), current.amount(),
@@ -220,8 +222,27 @@ public class OrderV2Service implements OrderV2UseCase {
             if (order.status() == OrderStateV2.AUTHORISED && limitReservationId.equals(order.limitReservationId())) {
                 return view(order);
             }
+            requireSignatureWhenDue(order);
             return view(commit(apply(order, o -> o.authorised(limitReservationId, finalHold, clock.instant())), correlationId));
         });
+    }
+
+    /**
+     * #381 S2: payments, the acting service under ADR-0010, does not take the orchestrator's word that step-up was not needed.
+     * From the payment type's configured floor, an order without the customer's signed step-up is refused, so a caller that
+     * skips {@code :request-authorisation} cannot authorise it. Below the floor the {@code pay-step-up} rule set of the
+     * orchestrator decides (new payee, scam hints); that residual is recorded in the service README.
+     */
+    private void requireSignatureWhenDue(PaymentOrderV2 order) {
+        if (order.authorisationRef() == null && order.status() == OrderStateV2.VALIDATED
+                && policy.signatureRequired(order.paymentType(), order.amount())) {
+            LOG.warn("order {} not authorised: {} {} needs the customer's signed step-up", order.paymentId(), order.paymentType(),
+                    order.amount().currency().getCurrencyCode());
+            throw new ProblemException(409, "CONTROL_OUTCOME_MISSING", "Control outcome missing",
+                    "Order " + order.paymentId() + " needs the customer's signed step-up before it is authorised.",
+                    List.of(new ProblemBody.Violation("STEP_UP", "CONTROL_OUTCOME_MISSING",
+                            "sign the order with the customer's step-up (:request-authorisation, then :sign)")));
+        }
     }
 
     // ---- hub ---------------------------------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 package com.horus.bap.payments.config;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
@@ -66,8 +67,10 @@ class PaymentsV2Config {
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().serviceLevel()));
         var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
+        Map<String, Money> floors = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().signatureFloor() != null)
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().signatureFloor()));
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease());
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), floors);
     }
 
     /** The token of client payments-svc, for the two ACLs and for spending a customer's step-up at iam. */

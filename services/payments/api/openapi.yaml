@@ -268,7 +268,11 @@ paths:
       tags:
       - payment-orders
       summary: Record payer authorisation for a payment order
-      description: Marks a payment order authorised and emits payments.order.authorised.v1 once; repeated calls publish nothing extra.
+      description: >-
+        Marks a payment order authorised and emits payments.order.authorised.v1 once; repeated calls publish nothing extra. The caller
+        cannot name the customer's authorisation: a body with `authorisationRef` or `authMethod` answers `422 AUTHORISATION_REF_NOT_ACCEPTED`
+        (#381). An order in PENDING_AUTH answers `422 STEP_UP_REQUIRED`, because v1 has no way to verify the customer's step-up; use
+        Payment Orders v2 and `:sign`.
       security:
       - oidc:
         - payments:write
@@ -308,6 +312,8 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - AUTHORISATION_REF_NOT_ACCEPTED
+      - STEP_UP_REQUIRED
   /api/v2/payment-orders:
     post:
       operationId: createPaymentOrderV2
@@ -796,6 +802,9 @@ paths:
         `payments` refuses the call with `409 CONTROL_OUTCOME_MISSING` unless every control stage enabled for the payment type (profile stages
         minus `disabledStages`) has a recorded outcome: screening cleared (or the stage disabled), step-up signed when the `pay-step-up`
         rule set required it, name check confirmed when the type requires it. The response lists the stages still missing.
+        For step-up, `payments` does not rely on the caller alone: from the payment type's `signature-required-from` amount (bank profile,
+        mirroring the `pay-step-up` amount thresholds) an order with no `authorisationRef` answers `409 CONTROL_OUTCOME_MISSING` with
+        the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381).
       security:
       - oidc:
         - payments:write
@@ -2271,6 +2280,7 @@ components:
           type: string
     AuthoriseOrder:
       type: object
+      description: Kept for compatibility; both fields must be absent or empty (`422 AUTHORISATION_REF_NOT_ACCEPTED` otherwise, #381).
       properties:
         authorisationRef:
           type: string

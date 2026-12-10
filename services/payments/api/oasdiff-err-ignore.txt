@@ -1,1 +1,2 @@
+# One-time exception for contract 0.6.0 (#381, granted in the PR #410 review). Delete this file with #411.
 POST /api/v2/payment-orders/{paymentId}:sign new-required-request-property added the new required request property `stepUpToken`

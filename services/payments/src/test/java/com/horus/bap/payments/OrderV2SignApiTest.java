@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
@@ -21,9 +23,20 @@ import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Refused;
+import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +44,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -38,6 +52,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -88,11 +103,12 @@ class OrderV2SignApiTest {
     @MockitoBean CustomerStepUp iam;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoSpyBean OrderV2Store store;
 
     @BeforeEach
     void clean() {
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use").update();
-        reset(iam);
+        reset(iam, store);
     }
 
     static RequestPostProcessor service() {
@@ -102,13 +118,17 @@ class OrderV2SignApiTest {
 
     /** Satish (C-1001) pays S$1,000.00 from his savings account to Rohan's account at this bank. */
     static String transferToRohan(String paymentId, String e2e) {
+        return transferToRohan(paymentId, e2e, 100000);
+    }
+
+    static String transferToRohan(String paymentId, String e2e, long amountMinor) {
         return """
                 {"paymentId":"%s","paymentType":"INTERNAL_TRANSFER","partyId":"C-1001",
                  "debtorAccount":{"accountId":"100-200001-1","name":"Satish Kumar"},
-                 "amount":{"currency":"SGD","amountMinor":100000},
+                 "amount":{"currency":"SGD","amountMinor":%d},
                  "creditor":{"kind":"ACCOUNT","accountNumber":"100-300001-1"},
                  "remittance":{"unstructured":"Rent December"},
-                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}""".formatted(paymentId, e2e);
+                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}""".formatted(paymentId, amountMinor, e2e);
     }
 
     /** The binding iam approved for S1: exactly the stored order's facts. */
@@ -130,10 +150,55 @@ class OrderV2SignApiTest {
     }
 
     private void pendingAuth(String paymentId, String e2e) throws Exception {
-        mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "c-" + paymentId)
-                .contentType(MediaType.APPLICATION_JSON).content(transferToRohan(paymentId, e2e))).andExpect(status().isCreated());
-        call(paymentId, ":validate", "v-" + paymentId, "{}").andExpect(jsonPath("$.status").value("VALIDATED"));
+        validated(paymentId, e2e, 100000);
         call(paymentId, ":request-authorisation", "r-" + paymentId, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+    }
+
+    private void validated(String paymentId, String e2e, long amountMinor) throws Exception {
+        mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "c-" + paymentId)
+                .contentType(MediaType.APPLICATION_JSON).content(transferToRohan(paymentId, e2e, amountMinor)))
+                .andExpect(status().isCreated());
+        call(paymentId, ":validate", "v-" + paymentId, "{}").andExpect(jsonPath("$.status").value("VALIDATED"));
+    }
+
+    private ResultActions authorise(String paymentId, String key) throws Exception {
+        return call(paymentId, ":authorise", key, "{\"limitReservationId\":\"lim_01JD0000000000000000000A01\"}");
+    }
+
+    private int stepUpUses() {
+        return jdbc.sql("SELECT count(*) FROM pay_step_up_use").query(Integer.class).single();
+    }
+
+    /** Runs every call at once from its own thread and answers the HTTP status of each. */
+    private List<Integer> inParallel(List<java.util.concurrent.Callable<Integer>> calls) throws Exception {
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService threads = Executors.newFixedThreadPool(calls.size());
+        try {
+            List<Future<Integer>> runs = new ArrayList<>();
+            for (var c : calls) {
+                runs.add(threads.submit(() -> {
+                    start.await(30, TimeUnit.SECONDS);
+                    return c.call();
+                }));
+            }
+            start.countDown();
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> f : runs) {
+                statuses.add(f.get(60, TimeUnit.SECONDS));
+            }
+            return statuses;
+        } finally {
+            threads.shutdownNow();
+        }
+    }
+
+    /** iam answers only once every caller has reached it, so all of them passed the PENDING_AUTH pre-check first. */
+    private void iamAnswersTogether(int callers, Consumed answer) throws Exception {
+        CyclicBarrier together = new CyclicBarrier(callers);
+        when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(inv -> {
+            together.await(30, TimeUnit.SECONDS);
+            return answer;
+        });
     }
 
     private String orderStatus(String paymentId) {
@@ -250,5 +315,106 @@ class OrderV2SignApiTest {
 
         verify(iam, never()).consume(anyString(), anyString(), anyString(), anyString(), anyString(), any());
         assertThat(orderStatus(S1)).isEqualTo("PENDING_AUTH");
+    }
+
+    // ---- #381 S4: concurrency and partial failure --------------------------------------------------------------------
+
+    @Test
+    void sixSignsOfOneOrderWithTheSameTokenAtOnceSignItExactlyOnce() throws Exception {
+        pendingAuth(S1, "E2E-S1");
+        // Worst case for payments: iam answers every caller with the same reference (as on a same-key replay).
+        int n = 6;
+        iamAnswersTogether(n, CONSUMED);
+
+        List<java.util.concurrent.Callable<Integer>> calls = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            String key = "race-" + i;
+            calls.add(() -> sign(S1, key).andReturn().getResponse().getStatus());
+        }
+        List<Integer> statuses = inParallel(calls);
+
+        assertThat(statuses).filteredOn(st -> st == 200).hasSize(1);
+        assertThat(statuses).filteredOn(st -> st != 200).allMatch(st -> st == 409 || st == 422);
+        assertThat(stepUpUses()).isEqualTo(1);
+        assertThat(signedEvents()).isEqualTo(1);
+        assertThat(orderStatus(S1)).isEqualTo("VALIDATED");
+    }
+
+    @Test
+    void oneTokenSentForTwoOrdersAtOnceSignsOneAndRefusesTheOther() throws Exception {
+        pendingAuth(S1, "E2E-S1");
+        pendingAuth(S2, "E2E-S2");
+        iamAnswersTogether(2, CONSUMED);
+
+        List<Integer> statuses = inParallel(List.of(
+                () -> sign(S1, "pair-1").andReturn().getResponse().getStatus(),
+                () -> sign(S2, "pair-2").andReturn().getResponse().getStatus()));
+
+        assertThat(statuses).containsExactlyInAnyOrder(200, 422);
+        assertThat(stepUpUses()).isEqualTo(1);
+        assertThat(signedEvents()).isEqualTo(1);
+        assertThat(List.of(orderStatus(S1), orderStatus(S2))).containsExactlyInAnyOrder("VALIDATED", "PENDING_AUTH");
+    }
+
+    @Test
+    void aFailureAfterIamConsumedSignsNothingAndTheSameKeyRetrySignsOnce() throws Exception {
+        pendingAuth(S1, "E2E-S1");
+        when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(CONSUMED);
+        // The database goes away after the step-up row is written and before the order is saved: all of it rolls back.
+        doThrow(new TransientDataAccessResourceException("connection lost")).doCallRealMethod().when(store)
+                .update(org.mockito.ArgumentMatchers.<PaymentOrderV2>any());
+
+        mvc.perform(post("/api/v2/payment-orders/" + S1 + ":sign").with(service()).header("Idempotency-Key", "s-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                .andExpect(status().is5xxServerError());
+        assertThat(orderStatus(S1)).isEqualTo("PENDING_AUTH");
+        assertThat(stepUpUses()).isZero();
+        assertThat(signedEvents()).isZero();
+
+        // The token is spent at iam; the same key sends the same consumeKey, iam replays the reference, and the order is signed.
+        sign(S1, "s-1").andExpect(status().isOk()).andExpect(jsonPath("$.authorisation.authorisationRef").value(REF));
+
+        ArgumentCaptor<String> consumeKeys = ArgumentCaptor.forClass(String.class);
+        verify(iam, times(2)).consume(anyString(), anyString(), consumeKeys.capture(), anyString(), anyString(), anyMap());
+        assertThat(consumeKeys.getAllValues().get(1)).isEqualTo(consumeKeys.getAllValues().get(0));
+        assertThat(stepUpUses()).isEqualTo(1);
+        assertThat(signedEvents()).isEqualTo(1);
+    }
+
+    // ---- #381 S2: payments refuses to authorise a large unsigned order -----------------------------------------------
+
+    private int authorisedEvents() {
+        return jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.authorised.v3'").query(Integer.class).single();
+    }
+
+    @Test
+    void anUnsignedSgd5000TransferIsNotAuthorisedEvenWhenAuthorisationWasNeverRequested() throws Exception {
+        // INTERNAL_TRANSFER signature-required-from is S$5,000.00 (pay-step-up SU-INTERNAL-HIGH-AMOUNT).
+        validated(S1, "E2E-S1", 500000);
+
+        authorise(S1, "a-1").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONTROL_OUTCOME_MISSING"))
+                .andExpect(jsonPath("$.violations[0].field").value("STEP_UP"));
+
+        assertThat(orderStatus(S1)).isEqualTo("VALIDATED");
+        assertThat(authorisedEvents()).isZero();
+    }
+
+    @Test
+    void aSignedSgd5000TransferIsAuthorised() throws Exception {
+        validated(S1, "E2E-S1", 500000);
+        call(S1, ":request-authorisation", "r-" + S1, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(CONSUMED);
+        sign(S1, "s-1").andExpect(status().isOk());
+
+        authorise(S1, "a-1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
+        assertThat(authorisedEvents()).isEqualTo(1);
+    }
+
+    @Test
+    void anUnsignedSgd1000TransferBelowTheFloorIsLeftToThePayStepUpRules() throws Exception {
+        validated(S1, "E2E-S1", 100000);
+
+        authorise(S1, "a-1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("AUTHORISED"));
     }
 }
