@@ -41,7 +41,8 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms", "payment-process.hub-wait.status-timeout=PT1S",
-        "payment-process.hub-wait.max-queries=1"})
+        "payment-process.hub-wait.max-queries=1", "payment-process.hub-wait.tick=PT1S",
+        "payment-process.hub-wait.pending-tick=PT1S"})
 @ActiveProfiles("dev")
 @AutoConfigureMockMvc
 class OtherBankPaymentFlowTest {
