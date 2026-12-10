@@ -45,6 +45,29 @@ public interface PaymentHub {
         }
     }
 
+    /** The answer of a proxy lookup ({@code lookupProxy}); "not found" covers "known but not name-checkable" too. */
+    sealed interface ProxyAnswer permits ProxyFound, ProxyMissing, ProxyThrottled {
+    }
+
+    /** The proxy resolved: the hub's lookup reference, the masked name, the creditor's bank when the scheme gives it. */
+    record ProxyFound(String hubLookupId, String maskedName, String bankCode, Instant expiresAt) implements ProxyAnswer {
+    }
+
+    /** The directory does not know the proxy, or cannot name-check it. */
+    record ProxyMissing() implements ProxyAnswer {
+    }
+
+    /** The hub's own lookup limit was reached; {@code retryAfterSeconds} is null when the hub gave none. */
+    record ProxyThrottled(Long retryAfterSeconds) implements ProxyAnswer {
+    }
+
+    /**
+     * Resolves one proxy. The value is personal data: implementations never log it.
+     *
+     * @throws HubDown when the hub or the ACL is unavailable or does not answer in time
+     */
+    ProxyAnswer lookupProxy(String tenantId, String proxyType, String proxyValue);
+
     SubmitOutcome submit(String tenantId, Instruction instruction);
 
     /** @throws HubDown when the hub or the ACL is unavailable */

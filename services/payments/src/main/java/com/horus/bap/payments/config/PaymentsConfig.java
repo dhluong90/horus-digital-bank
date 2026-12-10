@@ -23,6 +23,7 @@ import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.FastParticipantStore;
 import com.horus.bap.payments.application.port.out.LimitStore;
 import com.horus.bap.payments.application.port.out.OrderStore;
+import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.ProxyLookupBudget;
 import com.horus.bap.payments.application.port.out.ProxyLookupStore;
 import com.horus.bap.payments.application.service.BillerService;
@@ -102,10 +103,10 @@ class PaymentsConfig {
 
     @Bean
     ProxyLookupUseCase proxyLookupUseCase(ProxyLookupStore store, ProxyLookupBudget budget, ProxyLookupProperties props,
-                                          Clock clock) {
+                                          PaymentHub hub, Clock clock) {
         ProxyLookupPolicy policy = new ProxyLookupPolicy(props.validity(), props.rateLimit().maxLookups(),
-            props.rateLimit().window());
-        return new ProxyLookupService(store, budget, policy, clock, Ulid::next);
+            props.rateLimit().window(), props.methods(), props.onUsBankCodes());
+        return new ProxyLookupService(store, budget, policy, hub, clock, Ulid::next);
     }
 
     @Bean

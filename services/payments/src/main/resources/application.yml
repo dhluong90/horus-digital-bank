@@ -59,6 +59,13 @@ payments:
     rate-limit:
       max-lookups: ${PAYMENTS_PROXY_LOOKUP_MAX:10}
       window: ${PAYMENTS_PROXY_LOOKUP_WINDOW:PT1M}
+    # PROXY_DIRECTORY methods of the bank profile (profiles/bank-a/profile.yaml methods.*.proxyType), resolved through the hub.
+    methods:
+      PAYNOW_MOBILE: MOBILE
+      PAYNOW_NRIC: NRIC
+      PAYNOW_UEN: UEN
+    # This bank's codes at the hub: a proxy resolved to one of them is on-us.
+    on-us-bank-codes: ${PAYMENTS_ON_US_BANK_CODES:HORUSSGSG}
   v2:
     # Payment types of the bank profile (profiles/bank-a/profile.yaml paymentTypes) and the hub service level each is
     # submitted with. The hub has no on-us level: own and internal transfers go as INSTANT and the hub books them on-us.
@@ -67,7 +74,7 @@ payments:
       INTERNAL_TRANSFER: { service-level: INSTANT }
       SG_INTERNAL_OWN: { service-level: INSTANT }
       SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT }
-      SG_P2P: { service-level: INSTANT }
+      SG_P2P: { service-level: INSTANT, name-check: REQUIRED }
       SG_FAST: { service-level: INSTANT }
       SG_FAST_ACCOUNT: { service-level: INSTANT }
       SG_BILL: { service-level: INSTANT }
