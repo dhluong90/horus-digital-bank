@@ -102,32 +102,6 @@ services:
       <<: *health
       start_period: 3s
 
-  ledger:
-    <<: *service
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.service
-      args: { MODULE_DIR: services/ledger }
-    environment:
-      DB_URL: jdbc:postgresql://postgres:5432/ledger
-      DB_USER: ledger
-      DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
-      CORE_URL: http://core-mock:9090
-      KAFKA_BOOTSTRAP: kafka:9092
-      # Demo only: the seed (Satish Kumar, C-1001) lives in db/seed and is not part of a production image config.
-      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
-      OIDC_ISSUER: http://localhost:8180/realms/horus-bank
-      OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
-    depends_on:
-      postgres: { condition: service_healthy }
-      kafka: { condition: service_healthy }
-      keycloak: { condition: service_healthy }
-      core-mock: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8083/actuator/health/readiness"]
-      <<: *health
-      start_period: 20s
-
   customer:
     <<: *service
     build:
@@ -241,7 +215,6 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/payments
       DB_USER: payments
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
-      LEDGER_URL: http://ledger:8083
       KAFKA_BOOTSTRAP: kafka:9092
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
@@ -255,7 +228,6 @@ services:
       PAYMENTS_HOLD_PATTERN: A
     depends_on:
       postgres: { condition: service_healthy }
-      ledger: { condition: service_healthy }
       kafka: { condition: service_healthy }
       keycloak: { condition: service_healthy }
       payment-hub-acl: { condition: service_healthy }
@@ -311,13 +283,15 @@ services:
       args: { MODULE_DIR: experience/customer-bff, STATIC_DIR: "${PWA_DIST:-deploy/static-empty}" }
     environment:
       REDIS_HOST: redis
-      LEDGER_URL: http://ledger:8083
+      # Accounts from the customer relationships, balances from payments, which reads the core (D-098). No ledger.
+      CUSTOMER_URL: http://customer:8086
+      PAYMENTS_URL: http://payments:8082
       SESSION_COOKIE_SECURE: "false"
       # POC sign-in: the BFF exchanges username and password for tokens server-side and keeps them in the Redis session.
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       KEYCLOAK_CLIENT_ID: customer-bff
       KEYCLOAK_CLIENT_SECRET: ${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}
-      # The call to the ledger is made with the service client of customer-bff, never with the customer's token (#48).
+      # The calls to customer and payments are made with the service client of customer-bff, never with the customer's token (#48).
       SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       SERVICES_CLIENT_ID: customer-bff-svc
       SERVICES_CLIENT_SECRET: ${CUSTOMER_BFF_SVC_SECRET:-horus-customer-bff-svc-demo}
@@ -328,7 +302,8 @@ services:
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
     depends_on:
       redis: { condition: service_healthy }
-      ledger: { condition: service_healthy }
+      customer: { condition: service_healthy }
+      payments: { condition: service_healthy }
       keycloak: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8084/actuator/health/readiness"]

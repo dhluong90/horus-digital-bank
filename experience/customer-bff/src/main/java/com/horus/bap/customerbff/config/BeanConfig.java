@@ -5,16 +5,19 @@ import com.horus.bap.commons.session.SessionStore;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakIdentityProvider;
 import com.horus.bap.customerbff.adapter.out.identity.KeycloakProperties;
-import com.horus.bap.customerbff.adapter.out.ledger.RestLedgerAccounts;
+import com.horus.bap.customerbff.adapter.out.customer.RestCustomerAccounts;
+import com.horus.bap.customerbff.adapter.out.payments.RestAccountBalances;
 import com.horus.bap.customerbff.adapter.out.session.KeycloakSessionRefresher;
 import com.horus.bap.customerbff.adapter.out.session.RedisSessionAdapter;
 import com.horus.bap.customerbff.application.port.in.AccountsUseCase;
 import com.horus.bap.customerbff.application.port.in.SessionUseCase;
+import com.horus.bap.customerbff.application.port.out.AccountBalances;
+import com.horus.bap.customerbff.application.port.out.CustomerAccounts;
 import com.horus.bap.customerbff.application.port.out.IdentityProvider;
-import com.horus.bap.customerbff.application.port.out.LedgerAccounts;
 import com.horus.bap.customerbff.application.port.out.SessionPort;
 import com.horus.bap.customerbff.application.service.AccountsService;
 import com.horus.bap.customerbff.application.service.SessionService;
+import com.horus.bap.customerbff.domain.model.AccountNaming;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -25,7 +28,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.client.RestClient;
 
 @Configuration
-@EnableConfigurationProperties({KeycloakProperties.class, LedgerProperties.class})
+@EnableConfigurationProperties({KeycloakProperties.class, DownstreamProperties.class})
 class BeanConfig {
 
     @Bean
@@ -49,15 +52,31 @@ class BeanConfig {
     }
 
     @Bean
-    ServiceTokenProvider serviceTokens(LedgerProperties props, Clock clock) {
-        return new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(), RestClient.builder(), clock);
+    ServiceTokenProvider serviceTokens(DownstreamProperties props, Clock clock) {
+        var auth = props.serviceAuth();
+        return new ServiceTokenProvider(auth.tokenUri(), auth.clientId(), auth.clientSecret(), RestClient.builder(), clock);
     }
 
     @Bean
-    LedgerAccounts ledgerAccounts(LedgerProperties props, ServiceTokenProvider tokens) {
+    CustomerAccounts customerAccounts(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestCustomerAccounts(client(props.customer()), tokens);
+    }
+
+    @Bean
+    AccountBalances accountBalances(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestAccountBalances(client(props.payments()), tokens);
+    }
+
+    @Bean
+    AccountNaming accountNaming(DownstreamProperties props) {
+        var a = props.accounts();
+        return new AccountNaming(a.productNames(), a.maskedDigits(), a.checkDigitSuffix());
+    }
+
+    private static RestClient client(DownstreamProperties.Endpoint endpoint) {
         var factory = new JdkClientHttpRequestFactory();
-        factory.setReadTimeout(props.readTimeout());
-        return new RestLedgerAccounts(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), tokens);
+        factory.setReadTimeout(endpoint.readTimeout());
+        return RestClient.builder().baseUrl(endpoint.url()).requestFactory(factory).build();
     }
 
     @Bean
@@ -66,7 +85,7 @@ class BeanConfig {
     }
 
     @Bean
-    AccountsUseCase accountsUseCase(LedgerAccounts ledger) {
-        return new AccountsService(ledger);
+    AccountsUseCase accountsUseCase(CustomerAccounts customers, AccountBalances balances, AccountNaming naming) {
+        return new AccountsService(customers, balances, naming);
     }
 }

@@ -1,12 +1,13 @@
 openapi: 3.1.0
 info:
   title: customer-bff
-  version: 0.2.0
+  version: 0.2.1
   description: 'Channel shell BFF of the customer channel (service catalogue 2.2). Serves the PWA bundle and owns sign-in, the session,
 
     accounts and balances, and every customer path no journey BFF claims. Payments are in `payments-bff`.
 
-    No database and no business rule: balances come from `ledger`, which reads the bank core.
+    No database and no business rule: the account list comes from the `customer` relationships and the balances from `payments`,
+    which reads the bank core on every call (D-098).
 
     Lists follow AP-11: `data`, `nextCursor`, `hasNext`. The POC returns every account on one page.
 
@@ -85,7 +86,7 @@ paths:
       tags:
       - accounts
       summary: Home screen data
-      description: The display name and every account with its balance, in one call. Balances are read from the bank core through the ledger on
+      description: The display name and every account with its balance, in one call. Balances are read from the bank core through payments on
         every call, so they match the core.
       security:
       - oidc:
@@ -139,7 +140,7 @@ paths:
       tags:
       - accounts
       summary: List the customer's accounts with balances
-      description: Accounts of the signed-in customer. `balance` is the ledger balance at the core; `availableBalance` is the balance less holds.
+      description: Accounts of the signed-in customer. `balance` is the booked balance at the core; `availableBalance` is the balance less holds.
       security:
       - oidc:
         - accounts:read

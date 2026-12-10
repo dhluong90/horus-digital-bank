@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Home and accounts. Balances come from the ledger, which reads them from the bank core. */
+/** Home and accounts. The list comes from the customer relationships, the balances from payments, which reads the bank core (D-098). */
 @RestController
 @RequestMapping("/v1")
 class AccountsController {
