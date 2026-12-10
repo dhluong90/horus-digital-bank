@@ -67,3 +67,8 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 ## 3. Controls of the `simulated` backends
 
 The `simulated` backends serve exactly the contracts above. A separate control API, for tests and demos only and never selected by a bank profile, scripts the cases of the payment flow design section 7 item 10 per `endToEndId` or per time window: late, lost, duplicate and out-of-order statuses; a submit that times out but was received; "not found" before and after `validUntil`, with a hub that does and does not honour `validUntil`; `PDNG` as acknowledgement, event or query answer during an end-of-day window, followed by `ACCP`, `ACSC` or `RJCT`; a return after settlement. Its contract is part of the simulated backend issue (#269), not of this contract set.
+
+**One bank in the simulator (#348).** The two `simulated` backends can share one set of books. This is a simulator-only setting (`acl.payment-hub.simulated.core-link.enabled`), off by default and never selected by a bank profile.
+- With it on, the simulated hub does the funds check of pattern A against the simulated core's available balance (balance less holds and liens), refusing with `AM04` when it is short.
+- It books a payment that reaches `ACSC` as a debit keyed by the hub reference, and a return or an inbound credit as a credit keyed by its own reference. Each is booked once.
+- The link uses the core simulator's control API (`adapters/core-acl/api/simulator-control.yaml`, scope `svc:core-acl.simulate`) and never a shared database. Each ACL still serves only its own contract, and the `/core/v1` contract keeps `payments` as its only consumer.

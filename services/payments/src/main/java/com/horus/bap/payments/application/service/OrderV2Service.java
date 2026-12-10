@@ -42,6 +42,8 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final Set<OrderStateV2> NOT_COUNTED = Set.of(OrderStateV2.REJECTED, OrderStateV2.BLOCKED, OrderStateV2.EXPIRED,
             OrderStateV2.FAILED, OrderStateV2.RETURNED);
     private static final Set<OrderStateV2> RELEASE_LIMIT = Set.of(OrderStateV2.FAILED, OrderStateV2.REJECTED, OrderStateV2.EXPIRED);
+    /** The last compensation step of a FAILED, REJECTED or EXPIRED order finished (#286). */
+    static final String COMPENSATED = "payments.order.compensated.v2";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
 
     private final OrderV2Store store;
@@ -312,8 +314,13 @@ public class OrderV2Service implements OrderV2UseCase {
             try {
                 holds.release(o.tenantId(), o.holdReference(), o.paymentId());
                 tx.inTransaction(() -> {
-                    store.findForUpdate(o.tenantId(), o.paymentId()).filter(cur -> !cur.holdReleased())
-                            .ifPresent(cur -> store.update(cur.holdReleased(clock.instant())));
+                    store.findForUpdate(o.tenantId(), o.paymentId()).filter(cur -> !cur.holdReleased()).ifPresent(cur -> {
+                        PaymentOrderV2 done = cur.holdReleased(clock.instant());
+                        store.update(done);
+                        if (RELEASE_LIMIT.contains(done.status())) {
+                            events.orderV2Changed(COMPENSATED, done, null, null);
+                        }
+                    });
                     return null;
                 });
                 released++;
@@ -345,7 +352,8 @@ public class OrderV2Service implements OrderV2UseCase {
     /**
      * Stores the new order, ends its limit reservation when the order reaches an outcome, and appends its events, all in
      * the current transaction. SETTLED consumes the reservation; FAILED, REJECTED and EXPIRED release it; RETURNED keeps
-     * it consumed, because the limit counts what was paid that day.
+     * it consumed, because the limit counts what was paid that day. When nothing is left to give back, the order's
+     * {@value #COMPENSATED} goes out in the same transaction.
      */
     private PaymentOrderV2 commit(Change c, String correlationId) {
         if (c.order() != null) {
@@ -365,7 +373,20 @@ public class OrderV2Service implements OrderV2UseCase {
             events.orderV2Changed(type, c.order(), previous, correlationId);
             previous = c.order().status();
         }
+        if (c.order() != null && c.order().status() != c.previous() && compensatedNow(c.order())) {
+            events.orderV2Changed(COMPENSATED, c.order(), null, correlationId);
+        }
         return c.order();
+    }
+
+    /**
+     * True when the order has just reached FAILED, REJECTED or EXPIRED, held something (a limit reservation or a hold), and
+     * has nothing left to give back: the reservation was released above, and no hold waits for the release job. An order
+     * whose hold still waits gets {@value #COMPENSATED} from {@link #releaseHolds} instead.
+     */
+    private static boolean compensatedNow(PaymentOrderV2 o) {
+        boolean heldSomething = o.limitReservationId() != null || o.holdReference() != null;
+        return RELEASE_LIMIT.contains(o.status()) && heldSomething && !o.holdNeedsRelease();
     }
 
     private View view(PaymentOrderV2 o) {

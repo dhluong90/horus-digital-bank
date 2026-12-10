@@ -10,6 +10,10 @@ info:
 
     Test tooling, not a product contract: it is outside the contract gate (`api/check-contracts.sh`), and its
     calls take no Idempotency-Key or If-Match because they set the simulator's state rather than move money.
+
+    Shared balance (#348): with `acl.payment-hub.simulated.core-link.enabled=true` (simulator-only, off by default) the
+    simulated hub refuses a submission with AM04 when the simulated core's available balance is short, and books a payment
+    that reaches ACSC as a debit and a return as a credit, each once, through the core simulator's control API.
 paths:
   /hub/v1/simulator/scripts:
     post:
@@ -177,8 +181,21 @@ components:
           type: string
         detail:
           type: string
+        instance:
+          type: string
         correlationId:
           type: string
+        violations:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
     Script:
       type: object
       required: [endToEndId, scenario]

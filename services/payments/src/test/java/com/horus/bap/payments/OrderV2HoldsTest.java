@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.BeforeEach;
@@ -195,8 +197,36 @@ class OrderV2HoldsTest {
         authorised();
         when(hub.submit(eq("bank-a"), any())).thenReturn(new Refused("HUB_REJECTED", "Account closed", "AC04", null));
         call(":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        assertThat(events("payments.order.compensated.v2")).as("the hold still waits for release").isZero();
         assertThat(orders.releaseHolds(10)).isEqualTo(1);
         verify(holds).release("bank-a", "hld_01JD00000000000000000000H3", P1);
+        assertThat(events("payments.order.compensated.v2")).isEqualTo(1);
+    }
+
+    /** #286: two replicas release the same hold after a lease lapses and a late hub refusal arrives; compensated.v2 stays at one. */
+    @Test
+    void aReplayedHoldReleaseCompensatesTheOrderOnce() throws Exception {
+        when(holds.place(eq("bank-a"), eq(P1), anyString(), any(), any())).thenReturn(new CoreHolds.Placed("hld_01JD00000000000000000000H5"));
+        authorised();
+        when(hub.submit(eq("bank-a"), any())).thenReturn(new Refused("HUB_REJECTED", "Account closed", "AC04", null));
+        call(":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+
+        // The first replica's core call is slow: its lease lapses and a second replica claims and releases the same hold.
+        AtomicInteger calls = new AtomicInteger();
+        doAnswer(inv -> {
+            if (calls.incrementAndGet() == 1) {
+                jdbc.sql("UPDATE pay_order SET hold_release_until = now() - interval '1 minute' WHERE payment_id = ?").param(P1).update();
+                assertThat(orders.releaseHolds(10)).isEqualTo(1);
+            }
+            return null;
+        }).when(holds).release("bank-a", "hld_01JD00000000000000000000H5", P1);
+        assertThat(orders.releaseHolds(10)).isEqualTo(1);
+        assertThat(orders.releaseHolds(10)).isZero();
+        new HubEventConsumer(orders, json).handle(hubEvent("evt-9", "RJCT", 9));
+
+        verify(holds, times(2)).release("bank-a", "hld_01JD00000000000000000000H5", P1);
+        assertThat(events("payments.order.compensated.v2")).isEqualTo(1);
+        assertThat(events("payments.order.failed.v2")).isEqualTo(1);
     }
 
     @Test

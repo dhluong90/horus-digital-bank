@@ -1,10 +1,16 @@
 package com.horus.bap.coreacl.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.coreacl.application.port.in.CoreSimulatorControl;
+import com.horus.bap.coreacl.application.port.in.CoreSimulatorControl.Booking;
+import com.horus.bap.coreacl.application.port.in.CoreSimulatorControl.BookingRequest;
+import com.horus.bap.coreacl.domain.model.CoreAccount;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
  * acts on the caller's tenant only.
  */
 @RestController
+@Profile("simulator")
 @ConditionalOnProperty(prefix = "acl.core.simulated", name = "control-enabled", havingValue = "true")
 class CoreSimulatorController {
 
@@ -58,6 +65,48 @@ class CoreSimulatorController {
     ResponseEntity<Void> consume(@PathVariable String holdId) {
         control.consume(Caller.current().tenantId(), holdId);
         return ResponseEntity.noContent().build();
+    }
+
+    record AmountDto(String currency, Long amountMinor) {
+    }
+
+    record BookingDto(String reference, String direction, AmountDto amount, String holdId) {
+    }
+
+    record AccountView(String accountId, String currency, String status, List<String> restrictions, long balanceMinor,
+                       long availableMinor) {
+    }
+
+    record BookingView(String reference, String accountId, String direction, AmountDto amount, String holdId, boolean replayed,
+                       long balanceMinor, long availableMinor) {
+    }
+
+    @GetMapping("/core/v1/simulator/accounts/{accountId}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
+    AccountView view(@PathVariable String accountId) {
+        CoreAccount a = control.view(Caller.current().tenantId(), accountId);
+        return new AccountView(a.accountId(), a.currency(), a.status(), a.restrictions(), a.balance().minorUnits(),
+                a.availableBalance().minorUnits());
+    }
+
+    @PostMapping("/core/v1/simulator/accounts/{accountId}/bookings")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
+    ResponseEntity<BookingView> book(@PathVariable String accountId, @RequestBody BookingDto body) {
+        if (body.amount() == null || body.amount().currency() == null || body.amount().amountMinor() == null) {
+            throw ProblemException.validation("amount", "currency and amountMinor are required");
+        }
+        Money amount;
+        try {
+            amount = Money.ofMinor(body.amount().currency(), body.amount().amountMinor());
+        } catch (IllegalArgumentException e) {
+            throw ProblemException.validation("amount.currency", "must be an ISO 4217 code");
+        }
+        Booking b = control.book(Caller.current().tenantId(), accountId,
+                new BookingRequest(body.reference(), body.direction(), amount, body.holdId()));
+        BookingView view = new BookingView(b.reference(), b.accountId(), b.direction(),
+                new AmountDto(b.amount().currency().getCurrencyCode(), b.amount().minorUnits()), b.holdId(), b.replayed(),
+                b.balance().minorUnits(), b.availableBalance().minorUnits());
+        return ResponseEntity.status(b.replayed() ? 200 : 201).body(view);
     }
 
     @PutMapping("/core/v1/simulator/accounts/{accountId}")

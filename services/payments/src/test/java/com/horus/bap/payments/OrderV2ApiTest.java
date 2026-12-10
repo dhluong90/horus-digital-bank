@@ -28,6 +28,7 @@ import com.horus.bap.payments.application.port.out.PaymentHub.Unconfirmed;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -184,6 +185,38 @@ class OrderV2ApiTest {
                 .andExpect(jsonPath("$.isoReasonCode").value("AC04"));
         assertThat(events("payments.order.failed.v2")).isEqualTo(1);
         assertThat(events("payments.order.rejected.v1")).isEqualTo(1);
+    }
+
+    /** #286: Tan Wei Ming's SGD 250.00 is refused by the hub; the limit is released and compensated.v2 goes out once. */
+    @Test
+    void aFailedOrderIsCompensatedOnceAndReplaysDoNotRepeatIt() throws Exception {
+        authorised();
+        when(hub.submit(eq("bank-a"), any())).thenReturn(new Refused("HUB_REJECTED", "Account closed", "AC04", "HUB-78"));
+        call(":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        assertThat(events("payments.order.compensated.v2")).isEqualTo(1);
+
+        call(":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        new HubEventConsumer(orders, json).handle(hubEvent("evt-9", "RJCT", 9));
+        assertThat(events("payments.order.compensated.v2")).isEqualTo(1);
+        List<String> order = jdbc.sql("SELECT event_type FROM pay_outbox WHERE event_type LIKE 'payments.order.%.v2' ORDER BY created_at, id")
+                .query(String.class).list();
+        assertThat(order).endsWith("payments.order.failed.v2", "payments.order.compensated.v2");
+        String data = jdbc.sql("SELECT payload->'data' FROM pay_outbox WHERE event_type = 'payments.order.compensated.v2'")
+                .query(String.class).single();
+        assertThat(json.readTree(data).get("status").asText()).isEqualTo("FAILED");
+        assertThat(json.readTree(data).has("previousStatus")).isFalse();
+        assertThat(json.readTree(data).get("limitReservationId").asText()).isEqualTo(LIM);
+    }
+
+    /** #286: an order rejected before authorisation held nothing, so there is nothing to compensate. */
+    @Test
+    void anOrderThatHeldNothingIsNotCompensated() throws Exception {
+        mvc.perform(post("/api/v2/payment-orders").with(service("bank-a")).header("Idempotency-Key", "c1")
+                .contentType(MediaType.APPLICATION_JSON).content(ownTransfer())).andExpect(status().isCreated());
+        call(":reject", "r1", "{\"reasonCode\":\"LIMIT_EXCEEDED\",\"reasonMessage\":\"Daily limit reached\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
+        assertThat(events("payments.order.rejected.v2")).isEqualTo(1);
+        assertThat(events("payments.order.compensated.v2")).isZero();
     }
 
     @Test

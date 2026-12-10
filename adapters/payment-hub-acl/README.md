@@ -13,7 +13,12 @@ The backend is chosen by the bank profile (`acl.paymentHub.backend`). The only b
 - **Statuses.** Every status the ACL learns becomes one event: the acknowledgement, a push, a poll and the query of a reconciliation all go through the inbox `pha_inbox` on the hub's message id. The same status learned twice under different ids becomes one event. Statuses are relayed in the order they arrive, never ranked; `payments` ranks them. The recorded last status never leaves a final status, except that `RETURNED` follows `ACSC`.
 - **Not found.** `NOT_FOUND` is final only after `validUntil` plus the clock-skew grace, and only when nothing was forwarded or the hub honours `validUntil` (capability 4). A final "not found" moves the submission to `NOT_RECEIVED`, which the poller no longer visits. With no record at all (`submissionSeen: false`) the answer is `final: false` and `payments` judges finality from its own `validUntil`.
 - **Hold.** When the submission names a channel hold, the acknowledgement says `holdConsumedByHub`: false means `payments` releases the hold once the hub accepts the order (capability 6a).
-- **PayNow proxies.** `payments` registers, lists and removes a customer's own MOBILE, NRIC or UEN on `/hub/v1/proxy-registrations` (idempotent, scope `write` to change, `read` to list). The ACL keeps no directory; the hub does. The simulated hub keeps one live directory per tenant: it starts from the seed (mobile `+6591112222` and `+6598765432`, UEN `201912345K`, NRIC `S1234567D`, all at other banks), a registration makes `lookupProxy` resolve the proxy to this bank (`own-bank-code`, default `HORUSSGSG`) with the holder's masked name, and a removal makes it `404` again. A proxy held here answers `422 PROXY_ALREADY_REGISTERED`, one held at another bank `422 PROXY_REGISTERED_AT_OTHER_BANK`, and a removal by another customer `422 PROXY_NOT_OWNED`. The control call `PUT /hub/v1/simulator/proxies` renames an entry so the next lookup disagrees with an earlier one; `:reset` restores the seed.
+- **PayNow proxies.** `payments` registers, lists and removes a customer's own MOBILE, NRIC or UEN on `/hub/v1/proxy-registrations` (idempotent, scope `write` to change, `read` to list). The ACL keeps no directory; the hub does. The simulated hub keeps one live directory per tenant: it starts from the seed (mobile `+6591112222` and `+6598765432`, UEN `201912345K`, NRIC `S1234567D`, all at other banks), a registration makes `lookupProxy` resolve the proxy to this bank (`own-bank-code`, default `HORUSSGSG`) with the holder's masked name, and a removal makes it `404` again. A proxy held here answers `422 PROXY_ALREADY_REGISTERED`, one held at another bank `422 PROXY_REGISTERED_AT_OTHER_BANK`, and a removal by another customer `422 PROXY_NOT_OWNED`. The control call `PUT /hub/v1/simulator/proxies` renames an entry so the next lookup disagrees with an earlier one; `:reset` restores the seed. Like every simulator control call, it exists only with the `simulator` Spring profile and `control-enabled` on (the simulator guard refuses to start otherwise). Every seeded proxy, NRIC `S1234567D` included, is synthetic.
+- **One set of books with the simulated core (#348).** With `ACL_SIMULATOR_CORE_LINK_ENABLED=true` the simulated hub works on the simulated core's balance through `core-acl`'s control API. It never shares a database with `core-acl` and never calls the `/core/v1` product contract.
+  - On submit it reads the debtor's available balance (balance less holds and liens) and refuses with `AM04` (`INSUFFICIENT_FUNDS`) when it is short, or `AC06` when the account blocks debits; this is pattern A of D-080. A submission that names a `holdReference` is covered by the channel hold and is not checked again.
+  - A payment that reaches `ACSC` is debited once, keyed by its hub reference, and consumes the channel hold if the hub consumes holds. A return is credited once, keyed by its return reference.
+  - Bookings run outside the hub's lock and are retried like pushes. The core books each reference once, so a retry never moves money twice. If the core cannot be reached on submit, the hub answers `503` instead of sending unchecked money.
+  - This setting is for the simulator only. No bank profile sets it, and it is off by default.
 - **Polling.** Each open order has a `next_poll_at`. Every `ACL_PAYMENT_HUB_POLL_INTERVAL` the poller claims up to `ACL_PAYMENT_HUB_POLL_BATCH` due orders with `FOR UPDATE SKIP LOCKED`, the earliest due order of every tenant first, moves their next poll and commits before it calls the hub. An order of a poll-only hub that learns nothing waits twice as long each time, up to `ACL_PAYMENT_HUB_POLL_MAX_INTERVAL`, so stuck orders never keep newer ones waiting. An order of a hub that pushes is polled only every `ACL_PAYMENT_HUB_PUSH_RECHECK`, as a safety net for a lost push.
 
 ## Run locally
@@ -38,9 +43,17 @@ The backend is chosen by the bank profile (`acl.paymentHub.backend`). The only b
 | `ACL_PAYMENT_HUB_POLL_BATCH` | 100 | orders polled per round, shared fairly across tenants |
 | `ACL_SIMULATOR_CONTROL_ENABLED` | false | expose `/hub/v1/simulator` (demo and tests only) |
 | `ACL_SIMULATOR_STEP_DELAY`, `ACL_SIMULATOR_LATE_DELAY` | 500ms, 30s | simulated hub timing |
+| `ACL_SIMULATOR_CORE_LINK_ENABLED` | false | share one balance with the simulated core (demo and tests only) |
+| `ACL_SIMULATOR_CORE_LINK_BASE_URL` | http://localhost:8091 | `core-acl` base URL for the link |
+| `ACL_SIMULATOR_CORE_LINK_TIMEOUT` | 2s | connect and read timeout of each link call |
+| `ACL_SIMULATOR_CORE_LINK_TOKEN_URI` | empty | token endpoint for the link's service token; empty sends no token |
+| `ACL_SIMULATOR_CORE_LINK_CLIENT_ID` | acl-demo | service client; needs `svc:core-acl.simulate` (and `svc:on-behalf` with `allowed_tenants` for more than one tenant) |
+| `ACL_SIMULATOR_CORE_LINK_CLIENT_SECRET` | empty | its secret; set it only in the environment |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
 
 The `simulated` hub's defaults (status push, honours `validUntil`, consumes holds), its PayNow proxy directory and its time zone are in `acl.payment-hub.simulated.*` in `application.yml`.
+
+**Simulator switches refuse to start outside a simulator run.** `ACL_SIMULATOR_CONTROL_ENABLED` or `ACL_SIMULATOR_CORE_LINK_ENABLED` may be `true` only when the backend is `simulated` **and** the Spring profile `simulator` is active (`SPRING_PROFILES_ACTIVE=simulator`). Otherwise the service fails at startup with a message naming the switch (`SimulatorGuard`). The control API controller and the core link also carry `@Profile("simulator")`. `deploy/compose.yml` sets the profile for the laptop demo; no bank deploy should.
 
 Scopes: `svc:payment-hub-acl.read`, `svc:payment-hub-acl.write` (contract), `svc:payment-hub-acl.simulate` (control API).
 
@@ -67,4 +80,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"proxyType":"MOBILE","proxyValue":"+6591234567"}' http://localhost:8092/hub/v1/proxy-lookups
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"proxyType":"MOBILE","proxyValue":"+6591112222","maskedName":"T** W** L***"}' http://localhost:8092/hub/v1/simulator/proxies
+# With the core link on (ACL_SIMULATOR_CORE_LINK_ENABLED=true, ..._TOKEN_URI and ..._CLIENT_SECRET set), a payment above
+# Satish's available SGD 5,000.00 is refused with 422 INSUFFICIENT_FUNDS / AM04 without any script, and a settled
+# payment lowers the balance core-acl shows at GET /core/v1/accounts/100-200001-1.
 ```

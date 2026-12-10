@@ -178,6 +178,8 @@ $defs:
     type: object
     required: [plugin, provider]
     additionalProperties: false
+    if: { required: [plugin], properties: { plugin: { const: QR_DECODER } } }
+    then: { required: [resolveWith] }
     properties:
       plugin:
         enum: [PROXY_DIRECTORY, QR_DECODER, BILLER_DIRECTORY, FX_QUOTE_PROVIDER]
@@ -190,8 +192,16 @@ $defs:
         description: For PROXY_DIRECTORY, the proxy type the provider resolves, for example MOBILE, NRIC, UEN, VPA.
       resolveWith:
         type: object
-        description: For QR_DECODER, a map from the proxy type found in the QR payload (the `proxyType` of a PROXY_DIRECTORY method, for example MOBILE or UEN) to the method code that resolves it.
+        description: |
+          For QR_DECODER, and required for it: a map from the proxy type found in the QR payload (the `proxyType` of a PROXY_DIRECTORY
+          method, for example MOBILE or UEN) to the method code that resolves it. apply-profile.sh --check refuses a QR_DECODER without it
+          (RESOLVE_WITH_MISSING), the map on another plug-in (RESOLVE_WITH_NOT_QR_DECODER), a value that is not a defined method
+          (RESOLVE_WITH_METHOD_UNKNOWN), a method that is not a PROXY_DIRECTORY (RESOLVE_WITH_NOT_PROXY_DIRECTORY) and a method whose
+          proxyType differs from its key (RESOLVE_WITH_PROXY_TYPE_MISMATCH). At run time a payload whose proxy type has no entry answers
+          422 QR_PROXY_TYPE_UNSUPPORTED. The checker reads only plain block and flow mappings; anchors, aliases, tags, lists, tab
+          indentation, duplicate keys or a flow mapping on the `methods:` line fail the check (PROFILE_UNPARSED) instead of being skipped.
         minProperties: 1
+        propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
         additionalProperties: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
       quoteValidity:
         type: string

@@ -65,8 +65,17 @@ acl:
       recall-delay: 2s
       proxy-lookup-ttl: 5m
       zone: Asia/Singapore
+      # One set of books with the simulated core (#348); simulator-only, never in a bank profile.
+      core-link:
+        enabled: ${ACL_SIMULATOR_CORE_LINK_ENABLED:false}
+        base-url: ${ACL_SIMULATOR_CORE_LINK_BASE_URL:http://localhost:8091}
+        timeout: ${ACL_SIMULATOR_CORE_LINK_TIMEOUT:2s}
+        token-uri: ${ACL_SIMULATOR_CORE_LINK_TOKEN_URI:}
+        client-id: ${ACL_SIMULATOR_CORE_LINK_CLIENT_ID:acl-demo}
+        client-secret: ${ACL_SIMULATOR_CORE_LINK_CLIENT_SECRET:}
       own-bank-code: HORUSSGSG
       # Seeded entries are held at other banks. Satish's own mobile (+6591234567) is left free so he can register it (#295).
+      # Every seeded proxy is synthetic test data; NRIC S1234567D is a made-up number with a valid check letter, not a real person's.
       proxies:
         - { type: MOBILE, value: "+6591112222", masked-name: "T** W** M***", bank-code: DBSSSGSG }
         - { type: MOBILE, value: "+6598765432", masked-name: "P***** S***", bank-code: OCBCSGSG }
