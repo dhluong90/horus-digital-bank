@@ -24,10 +24,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Base of the generated producer tests for the edge payments-bff to payment-process (D-052). The real service runs with the
- * real engines on a real PostgreSQL, payments and ledger stood in by {@link FakeDownstreams}, and calls carry the token
+ * real engines on a real PostgreSQL, payments and customer stood in by {@link FakeDownstreams}, and calls carry the token
  * of Satish Kumar (C-1001) as the BFF forwards it.
  */
-@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
+@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms"})
 @ActiveProfiles("dev")
 public abstract class ContractBase {

@@ -93,10 +93,9 @@ payment-process:
     zone: ${LIMIT_ZONE:Asia/Singapore}
   downstream:
     payments-url: ${PAYMENTS_URL:http://localhost:8082}
-    ledger-url: ${LEDGER_URL:http://localhost:8083}
     customer-url: ${CUSTOMER_URL:http://localhost:8086}
     screening-url: ${SCREENING_URL:http://localhost:9092}
-    # The client-credentials call of this service to payments and ledger. Blank turns service sign-in off.
+    # The client-credentials call of this service to payments, customer and the adapters. Blank turns service sign-in off.
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:payment-process-svc}
     client-secret: ${SERVICES_CLIENT_SECRET:}

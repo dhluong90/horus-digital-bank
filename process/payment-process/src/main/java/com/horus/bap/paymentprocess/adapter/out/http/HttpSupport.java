@@ -11,7 +11,7 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
-/** Shared wire shapes and failure translation for the calls to payments and ledger. */
+/** Shared wire shapes and failure translation for the calls to payments, customer and the adapters. */
 final class HttpSupport {
 
     private HttpSupport() {

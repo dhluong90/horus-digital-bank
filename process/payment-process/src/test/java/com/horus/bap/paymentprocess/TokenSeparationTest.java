@@ -39,7 +39,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * real decoder rules and the real security chain: Alice's customer token, issued to the customer-bff client for the BFF
  * audiences, must not start a process or call the payment API; the payments-bff service token may.
  */
-@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
+@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms"})
 @ActiveProfiles("dev")
 @AutoConfigureMockMvc

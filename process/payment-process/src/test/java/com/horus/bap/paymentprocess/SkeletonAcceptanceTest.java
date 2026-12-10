@@ -94,7 +94,6 @@ class SkeletonAcceptanceTest {
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
         r.add("payment-process.downstream.payments-url", () -> base);
-        r.add("payment-process.downstream.ledger-url", () -> base);
         r.add("payment-process.downstream.customer-url", () -> base);
     }
 
@@ -239,11 +238,6 @@ class SkeletonAcceptanceTest {
         String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 
-        if ("GET".equals(method) && "/api/v1/accounts".equals(path)) {
-            sendJson(exchange, 200, "{\"data\":[{\"accountId\":\"" + A1 + "\",\"currency\":\"SGD\"},{\"accountId\":\""
-                    + A2 + "\",\"currency\":\"SGD\"}]}");
-            return;
-        }
         if ("GET".equals(method) && path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
             String accountId = path.substring("/api/v1/accounts/".length(), path.length() - "/facts".length());
             String product = A2.equals(accountId) ? "SAVINGS" : "EVERYDAY";

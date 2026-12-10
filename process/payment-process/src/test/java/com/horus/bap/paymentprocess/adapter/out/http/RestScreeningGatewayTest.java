@@ -100,7 +100,7 @@ class RestScreeningGatewayTest {
         try {
             String base = "http://localhost:" + server.getAddress().getPort();
             DownstreamProperties props = new DownstreamProperties(
-                    "http://unused", "http://unused", "http://unused", base,
+                    "http://unused", "http://unused", base,
                     base + "/token", "payment-process-svc", "secret",
                     Duration.ofSeconds(1), Duration.ofMillis(250));
             ServiceTokenProvider tokens = new ServiceTokenProvider(

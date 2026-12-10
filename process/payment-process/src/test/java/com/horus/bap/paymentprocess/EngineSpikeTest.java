@@ -47,7 +47,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * (for example pmt-0001, LR-7781 for a limit reservation, H-4410 for a ledger hold).
  */
 @SpringBootTest(properties = {
-        "payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
+        "payment-process.downstream.payments-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms",
         "horus.bpm.processes.definitions.locations[0]=classpath:spike/spike-fork-wait.bpmn",
         "horus.bpm.processes.definitions.locations[1]=classpath:spike/spike-seq-wait.bpmn",

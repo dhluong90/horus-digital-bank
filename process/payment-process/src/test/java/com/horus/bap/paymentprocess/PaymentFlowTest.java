@@ -39,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
  * from the rule card: S$200.00 goes through, S$3,500.00 is declined by the pay-limits rule set before any reservation. The
  * hub wait reads the order on every engine beat here, queries after one second and marks the order unknown after one query.
  */
-@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused", "payment-process.downstream.ledger-url=http://unused",
+@SpringBootTest(properties = {"payment-process.downstream.payments-url=http://unused",
         "horus.bpm.processes.jobs.poll-interval=100ms", "payment-process.hub-wait.status-timeout=PT1S",
         "payment-process.hub-wait.max-queries=1", "payment-process.hub-wait.tick=PT1S",
         "payment-process.hub-wait.pending-tick=PT1S"})

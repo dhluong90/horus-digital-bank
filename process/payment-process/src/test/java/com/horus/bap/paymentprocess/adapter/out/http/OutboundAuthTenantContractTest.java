@@ -46,9 +46,7 @@ class OutboundAuthTenantContractTest {
             captured.add(new CapturedCall(path, h.getFirst("Authorization"), h.getFirst("X-Tenant-Id"),
                     h.getFirst("X-Customer-Id"), h.getFirst("Idempotency-Key")));
             String reply;
-            if ("/api/v1/accounts".equals(path)) {
-                reply = "{\"data\":[{\"accountId\":\"acc_01JD00000000000000000000B1\",\"currency\":\"SGD\"}]}";
-            } else if (path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
+            if (path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
                 reply = "{\"accountId\":\"acc_B1\",\"partyId\":\"C-2001\",\"currency\":\"SGD\",\"status\":\"ACTIVE\","
                         + "\"productCode\":\"SAVINGS\",\"restrictions\":[]}";
             } else if (path.endsWith("/payment-facts")) {
@@ -88,21 +86,23 @@ class OutboundAuthTenantContractTest {
         server.start();
         try {
             String base = "http://localhost:" + server.getAddress().getPort();
-            DownstreamProperties props = new DownstreamProperties(base, base, base, base + "/token", "payment-process-svc",
+            DownstreamProperties props = new DownstreamProperties(base, base, base + "/token", "payment-process-svc",
                     "secret", Duration.ofSeconds(2), Duration.ofSeconds(5));
             ServiceTokenProvider tokens = new ServiceTokenProvider(props.tokenUri(), props.clientId(), props.clientSecret(),
                     RestClient.builder(), Clock.systemUTC());
-            var accounts = new RestAccountDirectory(RestClient.builder(), props, tokens);
+
             var customers = new RestCustomerGateway(RestClient.builder(), props, tokens);
             var payments = new RestPaymentsGateway(RestClient.builder(), props, tokens);
             var accountFacts = new RestAccountFactsGateway(RestClient.builder(), props, tokens);
+            var accounts = new RestAccountDirectory(accountFacts);
             var orders = new RestOrdersV2Gateway(RestClient.builder(), props, tokens);
             var steps = new OrderV2StepsService(orders, customers,
                     new OrderV2StepsService.HubWaitPolicy(Duration.ofSeconds(20), 3, Duration.ofMinutes(30),
                             Duration.ofSeconds(10), Duration.ofMinutes(1)), Clock.systemUTC());
 
             // 1. Account & customer lookups carry token + X-Tenant-Id
-            assertThat(accounts.accountsOf("bank-b", "C-2001")).hasSize(1);
+            assertThat(accounts.ownedAccount("bank-b", "C-2001", "acc_B1")).isPresent();
+            assertThat(accounts.ownedAccount("bank-b", "C-9999", "acc_B1")).as("another customer's account").isEmpty();
             assertThat(customers.partyFacts("bank-b", "C-2001")).isPresent();
             assertThat(customers.accountRelationship("bank-b", "C-2001", "acc_B1").linked()).isTrue();
             assertThat(accountFacts.accountFacts("bank-b", "acc_B1")).isPresent();
@@ -141,15 +141,17 @@ class OutboundAuthTenantContractTest {
             assertThat(payments.fastParticipant("bank-b", "DBSSSGSG")).isPresent();
             assertThat(payments.biller("bank-b", "SP-SERVICES")).isPresent();
 
-            assertThat(captured).hasSize(14);
+            assertThat(captured).hasSize(15);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
-            assertThat(captured.subList(0, 10)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
-            assertThat(captured.get(0).customer()).isEqualTo("C-2001");
-            assertThat(captured.get(5).path()).endsWith("/payment-facts");
-            assertThat(captured.get(6).path()).isEqualTo("/api/v2/payment-orders");
-            assertThat(captured.get(10).tenant()).isEqualTo("bank-c");
-            assertThat(captured.subList(11, 14)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
-            assertThat(List.of(4, 6, 7, 8, 9, 10, 11)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
+            assertThat(captured.subList(0, 11)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            // Ownership is read from the core's account facts at payments (D-080), with the service's own identity only.
+            assertThat(captured.get(0).path()).isEqualTo("/api/v1/accounts/acc_B1/facts");
+            assertThat(captured.get(0).customer()).isNull();
+            assertThat(captured.get(6).path()).endsWith("/payment-facts");
+            assertThat(captured.get(7).path()).isEqualTo("/api/v2/payment-orders");
+            assertThat(captured.get(11).tenant()).isEqualTo("bank-c");
+            assertThat(captured.subList(12, 15)).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
+            assertThat(List.of(5, 7, 8, 9, 10, 11, 12)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
         }
