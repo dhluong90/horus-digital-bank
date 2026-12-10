@@ -52,3 +52,6 @@ payments-bff:
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:payments-bff-svc}
     client-secret: ${SERVICES_CLIENT_SECRET:}
+  iam:
+    # Customer step-up (#372); called with the service token above, the customer in the on-behalf headers.
+    url: ${IAM_URL:http://localhost:8087}

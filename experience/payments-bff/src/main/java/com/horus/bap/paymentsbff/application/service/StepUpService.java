@@ -1,0 +1,80 @@
+package com.horus.bap.paymentsbff.application.service;
+
+import com.horus.bap.paymentsbff.application.port.in.StepUps;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
+import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Display;
+import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Issued;
+import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Refused;
+import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Verified;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Forwards to iam, which owns the challenge, the checks and the audit. For signing a payment order the BFF builds the
+ * binding and the display from the stored order, never from what the app sent (dynamic linking, review M1 of #382).
+ */
+public class StepUpService implements StepUps {
+
+    private final StepUpGateway iam;
+    private final PaymentProcess process;
+    private final String orderSignAction;
+    private final List<String> payeeKeys;
+
+    /**
+     * @param orderSignAction the action whose binding is derived from the stored payment order
+     * @param payeeKeys       binding keys, in order of preference, whose value is shown masked as the payee
+     */
+    public StepUpService(StepUpGateway iam, PaymentProcess process, String orderSignAction, List<String> payeeKeys) {
+        this.iam = iam;
+        this.process = process;
+        this.orderSignAction = orderSignAction;
+        this.payeeKeys = List.copyOf(payeeKeys);
+    }
+
+    @Override
+    public Issued challenge(String tenantId, String customerId, String idempotencyKey, String action, String method, Map<String, String> binding) {
+        if (orderSignAction.equals(action)) {
+            PaymentStatus order = order(tenantId, customerId, binding.get("paymentId"));
+            Map<String, String> facts = new LinkedHashMap<>();
+            facts.put("paymentId", order.paymentId());
+            facts.put("debtorAccountId", order.fromAccountId());
+            facts.put("creditorRef", order.toAccountId());
+            facts.put("currency", order.amount().currency().getCurrencyCode());
+            facts.put("amountMinor", Long.toString(order.amount().minorUnits()));
+            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(order.toAccountId()));
+            return iam.challenge(tenantId, customerId, idempotencyKey, action, method, facts, display);
+        }
+        String payee = payeeKeys.stream().map(binding::get).filter(v -> v != null && !v.isBlank()).findFirst().map(StepUpService::mask).orElse(null);
+        return iam.challenge(tenantId, customerId, idempotencyKey, action, method, binding, new Display(null, null, payee));
+    }
+
+    @Override
+    public Verified verify(String tenantId, String customerId, String idempotencyKey, String challengeId, String proof) {
+        return iam.verify(tenantId, customerId, idempotencyKey, challengeId, proof);
+    }
+
+    private PaymentStatus order(String tenantId, String customerId, String paymentId) {
+        if (paymentId == null || paymentId.isBlank()) {
+            throw new Refused(422, "VALIDATION_FAILED", "binding.paymentId is required to sign a payment order.");
+        }
+        PaymentStatus order = process.find(tenantId, customerId, paymentId)
+                .orElseThrow(() -> new Refused(404, "PAYMENT_NOT_FOUND", "No payment " + paymentId + " for you."));
+        if (order.terminal()) {
+            throw new Refused(409, "PAYMENT_NOT_PENDING", "This payment is already " + order.status() + ".");
+        }
+        return order;
+    }
+
+    /** "DBSSSGSG:0123456789" becomes "DBSSSGSG ****6789"; "+6591234567" becomes "****4567". */
+    static String mask(String ref) {
+        int colon = ref.lastIndexOf(':');
+        String prefix = colon > 0 ? ref.substring(0, colon) + " " : "";
+        String tail = colon > 0 ? ref.substring(colon + 1) : ref;
+        String last = tail.length() <= 4 ? "" : tail.substring(tail.length() - 4);
+        String masked = prefix + "****" + last;
+        return masked.length() > 140 ? masked.substring(masked.length() - 140) : masked;
+    }
+}

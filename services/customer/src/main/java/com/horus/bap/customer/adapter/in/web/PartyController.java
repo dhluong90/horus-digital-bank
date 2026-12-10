@@ -1,6 +1,7 @@
 package com.horus.bap.customer.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
+import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.customer.adapter.in.web.Dtos.AccountRelationshipDto;
 import com.horus.bap.customer.adapter.in.web.Dtos.AccountRelationshipList;
 import com.horus.bap.customer.adapter.in.web.Dtos.PartyPaymentFactsDto;
@@ -42,6 +43,11 @@ class PartyController {
     @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
     AccountRelationshipList accountRelationships(@PathVariable String partyId) {
         Caller caller = Caller.current();
+        // Fail closed: the caller must act for a customer (X-Customer-Id on an on-behalf service token), and only for this party.
+        if (!caller.requireCustomer().equals(partyId)) {
+            throw new ProblemException(403, "CUSTOMER_MISMATCH", "Forbidden",
+                    "partyId is not the customer the calling service acts for.");
+        }
         return new AccountRelationshipList(parties.relationshipsOf(caller.tenantId(), partyId).stream()
                 .map(AccountRelationshipDto::of).toList());
     }

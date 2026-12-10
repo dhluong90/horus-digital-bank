@@ -78,7 +78,8 @@ public abstract class ContractBase {
         new ResourceDatabasePopulator(new ClassPathResource("db/seed/R__demo_seed.sql")).execute(dataSource);
         var service = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
                 new SimpleGrantedAuthority("SCOPE_svc:customer.read"),
-                new SimpleGrantedAuthority("SCOPE_svc:customer.write"));
+                new SimpleGrantedAuthority("SCOPE_svc:customer.write"),
+                new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
         var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
                 .defaultRequest(get("/").with(service)).build();
         RestAssuredMockMvc.mockMvc(mvc);

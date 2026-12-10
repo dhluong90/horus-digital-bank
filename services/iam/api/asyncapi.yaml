@@ -11,6 +11,14 @@ channels:
     messages:
       DeviceActivated:
         $ref: '#/components/messages/DeviceActivated'
+      StepUpIssued:
+        $ref: '#/components/messages/StepUpIssued'
+      StepUpVerified:
+        $ref: '#/components/messages/StepUpVerified'
+      StepUpConsumed:
+        $ref: '#/components/messages/StepUpConsumed'
+      StepUpRefused:
+        $ref: '#/components/messages/StepUpRefused'
 operations:
   publishIamEvents:
     action: send
@@ -43,6 +51,34 @@ components:
             partyId: C-1001
             deviceLabel: Satish New Phone
             activatedAt: '2026-11-29T06:00:00Z'
+    StepUpIssued:
+      name: iam.step-up.issued.v1
+      title: A customer step-up challenge was started
+      summary: A customer step-up challenge was started. Subject is the challenge id. Carries no proof, token or binding value (#372).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeStepUp'
+    StepUpVerified:
+      name: iam.step-up.verified.v1
+      title: The customer passed a step-up challenge
+      summary: The customer passed a step-up challenge. Subject is the challenge id. Carries no proof, token or binding value (#372).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeStepUp'
+    StepUpConsumed:
+      name: iam.step-up.consumed.v1
+      title: The acting service used a verified step-up, once
+      summary: The acting service used a verified step-up, once. Subject is the challenge id. Carries no proof, token or binding value (#372).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeStepUp'
+    StepUpRefused:
+      name: iam.step-up.refused.v1
+      title: A step-up check refused (wrong proof, lock, expiry, a refused use or a locked-out customer)
+      summary: A step-up check refused (wrong proof, lock, expiry, a refused use or a locked-out customer). Subject is the challenge id, or the party id for CUSTOMER_LOCKED. Carries no proof, token or binding value (#372).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeStepUp'
   schemas:
     EnvelopeDeviceActivated:
       type: object
@@ -93,5 +129,81 @@ components:
         deviceLabel:
           type: string
         activatedAt:
+          type: string
+          format: date-time
+    EnvelopeStepUp:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - iam.step-up.issued.v1
+          - iam.step-up.verified.v1
+          - iam.step-up.consumed.v1
+          - iam.step-up.refused.v1
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/StepUpAuditData'
+    StepUpAuditData:
+      type: object
+      required:
+      - partyId
+      - action
+      - outcome
+      - occurredAt
+      properties:
+        challengeId:
+          type: string
+          description: Absent when the call named no known challenge, for example an unknown token or a locked-out customer.
+        partyId:
+          type: string
+        action:
+          type: string
+        method:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - ISSUED
+          - VERIFIED
+          - VERIFY_FAILED
+          - LOCKED
+          - EXPIRED
+          - CONSUMED
+          - CONSUME_REFUSED
+          - CUSTOMER_LOCKED
+          description: >-
+            Additive. New outcome values may be added to iam.step-up.refused.v1 without a new event version; consumers treat an
+            unknown value as a refusal and must not fail on it.
+        reason:
+          type: string
+          description: Why a check refused (for example BINDING_MISMATCH, ALREADY_CONSUMED, TOKEN_EXPIRED). Audit only; the caller sees one code.
+        occurredAt:
           type: string
           format: date-time

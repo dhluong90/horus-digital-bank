@@ -4,6 +4,8 @@ description: Lists Satish's linked accounts, Everyday and Savings, with their co
 request:
   method: GET
   url: /api/v1/parties/C-1001/account-relationships
+  headers:
+    X-Customer-Id: C-1001
 response:
   status: 200
   headers:

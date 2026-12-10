@@ -1,0 +1,28 @@
+# Acting service -> iam (#372). A token that is unknown, used, expired, of another customer or for other facts is refused with one code.
+name: consume_step_up_invalid
+description: An unknown or already used step-up token is refused
+request:
+  method: POST
+  url: /api/v1/step-ups/consume
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-consume-invalid
+    X-Tenant-Id: bank-a
+    X-Customer-Id: C-1001
+  body:
+    stepUpToken: sut_unknownunknownunknownunknownunknownunkno
+    action: PAYEE_ADD
+    binding:
+      payeeType: ACCOUNT
+      payeeRef: "DBSSSGSG:0123456789"
+response:
+  status: 422
+  headers:
+    Content-Type: application/problem+json
+  body:
+    status: 422
+    code: STEP_UP_INVALID
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"
