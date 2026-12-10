@@ -6,7 +6,7 @@ hitPolicy: first
 inputs:
   - { name: productCode, type: string, description: "SAVINGS, CURRENT, FIXED_DEPOSIT, LOAN or CPF_ESCROW" }
   - { name: mandateType, type: string, description: "SINGLE, JOINT_EITHER, JOINT_ALL, VIEW_ONLY or NONE" }
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
   - { name: accountCurrency, type: string, description: "ISO 4217 currency code of debit account" }
 
 outputs:
@@ -28,7 +28,7 @@ rules:
       reasonCode: "'MANDATE_INSUFFICIENT'"
       reasonMessage: "'Your mandate on this account does not allow single-signer digital payments.'"
   - id: AV-CURRENCY-UNSUPPORTED
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT']", accountCurrency: "!= 'SGD'" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", accountCurrency: "!= 'SGD'" }
     then:
       outcome: "'REJECTED'"
       reasonCode: "'CURRENCY_MISMATCH'"

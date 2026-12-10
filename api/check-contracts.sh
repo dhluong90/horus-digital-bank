@@ -36,7 +36,9 @@ if [[ -n "$openapi_files" ]]; then
   for f in $openapi_files; do
     if git cat-file -e "$base:$f" 2>/dev/null; then
       git show "$base:$f" > "$tmp/base.yaml"
-      oasdiff breaking "$tmp/base.yaml" "$f" --fail-on ERR || { echo "breaking change in $f" >&2; status=1; }
+      # A contract may carry a one-time, per-operation exception list next to it (see api/README.md).
+      ign=(); [[ -f "$(dirname "$f")/oasdiff-err-ignore.txt" ]] && ign=(--err-ignore "$(dirname "$f")/oasdiff-err-ignore.txt")
+      oasdiff breaking "$tmp/base.yaml" "$f" --fail-on ERR ${ign[@]+"${ign[@]}"} || { echo "breaking change in $f" >&2; status=1; }
     else
       echo "$f: new contract, no base to compare"
     fi

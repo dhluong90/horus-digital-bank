@@ -7,9 +7,12 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
+import java.nio.charset.StandardCharsets;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,24 +39,21 @@ class PaymentController {
     @PostMapping
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
     ResponseEntity<Accepted> start(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentCommand b) {
-        if (b == null || b.paymentType() == null || b.debtorAccountId() == null || b.creditorAccountId() == null
-                || b.instructedAmount() == null || b.instructedAmount().currency() == null) {
-            throw ProblemException.validation("body", "paymentType, debtorAccountId, creditorAccountId and instructedAmount are required");
+        if (b == null || b.paymentType() == null || b.debtorAccountId() == null || b.instructedAmount() == null
+                || b.instructedAmount().currency() == null) {
+            throw ProblemException.validation("body", "paymentType, debtorAccountId and instructedAmount are required");
         }
         if (b.instructedAmount().amountMinor() <= 0) {
             throw ProblemException.validation("instructedAmount.amountMinor", "must be greater than zero");
         }
-        if (!"INTERNAL_TRANSFER".equals(b.paymentType())) {
-            throw new ProblemException(422, "PAYMENT_TYPE_INACTIVE", "Unprocessable", "Payment type " + b.paymentType() + " is not active.");
-        }
         Caller caller = Caller.current();
         String customer = caller.requireCustomer();
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
-        String text = String.join("|", b.paymentType(), b.debtorAccountId(), b.creditorAccountId(), b.instructedAmount().currency(),
-                String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance), String.valueOf(b.endToEndId()));
-        Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key, text, 202, Accepted.class,
+        ExternalCreditor creditorAccount = creditor(b.creditorAccount());
+        Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key,
+                fingerprint(b, remittance, creditorAccount), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
-                        b.debtorAccountId(), b.creditorAccountId(),
+                        b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
@@ -61,6 +61,43 @@ class PaymentController {
             builder.header("Idempotency-Replayed", "true");
         }
         return builder.body(r.body());
+    }
+
+    /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
+    private static ExternalCreditor creditor(CreditorAccount to) {
+        if (to == null) {
+            return null;
+        }
+        try {
+            return ExternalCreditor.of(to.accountNumber(), to.bankCode(), to.name());
+        } catch (ExternalCreditor.Invalid e) {
+            throw ProblemException.validation("creditorAccount." + e.field(), e.getMessage());
+        }
+    }
+
+    /**
+     * The request fingerprint of the idempotency key. An own-account body keeps its earlier "|"-joined form, so keys stored
+     * before this release still match. A body with an account at another bank uses length-prefixed fields over the stored
+     * (trimmed) values, so no field value can be read as part of another.
+     */
+    private static String fingerprint(PaymentCommand b, String remittance, ExternalCreditor to) {
+        if (to == null) {
+            return String.join("|", b.paymentType(), b.debtorAccountId(), String.valueOf(b.creditorAccountId()),
+                    b.instructedAmount().currency(), String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance),
+                    String.valueOf(b.endToEndId()));
+        }
+        StringBuilder sb = new StringBuilder("v2");
+        for (String field : new String[] {b.paymentType(), b.debtorAccountId(), b.creditorAccountId(), b.instructedAmount().currency(),
+                String.valueOf(b.instructedAmount().amountMinor()), remittance, b.endToEndId(), to.accountNumber(), to.bankCode(),
+                to.name()}) {
+            sb.append(';');
+            if (field == null) {
+                sb.append("-1:");
+            } else {
+                sb.append(field.getBytes(StandardCharsets.UTF_8).length).append(':').append(field);
+            }
+        }
+        return sb.toString();
     }
 
     @GetMapping("/{paymentId}")

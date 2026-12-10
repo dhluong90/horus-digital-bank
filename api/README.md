@@ -89,4 +89,4 @@ components:
 | Lint one file while writing it | `npx -y @stoplight/spectral-cli@6.15.0 lint --ruleset api/.spectral.yaml <file>` | Locally |
 | Provider verification and consumer contracts (CT-03 to CT-06) | `mvn -B -ntp verify` | Per pull request, in the Java build |
 
-`api/check-contracts.sh` needs Node 22 and oasdiff 1.41 on the `PATH`. `api/event-compat.mjs` classifies AsyncAPI changes, because the AsyncAPI CLI leaves payload changes unclassified.
+`api/check-contracts.sh` needs Node 22 and oasdiff 1.41 on the `PATH`. An `oasdiff-err-ignore.txt` next to a contract lists one-time, per-operation exceptions to the breaking-change check, each approved by the program architect with a reason in its pull request; a chore issue deletes it once the change is on `main`. `api/event-compat.mjs` classifies AsyncAPI changes, because the AsyncAPI CLI leaves payload changes unclassified.
