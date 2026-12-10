@@ -1,0 +1,33 @@
+# Acting service -> iam (#372). Consumer: customer (payee add, #294) and payments (PayNow link, #295; order :sign). A verified step-up is used once.
+name: consume_step_up_ok
+description: Satish's verified step-up for adding a payee is used once by the acting service
+request:
+  method: POST
+  url: /api/v1/step-ups/consume
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-consume-ok
+    X-Tenant-Id: bank-a
+    X-Customer-Id: C-1001
+  body:
+    stepUpToken: sut_contractcontractcontractcontractcontract0
+    action: PAYEE_ADD
+    binding:
+      payeeType: ACCOUNT
+      payeeRef: "DBSSSGSG:0123456789"
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    authorisationRef: sup_01JZ00000000000000000000C1
+    authMethod: PASSKEY
+    verifiedAt: "2026-12-10T09:00:00Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.verifiedAt
+        type: by_regex
+        value: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z"

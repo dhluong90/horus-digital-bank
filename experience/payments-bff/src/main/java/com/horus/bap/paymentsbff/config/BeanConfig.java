@@ -1,7 +1,11 @@
 package com.horus.bap.paymentsbff.config;
 
 import com.horus.bap.paymentsbff.adapter.in.kafka.PaymentEventListener;
+import com.horus.bap.paymentsbff.adapter.out.iam.RestIamStepUp;
 import com.horus.bap.paymentsbff.adapter.out.paymentprocess.RestPaymentProcess;
+import com.horus.bap.paymentsbff.application.port.in.StepUps;
+import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
+import com.horus.bap.paymentsbff.application.service.StepUpService;
 import com.horus.bap.paymentsbff.application.port.in.PaymentUpdates;
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
@@ -18,7 +22,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties(ProcessProperties.class)
+@EnableConfigurationProperties({ProcessProperties.class, IamProperties.class})
 class BeanConfig {
 
     @Bean
@@ -38,6 +42,19 @@ class BeanConfig {
                 java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build());
         factory.setReadTimeout(props.readTimeout());
         return new RestPaymentProcess(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json, tokens);
+    }
+
+    @Bean
+    StepUpGateway stepUpGateway(IamProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
+        var factory = new JdkClientHttpRequestFactory(
+                java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build());
+        factory.setReadTimeout(props.readTimeout());
+        return new RestIamStepUp(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json, tokens);
+    }
+
+    @Bean
+    StepUps stepUps(StepUpGateway iam, PaymentProcess process, IamProperties props) {
+        return new StepUpService(iam, process, props.orderSignAction(), props.payeeKeys());
     }
 
     @Bean
