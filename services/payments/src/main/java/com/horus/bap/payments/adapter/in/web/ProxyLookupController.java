@@ -11,7 +11,10 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,6 +30,8 @@ class ProxyLookupController {
 
     private static final long DEFAULT_TTL_SECONDS = 900L;
     private static final long MAX_TTL_SECONDS = 86_400L;
+    /** Record mode stores caller-asserted payee data, so it needs its own scope (contract scope payments:proxy-record, issue #290). */
+    static final String RECORD_MODE_AUTHORITY = "SCOPE_svc:payments.proxy-record";
 
     private final ProxyLookupUseCase lookups;
     private final IdempotentExecutor idempotent;
@@ -47,6 +52,7 @@ class ProxyLookupController {
         if (b == null || isBlank(b.proxyType()) || isBlank(b.proxyValue())) {
             throw ProblemException.validation("body", "proxyType and proxyValue are required");
         }
+        requireRecordModeScope();
         Expiry expiry = resolveExpiry(b);
         boolean onUs = Boolean.TRUE.equals(b.onUs());
         Caller caller = Caller.current();
@@ -102,6 +108,10 @@ class ProxyLookupController {
 
     private Expiry resolveExpiry(CreateProxyLookupRequest b) {
         if (b.expiresAt() != null) {
+            Instant now = clock.instant();
+            if (!b.expiresAt().isAfter(now) || b.expiresAt().isAfter(now.plusSeconds(MAX_TTL_SECONDS))) {
+                throw ProblemException.validation("expiresAt", "must be in the future and at most " + MAX_TTL_SECONDS + " seconds ahead");
+            }
             return new Expiry(b.expiresAt(), b.expiresAt().toString());
         }
         long ttl = b.ttlSeconds() != null ? b.ttlSeconds() : DEFAULT_TTL_SECONDS;
@@ -109,6 +119,15 @@ class ProxyLookupController {
             throw ProblemException.validation("ttlSeconds", "must be between 1 and " + MAX_TTL_SECONDS);
         }
         return new Expiry(clock.instant().plusSeconds(ttl), "ttl:" + ttl);
+    }
+
+    private static void requireRecordModeScope() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        boolean granted = auth != null && auth.getAuthorities().stream()
+            .anyMatch(a -> RECORD_MODE_AUTHORITY.equals(a.getAuthority()));
+        if (!granted) {
+            throw new AccessDeniedException("record mode needs " + RECORD_MODE_AUTHORITY);
+        }
     }
 
     private record Expiry(Instant expiresAt, String fingerprintToken) {

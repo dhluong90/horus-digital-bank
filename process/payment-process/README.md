@@ -15,7 +15,7 @@ Flow of an internal transfer: record the case, create the v2 order, check eligib
 | `PORT` | 8081 | HTTP port |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payment_process database | PostgreSQL connection |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
-| `PAYMENTS_URL`, `LEDGER_URL` | localhost:8082, localhost:8083 | downstream services (the payment flow no longer calls the ledger) |
+| `PAYMENTS_URL`, `LEDGER_URL` | localhost:8082, localhost:8083 | downstream services. The process makes no hold or posting call; `LEDGER_URL` is used only for two reads (account facts, the customer's accounts) until those move to `core-acl` (#355) |
 | `KAFKA_BOOTSTRAP`, `ORDER_EVENTS_CONSUMER_ENABLED`, `PAYMENTS_EVENTS_TOPIC` | localhost:9092, false, `payments.events.v1` | the order events that end the hub wait |
 | `HUB_STATUS_TIMEOUT`, `HUB_MAX_QUERIES`, `HUB_PENDING_DEADLINE` | PT20S, 3, PT30M | the hub wait: when to start querying (at most PT10M), how many queries before UNKNOWN (at most 10), how long a PDNG order may wait (at most PT24H). A value out of bounds stops the service at startup |
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |

@@ -2,9 +2,9 @@ package com.horus.bap.paymentprocess;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
+import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import java.time.Instant;
@@ -15,15 +15,15 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Stands in for payments (with a simulated payment hub behind Payment Order v2), ledger, and customer services: in memory,
+ * Stands in for payments (with a simulated payment hub behind Payment Order v2), the account reads and the customer service: in memory,
  * idempotent on the key, and records every call except the reads of the hub wait.
  */
-class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway {
+class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway {
 
     /** What the simulated hub does with a submitted order. */
     enum Hub { SETTLE, REJECT_AC04, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
 
-    /** A Payment PaymentsGateway.Order v2 as the fake payments service keeps it. */
+    /** A Payment Order v2 as the fake payments service keeps it. */
     static final class V2 {
         String status = "INITIATED";
         boolean hubPending;
@@ -41,7 +41,6 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     final Map<String, Object> byKey = new HashMap<>();
     final Map<String, Money> orderAmount = new HashMap<>();
     long everydayBalanceMinor = 500_000;
-    boolean coreDown;
     boolean forcePartySuspended;
     Hub hub = Hub.SETTLE;
     boolean limitExceeded;
@@ -52,7 +51,6 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
         byKey.clear();
         orderAmount.clear();
         everydayBalanceMinor = 500_000;
-        coreDown = false;
         forcePartySuspended = false;
         hub = Hub.SETTLE;
         limitExceeded = false;
@@ -65,37 +63,6 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
     }
 
     @Override
-    @SuppressWarnings("unchecked")
-    public synchronized PaymentsGateway.Order createOrder(String tenantId, String key, PaymentsGateway.NewOrder o) {
-        if (byKey.containsKey(key)) {
-            return (PaymentsGateway.Order) byKey.get(key);
-        }
-        calls.add("createOrder");
-        Money total = o.amount();
-        for (Money earlier : orderAmount.values()) {
-            total = total.plus(earlier);
-        }
-        orderAmount.put(o.paymentId(), o.amount());
-        PaymentsGateway.Order order = new PaymentsGateway.Order(o.paymentId(), "CREATED", total);
-        byKey.put(key, order);
-        return order;
-    }
-
-    @Override
-    public synchronized HoldResult placeHold(String tenantId, String key, String paymentId, String accountId, Money amount) {
-        if (byKey.containsKey(key)) {
-            return (HoldResult) byKey.get(key);
-        }
-        calls.add("placeHold");
-        HoldResult r = amount.minorUnits() > everydayBalanceMinor
-                ? new HoldResult.Refused("INSUFFICIENT_FUNDS", "The available balance does not cover the amount.")
-                : coreDown ? new HoldResult.Refused("CORE_UNAVAILABLE", "The bank core is not available.")
-                : new HoldResult.Held("hld_" + paymentId);
-        byKey.put(key, r);
-        return r;
-    }
-
-    @Override
     public synchronized Optional<AccountFacts> accountFacts(String tenantId, String accountId) {
         calls.add("accountFacts");
         if ("acc_01JD00000000000000000000X1".equals(accountId)) {
@@ -105,25 +72,6 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
             return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", "ACTIVE", "SAVINGS", List.of()));
         }
         return Optional.of(new AccountFacts(accountId, "C-1001", "SGD", "ACTIVE", "EVERYDAY", List.of()));
-    }
-
-    @Override
-    public synchronized String capture(String tenantId, String key, String holdId, String creditAccountId) {
-        if (byKey.containsKey(key)) {
-            return (String) byKey.get(key);
-        }
-        calls.add("capture");
-        everydayBalanceMinor -= 1;
-        String jnl = "jnl_" + holdId;
-        byKey.put(key, jnl);
-        return jnl;
-    }
-
-    @Override
-    public synchronized PostingResult captureWithScheme(String tenantId, String key, String holdId,
-                                                          String creditAccountId, String scheme) {
-        String journalId = capture(tenantId, key, holdId, creditAccountId);
-        return new PostingResult("POSTED", journalId, "core_" + journalId, scheme);
     }
 
     @Override
@@ -148,19 +96,6 @@ class FakeDownstreams implements PaymentsGateway, LedgerGateway, AccountDirector
         SentAlert alert = new SentAlert("alt_" + command.reference(), "SENT");
         byKey.put(key, alert);
         return alert;
-    }
-
-    @Override
-    public synchronized PaymentsGateway.Order completeOrder(String tenantId, String key, String paymentId, String holdId, String journalId) {
-        calls.add("completeOrder");
-        return new PaymentsGateway.Order(paymentId, "COMPLETED", null);
-    }
-
-    @Override
-    public synchronized PaymentsGateway.Order rejectOrder(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
-        calls.add("rejectOrder");
-        orderAmount.remove(paymentId);
-        return new PaymentsGateway.Order(paymentId, "REJECTED", null);
     }
 
     @Override
