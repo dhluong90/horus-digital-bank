@@ -21,7 +21,13 @@ class BffErrors {
 
     @ExceptionHandler(Refused.class)
     ResponseEntity<ProblemBody> refused(Refused e, HttpServletRequest r) {
-        return problems.problem(new ProblemException(e.status(), e.code(), e.status() == 422 ? "Unprocessable" : "Request refused", e.getMessage()), r);
+        ResponseEntity<ProblemBody> out = problems.problem(
+                new ProblemException(e.status(), e.code(), e.status() == 422 ? "Unprocessable" : "Request refused", e.getMessage()), r);
+        if (e.retryAfterSeconds() == null) {
+            return out;
+        }
+        return ResponseEntity.status(out.getStatusCode()).headers(out.getHeaders()).header("Retry-After", String.valueOf(e.retryAfterSeconds()))
+                .body(out.getBody());
     }
 
     @ExceptionHandler(Unavailable.class)

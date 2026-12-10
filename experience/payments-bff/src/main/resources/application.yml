@@ -46,6 +46,8 @@ horus:
 payments-bff:
   process:
     url: ${PAYMENT_PROCESS_URL:http://localhost:8081}
+    payments-url: ${PAYMENTS_URL:http://localhost:8082}
+    customer-url: ${CUSTOMER_URL:http://localhost:8086}
     # The call to payment-process is made with this service's own token, never the customer's.
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${SERVICES_CLIENT_ID:payments-bff-svc}

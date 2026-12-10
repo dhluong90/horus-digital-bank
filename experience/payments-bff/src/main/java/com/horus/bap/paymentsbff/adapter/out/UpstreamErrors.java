@@ -1,0 +1,72 @@
+package com.horus.bap.paymentsbff.adapter.out;
+
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable;
+import java.util.Map;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Turns an upstream failure into a BFF error. Only codes on the list below get through, each with a fixed plain message, so no upstream
+ * wording and nothing the customer typed is echoed. Any other 4xx, and any 5xx or timeout, is "payments are not available".
+ */
+public final class UpstreamErrors {
+
+    private record Known(int status, String bffCode, String message) {
+    }
+
+    private static final Map<String, Known> KNOWN = Map.ofEntries(
+            Map.entry("VALIDATION_FAILED", new Known(422, "VALIDATION_FAILED", "Check the details and try again.")),
+            Map.entry("PAYMENT_METHOD_UNKNOWN", new Known(422, "PAYMENT_METHOD_UNKNOWN", "This way of paying is not available.")),
+            Map.entry("QR_PAYLOAD_INVALID", new Known(422, "QR_PAYLOAD_INVALID", "This QR cannot be read.")),
+            Map.entry("QR_PROXY_TYPE_UNSUPPORTED", new Known(422, "QR_PROXY_TYPE_UNSUPPORTED", "This QR type is not supported. Pay another way.")),
+            Map.entry("PROXY_NOT_FOUND", new Known(422, "PROXY_NOT_FOUND", "This is not registered with PayNow. Check the number.")),
+            Map.entry("PROXY_LOOKUP_RATE_LIMITED", new Known(429, "RATE_LIMITED", "Too many name checks. Wait a few minutes, then try again.")),
+            Map.entry("PROXY_LOOKUP_NOT_FOUND", new Known(404, "PROXY_LOOKUP_NOT_FOUND", "There is no name check like this. Check the name again.")),
+            Map.entry("PROXY_LOOKUP_ALREADY_CONFIRMED", new Known(409, "PROXY_LOOKUP_ALREADY_CONFIRMED", "This name check was already used. Check the name again.")),
+            Map.entry("PROXY_LOOKUP_EXPIRED", new Known(409, "PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again.")),
+            Map.entry("PROXY_LOOKUP_MISMATCH", new Known(422, "PROXY_LOOKUP_MISMATCH", "The name no longer matches. Nothing was sent. Check the name again.")),
+            Map.entry("PAYEE_NOT_FOUND", new Known(404, "PAYEE_NOT_FOUND", "There is no such payee in your list.")),
+            Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
+            Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
+
+    private static final int DEFAULT_RETRY_AFTER_SECONDS = 60;
+
+    private UpstreamErrors() {
+    }
+
+    public static RuntimeException of(RestClientResponseException e, ObjectMapper json) {
+        if (e.getStatusCode().is5xxServerError()) {
+            return new Unavailable("upstream answered " + e.getStatusCode().value(), e);
+        }
+        String code = null;
+        try {
+            Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
+            code = problem.get("code") == null ? null : String.valueOf(problem.get("code"));
+        } catch (RuntimeException ignored) {
+            // an unreadable body is treated as an unknown code
+        }
+        Known k = code == null ? null : KNOWN.get(code);
+        if (k == null) {
+            return new Unavailable("upstream refused with " + e.getStatusCode().value(), e);
+        }
+        Integer retryAfter = null;
+        if (k.status() == 429 || "IDEMPOTENCY_IN_FLIGHT".equals(code)) {
+            retryAfter = parse(e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst("Retry-After"), "IDEMPOTENCY_IN_FLIGHT".equals(code) ? 1 : DEFAULT_RETRY_AFTER_SECONDS);
+        }
+        return new Refused(k.status(), k.bffCode(), k.message(), retryAfter);
+    }
+
+    public static RuntimeException unreachable(ResourceAccessException e) {
+        return new Unavailable("upstream unreachable", e);
+    }
+
+    private static int parse(String v, int fallback) {
+        try {
+            return v == null ? fallback : Math.max(1, Integer.parseInt(v.trim()));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+}

@@ -19,6 +19,10 @@ info:
 tags:
 - name: payments
   description: Send a payment and follow its status.
+- name: lookups
+  description: Check who a proxy or QR belongs to, and list the banks.
+- name: payees
+  description: The caller's saved payees.
 security:
 - oidc:
   - payments:read
@@ -29,7 +33,9 @@ paths:
       tags:
       - payments
       summary: Send a payment
-      description: 'Starts a payment. For the POC the only type is `OWN_TRANSFER`: a move between two accounts of the signed-in customer.
+      description: 'Starts a payment. Two types exist today. `OWN_TRANSFER`: a move between two accounts of the signed-in customer (`toAccountId`).
+        `SG_FAST_ACCOUNT`: a payment to an account at another bank (`creditorAccount`: the number, the bank code from the FAST bank list and
+        the name the customer typed). The name is not checked with the other bank yet. Pay by PayNow and by QR arrive with their own types.
 
         The command is recorded durably and answered with `202`; the outcome (COMPLETED or REJECTED) follows on the stream and the status resource.
 
@@ -62,6 +68,19 @@ paths:
                     currency: SGD
                     amountMinor: 20000
                   reference: Top up savings
+              satishOtherBank:
+                summary: Satish pays SGD 120.00 to an account at DBS
+                value:
+                  type: SG_FAST_ACCOUNT
+                  fromAccountId: acc_01JZ0000000000000000000001
+                  creditorAccount:
+                    accountNumber: '0123456789'
+                    bankCode: DBSSSGSG
+                    name: Lim Mei Ling
+                  amount:
+                    currency: SGD
+                    amountMinor: 12000
+                  reference: Dinner
       responses:
         '202':
           description: Accepted and durably recorded. Follow the status link.
@@ -105,6 +124,233 @@ paths:
       - SAME_ACCOUNT
       - PAYMENT_TYPE_UNSUPPORTED
       - RATE_LIMITED
+      - SERVICE_UNAVAILABLE
+  /v1/payments/fast-participants:
+    get:
+      operationId: listFastParticipants
+      tags:
+      - lookups
+      summary: List the banks the customer can pay
+      description: 'The Singapore FAST banks with the account format the app may check while the customer types. Screens 04 and 05.
+
+        TODO: the payment method list (`GET /v1/payments/methods`, #191) is not built; the app shows the four ways to pay itself until it is.
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: active
+        in: query
+        required: false
+        description: Only banks that are active (true) or not (false); omit for all.
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The banks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+  /v1/payments/proxy-lookups:
+    post:
+      operationId: createProxyLookup
+      tags:
+      - lookups
+      summary: Check the name behind a PayNow proxy or a QR
+      description: 'Screens 10 to 18. Send the profile `method` and exactly one of `value` (the mobile number, NRIC/FIN or UEN) or `qrPayload`.
+        The answer is the masked name, an opaque `lookupId` and, for a QR, the amount and reference it fixes. It never carries an account number or bank code.
+        Who is asking is the signed-in customer; the body cannot name a party or a tenant.
+        Nothing the customer typed is echoed in an error. Repeat with the same `Idempotency-Key` to get the original answer.
+
+        TODO: paying with the `lookupId` (type `PAYNOW_PROXY` and the QR types) arrives with #292 and #293.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LookupRequest'
+            examples:
+              mobile:
+                summary: Satish checks Ben Lim's PayNow mobile
+                value:
+                  method: PAYNOW_MOBILE
+                  value: '+6587654321'
+      responses:
+        '200':
+          description: The name check. Also the replay of an earlier request with the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+              examples:
+                found:
+                  value:
+                    lookupId: pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+                    method: PAYNOW_MOBILE
+                    proxyType: MOBILE
+                    proxyValueMasked: +65 ****4321
+                    payeeNameMasked: BEN L*M
+                    onUs: false
+                    status: PENDING
+                    expiresAt: '2026-12-10T09:15:00Z'
+                    createdAt: '2026-12-10T09:12:00Z'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_METHOD_UNKNOWN
+      - QR_PAYLOAD_INVALID
+      - QR_PROXY_TYPE_UNSUPPORTED
+      - PROXY_NOT_FOUND
+      - RATE_LIMITED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/proxy-lookups/{lookupId}:confirm:
+    post:
+      operationId: confirmProxyLookup
+      tags:
+      - lookups
+      summary: Confirm the name before paying
+      description: 'Screen 21. Confirms a name check once. A lookup that is not the signed-in customer''s answers `404 PROXY_LOOKUP_NOT_FOUND`,
+        the same as an unknown one. A used or timed-out lookup answers `409`; the app asks the customer to check the name again.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: lookupId
+        in: path
+        required: true
+        description: The `lookupId` of a name check.
+        schema:
+          type: string
+          pattern: ^pxl_[0-9A-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The confirmed name check.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyLookup'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
+      - PROXY_LOOKUP_ALREADY_CONFIRMED
+      - PROXY_LOOKUP_EXPIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/payees:
+    get:
+      operationId: listPayees
+      tags:
+      - payees
+      summary: List the signed-in customer's saved payees
+      description: 'Screens 03 and 34 to 36. TODO: add, rename and delete arrive with #294.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The saved payees; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayeeList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+  /v1/payments/payees/{payeeId}:
+    get:
+      operationId: getPayee
+      tags:
+      - payees
+      summary: Read one saved payee
+      description: 'Screen 37. A payee of another customer answers `404 PAYEE_NOT_FOUND`, the same as an unknown one.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYEE_NOT_FOUND
       - SERVICE_UNAVAILABLE
   /v1/payments/stream:
     get:
@@ -331,7 +577,9 @@ components:
       type: string
       enum:
       - OWN_TRANSFER
-      description: The POC supports transfers between the customer's own accounts only.
+      - SG_FAST_ACCOUNT
+      description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
+        PayNow and QR types are not built yet (TODO #292, #293).'
     PaymentState:
       type: string
       enum:
@@ -341,10 +589,10 @@ components:
       description: PENDING until the process ends. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
     PaymentRequest:
       type: object
+      description: Send `toAccountId` for `OWN_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination answers `422 VALIDATION_FAILED`.
       required:
       - type
       - fromAccountId
-      - toAccountId
       - amount
       properties:
         type:
@@ -355,12 +603,36 @@ components:
         toAccountId:
           type: string
           pattern: ^acc_[0-9A-Z]{26}$
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccount'
         amount:
           $ref: '#/components/schemas/Money'
         reference:
           type: string
           maxLength: 140
           description: Optional note shown on the receipt
+    CreditorAccount:
+      type: object
+      description: An account at another bank, as the customer typed it.
+      required:
+      - accountNumber
+      - bankCode
+      - name
+      properties:
+        accountNumber:
+          type: string
+          minLength: 1
+          maxLength: 34
+        bankCode:
+          type: string
+          minLength: 1
+          maxLength: 11
+          description: From `GET /v1/payments/fast-participants`.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: The name the customer typed; it is not checked with the other bank yet.
     PaymentAccepted:
       type: object
       required:
@@ -435,6 +707,153 @@ components:
           format: date-time
           description: The next midnight in Asia/Singapore, when the day's total starts again
           example: '2026-11-27T16:00:00Z'
+    LookupRequest:
+      type: object
+      description: Exactly one of `value` and `qrPayload`. The party is the signed-in customer; it is not part of the body.
+      required:
+      - method
+      properties:
+        method:
+          type: string
+          description: A payment method code of the bank profile, for example PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN or SGQR.
+        value:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The proxy. Personal data; never sent in a URL.
+        qrPayload:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: The raw SGQR payload.
+    QrDetails:
+      type: object
+      required:
+      - resolvedMethod
+      - amountEditable
+      properties:
+        resolvedMethod:
+          type: string
+        merchantName:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        reference:
+          type: string
+        amountEditable:
+          type: boolean
+          description: Always false, because a QR amount and reference cannot be changed.
+    ProxyLookup:
+      type: object
+      description: The masked name and an opaque id. No account number or bank code is ever returned.
+      required:
+      - lookupId
+      - proxyType
+      - proxyValueMasked
+      - onUs
+      - status
+      - expiresAt
+      - createdAt
+      properties:
+        lookupId:
+          type: string
+        method:
+          type: string
+        proxyType:
+          type: string
+        proxyValueMasked:
+          type: string
+        payeeNameMasked:
+          type: string
+        onUs:
+          type: boolean
+        status:
+          type: string
+          enum:
+          - PENDING
+          - CONFIRMED
+          - EXPIRED
+        qr:
+          $ref: '#/components/schemas/QrDetails'
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+    Participant:
+      type: object
+      required:
+      - bankCode
+      - bankName
+      - bic
+      - accountFormatRegex
+      - minLength
+      - maxLength
+      - active
+      properties:
+        bankCode:
+          type: string
+        bankName:
+          type: string
+        bic:
+          type: string
+        accountFormatRegex:
+          type: string
+        minLength:
+          type: integer
+          format: int32
+        maxLength:
+          type: integer
+          format: int32
+        active:
+          type: boolean
+    ParticipantList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Participant'
+    Payee:
+      type: object
+      required:
+      - payeeId
+      - name
+      - thirdParty
+      - addedAt
+      properties:
+        payeeId:
+          type: string
+        name:
+          type: string
+        accountId:
+          type: string
+        bankCode:
+          type: string
+        proxyType:
+          type: string
+        proxyValue:
+          type: string
+        thirdParty:
+          type: boolean
+        addedAt:
+          type: string
+          format: date-time
+    PayeeList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payee'
     Money:
       type: object
       required:

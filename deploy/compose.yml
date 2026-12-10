@@ -342,6 +342,8 @@ services:
     environment:
       REDIS_HOST: redis
       PAYMENT_PROCESS_URL: http://payment-process:8081
+      PAYMENTS_URL: http://payments:8082
+      CUSTOMER_URL: http://customer:8086
       # The call to payment-process is made with the service client of payments-bff, never with the customer's token (#48).
       SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       SERVICES_CLIENT_ID: payments-bff-svc
