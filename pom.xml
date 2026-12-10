@@ -36,6 +36,7 @@
     <java.version>25</java.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <archunit.version>1.5.1</archunit.version>
+    <!-- The payment-process Clock bean ticks in microseconds as a workaround for the Rule Engine 1.0.0 decision-lookup defect at millisecond edges; remove it per #406 once a fixed engine is pinned. -->
     <bpm.version>1.0.0</bpm.version>
     <swagger-request-validator.version>3.0.0</swagger-request-validator.version>
     <!-- D-052: consumer-driven contracts. Contract 5.0.x is the line for Spring Boot 4; it is not part of the 2026.0.0 release train BOM. -->
