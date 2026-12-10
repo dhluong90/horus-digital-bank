@@ -17,6 +17,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** The link speaks the core simulator's control API (adapters/core-acl/api/simulator-control.yaml), for the caller's tenant. */
 class RestSimulatedCoreLinkTest {
@@ -77,14 +79,33 @@ class RestSimulatedCoreLinkTest {
         link.debit("bank-a", "100-200001-1", Money.ofMinor("SGD", 12_000), "HUB-20261209-000001", "HLD-000001");
         bookingStatus = 200; // already booked: fine
         link.credit("bank-a", "100-200001-1", Money.ofMinor("SGD", 12_000), "RTN-HUB-20261209-000001");
-        assertThat(requests.subList(0, 2)).containsExactly(
-                "POST /core/v1/simulator/accounts/100-200001-1/bookings tenant=bank-a {\"reference\":\"HUB-20261209-000001\","
-                        + "\"direction\":\"DEBIT\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000},\"holdId\":\"HLD-000001\"}",
-                "POST /core/v1/simulator/accounts/100-200001-1/bookings tenant=bank-a {\"reference\":\"RTN-HUB-20261209-000001\","
-                        + "\"direction\":\"CREDIT\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000}}");
+        assertThat(requests.subList(0, 2)).map(RestSimulatedCoreLinkTest::requestLine).containsExactly(
+                "POST /core/v1/simulator/accounts/100-200001-1/bookings tenant=bank-a",
+                "POST /core/v1/simulator/accounts/100-200001-1/bookings tenant=bank-a");
+        // Bodies compared as JSON trees: key order is the serializer's business, not the contract's.
+        assertThat(requests.subList(0, 2)).map(RestSimulatedCoreLinkTest::body).containsExactly(
+                JSON.readTree("""
+                        {"reference":"HUB-20261209-000001","direction":"DEBIT",
+                         "amount":{"currency":"SGD","amountMinor":12000},"holdId":"HLD-000001"}"""),
+                JSON.readTree("""
+                        {"reference":"RTN-HUB-20261209-000001","direction":"CREDIT",
+                         "amount":{"currency":"SGD","amountMinor":12000}}"""));
         bookingStatus = 409; // poison: the reference was booked with another body; dropped, not retried
         link.debit("bank-a", "100-200001-1", Money.ofMinor("SGD", 1), "HUB-20261209-000001", null);
         bookingStatus = 503;
         assertThatThrownBy(() -> link.credit("bank-a", "100-200001-1", Money.ofMinor("SGD", 1), "X")).isInstanceOf(RuntimeException.class);
+    }
+
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    /** Method, path and tenant of a recorded request, without its body. */
+    static String requestLine(String recorded) {
+        int brace = recorded.indexOf(" {");
+        return brace < 0 ? recorded : recorded.substring(0, brace);
+    }
+
+    /** The recorded request body as a JSON tree. */
+    static JsonNode body(String recorded) {
+        return JSON.readTree(recorded.substring(recorded.indexOf(" {") + 1));
     }
 }
