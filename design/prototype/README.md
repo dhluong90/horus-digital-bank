@@ -4,6 +4,8 @@ A clickable prototype of the Harbour Bank customer app (PWA) restyled to the pro
 
 **Status:** for the product owner's review. This look replaces direction B, Harbour Line; the screens, journeys and behaviour are unchanged.
 
+**Payments (M1):** the pay-anyone screens (account number, PayNow proxy, QR, payees and receiving with PayNow) are in [payments-m1.html](payments-m1.html); see [payments-m1-README.md](payments-m1-README.md).
+
 ## How to open it
 
 Open [customer-pwa.html](customer-pwa.html) in a browser. It is one file with no build step; it loads only Google Fonts.

@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.config;
 
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
+import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymentprocess.adapter.in.kafka.OrderEventConsumer;
 import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
@@ -9,12 +10,11 @@ import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
 import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
 import com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties;
 import com.horus.bap.paymentprocess.adapter.out.http.RestAccountDirectory;
+import com.horus.bap.paymentprocess.adapter.out.http.RestAccountFactsGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestCustomerGateway;
-import com.horus.bap.paymentprocess.adapter.out.http.RestLedgerGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestOrdersV2Gateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestPaymentsGateway;
 import com.horus.bap.paymentprocess.adapter.out.http.RestScreeningGateway;
-import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.persistence.JdbcCaseStore;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineMessageCorrelator;
 import com.horus.bap.paymentprocess.adapter.out.process.EngineProcessLauncher;
@@ -27,9 +27,9 @@ import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
+import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
-import com.horus.bap.paymentprocess.application.port.out.LedgerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
@@ -41,8 +41,8 @@ import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
-import com.horus.bap.paymentprocess.application.service.RepairStubService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
+import com.horus.bap.paymentprocess.application.service.RepairStubService;
 import io.github.dhluong90.bpm.process.api.MessageService;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
@@ -93,8 +93,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    LedgerGateway ledgerGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
-        return new RestLedgerGateway(RestClient.builder(), props, tokens);
+    AccountFactsGateway accountFactsGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new RestAccountFactsGateway(RestClient.builder(), props, tokens);
     }
 
     @Bean
@@ -118,9 +118,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    AccountValidationSteps accountValidationSteps(LedgerGateway ledger, CustomerGateway customers,
+    AccountValidationSteps accountValidationSteps(AccountFactsGateway accountFacts, CustomerGateway customers,
                                                   PaymentsGateway payments, LimitDecisionLookup decisions) {
-        return new AccountValidationService(ledger, customers, payments, decisions);
+        return new AccountValidationService(accountFacts, customers, payments, decisions);
     }
 
     @Bean
