@@ -32,7 +32,9 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** The order lifecycle API against a real PostgreSQL and the OpenAPI contract. */
-@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
+        // An hour-long budget window, so the eleven lookups of the rate-limit test never straddle a window boundary
+        "payments.proxy-lookup.rate-limit.window=PT1H"})
 @AutoConfigureMockMvc
 class PaymentsApiTest {
 
@@ -65,10 +67,11 @@ class PaymentsApiTest {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
+    @Autowired com.horus.bap.payments.application.port.out.ProxyLookupBudget budget;
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_proxy_lookup, pay_idempotency, pay_outbox").update();
+        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_proxy_lookup, pay_proxy_lookup_budget, pay_idempotency, pay_outbox").update();
     }
 
     /** A service token that also holds the record-mode scope (contract payments:proxy-record). */
@@ -505,6 +508,70 @@ class PaymentsApiTest {
                         .header("Idempotency-Key", "auth-on-rejected").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ORDER_STATE_CONFLICT"));
+    }
+
+    @Test
+    void theEleventhLookupOfOnePartyInAMinuteIsRefusedWithRetryAfterAndNoEcho() throws Exception {
+        // #364: ten lookups a minute per party per tenant (payments.proxy-lookup.rate-limit defaults)
+        jdbc.sql("TRUNCATE pay_proxy_lookup_budget").update();
+        for (int i = 1; i <= 10; i++) {
+            mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-budget-" + i)
+                            .contentType(MediaType.APPLICATION_JSON).content("""
+                                    {"partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591234567","payeeNameMasked":"TAN W** M***"}"""))
+                    .andExpect(status().isCreated());
+        }
+        var refused = mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-budget-11")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591234567","payeeNameMasked":"TAN W** M***"}"""))
+                .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_RATE_LIMITED"))
+                .andExpect(header().exists("Retry-After"))
+                .andReturn();
+        String body = refused.getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(body).doesNotContain("+6591234567", "TAN W", "C-1001");
+        org.assertj.core.api.Assertions.assertThat(Long.parseLong(refused.getResponse().getHeader("Retry-After"))).isBetween(1L, 3600L);
+
+        // Another party of the same tenant, and the same party id in another tenant, still have their budget
+        mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-a")).header("Idempotency-Key", "pxl-budget-other")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"partyId":"C-2002","proxyType":"MOBILE","proxyValue":"+6591234567"}"""))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/proxy-lookups").with(recorder("bank-b")).header("Idempotency-Key", "pxl-budget-b")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"partyId":"C-1001","proxyType":"MOBILE","proxyValue":"+6591234567"}"""))
+                .andExpect(status().isCreated());
+
+        // A lookup made without ttlSeconds or expiresAt lives for the configured 15 minutes
+        var created = mvc.perform(get("/api/v1/proxy-lookups/" + jdbc.sql(
+                        "SELECT lookup_id FROM pay_proxy_lookup WHERE tenant_id = 'bank-b'").query(String.class).single())
+                        .with(service("bank-b")))
+                .andExpect(status().isOk()).andReturn();
+        java.time.Instant createdAt = java.time.Instant.parse(com.jayway.jsonpath.JsonPath.read(created.getResponse().getContentAsString(), "$.createdAt"));
+        java.time.Instant expiresAt = java.time.Instant.parse(com.jayway.jsonpath.JsonPath.read(created.getResponse().getContentAsString(), "$.expiresAt"));
+        org.assertj.core.api.Assertions.assertThat(java.time.Duration.between(createdAt, expiresAt).toSeconds()).isBetween(899L, 900L);
+    }
+
+    @Test
+    void concurrentLookupsOfOnePartyAreEachCountedOnceAndAnOlderWindowNeverResetsANewerOne() throws Exception {
+        java.time.Instant window = java.time.Instant.parse("2026-12-09T09:00:00Z");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var counts = new java.util.concurrent.ConcurrentLinkedQueue<Integer>();
+            var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 40; i++) {
+                futures.add(pool.submit(() -> counts.add(budget.recordAttempt("bank-a", "C-1001", window))));
+            }
+            for (var f : futures) {
+                f.get();
+            }
+            org.assertj.core.api.Assertions.assertThat(counts).hasSize(40).doesNotHaveDuplicates()
+                    .allSatisfy(c -> org.assertj.core.api.Assertions.assertThat(c).isBetween(1, 40));
+        } finally {
+            pool.shutdown();
+        }
+        org.assertj.core.api.Assertions.assertThat(budget.recordAttempt("bank-a", "C-1001", window.plusSeconds(60))).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(budget.recordAttempt("bank-a", "C-1001", window)).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(budget.recordAttempt("bank-b", "C-1001", window)).isEqualTo(1);
     }
 
     @Test

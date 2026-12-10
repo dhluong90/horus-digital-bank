@@ -1596,6 +1596,8 @@ paths:
       security:
       - oidc:
         - payments:write
+      x-horus-required-scopes-record-mode:
+      - payments:proxy-record
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
