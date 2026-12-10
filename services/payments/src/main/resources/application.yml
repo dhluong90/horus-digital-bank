@@ -52,6 +52,13 @@ horus:
 
 payments:
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
+  proxy-lookup:
+    # How long a proxy or QR lookup stays usable; at most PT24H (contract cap).
+    validity: ${PAYMENTS_PROXY_LOOKUP_VALIDITY:PT15M}
+    # Lookup budget of one party per tenant, against enumeration of registered proxies (429 PROXY_LOOKUP_RATE_LIMITED).
+    rate-limit:
+      max-lookups: ${PAYMENTS_PROXY_LOOKUP_MAX:10}
+      window: ${PAYMENTS_PROXY_LOOKUP_WINDOW:PT1M}
   v2:
     # Payment types of the bank profile (profiles/bank-a/profile.yaml paymentTypes) and the hub service level each is
     # submitted with. The hub has no on-us level: own and internal transfers go as INSTANT and the hub books them on-us.
