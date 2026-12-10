@@ -150,7 +150,7 @@ class OrderV2LimitTest {
         mvc.perform(post("/api/v2/payment-orders").with(service("bank-a")).header("Idempotency-Key", "c1")
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"paymentId":"%s","paymentType":"OWN_TRANSFER","partyId":"C-1001",
-                                 "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
+                                 "debtorAccount":{"accountId":"100-200001-1","name":"Tan Wei Ming"},
                                  "amount":{"currency":"SGD","amountMinor":25000},
                                  "creditor":{"kind":"ACCOUNT","accountNumber":"0123456789"},
                                  "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}""".formatted(P1, E2E)))

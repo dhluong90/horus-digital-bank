@@ -34,8 +34,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         Money total;
     }
 
-    static final String EVERYDAY = "acc_01JD00000000000000000000A1";
-    static final String SAVINGS = "acc_01JD00000000000000000000A2";
+    static final String EVERYDAY = "100-200001-1";
+    static final String SAVINGS = "100-200002-9";
 
     final List<String> calls = new ArrayList<>();
     final Map<String, Object> byKey = new HashMap<>();
@@ -66,7 +66,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Optional<AccountFacts> accountFacts(String tenantId, String accountId) {
         calls.add("accountFacts");
-        if ("acc_01JD00000000000000000000X1".equals(accountId)) {
+        if ("100-300004-9".equals(accountId)) {
             return Optional.of(new AccountFacts(accountId, "C-1004", "SGD", "FROZEN", "EVERYDAY", List.of("LEGAL_HOLD")));
         }
         if (SAVINGS.equals(accountId)) {

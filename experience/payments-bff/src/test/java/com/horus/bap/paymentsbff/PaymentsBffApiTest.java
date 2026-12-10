@@ -42,8 +42,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 class PaymentsBffApiTest {
 
     static final String SPEC = "api/openapi.yaml";
-    static final String E = "acc_01JZ0000000000000000000001";
-    static final String S = "acc_01JZ0000000000000000000002";
+    static final String E = "100-200001-1";
+    static final String S = "100-200002-9";
     static final String PMT = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
     static final String BODY = "{\"type\":\"OWN_TRANSFER\",\"fromAccountId\":\"" + E + "\",\"toAccountId\":\"" + S
             + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":20000},\"reference\":\"Top up savings\"}";

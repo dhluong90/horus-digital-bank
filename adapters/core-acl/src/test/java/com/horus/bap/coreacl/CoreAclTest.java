@@ -152,6 +152,22 @@ class CoreAclTest {
     }
 
     @Test
+    void everySeededAccountNamesItsOwnerAsTheCustomerSeedDoes() throws Exception {
+        // The same owners as the customer service seed (services/customer db/seed, #393): payments refuses an account whose
+        // core owner is not the paying customer, so a seeded account without its owner could never be paid from.
+        java.util.Map<String, String> owners = java.util.Map.of(
+                "100-200001-1", "C-1001", "100-200002-9", "C-1001",
+                "100-300001-5", "C-1002", "100-300002-3", "C-1002",
+                "100-300003-1", "C-1003", "100-300004-9", "C-1004");
+        for (var e : owners.entrySet()) {
+            mvc.perform(get("/core/v1/accounts/" + e.getKey()).with(payments(tenant))).andExpect(status().isOk())
+                    .andExpect(openApi().isValid(SPEC))
+                    .andExpect(jsonPath("$.accountId").value(e.getKey()))
+                    .andExpect(jsonPath("$.customerId").value(e.getValue()));
+        }
+    }
+
+    @Test
     void theCoreRefusesInsufficientFundsAndRestrictedAccountsAndTheRefusalIsReplayed() throws Exception {
         place("k-funds", hold(ROHAN, 50000, payment)).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("CORE_INSUFFICIENT_FUNDS"));

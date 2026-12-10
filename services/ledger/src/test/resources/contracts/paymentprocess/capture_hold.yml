@@ -7,7 +7,7 @@ request:
     Content-Type: application/json
     Idempotency-Key: contract-capture-1
   body:
-    creditAccountId: acc_01JD00000000000000000000A2
+    creditAccountId: 100-200002-9
   matchers:
     headers:
       - key: Content-Type

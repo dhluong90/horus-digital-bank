@@ -36,7 +36,7 @@ class RestPaymentHubTest {
     /** SGD 250.00 from Tan Wei Ming's savings account to his current account. */
     static Instruction ownTransfer() {
         return new Instruction(P1, "E2E01JD00000000000000000000H5", "7c9e6679-7425-40de-944b-e07fc1f90ae7", "INSTANT",
-                Money.ofMinor("SGD", 25_000), null, Instant.parse("2026-12-09T02:00:30Z"), "acc_01JD00000000000000000000A1",
+                Money.ofMinor("SGD", 25_000), null, Instant.parse("2026-12-09T02:00:30Z"), "100-200001-1",
                 "Tan Wei Ming", "ACCOUNT", "0123456789", null, null, null, "Savings to current", null);
     }
 

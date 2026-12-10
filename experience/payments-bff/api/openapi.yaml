@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.1.0
+  version: 0.2.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -56,8 +56,8 @@ paths:
                 summary: Satish moves SGD 200.00 from Everyday to Savings
                 value:
                   type: OWN_TRANSFER
-                  fromAccountId: acc_01JZ0000000000000000000001
-                  toAccountId: acc_01JZ0000000000000000000002
+                  fromAccountId: 100-200001-1
+                  toAccountId: 100-200002-9
                   amount:
                     currency: SGD
                     amountMinor: 20000
@@ -186,8 +186,8 @@ paths:
                     paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
                     status: COMPLETED
                     type: OWN_TRANSFER
-                    fromAccountId: acc_01JZ0000000000000000000001
-                    toAccountId: acc_01JZ0000000000000000000002
+                    fromAccountId: 100-200001-1
+                    toAccountId: 100-200002-9
                     amount:
                       currency: SGD
                       amountMinor: 20000
@@ -199,8 +199,8 @@ paths:
                     paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFB
                     status: REJECTED
                     type: OWN_TRANSFER
-                    fromAccountId: acc_01JZ0000000000000000000001
-                    toAccountId: acc_01JZ0000000000000000000002
+                    fromAccountId: 100-200001-1
+                    toAccountId: 100-200002-9
                     amount:
                       currency: SGD
                       amountMinor: 350000
@@ -351,10 +351,10 @@ components:
           $ref: '#/components/schemas/PaymentType'
         fromAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         toAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         amount:
           $ref: '#/components/schemas/Money'
         reference:

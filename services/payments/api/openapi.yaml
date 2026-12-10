@@ -2113,10 +2113,10 @@ components:
           example: C-1001
         debtorAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         creditorAccountId:
           type: string
-          pattern: ^acc_[0-9A-Z]{26}$
+          pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:
@@ -2952,7 +2952,7 @@ components:
           minLength: 1
           maxLength: 64
           description: Account id of the customer's account (the id `customer-bff` lists, resolved by `core-acl`).
-          example: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+          example: 100-200001-1
         name:
           type: string
           minLength: 1
@@ -3574,7 +3574,7 @@ components:
         paymentType: SG_P2P
         partyId: C-1001
         debtorAccount:
-          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+          accountId: 100-200001-1
         amount:
           currency: SGD
           amountMinor: 5000
@@ -3594,7 +3594,7 @@ components:
         paymentType: SG_BILL
         partyId: C-1001
         debtorAccount:
-          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+          accountId: 100-200001-1
         amount:
           currency: SGD
           amountMinor: 12345
@@ -3611,7 +3611,7 @@ components:
         paymentType: SG_SWIFT_OUT
         partyId: C-1001
         debtorAccount:
-          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+          accountId: 100-200001-1
         amount:
           currency: SGD
           amountMinor: 135000
@@ -3647,7 +3647,7 @@ components:
         paymentType: SG_FAST_ACCOUNT
         partyId: C-1001
         debtorAccount:
-          accountId: acc_01JZ9K3Q7M8T3V5R4N6P2B1CF0
+          accountId: 100-200001-1
         amount:
           currency: SGD
           amountMinor: 150000

@@ -3,14 +3,14 @@ name: relationship_owner
 description: Returns OWNER relationship and SINGLE debit mandate for Satish Everyday account
 request:
   method: GET
-  url: /api/v1/parties/C-1001/account-relationships/acc_01JD00000000000000000000A1
+  url: /api/v1/parties/C-1001/account-relationships/100-200001-1
 response:
   status: 200
   headers:
     Content-Type: application/json
   body:
     partyId: C-1001
-    accountId: acc_01JD00000000000000000000A1
+    accountId: 100-200001-1
     linked: true
     relationshipType: OWNER
     mandateType: SINGLE

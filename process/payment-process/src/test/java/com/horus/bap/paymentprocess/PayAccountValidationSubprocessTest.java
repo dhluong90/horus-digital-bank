@@ -52,10 +52,10 @@ class PayAccountValidationSubprocessTest {
     static final Map<String, String> DYNAMIC_ACCOUNTS = new ConcurrentHashMap<>();
     static final Map<String, String> DYNAMIC_RELATIONSHIPS = new ConcurrentHashMap<>();
 
-    private static final String A1 = "acc_01JD00000000000000000000A1";
-    private static final String A2 = "acc_01JD00000000000000000000A2";
-    private static final String R1 = "acc_01JD00000000000000000000R1";
-    private static final String X1 = "acc_01JD00000000000000000000X1";
+    private static final String A1 = "100-200001-1";
+    private static final String A2 = "100-200002-9";
+    private static final String R1 = "100-300001-5";
+    private static final String X1 = "100-300004-9";
     private static final String CLOSED = "acc_CLOSED";
     private static final String DORMANT = "acc_DORMANT";
     private static final String USD = "acc_USD";

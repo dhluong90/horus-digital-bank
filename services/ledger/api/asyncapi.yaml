@@ -52,7 +52,7 @@ components:
           data:
             holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
             paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
-            accountId: acc_01JZ0000000000000000000001
+            accountId: 100-200001-1
             amount: &id001
               currency: SGD
               amountMinor: 20000
@@ -79,7 +79,7 @@ components:
           data:
             holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
             paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
-            accountId: acc_01JZ0000000000000000000001
+            accountId: 100-200001-1
             amount: *id001
             status: CAPTURED
     HoldReleased:
@@ -104,7 +104,7 @@ components:
           data:
             holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
             paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
-            accountId: acc_01JZ0000000000000000000001
+            accountId: 100-200001-1
             amount: *id001
             status: RELEASED
     HoldFrozen:
@@ -129,7 +129,7 @@ components:
           data:
             holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
             paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
-            accountId: acc_01JZ0000000000000000000001
+            accountId: 100-200001-1
             amount: *id001
             status: PLACED
             holdType: FREEZE
@@ -157,7 +157,7 @@ components:
           data:
             holdId: hld_01JZ9K3Q7M8T3V5R4N6P2B1CFF
             paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
-            accountId: acc_01JZ0000000000000000000001
+            accountId: 100-200001-1
             amount: *id001
             status: RELEASED
             holdType: FREEZE
@@ -189,10 +189,10 @@ components:
             paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
             coreReference: PST-000001
             lines:
-            - accountId: acc_01JZ0000000000000000000001
+            - accountId: 100-200001-1
               direction: DEBIT
               amount: *id001
-            - accountId: acc_01JZ0000000000000000000002
+            - accountId: 100-200002-9
               direction: CREDIT
               amount: *id001
   schemas:

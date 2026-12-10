@@ -50,8 +50,8 @@ class SkeletonAcceptanceTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
 
-    private static final String A1 = "acc_01JD00000000000000000000A1";
-    private static final String A2 = "acc_01JD00000000000000000000A2";
+    private static final String A1 = "100-200001-1";
+    private static final String A2 = "100-200002-9";
 
     static final HttpServer DOWNSTREAM_SERVER;
     static final ObjectMapper JSON = new ObjectMapper();

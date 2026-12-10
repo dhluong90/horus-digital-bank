@@ -335,7 +335,7 @@ class PaymentFlowTest {
     @Test
     void anAccountThatIsNotTheCallersIsRefused() throws Exception {
         mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-other")
-                        .contentType(MediaType.APPLICATION_JSON).content(body(10_000, "acc_01JD00000000000000000000R1")))
+                        .contentType(MediaType.APPLICATION_JSON).content(body(10_000, "100-300001-5")))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_OWNED"))
                 .andExpect(openApi().isValid(SPEC));
     }
