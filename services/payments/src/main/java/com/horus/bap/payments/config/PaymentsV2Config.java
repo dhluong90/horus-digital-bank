@@ -3,15 +3,19 @@ package com.horus.bap.payments.config;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
+import com.horus.bap.payments.adapter.out.acl.RestCoreAccounts;
 import com.horus.bap.payments.adapter.out.acl.RestCoreHolds;
 import com.horus.bap.payments.adapter.out.acl.RestPaymentHub;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
+import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.application.service.AccountFactsService;
 import com.horus.bap.payments.application.service.OrderLimits;
 import com.horus.bap.payments.application.service.OrderV2Policy;
 import com.horus.bap.payments.application.service.OrderV2Service;
@@ -79,6 +83,18 @@ class PaymentsV2Config {
     CoreHolds coreHolds(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
         return new RestCoreHolds(RestClient.builder(), p.core().url(), p.core().connectTimeout(), p.core().readTimeout(),
                 aclTokenProvider);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    CoreAccounts coreAccounts(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+        return new RestCoreAccounts(RestClient.builder(), p.core().url(), p.core().connectTimeout(), p.core().readTimeout(),
+                aclTokenProvider);
+    }
+
+    @Bean
+    AccountFactsUseCase accountFactsUseCase(CoreAccounts core) {
+        return new AccountFactsService(core);
     }
 
     @Bean

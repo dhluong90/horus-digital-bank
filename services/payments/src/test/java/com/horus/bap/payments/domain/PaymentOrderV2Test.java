@@ -27,7 +27,7 @@ class PaymentOrderV2Test {
     /** An AUTHORISED order whose single submission has been claimed. */
     static PaymentOrderV2 submitted() {
         PaymentOrderV2 o = PaymentOrderV2.create("bank-a", "pmt_01JD00000000000000000000R1", "OWN_TRANSFER", "C-1001", null,
-                "acc_01JD00000000000000000000A1", Money.ofMinor("SGD", 25_000),
+                "100-200001-1", Money.ofMinor("SGD", 25_000),
                 Map.of("kind", "ACCOUNT", "accountNumber", "0123456789"), "Savings to current", null,
                 "7c9e6679-7425-40de-944b-e07fc1f90ae7", "E2E01JD00000000000000000000R1", null, LocalDate.of(2026, 12, 9), T0);
         o = o.validated("T** W** M***", T0).order();

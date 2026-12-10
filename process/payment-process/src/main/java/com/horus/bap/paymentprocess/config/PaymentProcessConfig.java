@@ -49,6 +49,7 @@ import io.github.dhluong90.bpm.process.spi.ServiceAdapter;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
 import io.github.dhluong90.bpm.rules.api.DecisionLogService;
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -72,9 +73,21 @@ import tools.jackson.databind.ObjectMapper;
 })
 class PaymentProcessConfig {
 
+    /**
+     * The clock of this service and of both embedded engines, which take the host's {@link Clock} bean. It ticks in
+     * microseconds, the precision PostgreSQL stores. With the system clock's nanoseconds (Linux), an instant in the
+     * last half microsecond of a millisecond is rounded up into the next millisecond when stored, so a Rule Engine
+     * decision whose ULID carries the earlier millisecond is never found by id; the payment step reading it back then
+     * fails on every retry and the payment stops in an incident (#291).
+     */
     @Bean
     Clock clock() {
-        return Clock.systemUTC();
+        return storablePrecision(Clock.systemUTC());
+    }
+
+    /** A clock reading {@code source} truncated to whole microseconds, so every instant is stored exactly as read. */
+    static Clock storablePrecision(Clock source) {
+        return Clock.tick(source, Duration.ofNanos(1_000));
     }
 
     @Bean
@@ -98,8 +111,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    AccountDirectory accountDirectory(DownstreamProperties props, ServiceTokenProvider tokens) {
-        return new RestAccountDirectory(RestClient.builder(), props, tokens);
+    AccountDirectory accountDirectory(AccountFactsGateway accountFacts) {
+        return new RestAccountDirectory(accountFacts);
     }
 
     @Bean

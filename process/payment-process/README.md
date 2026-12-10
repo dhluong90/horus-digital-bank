@@ -33,11 +33,11 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 | `PORT` | 8081 | HTTP port |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payment_process database | PostgreSQL connection |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
-| `PAYMENTS_URL`, `LEDGER_URL` | localhost:8082, localhost:8083 | downstream services. The process makes no hold or posting call; `LEDGER_URL` is used only for two reads (account facts, the customer's accounts) until those move to `core-acl` (#355) |
+| `PAYMENTS_URL` | localhost:8082 | the payments service. The process makes no hold or posting call. Account facts and the own-account check are read from `payments` (`GET /api/v1/accounts/{id}/facts`), which reads the bank's core through `core-acl` (D-080) |
 | `KAFKA_BOOTSTRAP`, `ORDER_EVENTS_CONSUMER_ENABLED`, `PAYMENTS_EVENTS_TOPIC` | localhost:9092, false, `payments.events.v1` | the order events that end the hub wait |
 | `HUB_STATUS_TIMEOUT`, `HUB_MAX_QUERIES`, `HUB_PENDING_DEADLINE` | PT20S, 3, PT30M | the hub wait: when to start querying (at most PT10M), how many queries before UNKNOWN (at most 10), how long a PDNG order may wait (at most PT24H). A value out of bounds stops the service at startup |
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
-| `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*`, `svc:ledger.*` and `svc:on-behalf` |
+| `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payment-process`, `payments-bff-svc` | the audience and calling clients (`azp`) this service accepts; a customer token has neither, so `/process/**` and `/api/bpm/**` refuse it |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |
@@ -59,3 +59,16 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: k2' -H 'Content-T
   -d '{"paymentType":"SG_FAST_ACCOUNT","debtorAccountId":"acc_...","creditorAccount":{"accountNumber":"0123456789","bankCode":"DBSSSGSG","name":"Lim Mei Ling"},"instructedAmount":{"currency":"SGD","amountMinor":12000}}' \
   localhost:8081/process/v1/payments        # 202; GET the case until COMPLETED, or REJECTED with the hub's reason code
 ```
+
+## Step error codes
+
+A remote step that cannot finish returns a failure with one of these codes. The engine retries only the retryable one.
+
+| Code | Retryable | Meaning |
+|---|---|---|
+| `DOWNSTREAM_UNAVAILABLE` | yes | The downstream service did not answer. |
+| `DOWNSTREAM_REJECTED` | no | The downstream service answered with an error status. |
+| `STEP_ERROR` | no | The step raised an unexpected error; the detail is the exception class only. |
+| `TENANT_MISMATCH` | no | The tenant of the step cannot be trusted: a `tenantId` process variable disagrees with the token tenant (case counts), or the token has no tenant. No downstream call is made. The log and the detail hold no tenant value and no payment data. |
+
+The tenant of every step is the token's. Only `TenantGuard` reads the `tenantId` variable, and an architecture test keeps it so. Local steps raise the same refusal as an exception that fails the instance.

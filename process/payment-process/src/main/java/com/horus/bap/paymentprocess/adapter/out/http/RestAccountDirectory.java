@@ -1,32 +1,30 @@
 package com.horus.bap.paymentprocess.adapter.out.http;
 
-import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
-import java.util.List;
-import org.springframework.web.client.RestClient;
+import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
+import java.util.Optional;
 
-/** Reads the customer's accounts from the ledger with this service's own token, naming the customer in a verified header. */
+/**
+ * Account ownership from the core's account facts, read through {@code payments} (D-080): an account is the customer's when
+ * the core names the customer as its owner. One read per account; the core has no list of a customer's accounts here.
+ * A missing or blank owner on either side is never a match, so a core that answers {@code ""} fails closed.
+ */
 public class RestAccountDirectory implements AccountDirectory {
 
-    private final RestClient client;
-    private final ServiceTokenProvider tokens;
+    private final AccountFactsGateway facts;
 
-    public RestAccountDirectory(RestClient.Builder builder, DownstreamProperties props, ServiceTokenProvider tokens) {
-        this.client = HttpSupport.client(builder, props.ledgerUrl(), props);
-        this.tokens = tokens;
-    }
-
-    record Account(String accountId, String currency) {
-    }
-
-    record AccountList(List<Account> data) {
+    public RestAccountDirectory(AccountFactsGateway facts) {
+        this.facts = facts;
     }
 
     @Override
-    public List<OwnedAccount> accountsOf(String tenantId, String customerId) {
-        AccountList list = HttpSupport.call("ledger", () -> client.get().uri("/api/v1/accounts")
-                .headers(h -> HttpSupport.headers(h, tokens, tenantId, customerId, null)).retrieve().body(AccountList.class));
-        return list == null || list.data() == null ? List.of()
-                : list.data().stream().map(a -> new OwnedAccount(a.accountId(), a.currency())).toList();
+    public Optional<OwnedAccount> ownedAccount(String tenantId, String customerId, String accountId) {
+        return facts.accountFacts(tenantId, accountId)
+                .filter(f -> !isBlank(customerId) && !isBlank(f.partyId()) && customerId.equals(f.partyId()))
+                .map(f -> new OwnedAccount(f.accountId(), f.currency()));
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 }

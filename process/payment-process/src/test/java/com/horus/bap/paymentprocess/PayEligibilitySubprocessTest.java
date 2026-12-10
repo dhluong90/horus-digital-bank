@@ -37,7 +37,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /** Contract and integration tests for {@code pay-eligibility-v1} (W09). */
 @SpringBootTest(properties = {
         "payment-process.downstream.payments-url=http://unused",
-        "payment-process.downstream.ledger-url=http://unused",
+       
         "horus.bpm.processes.jobs.poll-interval=50ms",
         "horus.bpm.processes.security.role-permissions.ROLE_TEST=processes:start,processes:read"
 })

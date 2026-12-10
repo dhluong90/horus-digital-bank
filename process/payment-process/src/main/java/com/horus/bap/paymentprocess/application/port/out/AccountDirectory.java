@@ -1,13 +1,16 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
-import java.util.List;
+import java.util.Optional;
 
-/** The accounts of the signed-in customer, as the ledger sees them. */
+/** Whether an account belongs to the signed-in customer, as the bank's core sees it (D-080). */
 public interface AccountDirectory {
 
     record OwnedAccount(String accountId, String currency) {
     }
 
-    /** Reads with the service token, naming the customer, so the ledger applies its ownership rule. Throws {@link DownstreamUnavailableException}. */
-    List<OwnedAccount> accountsOf(String tenantId, String customerId);
+    /**
+     * The account when it exists and the core names this customer as its owner; empty when it does not exist or belongs to
+     * someone else. Throws {@link DownstreamUnavailableException}.
+     */
+    Optional<OwnedAccount> ownedAccount(String tenantId, String customerId, String accountId);
 }

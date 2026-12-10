@@ -11,8 +11,8 @@ response:
     paymentId: pmt_01JD00000000000000000000C2
     status: REJECTED
     paymentType: INTERNAL_TRANSFER
-    debtorAccountId: acc_01JD00000000000000000000A1
-    creditorAccountId: acc_01JD00000000000000000000A2
+    debtorAccountId: 100-200001-1
+    creditorAccountId: 100-200002-9
     instructedAmount:
       currency: SGD
       amountMinor: 350000

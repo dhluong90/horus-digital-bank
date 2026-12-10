@@ -62,8 +62,8 @@ class PaymentsApiTest {
     }
 
     static final String SPEC = "api/openapi.yaml";
-    static final String A1 = "acc_01JD00000000000000000000A1";
-    static final String R1 = "acc_01JD00000000000000000000R1";
+    static final String A1 = "100-200001-1";
+    static final String R1 = "100-300001-5";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;

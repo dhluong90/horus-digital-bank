@@ -8,11 +8,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * Where payment-process calls the payments, ledger, customer, and screening services, and how it signs in to them. When
+ * Where payment-process calls the payments, customer, and screening services, and how it signs in to them. When
  * no token URI is set no Authorization header is sent (tests, or a mesh that authenticates calls itself).
  *
- * @param paymentsUrl    base URL of the payments service
- * @param ledgerUrl      base URL of the ledger service
+ * @param paymentsUrl    base URL of the payments service, which also reads account facts from the core (D-080)
  * @param customerUrl    base URL of the customer service
  * @param screeningUrl   base URL of the screening adapter
  * @param tokenUri       OIDC token endpoint for the client-credentials call; blank turns service sign-in off
@@ -23,7 +22,7 @@ import org.springframework.validation.annotation.Validated;
  */
 @Validated
 @ConfigurationProperties("payment-process.downstream")
-public record DownstreamProperties(@NotBlank String paymentsUrl, @NotBlank String ledgerUrl,
+public record DownstreamProperties(@NotBlank String paymentsUrl,
                                    @DefaultValue("http://localhost:8086") @NotBlank String customerUrl,
                                    @DefaultValue("http://localhost:9092") @NotBlank String screeningUrl,
                                    String tokenUri,
@@ -34,10 +33,10 @@ public record DownstreamProperties(@NotBlank String paymentsUrl, @NotBlank Strin
     public DownstreamProperties {
     }
 
-    public DownstreamProperties(String paymentsUrl, String ledgerUrl, String customerUrl,
+    public DownstreamProperties(String paymentsUrl, String customerUrl,
                                 String tokenUri, String clientId, String clientSecret,
                                 Duration connectTimeout, Duration readTimeout) {
-        this(paymentsUrl, ledgerUrl, customerUrl, "http://localhost:9092", tokenUri, clientId, clientSecret,
+        this(paymentsUrl, customerUrl, "http://localhost:9092", tokenUri, clientId, clientSecret,
                 connectTimeout, readTimeout);
     }
 }

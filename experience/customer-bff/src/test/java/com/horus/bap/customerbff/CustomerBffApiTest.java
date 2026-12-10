@@ -54,7 +54,7 @@ class CustomerBffApiTest {
     }
 
     static AccountView everyday() {
-        return new AccountView("acc_01JZ0000000000000000000001", "Everyday", "0001", Money.ofMinor("SGD", 500000),
+        return new AccountView("100-200001-1", "Everyday", "0001", Money.ofMinor("SGD", 500000),
                 Money.ofMinor("SGD", 500000));
     }
 

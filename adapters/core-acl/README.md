@@ -1,6 +1,6 @@
 # core-acl
 
-Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read, and the place, find-by-reference and release of channel holds. Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
+Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read (status, restrictions, balances, and the owner `customerId` and `productCode` the core knows), and the place, find-by-reference and release of channel holds. Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
 
 The backend is chosen by the bank profile (`acl.core.backend`). The only backend today is `simulated`: a core in memory, one per tenant, seeded with the demo core's accounts, with a control API (`api/simulator-control.yaml`). A restart resets the test core. `ledger` still uses the Node demo core (`core-mock`) until it is removed.
 

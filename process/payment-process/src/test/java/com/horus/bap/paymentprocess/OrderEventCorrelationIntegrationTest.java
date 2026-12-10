@@ -38,7 +38,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {
         "payment-process.downstream.payments-url=http://unused",
-        "payment-process.downstream.ledger-url=http://unused",
+       
         "horus.bpm.processes.definitions.locations[0]=classpath:bpmn-test/test-order-event-wait.bpmn",
         "horus.bpm.processes.security.role-permissions.ROLE_TEST_CALLER=processes:start,processes:read"
 })

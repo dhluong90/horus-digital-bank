@@ -119,7 +119,7 @@ class OrderV2HoldsTest {
     static String ownTransfer() {
         return """
                 {"paymentId":"%s","paymentType":"OWN_TRANSFER","partyId":"C-1001",
-                 "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
+                 "debtorAccount":{"accountId":"100-200001-1","name":"Tan Wei Ming"},
                  "amount":{"currency":"SGD","amountMinor":25000},
                  "creditor":{"kind":"ACCOUNT","accountNumber":"0123456789"},
                  "remittance":{"unstructured":"Savings to current"},
@@ -164,7 +164,7 @@ class OrderV2HoldsTest {
 
     @Test
     void holdIsPlacedAtAuthorisationAndReleasedWhenTheHubDidNotConsumeIt() throws Exception {
-        when(holds.place(eq("bank-a"), eq(P1), eq("acc_01JD00000000000000000000A1"), any(), any()))
+        when(holds.place(eq("bank-a"), eq(P1), eq("100-200001-1"), any(), any()))
                 .thenReturn(new CoreHolds.Placed("hld_01JD00000000000000000000H1"));
         authorised();
         mvc.perform(get("/api/v2/payment-orders/" + P1).with(service("bank-a"))).andExpect(openApi().isValid(SPEC))

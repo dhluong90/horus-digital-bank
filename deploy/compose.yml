@@ -280,7 +280,6 @@ services:
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       PAYMENTS_URL: http://payments:8082
-      LEDGER_URL: http://ledger:8083
       CUSTOMER_URL: http://customer:8086
       SPRING_PROFILES_ACTIVE: dev
       # The laptop demo is plain http; the cockpit session cookie must not be Secure there.

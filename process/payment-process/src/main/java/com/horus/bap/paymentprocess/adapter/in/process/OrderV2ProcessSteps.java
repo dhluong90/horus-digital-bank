@@ -35,7 +35,12 @@ public final class OrderV2ProcessSteps {
         @Override
         public AdapterResult execute(AdapterCall call) {
             try {
+                TenantGuard.of(call); // checked before any step work; the value is read again by the step itself
                 return body.apply(call);
+            } catch (TenantGuard.TenantMismatchException e) {
+                // Fail closed. The log names the step only: no tenant value, no payment data.
+                LOG.warn("Step " + name + " refused: " + e.getMessage());
+                return new AdapterResult.Failed(TenantGuard.ERROR_CODE, "the tenant of the step cannot be trusted", false);
             } catch (DownstreamUnavailableException e) {
                 return new AdapterResult.Failed("DOWNSTREAM_UNAVAILABLE", e.getMessage(), true);
             } catch (RestClientResponseException e) {
@@ -159,7 +164,7 @@ public final class OrderV2ProcessSteps {
             // The tenant is always the instance's, from the token that started it; no process variable can pick another
             // tenant's policy.
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("due", steps.hubTickDue(call.tenantId(), instant(in, "readAt"), isPending));
+            out.put("due", steps.hubTickDue(TenantGuard.of(call), instant(in, "readAt"), isPending));
             return HandlerResult.completed(out);
         });
     }
@@ -170,8 +175,7 @@ public final class OrderV2ProcessSteps {
     }
 
     private static String tenantId(AdapterCall call) {
-        String explicit = text(call.inputs(), "tenantId");
-        return explicit != null ? explicit : call.tenantId();
+        return TenantGuard.of(call);
     }
 
     private static String key(AdapterCall call, String step, String paymentId) {

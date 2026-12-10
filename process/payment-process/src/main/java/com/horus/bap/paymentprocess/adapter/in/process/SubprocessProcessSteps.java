@@ -82,12 +82,12 @@ public final class SubprocessProcessSteps {
 
     /** Remote step fetching debit account facts for {@code pay-account-validation-v1}. */
     public static ServiceAdapter debitAccountFacts(AccountValidationSteps steps) {
-        return accountFactsAdapter("ledger.debitAccountFacts", "debit-facts", steps);
+        return accountFactsAdapter("payments.debitAccountFacts", "debit-facts", steps);
     }
 
     /** Remote step fetching creditor account facts for {@code pay-account-validation-v1}. */
     public static ServiceAdapter creditAccountFacts(AccountValidationSteps steps) {
-        return accountFactsAdapter("ledger.creditAccountFacts", "credit-facts", steps);
+        return accountFactsAdapter("payments.creditAccountFacts", "credit-facts", steps);
     }
 
     private static ServiceAdapter accountFactsAdapter(String adapterName, String stepName, AccountValidationSteps steps) {
