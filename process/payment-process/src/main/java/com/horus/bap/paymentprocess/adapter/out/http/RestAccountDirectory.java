@@ -7,6 +7,7 @@ import java.util.Optional;
 /**
  * Account ownership from the core's account facts, read through {@code payments} (D-080): an account is the customer's when
  * the core names the customer as its owner. One read per account; the core has no list of a customer's accounts here.
+ * A missing or blank owner on either side is never a match, so a core that answers {@code ""} fails closed.
  */
 public class RestAccountDirectory implements AccountDirectory {
 
@@ -19,7 +20,11 @@ public class RestAccountDirectory implements AccountDirectory {
     @Override
     public Optional<OwnedAccount> ownedAccount(String tenantId, String customerId, String accountId) {
         return facts.accountFacts(tenantId, accountId)
-                .filter(f -> customerId != null && customerId.equals(f.partyId()))
+                .filter(f -> !isBlank(customerId) && !isBlank(f.partyId()) && customerId.equals(f.partyId()))
                 .map(f -> new OwnedAccount(f.accountId(), f.currency()));
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 }
