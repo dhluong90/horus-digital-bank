@@ -1,6 +1,6 @@
 # Roadmap: Payments goal
 
-_Status: approved by the product owner on 9 Dec 2026 (D-085 to D-096). Author: Mai (product manager). Estimates are AI-team days at today's measured rate; the product owner's review time is outside them. Tiến creates the issues for M0 and M1 now and each later milestone one milestone ahead. An and Kiến review and approve every payments pull request (D-096). Re-planned on 9 Dec 2026 after the simulator check found nine gaps (D-097, section 4a); the new estimate of 19.5 days waits for your decision._
+_Status: approved by the product owner on 9 Dec 2026 (D-085 to D-096). Author: Mai (product manager). Estimates are AI-team days at today's measured rate; the product owner's review time is outside them. Tiến creates the issues for M0 and M1 now and each later milestone one milestone ahead. An and Kiến review and approve every payments pull request (D-096). Re-planned on 9 Dec 2026 after the simulator check found nine gaps (D-097, section 4a); the estimate of about 21 days (range 18 to 23.5) was accepted by the product owner on 11 Dec 2026 (D-097), including four design-gap issues added to M1 (#369 to #372)._
 
 ## 1. The goal
 
@@ -55,7 +55,7 @@ Each milestone is a vertical slice that runs end to end against the simulated ba
 | M6 | Overseas: PayNow Cross-Border and SWIFT with FX | Quote, purpose and beneficiary data per corridor, corridor cap, tracking. Demo: a SWIFT payment shows the firm rate and fees before confirm; a PayNow India payment stops at the cap | 2.5 |
 | M7 | Acceptance: Full Payments Demo with Luong | Scripted end-to-end run of every capability, a new payment type added by configuration, fault cases, acceptance test cases. You accept or reject | 1 |
 
-**Total as approved: 14.5 AI-team days** (range 12 to 18), plus 1.5 for proxy registration and GIRO (D-094, D-095), 16 in total. **Re-planned total: 19.5 days** (range 16.5 to 22), about 11 to 12 working days elapsed, because the simulator check found nine gaps (section 4a). The goal, the scope and the milestone order are unchanged. Your review time is outside these numbers.
+**Total as approved: 14.5 AI-team days** (range 12 to 18), plus 1.5 for proxy registration and GIRO (D-094, D-095), 16 in total. **Re-planned total: about 21 days** (range 18 to 23.5; 19.5 from the simulator check plus about 1.6 for #369 to #372), about 11 to 12 working days elapsed, because the simulator check found nine gaps (section 4a). The goal, the scope and the milestone order are unchanged. Your review time is outside these numbers.
 
 ```mermaid
 flowchart LR
@@ -126,7 +126,7 @@ Decided on 9 Dec 2026 as recommended (PR #266). DB-Q-03, 04, 05 and 11 do not to
 | Milestone | Approved | Re-planned | Change |
 |---|---|---|---|
 | M0 One standard order | 1.5 | 1.5 | |
-| M1 Pay anyone | 2.75 | 3.25 | #355, #191 |
+| M1 Pay anyone | 2.75 | 4.85 | #355, #191, #369 to #372 (about 1.6) |
 | M2 Limits and scam | 2 | 2.5 | #160, #203 |
 | M3 Bills and pay later | 2.25 | 2.25 | |
 | M4 Status | 1.5 | 1.5 | |
@@ -134,7 +134,7 @@ Decided on 9 Dec 2026 as recommended (PR #266). DB-Q-03, 04, 05 and 11 do not to
 | M6 Overseas | 2.5 | 2.5 | |
 | M7 Acceptance | 1 | 1 | |
 | Simulator readiness lane | | 2.5 | nine gaps |
-| **Total** | **16** | **19.5** | **+3.5 days, +22%** |
+| **Total** | **16** | **about 21** | **about +5 days, +31%** |
 
 Elapsed time grows by about one day (11 to 12 working days), because the lane runs beside M1 and M2 rather than in front of them.
 
@@ -164,7 +164,9 @@ flowchart LR
 
 **Kill criterion 3 is measured on M1's original issues** (#291 to #294 and #296 to #298): the lane, #295, #355 and #191 are counted apart, so the rate check still compares like with like.
 
-**For your decision.** The total grows by 22%, just past the 20% at which I bring a re-plan back to you. Two options, neither changes the goal or scope:
+**Decided by the product owner on 11 Dec 2026: option 1, extended.** He accepted the re-plan and the four design-gap issues Tiến added to M1: #369 (Payments BFF: customer routes for lookup, payees, PayNow), #370 (show the account name for Harbour Bank), #371 (name check timeout and unavailable codes) and #372 (customer step-up challenge and verify), about 1.6 days. #203 stays in M2. The 24x7 scam report and case queue (#208, #209) were not asked for and stay in the backlog. Original text follows.
+
+**For your decision (now decided).** The total grows by 22%, just past the 20% at which I bring a re-plan back to you. Two options, neither changes the goal or scope:
 
 1. Accept 19.5 days (my recommendation; every addition is either a simulator scene the demo needs or a check the approved scope already names).
 2. Hold at about 19.25 days by moving the mule-list adapter (#203) to the backlog and scoring payee risk from a seeded list in the rule set. The demo looks the same; a bank's real mule feed would need the adapter later.
@@ -203,4 +205,4 @@ The 24x7 scam report and case queue (#208, #209) are the closest to the approved
 | 5. Kill criteria as the re-plan trigger | Approved (D-085) |
 | 6. Tiến creates the issues | Approved (D-085) |
 | Review rule | An and Kiến approve every payments pull request (D-096) |
-| Re-plan after nine simulator gaps: lane, new estimate 19.5 days, triage | Proposed by Mai, 9 Dec 2026; waiting for you because the estimate grows 22% (D-097) |
+| Re-plan after nine simulator gaps: lane, new estimate 19.5 days, triage | Decided by the product owner on 11 Dec 2026: about 21 days, with #369 to #372 added to M1 (D-097) |
