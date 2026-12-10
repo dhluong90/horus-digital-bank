@@ -19,6 +19,16 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyN
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyQuery;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRateLimited;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyResolved;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.AlreadyRegistered;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.NotOwned;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistration;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistrationRequest;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Registered;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RegisteredAtOtherBank;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RegistrationNotFound;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RegistrationOutcome;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RemovalOutcome;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Removed;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RecallAlreadyOpen;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RecallNotAllowed;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RecallOutcome;
@@ -60,6 +70,8 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
 
     static final String SUBMIT = "submitPaymentOrder";
     static final String RECALL = "requestPaymentRecall";
+    static final String REGISTER_PROXY = "registerProxy";
+    static final String REMOVE_PROXY = "removeProxyRegistration";
 
     private final PaymentHubBackend backend;
     private final MessageLog log;
@@ -548,6 +560,82 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             case ProxyRateLimited l -> throw new ProblemException(429, "PROXY_LOOKUP_RATE_LIMITED", "Too many lookups",
                     "The hub's lookup limit was reached. Retry later.");
         };
+    }
+
+    @Override
+    public RegistrationAnswer registerProxy(String tenantId, String key, ProxyRegistrationRequest request) {
+        String hash = Idempotency.hash(request.toString());
+        Optional<AnswerStore.Stored<RegistrationAnswer>> stored = answers.claim(tenantId, REGISTER_PROXY, key, hash, RegistrationAnswer.class);
+        if (stored.isPresent()) {
+            RegistrationAnswer first = stored.get().answer();
+            return new RegistrationAnswer(first.status(), first.registration(), first.refusal(), true);
+        }
+        try {
+            RegistrationOutcome outcome;
+            try {
+                outcome = backend.registerProxy(tenantId, request);
+            } catch (HubUnavailable e) {
+                throw unavailable();
+            } catch (HubTimeout e) {
+                throw timeout("The hub did not answer the registration in time; list the customer's proxies before asking again.");
+            }
+            RegistrationAnswer answer = switch (outcome) {
+                case Registered r -> new RegistrationAnswer(201, r.registration(), null, false);
+                case AlreadyRegistered a -> new RegistrationAnswer(422, null, new HubRefusal("PROXY_ALREADY_REGISTERED",
+                        "Proxy already registered", "This proxy is already linked at this bank.", null, null, null), false);
+                case RegisteredAtOtherBank o -> new RegistrationAnswer(422, null, new HubRefusal("PROXY_REGISTERED_AT_OTHER_BANK",
+                        "Proxy linked at another bank", "This proxy is linked at another bank. Remove it there first.",
+                        null, null, null), false);
+            };
+            tx.executeWithoutResult(s -> answers.complete(tenantId, REGISTER_PROXY, key, answer.status(), answer));
+            return answer;
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, REGISTER_PROXY, key);
+            throw e;
+        }
+    }
+
+    @Override
+    public List<ProxyRegistration> proxyRegistrations(String tenantId, String customerId) {
+        try {
+            return backend.proxyRegistrations(tenantId, customerId);
+        } catch (HubUnavailable e) {
+            throw unavailable();
+        } catch (HubTimeout e) {
+            throw timeout("The hub did not answer in time.");
+        }
+    }
+
+    @Override
+    public RemovalAnswer removeProxy(String tenantId, String key, String registrationId, String customerId) {
+        String hash = Idempotency.hash(registrationId + "|" + customerId);
+        Optional<AnswerStore.Stored<RemovalAnswer>> stored = answers.claim(tenantId, REMOVE_PROXY, key, hash, RemovalAnswer.class);
+        if (stored.isPresent()) {
+            RemovalAnswer first = stored.get().answer();
+            return new RemovalAnswer(first.status(), first.refusal(), true);
+        }
+        try {
+            RemovalOutcome outcome;
+            try {
+                outcome = backend.removeProxy(tenantId, registrationId, customerId);
+            } catch (HubUnavailable e) {
+                throw unavailable();
+            } catch (HubTimeout e) {
+                throw timeout("The hub did not answer the removal in time; list the customer's proxies before asking again.");
+            }
+            RemovalAnswer answer = switch (outcome) {
+                case Removed r -> new RemovalAnswer(204, null, false);
+                case NotOwned n -> new RemovalAnswer(422, new HubRefusal("PROXY_NOT_OWNED", "Proxy not owned",
+                        "This registration belongs to another customer.", null, null, null), false);
+                case RegistrationNotFound n -> throw ProblemException.notFound("PROXY_REGISTRATION_NOT_FOUND",
+                        "No proxy registration " + registrationId + ".");
+            };
+            tx.executeWithoutResult(s -> answers.complete(tenantId, REMOVE_PROXY, key, answer.status(), answer));
+            return answer;
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, REMOVE_PROXY, key);
+            throw e;
+        }
     }
 
     @Override

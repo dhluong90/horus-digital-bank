@@ -34,6 +34,15 @@ public interface PaymentHubBackend {
 
     List<Availability> availability(String tenantId);
 
+    /** Links a customer's proxy to one of their accounts at this bank in the scheme's directory. */
+    RegistrationOutcome registerProxy(String tenantId, ProxyRegistrationRequest request);
+
+    /** The customer's active registrations at this bank. */
+    List<ProxyRegistration> proxyRegistrations(String tenantId, String customerId);
+
+    /** Unlinks a registration; only the customer who made it may. */
+    RemovalOutcome removeProxy(String tenantId, String registrationId, String customerId);
+
     /** The answer to a submission. */
     sealed interface SubmitOutcome {
     }
@@ -89,6 +98,42 @@ public interface PaymentHubBackend {
     }
 
     record ProxyRateLimited() implements ProxyOutcome {
+    }
+
+    /** {@code proxyType} is MOBILE, NRIC or UEN; {@code customerId} is the bank's party id of the customer. */
+    record ProxyRegistrationRequest(String proxyType, String proxyValue, String customerId, String accountId,
+                                    String accountHolderName) {
+    }
+
+    record ProxyRegistration(String registrationId, String proxyType, String proxyValue, String customerId, String accountId,
+                             String maskedName, Instant registeredAt) {
+    }
+
+    sealed interface RegistrationOutcome {
+    }
+
+    record Registered(ProxyRegistration registration) implements RegistrationOutcome {
+    }
+
+    /** The proxy is already linked at this bank. */
+    record AlreadyRegistered() implements RegistrationOutcome {
+    }
+
+    /** The proxy is linked at another participant of the scheme. */
+    record RegisteredAtOtherBank() implements RegistrationOutcome {
+    }
+
+    sealed interface RemovalOutcome {
+    }
+
+    record Removed() implements RemovalOutcome {
+    }
+
+    record RegistrationNotFound() implements RemovalOutcome {
+    }
+
+    /** The registration belongs to another customer. */
+    record NotOwned() implements RemovalOutcome {
     }
 
     /** State is OPEN, STAND_IN, QUEUING or CLOSED. */

@@ -1,12 +1,16 @@
 package com.horus.bap.paymenthubacl.adapter.in.web;
 
 import com.horus.bap.commons.web.Caller;
+import com.horus.bap.commons.web.ProblemBody;
+import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,8 +26,11 @@ import org.springframework.web.bind.annotation.RestController;
  * Each call acts on the caller's tenant only.
  */
 @RestController
+@Profile("simulator")
 @ConditionalOnProperty(prefix = "acl.payment-hub.simulated", name = "control-enabled", havingValue = "true")
 class SimulatorController {
+
+    private static final Set<String> PROXY_TYPES = Set.of("MOBILE", "NRIC", "UEN", "VPA", "FOREIGN_MOBILE");
 
     private final HubSimulatorControl control;
 
@@ -36,6 +43,9 @@ class SimulatorController {
     }
 
     record WindowDto(String state, Set<String> serviceLevels, Long durationSeconds, String pendingAs) {
+    }
+
+    record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode) {
     }
 
     record ModeDto(Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold) {
@@ -70,6 +80,32 @@ class SimulatorController {
         String tenant = Caller.current().tenantId();
         control.mode(tenant, body.statusPush(), body.honoursValidUntil(), body.consumesHold());
         return Map.of("hub", control.describe(tenant));
+    }
+
+    @PutMapping("/hub/v1/simulator/proxies")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Void> setProxy(@RequestBody ProxyDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (body == null || body.proxyType() == null || !PROXY_TYPES.contains(body.proxyType())) {
+            v.add(new ProblemBody.Violation("proxyType", "INVALID", "must be MOBILE, NRIC, UEN, VPA or FOREIGN_MOBILE"));
+        }
+        if (body == null || body.proxyValue() == null || body.proxyValue().isBlank()) {
+            v.add(new ProblemBody.Violation("proxyValue", "REQUIRED", "is required"));
+        }
+        if (body == null || body.maskedName() == null || body.maskedName().isBlank()) {
+            v.add(new ProblemBody.Violation("maskedName", "REQUIRED", "is required"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        try {
+            boolean added = control.setProxy(Caller.current().tenantId(), body.proxyType(), body.proxyValue(), body.maskedName(),
+                    body.bankCode());
+            return ResponseEntity.status(added ? 201 : 204).build();
+        } catch (IllegalArgumentException e) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", e.getMessage(),
+                    List.of(new ProblemBody.Violation("bankCode", "REQUIRED", "is required for a new entry")));
+        }
     }
 
     @GetMapping("/hub/v1/simulator")

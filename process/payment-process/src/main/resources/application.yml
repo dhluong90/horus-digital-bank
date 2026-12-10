@@ -111,6 +111,11 @@ payment-process:
     status-timeout: ${HUB_STATUS_TIMEOUT:PT20S}
     max-queries: ${HUB_MAX_QUERIES:3}
     pending-deadline: ${HUB_PENDING_DEADLINE:PT30M}
+    # A waiting order is read every tick (also the spacing of the status queries), and every pending-tick while the hub
+    # reports it pending. The engine beats every 5 s, so a tick is rounded up to the next beat. An order never submitted
+    # goes to repair after status-timeout. Per bank: payment-process.hub-wait.tenants.<tenantId>.<any of the above>.
+    tick: ${HUB_TICK:PT10S}
+    pending-tick: ${HUB_PENDING_TICK:PT1M}
   events:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
     topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}
