@@ -71,7 +71,8 @@ class AccountController {
     AccountBalanceListDto balances(@RequestBody(required = false) BalanceQueryDto body) {
         validate(body);
         Caller caller = Caller.current();
-        if (caller.customerId() != null && !caller.customerId().isBlank() && !caller.customerId().equals(body.customerId())) {
+        // Fail closed: the caller must act for a customer (X-Customer-Id on an on-behalf service token), and only for this one.
+        if (!caller.requireCustomer().equals(body.customerId())) {
             throw new ProblemException(403, "CUSTOMER_MISMATCH", "Forbidden",
                     "customerId is not the customer the calling service acts for.");
         }

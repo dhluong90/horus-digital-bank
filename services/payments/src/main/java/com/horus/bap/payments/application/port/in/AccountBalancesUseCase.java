@@ -12,7 +12,7 @@ public interface AccountBalancesUseCase {
     /**
      * The balances of the accounts in {@code accountIds} that the core says {@code customerId} owns, in the order asked.
      * Ids the core does not know or that another customer owns are left out. Throws {@code CoreUnavailable} when the core
-     * cannot answer; no partial or stale reply is given.
+     * cannot answer or does not answer every id within the query deadline; no partial or stale reply is given.
      */
     List<AccountBalance> balances(String tenantId, String customerId, List<String> accountIds);
 }
