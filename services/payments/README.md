@@ -18,7 +18,9 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
 | `PAYMENT_HUB_ACL_URL`, `CORE_ACL_URL` | localhost:8092, localhost:8091 | the two anti-corruption layers |
-| `SERVICE_TOKEN_URI`, `PAYMENTS_SVC_CLIENT_ID`, `PAYMENTS_SVC_CLIENT_SECRET` | empty, `payments-svc`, empty | client-credentials sign-in for the ACL calls; the client holds `svc:payment-hub-acl.read/write` and `svc:core-acl.read/write` |
+| `SERVICE_TOKEN_URI`, `PAYMENTS_SVC_CLIENT_ID`, `PAYMENTS_SVC_CLIENT_SECRET` | empty, `payments-svc`, empty | client-credentials sign-in for the ACL and iam calls; the client holds `svc:payment-hub-acl.read/write`, `svc:core-acl.read/write`, `svc:iam.step-up.consume` and `svc:on-behalf` |
+| `IAM_URL`, `IAM_CONNECT_TIMEOUT`, `IAM_READ_TIMEOUT` | localhost:8087, PT2S, PT3S | iam, for spending the customer's step-up when an order is signed; unreachable or slower than the timeout means nothing is signed |
+| `PAYMENTS_ORDER_SIGN_ACTION` | `PAYMENT_ORDER_SIGN` | the iam step-up action an order signature consumes |
 | `HUB_EVENTS_CONSUMER_ENABLED`, `HUB_EVENTS_TOPIC`, `HUB_EVENTS_GROUP_ID` | false, `payment-hub-acl.events.v1`, `payments` | the inbox for hub status events |
 | `PAYMENTS_HOLD_PATTERN` | A | `holds.pattern` of the bank profile: A, the hub checks funds; B, a channel hold through core-acl at authorise |
 | `PAYMENTS_HOLD_RELEASE_LEASE` | PT1M | pattern B: how long one replica owns a hold it claimed for release before another replica may claim it |
@@ -35,6 +37,32 @@ Account facts for payment validation (`GET /api/v1/accounts/{accountId}/facts`: 
 Balances for the customer app (`POST /api/v1/accounts/balances:query`, D-098, #403): `customer-bff` names a `customerId` and up to 50 core account ids; `payments` reads each one from the core through `core-acl` in the token's tenant and answers balance, available balance, product and `asOf` for the accounts whose core owner is that customer. Other ids are left out silently. Nothing is stored (D-080 stands). A down core is `503 CORE_UNAVAILABLE` with no balance. Only `customer-bff-svc` holds `svc:payments.balances.read` (`ServiceOnlyScopeTest`); when the caller names the customer in `X-Customer-Id` (with `svc:on-behalf`), `customerId` must match or the answer is `403 CUSTOMER_MISMATCH`. `OIDC_ALLOWED_CLIENTS` defaults to `payment-process-svc,customer-bff-svc`. One core read per id; a batch read in `core-acl` is a follow-up if a real core needs it.
 
 The service is called with the service-client token of `payment-process` (scopes `svc:payments.read` and `svc:payments.write`, audience `payments`, client `payment-process-svc`; env `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS`). See `api/openapi.yaml`. Storing an already resolved proxy lookup (record mode of `POST /api/v1/proxy-lookups`) also needs `svc:payments.proxy-record`, which no client holds by default; grant it only to a tool that seeds lookups, never to a channel-facing client. Contract scopes map to Spring authorities by prefix: `payments:read` is `SCOPE_svc:payments.read`, `payments:write` is `SCOPE_svc:payments.write` and `payments:proxy-record` is `SCOPE_svc:payments.proxy-record`. The record-mode scope is also listed on the operation as `x-horus-required-scopes-record-mode`, because the `security` block can only show the scope every call needs.
+
+## Signing an order with the customer's step-up (#381)
+
+`POST /api/v2/payment-orders/{paymentId}:sign` takes only `{"stepUpToken": "sut_..."}`. The token is what iam gave the customer after "Confirm it's you" (ADR-0010).
+
+1. `payments` reads the order and requires `PENDING_AUTH`. Any other state answers `409 PAYMENT_STATE_CONFLICT`, and the token is not spent.
+2. It rebuilds the binding from the stored order: `paymentId`, `debtorAccountId`, `creditorRef`, `currency` and `amountMinor`.
+   - `creditorRef` is the account number, with `bankCode:` in front for another bank.
+   - For a proxy it is the `proxyLookupId`, for a biller the `billerCode`, and for an overseas beneficiary the IBAN, the account number or `method:value` of the proxy.
+3. It calls iam `consumeStepUp` outside any transaction, with the `payments-svc` token. The order's party goes in `X-Customer-Id`, and the Idempotency-Key is derived from the order and the sign key.
+4. In one transaction it locks the order and checks `PENDING_AUTH` again. It then records the single use of the `authorisationRef` in `pay_step_up_use` (primary key tenant + reference), signs the order with the reference, method and time from iam, and writes `payments.order.signed.v2` to the outbox.
+
+Refusals:
+
+- iam refuses the token (another amount, another order, expired or already used): `422 STEP_UP_INVALID`, and the order stays `PENDING_AUTH`.
+- A reference that has already signed an order, this one or another: `422 STEP_UP_INVALID`.
+- iam cannot be reached, times out, answers 5xx or refuses the service token: `503 STEP_UP_UNAVAILABLE`. Nothing is signed, and the same call may be repeated with the same key.
+- A replay with the same key answers the first result and does not call iam again.
+
+Sample, with the local stack running:
+
+```
+curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD00000000000000000000S1:sign \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H "Idempotency-Key: sign-1" -H "Content-Type: application/json" \
+  -d '{"stepUpToken":"sut_..."}'
+```
 
 ## Proxy and QR lookup controls
 

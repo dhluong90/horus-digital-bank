@@ -114,7 +114,7 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> validateOrder(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                              @RequestBody(required = false) ValidateV2 b) {
         String name = b == null ? null : b.creditorDisplayName();
-        return step(paymentId, key, "validate|" + name, new Transition(Step.VALIDATE, null, null, name, null, null, null));
+        return step(paymentId, key, "validate|" + name, new Transition(Step.VALIDATE, null, null, name));
     }
 
     @PostMapping("/{paymentId}:hold-for-review")
@@ -138,7 +138,7 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> block(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                      @RequestBody BlockV2 b) {
         require(b != null && b.reasonCode() != null, "reasonCode");
-        return step(paymentId, key, "block|" + b.reasonCode(), new Transition(Step.BLOCK, b.reasonCode(), null, null, null, null, null));
+        return step(paymentId, key, "block|" + b.reasonCode(), new Transition(Step.BLOCK, b.reasonCode(), null, null));
     }
 
     @PostMapping("/{paymentId}:request-authorisation")
@@ -147,13 +147,23 @@ class OrderV2Controller {
         return step(paymentId, key, "request-auth", Transition.of(Step.REQUEST_AUTHORISATION));
     }
 
+    /**
+     * Spends the customer's step-up at iam and signs (#381). Idempotent on the key with the iam call outside any transaction; a
+     * replay answers the first result without a second call to iam.
+     */
     @PostMapping("/{paymentId}:sign")
     @PreAuthorize(WRITE)
     ResponseEntity<OrderV2Dto> sign(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                     @RequestBody SignV2 b) {
-        require(b != null && b.authorisationRef() != null && b.authMethod() != null, "authorisationRef");
-        return step(paymentId, key, "sign|" + b.authorisationRef() + "|" + b.authMethod(),
-                new Transition(Step.SIGN, null, null, null, b.authorisationRef(), b.authMethod(), b.signedAt()));
+        require(b != null && b.stepUpToken() != null && !b.stepUpToken().isBlank(), "stepUpToken");
+        if (b.stepUpToken().length() > 100) {
+            throw ProblemException.validation("stepUpToken", "must be at most 100 characters");
+        }
+        String tenant = Caller.current().tenantId();
+        String correlation = Correlation.current();
+        // The token is not stored: the fingerprint holds only a SHA-256 of it (a 256-bit random value).
+        return outside(tenant, "signOrderV2", key, "sign|" + paymentId + "|" + Idempotency.hash(b.stepUpToken()),
+                () -> OrderV2Dto.of(orders.sign(tenant, paymentId, b.stepUpToken(), key, correlation)));
     }
 
     @PostMapping("/{paymentId}:expire")
@@ -168,7 +178,7 @@ class OrderV2Controller {
                                       @RequestBody RejectV2 b) {
         require(b != null && b.reasonCode() != null && b.reasonMessage() != null, "reasonCode");
         return step(paymentId, key, "reject|" + b.reasonCode() + "|" + b.reasonMessage(),
-                new Transition(Step.REJECT, b.reasonCode(), b.reasonMessage(), null, null, null, null));
+                new Transition(Step.REJECT, b.reasonCode(), b.reasonMessage(), null));
     }
 
     @PostMapping("/{paymentId}:authorise")

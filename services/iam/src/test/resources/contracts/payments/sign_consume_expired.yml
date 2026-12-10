@@ -1,0 +1,31 @@
+# payments -> iam (#381). The token outlived its two minutes.
+name: sign_consume_expired
+description: A step-up whose token has expired is refused
+request:
+  method: POST
+  url: /api/v1/step-ups/consume
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-sign-expired
+    X-Tenant-Id: bank-a
+    X-Customer-Id: C-1001
+  body:
+    stepUpToken: sut_paymentsexpiredpaymentsexpiredpaymentsexpir
+    action: PAYMENT_ORDER_SIGN
+    binding:
+      paymentId: pmt_01JD00000000000000000000S3
+      debtorAccountId: "100-200001-1"
+      creditorRef: "100-300001-1"
+      currency: SGD
+      amountMinor: "100000"
+response:
+  status: 422
+  headers:
+    Content-Type: application/problem+json
+  body:
+    status: 422
+    code: STEP_UP_INVALID
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

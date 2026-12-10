@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.service;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
@@ -55,9 +56,14 @@ public class OrderV2Service implements OrderV2UseCase {
     private final OrderV2Policy policy;
     private final Clock clock;
     private final ZoneId businessZone;
+    private final CustomerStepUp stepUp;
+    private final String orderSignAction;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
-                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone) {
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction) {
+        this.stepUp = stepUp;
+        this.orderSignAction = orderSignAction;
         this.store = store;
         this.events = events;
         this.hub = hub;
@@ -131,7 +137,6 @@ public class OrderV2Service implements OrderV2UseCase {
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
             case BLOCK -> o -> o.blocked(t.reasonCode(), now);
             case REQUEST_AUTHORISATION -> o -> o.move(OrderStateV2.PENDING_AUTH, "payments.order.pending-auth.v2", now);
-            case SIGN -> o -> o.signed(t.authorisationRef(), t.authMethod(), t.signedAt(), now);
             case EXPIRE -> o -> o.expired(now);
             case REJECT -> o -> o.rejected(t.reasonCode(), t.reasonMessage(), now);
         };
@@ -142,6 +147,51 @@ public class OrderV2Service implements OrderV2UseCase {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not INITIATED.");
         }
         return view(commit(apply(order, step), correlationId));
+    }
+
+    // ---- signing with the customer's step-up (#381) -----------------------------------------------------------------
+
+    @Override
+    public View sign(String tenantId, String paymentId, String stepUpToken, String key, String correlationId) {
+        PaymentOrderV2 order = load(tenantId, paymentId);
+        if (order.status() != OrderStateV2.PENDING_AUTH) {
+            // Checked before iam is called, so a token is never spent on an order that cannot be signed.
+            throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_AUTH.");
+        }
+        CustomerStepUp.Outcome outcome;
+        try {
+            outcome = stepUp.consume(tenantId, order.partyId(), SignBinding.consumeKey(tenantId, paymentId, key), stepUpToken,
+                    orderSignAction, SignBinding.of(order));
+        } catch (CustomerStepUp.Unavailable e) {
+            LOG.warn("order {} not signed: iam step-up unavailable ({})", paymentId, e.getMessage());
+            throw ProblemException.unavailable("STEP_UP_UNAVAILABLE",
+                    "The customer's step-up could not be checked; nothing was signed. Repeat the call with the same key.");
+        }
+        CustomerStepUp.Consumed used = switch (outcome) {
+            case CustomerStepUp.Consumed c -> c;
+            case CustomerStepUp.Refused r -> {
+                LOG.info("order {} not signed: iam refused the step-up ({})", paymentId, r.code());
+                throw stepUpInvalid();
+            }
+        };
+        return tx.inTransaction(() -> {
+            PaymentOrderV2 current = loadForUpdate(tenantId, paymentId);
+            if (current.status() != OrderStateV2.PENDING_AUTH) {
+                throw conflict("Order " + paymentId + " is " + current.status() + ", not PENDING_AUTH.");
+            }
+            Instant now = clock.instant();
+            if (!store.firstUseOfStepUp(tenantId, used.authorisationRef(), paymentId, now)) {
+                LOG.warn("order {} not signed: step-up {} was already used", paymentId, used.authorisationRef());
+                throw stepUpInvalid();
+            }
+            return view(commit(apply(current, o -> o.signed(used.authorisationRef(), used.authMethod(), used.verifiedAt(), now)),
+                    correlationId));
+        });
+    }
+
+    private static ProblemException stepUpInvalid() {
+        return ProblemException.unprocessable("STEP_UP_INVALID", "Step-up not accepted",
+                "The customer's step-up does not sign this order. Ask the customer to confirm again.");
     }
 
     @Override

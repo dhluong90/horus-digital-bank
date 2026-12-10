@@ -69,10 +69,14 @@ sequenceDiagram
 | SU-12 | The audit and events hold no secret; the audit is append-only | `StepUpApiTest.theAuditTrailHoldsNoSecretAndCannotBeChanged` |
 | SU-13 | The demo verifier exists only under the simulator profile; iam refuses to start without a verifier | `SimulatorGuardTest` |
 | SU-14 | The BFF binds the stored order, not what the app sent; an unknown order is 404 | `StepUpBffApiTest.signingAnOrderBindsTheStoredAmountAndPayeeNotWhatTheAppSent`, `signingAnUnknownOrderIs404AndIamIsNotCalled` |
+| SU-15 | payments signs an order only after spending the step-up at iam with the binding of the stored order and the order's party; it records only what iam answers | `OrderV2SignApiTest.satishSignsSgd1000WithHisStepUpAndPaymentsRecordsWhatIamAnswered`, `theCallerCannotNameTheAuthorisationItself` |
+| SU-16 | A token iam refuses (another amount, another order, expired) leaves the order in PENDING_AUTH | `OrderV2SignApiTest.aStepUpForAnotherAmountOrAnExpiredTokenIsRefusedAndTheOrderStaysPendingAuth`, `CustomerStepUpContractTest` |
+| SU-17 | iam unreachable, slow, 5xx or refusing the service token: nothing is signed (fail closed) | `OrderV2SignApiTest.whenIamIsDownNothingIsSignedAndTheSameKeyWorksOnceIamIsBack`, `RestCustomerStepUpTest` |
+| SU-18 | An `authorisationRef` signs one order once; a same-key replay answers the first result without a second consume | `OrderV2SignApiTest.oneAuthorisationReferenceSignsOneOrderOnly`, `aReplayWithTheSameKeyAnswersTheFirstResultAndDoesNotSpendAgain` |
 
 ## Consequences
 
 - A bank plugs in its SMS gateway or Keycloak passkey without changing iam or the contract; the demo runs with `SPRING_PROFILES_ACTIVE=simulator`.
 - `iam.step-up.refused.v1` outcome values are additive; consumers treat an unknown value as a refusal.
-- payments must call consume before `signPaymentOrderV2` and fail closed when iam is unreachable (#381).
+- payments calls consume inside `signPaymentOrderV2`, outside any transaction, and fails closed when iam is unreachable; the single use of `authorisationRef` is recorded in `pay_step_up_use` in the signing transaction (#381).
 - Rotating `IAM_STEP_UP_BINDING_KEY` invalidates open challenges only (minutes); no stored data needs migration.

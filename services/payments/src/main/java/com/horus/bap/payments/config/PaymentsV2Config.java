@@ -6,12 +6,14 @@ import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
 import com.horus.bap.payments.adapter.out.acl.RestCoreAccounts;
 import com.horus.bap.payments.adapter.out.acl.RestCoreHolds;
 import com.horus.bap.payments.adapter.out.acl.RestPaymentHub;
+import com.horus.bap.payments.adapter.out.iam.RestCustomerStepUp;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
 import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
@@ -66,7 +68,7 @@ class PaymentsV2Config {
                 p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease());
     }
 
-    /** The token of client payments-svc, for the two ACLs only. */
+    /** The token of client payments-svc, for the two ACLs and for spending a customer's step-up at iam. */
     @Bean
     ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
@@ -95,6 +97,13 @@ class PaymentsV2Config {
     }
 
     @Bean
+    @ConditionalOnMissingBean
+    CustomerStepUp customerStepUp(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
+        return new RestCustomerStepUp(RestClient.builder(), p.iam().url(), p.iam().connectTimeout(), p.iam().readTimeout(),
+                aclTokenProvider, json);
+    }
+
+    @Bean
     AccountBalancesUseCase accountBalancesUseCase(CoreAccounts core) {
         return new AccountBalancesService(core);
     }
@@ -106,8 +115,10 @@ class PaymentsV2Config {
 
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
-                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props) {
-        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()));
+                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
+                                  PaymentsV2Properties v2) {
+        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
+                v2.stepUp().orderSignAction());
     }
 
     @Bean

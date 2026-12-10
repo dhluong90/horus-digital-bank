@@ -93,6 +93,15 @@ payments:
       url: ${PAYMENT_HUB_ACL_URL:http://localhost:8092}
     core:
       url: ${CORE_ACL_URL:http://localhost:8091}
+    # iam, for spending the customer's step-up when an order is signed (#381). Called with the payments-svc token
+    # (svc:iam.step-up.consume, svc:on-behalf). Unreachable or slow: the order is not signed (fail closed).
+    iam:
+      url: ${IAM_URL:http://localhost:8087}
+      connect-timeout: ${IAM_CONNECT_TIMEOUT:PT2S}
+      read-timeout: ${IAM_READ_TIMEOUT:PT3S}
+    step-up:
+      # The iam action an order signature consumes; iam's binding for it is rebuilt from the stored order.
+      order-sign-action: ${PAYMENTS_ORDER_SIGN_ACTION:PAYMENT_ORDER_SIGN}
     service-auth:
       token-uri: ${SERVICE_TOKEN_URI:}
       client-id: ${PAYMENTS_SVC_CLIENT_ID:payments-svc}

@@ -1,0 +1,1 @@
+POST /api/v2/payment-orders/{paymentId}:sign new-required-request-property added the new required request property `stepUpToken`
