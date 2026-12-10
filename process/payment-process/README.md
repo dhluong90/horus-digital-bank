@@ -59,3 +59,16 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: k2' -H 'Content-T
   -d '{"paymentType":"SG_FAST_ACCOUNT","debtorAccountId":"acc_...","creditorAccount":{"accountNumber":"0123456789","bankCode":"DBSSSGSG","name":"Lim Mei Ling"},"instructedAmount":{"currency":"SGD","amountMinor":12000}}' \
   localhost:8081/process/v1/payments        # 202; GET the case until COMPLETED, or REJECTED with the hub's reason code
 ```
+
+## Step error codes
+
+A remote step that cannot finish returns a failure with one of these codes. The engine retries only the retryable one.
+
+| Code | Retryable | Meaning |
+|---|---|---|
+| `DOWNSTREAM_UNAVAILABLE` | yes | The downstream service did not answer. |
+| `DOWNSTREAM_REJECTED` | no | The downstream service answered with an error status. |
+| `STEP_ERROR` | no | The step raised an unexpected error; the detail is the exception class only. |
+| `TENANT_MISMATCH` | no | The tenant of the step cannot be trusted: a `tenantId` process variable disagrees with the token tenant (case counts), or the token has no tenant. No downstream call is made. The log and the detail hold no tenant value and no payment data. |
+
+The tenant of every step is the token's. Only `TenantGuard` reads the `tenantId` variable, and an architecture test keeps it so. Local steps raise the same refusal as an exception that fails the instance.
