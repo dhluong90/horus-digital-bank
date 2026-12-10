@@ -327,6 +327,10 @@ class PayAccountValidationSubprocessTest {
         assertThat(DOWNSTREAM_CALLS.get()).isZero();
     }
 
+    /**
+     * #292: the stub still answers {@code :confirm} with an account, a bank code and {@code onUs} (as a record-mode lookup would);
+     * none of them is read. The order routes by the lookup id and payments keeps the destination.
+     */
     @Test
     void proxyLookupConfirmPassesAndRefusesNotFoundAlreadyConfirmedAndExpired() {
         SubprocessResult onUsProxy = runWithExtras("pmt_val_px1", "SG_P2P", true, "C-1001", A1, "", "SGD",
@@ -334,14 +338,14 @@ class PayAccountValidationSubprocessTest {
         assertThat(onUsProxy.outcome()).isEqualTo("VALID");
         assertThat(onUsProxy.facts()).containsEntry("payeeNameMasked", "R*** T***");
         assertThat(onUsProxy.facts().get("creditorResolved")).isInstanceOfSatisfying(Map.class, resolved ->
-                assertThat(resolved).containsEntry("accountId", R1).containsEntry("bankCode", "HORUSSGSG").containsEntry("onUs", true));
+                assertThat(resolved).containsEntry("proxyLookupId", "pxl_ok_onus").doesNotContainKeys("accountId", "bankCode", "onUs"));
 
         SubprocessResult fastProxy = runWithExtras("pmt_val_px2", "SG_P2P", true, "C-1001", A1, "", "SGD",
                 "PAYNOW_NRIC", true, "FULL", 1, Map.of("lookupId", "pxl_ok_fast"));
         assertThat(fastProxy.outcome()).isEqualTo("VALID");
         assertThat(fastProxy.facts()).containsEntry("payeeNameMasked", "T** S***");
         assertThat(fastProxy.facts().get("creditorResolved")).isInstanceOfSatisfying(Map.class, resolved ->
-                assertThat(resolved).containsEntry("accountId", "1234567890").containsEntry("bankCode", "DBSSSGSG").containsEntry("onUs", false));
+                assertThat(resolved).containsEntry("proxyLookupId", "pxl_ok_fast").doesNotContainKeys("accountId", "bankCode", "onUs"));
 
         assertThat(runWithExtras("pmt_val_px3", "SG_P2P", true, "C-1001", A1, "", "SGD",
                 "PAYNOW_MOBILE", true, "FULL", 1, Map.of("lookupId", "pxl_missing")))

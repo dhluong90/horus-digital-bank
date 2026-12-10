@@ -141,18 +141,35 @@ final class Dtos {
         }
     }
 
+    /** Both modes of {@code createProxyLookup}: resolve mode has {@code method}, record mode does not. */
     record CreateProxyLookupRequest(String lookupId, String partyId, String proxyType, String proxyValue,
                                     String bankCode, String accountNumber, String payeeNameMasked,
-                                    Boolean onUs, Long ttlSeconds, Instant expiresAt) {
+                                    Boolean onUs, Long ttlSeconds, Instant expiresAt,
+                                    String method, String value, String qrPayload) {
+
+        boolean resolveMode() {
+            return method != null || value != null || qrPayload != null;
+        }
+
+        /** True when any field that resolve mode refuses is present. */
+        boolean hasRecordModeFields() {
+            return lookupId != null || proxyType != null || proxyValue != null || bankCode != null || accountNumber != null
+                || payeeNameMasked != null || onUs != null || ttlSeconds != null || expiresAt != null;
+        }
     }
 
-    record ProxyLookupDto(String lookupId, String partyId, String proxyType, String proxyValue,
+    /**
+     * A proxy lookup as the API shows it. A resolve-mode lookup (it has {@code method}) masks the proxy value and never carries the
+     * creditor's bank code or account number: the destination stays in {@code payments}, bound to {@code lookupId} (#292).
+     */
+    record ProxyLookupDto(String lookupId, String partyId, String method, String proxyType, String proxyValue,
                           String bankCode, String accountNumber, String payeeNameMasked,
                           boolean onUs, String status, Instant expiresAt, Instant createdAt, Instant confirmedAt) {
         static ProxyLookupDto of(ProxyLookup l) {
+            boolean resolved = !l.isRecordMode();
             return new ProxyLookupDto(
-                l.lookupId(), l.partyId(), l.proxyType(), l.proxyValue(),
-                l.bankCode(), l.accountNumber(), l.payeeNameMasked(),
+                l.lookupId(), l.partyId(), l.method(), l.proxyType(), resolved ? l.maskedProxyValue() : l.proxyValue(),
+                resolved ? null : l.bankCode(), resolved ? null : l.accountNumber(), l.payeeNameMasked(),
                 l.onUs(), l.status().name(), l.expiresAt(), l.createdAt(), l.confirmedAt());
         }
     }

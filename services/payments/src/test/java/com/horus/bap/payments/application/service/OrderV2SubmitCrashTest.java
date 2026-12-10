@@ -123,6 +123,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public ProxyAnswer lookupProxy(String tenantId, String proxyType, String proxyValue) {
+            throw new AssertionError("an account order never looks up a proxy");
+        }
+
+        @Override
         public StatusAnswer status(String tenantId, String endToEndId) {
             queries++;
             return new StatusAnswer(status, true, true);

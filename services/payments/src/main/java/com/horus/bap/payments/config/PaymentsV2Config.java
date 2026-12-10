@@ -7,6 +7,7 @@ import com.horus.bap.payments.adapter.out.acl.RestCoreHolds;
 import com.horus.bap.payments.adapter.out.acl.RestPaymentHub;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
@@ -56,8 +57,10 @@ class PaymentsV2Config {
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().serviceLevel()));
         var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
+        var nameCheck = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().nameCheckRequired()).map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease());
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck);
     }
 
     /** The token of client payments-svc, for the two ACLs only. */
@@ -83,8 +86,9 @@ class PaymentsV2Config {
 
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
-                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props) {
-        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()));
+                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props,
+                                  ProxyLookupUseCase lookups) {
+        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), lookups);
     }
 
     @Bean

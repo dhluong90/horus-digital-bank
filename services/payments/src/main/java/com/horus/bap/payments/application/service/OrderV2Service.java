@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
@@ -14,6 +15,8 @@ import com.horus.bap.payments.application.port.out.PaymentHub.SubmitOutcome;
 import com.horus.bap.payments.application.port.out.PaymentHub.Unavailable;
 import com.horus.bap.payments.application.port.out.PaymentHub.Unconfirmed;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.domain.model.ProxyLookup;
+import com.horus.bap.payments.domain.model.ProxyLookupStatus;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
@@ -25,7 +28,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -55,9 +60,17 @@ public class OrderV2Service implements OrderV2UseCase {
     private final OrderV2Policy policy;
     private final Clock clock;
     private final ZoneId businessZone;
+    private final ProxyLookupUseCase lookups;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, null);
+    }
+
+    /** @param lookups the proxy lookups a PROXY creditor routes by (#292); null where no PROXY order is made */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, ProxyLookupUseCase lookups) {
+        this.lookups = lookups;
         this.store = store;
         this.events = events;
         this.hub = hub;
@@ -91,14 +104,55 @@ public class OrderV2Service implements OrderV2UseCase {
         if (store.find(c.tenantId(), c.paymentId()).isPresent()) {
             throw conflict("Payment order " + c.paymentId() + " already exists.");
         }
+        Map<String, Object> creditor = "PROXY".equals(kind) ? proxyCreditor(c) : c.creditor();
         Instant now = clock.instant();
         PaymentOrderV2 order = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
-                c.debtorAccountId(), c.amount(), c.creditor(), c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
+                c.debtorAccountId(), c.amount(), creditor, c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
                 c.requestedExecutionDate(), now.atZone(businessZone).toLocalDate(), now);
         store.insert(order, c.debtorName());
         String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
         events.orderV2Changed(type, order, null, c.correlationId());
         return view(order);
+    }
+
+    /**
+     * A PROXY creditor routes by its lookup only (#292). The lookup must be of the order's party, and a resolve-mode one where the
+     * payment type requires a name check; it may still be unconfirmed here, because the Process layer confirms it after the order
+     * exists. The stored creditor keeps the method, the masked proxy, the lookup id and the masked name, never an account or bank
+     * code from the request: those come from the lookup at submission.
+     */
+    private Map<String, Object> proxyCreditor(Create c) {
+        boolean nameCheck = policy.nameCheckRequired(c.paymentType());
+        Object id = c.creditor().get("proxyLookupId");
+        if (blank(id)) {
+            if (nameCheck) {
+                throw new NameCheckRequired();
+            }
+            throw ProblemException.validation("creditor.proxyLookupId", "is required for a PROXY creditor");
+        }
+        if (lookups == null) {
+            throw new IllegalStateException("PROXY creditors need the proxy lookups");
+        }
+        ProxyLookup lookup = lookups.requireUsable(c.tenantId(), id.toString(), c.partyId(), nameCheck, false);
+        Object method = c.creditor().get("method");
+        Object value = c.creditor().get("value");
+        if (c.creditor().get("qrPayload") != null
+                || (lookup.method() != null && method != null && !lookup.method().equals(method.toString().trim()))
+                || (value != null && !lookup.proxyValue().equals(value.toString().trim()))) {
+            throw new ProxyLookupMismatch();
+        }
+        Map<String, Object> stored = new LinkedHashMap<>();
+        stored.put("kind", "PROXY");
+        String storedMethod = lookup.method() != null ? lookup.method() : method == null ? null : method.toString().trim();
+        if (storedMethod != null) {
+            stored.put("method", storedMethod);
+        }
+        stored.put("value", lookup.maskedProxyValue());
+        stored.put("proxyLookupId", lookup.lookupId());
+        if (lookup.payeeNameMasked() != null) {
+            stored.put("name", lookup.payeeNameMasked());
+        }
+        return stored;
     }
 
     @Override
@@ -178,6 +232,8 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View submitToHub(String tenantId, String paymentId, String key, String correlationId) {
+        PaymentOrderV2 before = load(tenantId, paymentId);
+        Route route = before.submission() == null ? route(before) : null;
         PaymentOrderV2 claimed = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             SubmissionV2 s = order.submission();
@@ -208,7 +264,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (claimed == null) {
             return get(tenantId, paymentId);
         }
-        SubmitOutcome outcome = hub.submit(tenantId, instruction(claimed));
+        SubmitOutcome outcome = hub.submit(tenantId, instruction(claimed, route == null ? route(claimed) : route));
         View result = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             Instant now = clock.instant();
@@ -333,12 +389,38 @@ public class OrderV2Service implements OrderV2UseCase {
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
 
-    private Instruction instruction(PaymentOrderV2 o) {
+    /** Where the hub sends the money: the order's own creditor, or for PROXY the destination its lookup keeps (#292). */
+    private record Route(String kind, String accountNumber, String bankCode, String name, String proxyLookupId) {
+    }
+
+    /**
+     * For a PROXY order, the lookup must be confirmed and unexpired before anything is sent (409 otherwise). A resolve-mode lookup
+     * goes as the hub's own lookup reference; a record-mode lookup goes as the account it stored. Nothing comes from the request.
+     */
+    private Route route(PaymentOrderV2 o) {
+        if (!"PROXY".equals(o.creditorKind())) {
+            return new Route(o.creditorKind(), o.creditorField("accountNumber"), o.creditorField("bankCode"), o.creditorField("name"),
+                    o.creditorField("proxyLookupId"));
+        }
+        ProxyLookup l;
+        try {
+            l = lookups.get(o.tenantId(), o.creditorField("proxyLookupId"));
+        } catch (ProxyLookupNotFound e) {
+            throw conflict("Order " + o.paymentId() + " has no proxy lookup to route by.");
+        }
+        if (l.status() != ProxyLookupStatus.CONFIRMED || !clock.instant().isBefore(l.expiresAt())) {
+            throw conflict("Order " + o.paymentId() + " needs a confirmed, unexpired proxy lookup; nothing was sent.");
+        }
+        return l.hubLookupId() != null
+                ? new Route("PROXY", null, null, l.payeeNameMasked(), l.hubLookupId())
+                : new Route("ACCOUNT", l.accountNumber(), l.bankCode(), l.payeeNameMasked(), null);
+    }
+
+    private Instruction instruction(PaymentOrderV2 o, Route r) {
         String debtorName = store.debtorName(o.tenantId(), o.paymentId()).orElse(null);
         return new Instruction(o.paymentId(), o.endToEndId(), o.uetr(), o.submission().serviceLevel(), o.amount(),
-                o.requestedExecutionDate(), o.submission().validUntil(), o.debtorAccountId(), debtorName, o.creditorKind(),
-                o.creditorField("accountNumber"), o.creditorField("bankCode"), o.creditorField("name"), o.creditorField("proxyLookupId"),
-                o.remittance(), o.holdReference());
+                o.requestedExecutionDate(), o.submission().validUntil(), o.debtorAccountId(), debtorName, r.kind(),
+                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), o.remittance(), o.holdReference());
     }
 
     private Change apply(PaymentOrderV2 order, Function<PaymentOrderV2, Change> step) {
