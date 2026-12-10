@@ -14,7 +14,7 @@ public class JdbcStepUpStore implements StepUpStore {
 
     private static final String COLUMNS = """
             tenant_id, challenge_id, party_id, action, method, binding_hash, verifier_state, status, attempts, max_attempts,
-            created_at, expires_at, verified_at, token_hash, token_expires_at, verify_key, consume_key, consumed_at""";
+            created_at, expires_at, verified_at, token_hash, token_expires_at, consume_key, consumed_at""";
 
     private final JdbcClient jdbc;
 
@@ -24,11 +24,30 @@ public class JdbcStepUpStore implements StepUpStore {
 
     @Override
     public void insert(StepUpChallenge c) {
-        jdbc.sql("INSERT INTO iam_step_up_challenge (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        jdbc.sql("INSERT INTO iam_step_up_challenge (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(c.tenantId(), c.challengeId(), c.partyId(), c.action(), c.method(), c.bindingHash(), c.verifierState(),
                         c.status().name(), c.attempts(), c.maxAttempts(), ts(c.createdAt()), ts(c.expiresAt()), ts(c.verifiedAt()),
-                        c.tokenHash(), ts(c.tokenExpiresAt()), c.verifyKey(), c.consumeKey(), ts(c.consumedAt()))
+                        c.tokenHash(), ts(c.tokenExpiresAt()), c.consumeKey(), ts(c.consumedAt()))
                 .update();
+    }
+
+    @Override
+    public void lockParty(String tenantId, String partyId) {
+        // Transaction-scoped: released at commit or rollback. hashtextextended gives a 64-bit key per tenant and customer.
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param("iam-step-up:" + tenantId + ":" + partyId)
+                .query((rs, n) -> 1).list();
+    }
+
+    @Override
+    public Optional<StepUpChallenge> find(String tenantId, String challengeId) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM iam_step_up_challenge WHERE tenant_id = ? AND challenge_id = ?")
+                .params(tenantId, challengeId).query(JdbcStepUpStore::map).optional();
+    }
+
+    @Override
+    public int countLockedSince(String tenantId, String partyId, Instant since) {
+        return jdbc.sql("SELECT count(*) FROM iam_step_up_challenge WHERE tenant_id = ? AND party_id = ? AND status = 'LOCKED' AND created_at >= ?")
+                .params(tenantId, partyId, ts(since)).query(Integer.class).single();
     }
 
     @Override
@@ -47,11 +66,11 @@ public class JdbcStepUpStore implements StepUpStore {
     public void update(StepUpChallenge c) {
         jdbc.sql("""
                         UPDATE iam_step_up_challenge
-                        SET status = ?, attempts = ?, verified_at = ?, token_hash = ?, token_expires_at = ?, verify_key = ?,
+                        SET status = ?, attempts = ?, verified_at = ?, token_hash = ?, token_expires_at = ?,
                             consume_key = ?, consumed_at = ?
                         WHERE tenant_id = ? AND challenge_id = ?
                         """)
-                .params(c.status().name(), c.attempts(), ts(c.verifiedAt()), c.tokenHash(), ts(c.tokenExpiresAt()), c.verifyKey(),
+                .params(c.status().name(), c.attempts(), ts(c.verifiedAt()), c.tokenHash(), ts(c.tokenExpiresAt()),
                         c.consumeKey(), ts(c.consumedAt()), c.tenantId(), c.challengeId())
                 .update();
     }
@@ -76,6 +95,6 @@ public class JdbcStepUpStore implements StepUpStore {
                 rs.getString("action"), rs.getString("method"), rs.getString("binding_hash"), rs.getString("verifier_state"),
                 StepUpStatus.valueOf(rs.getString("status")), rs.getInt("attempts"), rs.getInt("max_attempts"),
                 instant(rs, "created_at"), instant(rs, "expires_at"), instant(rs, "verified_at"), rs.getString("token_hash"),
-                instant(rs, "token_expires_at"), rs.getString("verify_key"), rs.getString("consume_key"), instant(rs, "consumed_at"));
+                instant(rs, "token_expires_at"), rs.getString("consume_key"), instant(rs, "consumed_at"));
     }
 }

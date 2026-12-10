@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /**
  * What the customer approves: an action and a flat map of facts, for example the payment id, the debtor account, the
- * creditor and the amount. Only a salted hash of it is kept, so iam never stores the facts themselves.
+ * creditor and the amount. Only a keyed hash of the canonical text is kept, so iam never stores the facts themselves.
  *
  * <p>Canonical text: the action, then each entry in key order as {@code key=<length>:<value>}, one per line. The length
  * prefix makes the encoding unambiguous whatever the values contain.
@@ -40,13 +40,14 @@ public record StepUpBinding(String action, Map<String, String> facts) {
         facts = Map.copyOf(facts);
     }
 
-    /** SHA-256 of the challenge id and the canonical text, as lower-case hex. The challenge id salts it. */
-    public String hash(String challengeId) {
-        StringBuilder text = new StringBuilder(challengeId).append('\n').append(action).append('\n');
+    /** The canonical text, prefixed with a context (the challenge id, or an idempotency scope). Hash it with a key; never store it. */
+    public String canonical(String context) {
+        StringBuilder text = new StringBuilder(context).append('\n').append(action).append('\n');
         new TreeMap<>(facts).forEach((k, v) -> text.append(k).append('=').append(v.length()).append(':').append(v).append('\n'));
-        return sha256(text.toString());
+        return text.toString();
     }
 
+    /** SHA-256 as lower-case hex, for high-entropy values such as the step-up token. */
     public static String sha256(String text) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));

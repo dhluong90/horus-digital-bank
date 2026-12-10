@@ -10,8 +10,8 @@ import com.horus.bap.iam.application.port.in.StepUpUseCase.Challenge;
 import com.horus.bap.iam.application.port.in.StepUpUseCase.Consumed;
 import com.horus.bap.iam.application.port.in.StepUpUseCase.Verified;
 import com.horus.bap.iam.domain.model.StepUpBinding;
+import com.horus.bap.iam.domain.model.StepUpDisplay;
 import java.util.Map;
-import java.util.TreeMap;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,7 +37,13 @@ class StepUpController {
         this.idempotent = idempotent;
     }
 
-    record ChallengeRequest(String action, String method, Map<String, String> binding) {
+    record Amount(String currency, Long amountMinor) {
+    }
+
+    record Display(Amount amount, String payee) {
+    }
+
+    record ChallengeRequest(String action, String method, Map<String, String> binding, Display display) {
     }
 
     record VerifyRequest(String proof) {
@@ -50,10 +56,15 @@ class StepUpController {
     @PreAuthorize("hasAuthority('SCOPE_svc:iam.write')")
     ResponseEntity<Challenge> challenge(@RequestHeader("Idempotency-Key") String key, @RequestBody ChallengeRequest body) {
         Actor actor = actor();
+        String idempotencyKey = requireKey(key);
         StepUpBinding binding = binding(body == null ? null : body.action(), body == null ? null : body.binding());
-        String requestText = "challenge|" + actor.partyId() + "|" + binding.action() + "|" + body.method() + "|" + new TreeMap<>(binding.facts());
-        var result = idempotent.execute(actor.tenantId(), "step-up-challenge", requireKey(key), requestText, 201, Challenge.class,
-                () -> stepUps.challenge(actor, binding, body.method()));
+        StepUpDisplay display = display(body.display());
+        // Keyed fingerprint: no binding fact or display value lands in the idempotency table (L1).
+        String requestText = stepUps.requestFingerprint("challenge|" + actor.partyId() + "|" + body.method() + "|"
+                + binding.canonical("request") + "|" + display);
+        stepUps.admit(actor);
+        var result = idempotent.execute(actor.tenantId(), "step-up-challenge", idempotencyKey, requestText, 201, Challenge.class,
+                () -> stepUps.challenge(actor, binding, body.method(), display));
         ResponseEntity.BodyBuilder out = ResponseEntity.status(result.status());
         if (result.replay()) {
             out.header("Idempotency-Replayed", "true");
@@ -67,11 +78,13 @@ class StepUpController {
         if (body == null || body.proof() == null || body.proof().isBlank() || body.proof().length() > 4096) {
             throw ProblemException.validation("proof", "is required, up to 4096 characters");
         }
-        return stepUps.verify(actor(), challengeId, body.proof(), requireKey(key));
+        requireKey(key);
+        return stepUps.verify(actor(), challengeId, body.proof());
     }
 
+    /** Only acting services hold this scope; a channel BFF does not, so it cannot burn the token it relays (M2). */
     @PostMapping("/consume")
-    @PreAuthorize("hasAuthority('SCOPE_svc:iam.write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:iam.step-up.consume')")
     Consumed consume(@RequestHeader("Idempotency-Key") String key, @RequestBody ConsumeRequest body) {
         if (body == null || body.stepUpToken() == null || body.stepUpToken().isBlank() || body.stepUpToken().length() > 100) {
             throw ProblemException.validation("stepUpToken", "is required, up to 100 characters");
@@ -89,6 +102,18 @@ class StepUpController {
             return new StepUpBinding(action, facts);
         } catch (IllegalArgumentException e) {
             throw ProblemException.validation(action == null ? "action" : "binding", e.getMessage());
+        }
+    }
+
+    private static StepUpDisplay display(Display d) {
+        if (d == null) {
+            return StepUpDisplay.NONE;
+        }
+        try {
+            return new StepUpDisplay(d.amount() == null ? null : d.amount().currency(),
+                    d.amount() == null ? null : d.amount().amountMinor(), d.payee());
+        } catch (IllegalArgumentException e) {
+            throw ProblemException.validation("display", e.getMessage());
         }
     }
 

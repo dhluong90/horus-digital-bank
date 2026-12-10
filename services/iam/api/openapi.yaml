@@ -58,11 +58,15 @@ paths:
       summary: Start a step-up challenge for one action
       description: >-
         Called by a channel BFF with its service token; the tenant and the customer come from the on-behalf headers, never the body.
-        The challenge is bound to `action` and to `binding`, a flat map of the facts the customer approves. iam keeps only
-        SHA-256 of the challenge id and the canonical binding: the action, then each entry in key order as `key=<length>:<value>`,
-        one per line. Recommended keys: `PAYMENT_ORDER_SIGN` paymentId, debtorAccountId, creditorRef, currency, amountMinor;
+        The challenge is bound to `action` and to `binding`, a flat map of the facts the customer approves; the caller derives
+        them from its own record of the action (for a payment order, the stored order), not from what the app typed. iam keeps
+        only a keyed HMAC-SHA256 of the challenge id and the canonical binding: the action, then each entry in key order as
+        `key=<length>:<value>`, one per line. Recommended keys: `PAYMENT_ORDER_SIGN` paymentId, debtorAccountId, creditorRef, currency, amountMinor;
         `PAYEE_ADD` payeeType, payeeRef; `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` proxyType, proxyValue.
-        A replay with the same key and body returns the same challenge and starts nothing new.
+        `display` (amount and masked payee) is handed to the step-up method so an out-of-band code or prompt can show what is
+        approved (dynamic linking); it is not stored. A replay with the same key and body returns the same challenge and starts
+        nothing new. Within a window a customer may start a configured number of challenges (`429 STEP_UP_RATE_LIMITED`);
+        after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`).
       security:
       - oidc:
         - svc:iam.write
@@ -84,6 +88,8 @@ paths:
                   binding:
                     payeeType: ACCOUNT
                     payeeRef: DBSSSGSG:0123456789
+                  display:
+                    payee: DBS ****6789
       responses:
         '201':
           description: Challenge started.
@@ -112,6 +118,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '423':
+          $ref: '#/components/responses/Problem423'
         '429':
           $ref: '#/components/responses/Problem429'
       x-horus-error-codes:
@@ -119,6 +127,7 @@ paths:
       - STEP_UP_ACTION_UNSUPPORTED
       - STEP_UP_METHOD_UNSUPPORTED
       - STEP_UP_RATE_LIMITED
+      - STEP_UP_CUSTOMER_LOCKED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/step-ups/{challengeId}/verify:
@@ -131,8 +140,9 @@ paths:
         Checks the proof (a passkey assertion or a code) for a pending challenge of the same customer. A wrong proof uses one
         attempt; the last allowed attempt locks the challenge. On success answers a one-time `stepUpToken`, valid until
         `tokenExpiresAt`, that only the acting service can use, once, for the same action and binding. iam stores only its hash.
-        A replay with the same Idempotency-Key answers a fresh token for the same verification and the earlier token stops
-        working; another key after success answers `409 STEP_UP_ALREADY_VERIFIED`.
+        The token is minted once: any later verify of the same challenge, with the same Idempotency-Key or another, answers
+        `409 STEP_UP_ALREADY_VERIFIED` and no token. The method's check runs before the challenge row is locked; the locked step
+        re-checks the state, so parallel attempts never exceed the attempt budget.
       security:
       - oidc:
         - svc:iam.write
@@ -184,10 +194,11 @@ paths:
         customer, another action, a changed binding (for example another amount), an expired token or a second use all answer
         `422 STEP_UP_INVALID`, and the token is burned. The precise reason goes to the audit trail only. A replay with the same
         Idempotency-Key and binding answers the first result. `authorisationRef` and `authMethod` are what payments records on
-        `signPaymentOrderV2`.
+        `signPaymentOrderV2`; `authorisationRef` is single-use, so the acting service accepts it for one action only. Only acting
+        services hold `svc:iam.step-up.consume`; a channel BFF does not, so it cannot burn the token it relays.
       security:
       - oidc:
-        - svc:iam.write
+        - svc:iam.step-up.consume
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -226,7 +237,8 @@ components:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
             svc:iam.read: Read device binding facts
-            svc:iam.write: Start, verify and use customer step-ups
+            svc:iam.write: Start and verify customer step-ups (channel BFFs)
+            svc:iam.step-up.consume: Use a verified customer step-up once (acting services only)
   parameters:
     ChallengeId:
       name: challengeId
@@ -267,6 +279,12 @@ components:
             $ref: '#/components/schemas/Problem'
     Problem422:
       description: Validation failed (VALIDATION_FAILED), the key was reused with another body, or a step-up check refused.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem423:
+      description: The customer may start no step-up for now, after too many locked challenges (STEP_UP_CUSTOMER_LOCKED).
       content:
         application/problem+json:
           schema:
@@ -328,7 +346,7 @@ components:
       example: PAYMENT_ORDER_SIGN
     StepUpBinding:
       type: object
-      description: The facts the customer approves, as a flat map. Values are kept only as a salted hash.
+      description: The facts the customer approves, as a flat map. Values are kept only as a keyed hash salted with the challenge id.
       minProperties: 1
       maxProperties: 16
       propertyNames:
@@ -357,6 +375,35 @@ components:
           description: Preferred method, one of the configured methods (for example PASSKEY or SMS_OTP). Defaults to the first.
         binding:
           $ref: '#/components/schemas/StepUpBinding'
+        display:
+          $ref: '#/components/schemas/StepUpDisplay'
+    StepUpDisplay:
+      type: object
+      description: What the method shows the customer out of band (dynamic linking). Derived by the caller from the action; not stored.
+      properties:
+        amount:
+          $ref: '#/components/schemas/StepUpAmount'
+        payee:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: Masked payee or proxy.
+          example: DBS ****6789
+    StepUpAmount:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 100000
     StepUpStatus:
       type: string
       enum:
@@ -392,6 +439,14 @@ components:
           type: integer
           format: int32
           minimum: 0
+        methodData:
+          type: object
+          description: >-
+            Method-specific data the app needs to answer the challenge, for example a passkey nonce. Additive; absent or empty for
+            a code sent out of band.
+          additionalProperties:
+            type: string
+            maxLength: 4096
     StepUpVerifyRequest:
       type: object
       required:

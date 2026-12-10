@@ -1,5 +1,5 @@
 -- Customer step-up challenges and their audit trail (G5, #372). Every key and index leads with tenant_id (T-04).
--- Only hashes are kept: binding_hash is SHA-256 of the challenge id and the approved facts, token_hash of the one-time token.
+-- Only hashes are kept: binding_hash is a keyed HMAC-SHA256 of the challenge id and the approved facts, token_hash the SHA-256 of the one-time token.
 CREATE TABLE iam_step_up_challenge (
     tenant_id        text        NOT NULL,
     challenge_id     text        NOT NULL,
@@ -16,7 +16,6 @@ CREATE TABLE iam_step_up_challenge (
     verified_at      timestamptz,
     token_hash       text,
     token_expires_at timestamptz,
-    verify_key       text,
     consume_key      text,
     consumed_at      timestamptz,
     PRIMARY KEY (tenant_id, challenge_id)
@@ -32,7 +31,8 @@ CREATE TABLE iam_step_up_audit (
     party_id       text        NOT NULL,
     action         text        NOT NULL,
     method         text,
-    outcome        text        NOT NULL CHECK (outcome IN ('ISSUED', 'VERIFIED', 'VERIFY_FAILED', 'LOCKED', 'EXPIRED', 'CONSUMED', 'CONSUME_REFUSED')),
+    outcome        text        NOT NULL CHECK (outcome IN ('ISSUED', 'VERIFIED', 'VERIFY_FAILED', 'LOCKED', 'EXPIRED', 'CONSUMED', 'CONSUME_REFUSED',
+                                                         'CUSTOMER_LOCKED')),
     reason         text,
     actor          text,
     correlation_id text,

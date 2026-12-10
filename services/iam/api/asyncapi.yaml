@@ -74,8 +74,8 @@ components:
         $ref: '#/components/schemas/EnvelopeStepUp'
     StepUpRefused:
       name: iam.step-up.refused.v1
-      title: A step-up check refused (wrong proof, lock, expiry or a refused use)
-      summary: A step-up check refused (wrong proof, lock, expiry or a refused use). Subject is the challenge id. Carries no proof, token or binding value (#372).
+      title: A step-up check refused (wrong proof, lock, expiry, a refused use or a locked-out customer)
+      summary: A step-up check refused (wrong proof, lock, expiry, a refused use or a locked-out customer). Subject is the challenge id, or the party id for CUSTOMER_LOCKED. Carries no proof, token or binding value (#372).
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeStepUp'
@@ -180,7 +180,7 @@ components:
       properties:
         challengeId:
           type: string
-          description: Absent when the call named no known challenge, for example an unknown token.
+          description: Absent when the call named no known challenge, for example an unknown token or a locked-out customer.
         partyId:
           type: string
         action:
@@ -197,6 +197,10 @@ components:
           - EXPIRED
           - CONSUMED
           - CONSUME_REFUSED
+          - CUSTOMER_LOCKED
+          description: >-
+            Additive. New outcome values may be added to iam.step-up.refused.v1 without a new event version; consumers treat an
+            unknown value as a refusal and must not fail on it.
         reason:
           type: string
           description: Why a check refused (for example BINDING_MISMATCH, ALREADY_CONSUMED, TOKEN_EXPIRED). Audit only; the caller sees one code.

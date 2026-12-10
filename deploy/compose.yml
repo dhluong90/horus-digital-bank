@@ -167,8 +167,10 @@ services:
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
-      # Demo step-up code for the simulated verifier (#372); a laptop default like the passwords above.
+      # Demo step-up (#372): the simulated verifier exists only under this profile; laptop defaults like the passwords above.
+      SPRING_PROFILES_ACTIVE: simulator
       IAM_STEP_UP_SIMULATED_CODE: ${IAM_STEP_UP_SIMULATED_CODE:-246810}
+      IAM_STEP_UP_BINDING_KEY: ${IAM_STEP_UP_BINDING_KEY:-horus-demo-step-up-binding-key-change-me}
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }

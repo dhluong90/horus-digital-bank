@@ -46,7 +46,7 @@ public class JdbcStepUpJournal implements StepUpJournal {
             case ISSUED -> "iam.step-up.issued.v1";
             case VERIFIED -> "iam.step-up.verified.v1";
             case CONSUMED -> "iam.step-up.consumed.v1";
-            case VERIFY_FAILED, LOCKED, EXPIRED, CONSUME_REFUSED -> "iam.step-up.refused.v1";
+            case VERIFY_FAILED, LOCKED, EXPIRED, CONSUME_REFUSED, CUSTOMER_LOCKED -> "iam.step-up.refused.v1";
         };
     }
 }

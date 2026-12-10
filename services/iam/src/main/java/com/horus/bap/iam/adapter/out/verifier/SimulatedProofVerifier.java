@@ -3,10 +3,11 @@ package com.horus.bap.iam.adapter.out.verifier;
 import com.horus.bap.iam.application.port.out.StepUpProofVerifier;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Map;
 
 /**
- * Demo verifier: every offered method passes with the one demo code from the environment. With no code configured it
- * refuses every proof (fails closed). Nothing is sent and nothing is stored.
+ * Demo verifier, registered only under the {@code simulator} profile (SimulatorGuard). Every offered method passes with
+ * the one demo code from the environment; with no code it refuses every proof. Nothing is sent and nothing is stored.
  */
 public class SimulatedProofVerifier implements StepUpProofVerifier {
 
@@ -17,8 +18,13 @@ public class SimulatedProofVerifier implements StepUpProofVerifier {
     }
 
     @Override
-    public String issue(String tenantId, String partyId, String challengeId, String method) {
-        return null;
+    public Prepared prepare(Context context) {
+        return new Prepared(null, null, Map.of());
+    }
+
+    @Override
+    public void deliver(Context context, String deliveryPayload) {
+        // A real SMS adapter sends the code with context.display(): the amount and the masked payee.
     }
 
     @Override

@@ -22,17 +22,26 @@ public class RestIamStepUp implements StepUpGateway {
         this.tokens = tokens;
     }
 
-    record ChallengeBody(String action, String method, Map<String, String> binding) {
+    record Amount(String currency, Long amountMinor) {
+    }
+
+    record DisplayBody(Amount amount, String payee) {
+    }
+
+    record ChallengeBody(String action, String method, Map<String, String> binding, DisplayBody display) {
     }
 
     record VerifyBody(String proof) {
     }
 
     @Override
-    public Issued challenge(String tenantId, String customerId, String idempotencyKey, String action, String method, Map<String, String> binding) {
+    public Issued challenge(String tenantId, String customerId, String idempotencyKey, String action, String method, Map<String, String> binding,
+                            Display display) {
+        DisplayBody shown = display == null || (display.currency() == null && display.payee() == null) ? null
+                : new DisplayBody(display.currency() == null ? null : new Amount(display.currency(), display.amountMinor()), display.payee());
         try {
             ResponseEntity<Challenge> r = client.post().uri("/api/v1/step-ups").headers(h -> tokens.apply(h, tenantId, customerId))
-                    .header("Idempotency-Key", idempotencyKey).body(new ChallengeBody(action, method, binding))
+                    .header("Idempotency-Key", idempotencyKey).body(new ChallengeBody(action, method, binding, shown))
                     .retrieve().toEntity(Challenge.class);
             return new Issued(r.getBody(), "true".equals(r.getHeaders().getFirst("Idempotency-Replayed")));
         } catch (RestClientResponseException e) {

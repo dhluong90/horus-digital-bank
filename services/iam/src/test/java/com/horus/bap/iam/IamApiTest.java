@@ -22,13 +22,17 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.context.ActiveProfiles;
+import com.horus.bap.iam.config.SimulatorGuard;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @SpringBootTest(properties = {
     "horus.events.relay-enabled=false",
     "spring.kafka.admin.fail-fast=false",
-    "spring.kafka.admin.auto-create=false"
+    "spring.kafka.admin.auto-create=false",
+    "horus.iam.step-up.binding-key=test-binding-key-test-binding-key-0001"
 })
+@ActiveProfiles(SimulatorGuard.PROFILE)
 @AutoConfigureMockMvc
 class IamApiTest {
 

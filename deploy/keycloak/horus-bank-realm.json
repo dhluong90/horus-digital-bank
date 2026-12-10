@@ -363,6 +363,27 @@
       ]
     },
     {
+      "name": "svc:iam.step-up.consume",
+      "protocol": "openid-connect",
+      "description": "Use a verified customer step-up once (#372). Acting services only, never a channel BFF; the audience limits it to iam.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-iam-step-up-consume",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "iam",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:on-behalf",
       "protocol": "openid-connect",
       "description": "A service may name the customer it acts for in X-Customer-Id and X-Tenant-Id (#48). Carries no audience.",
@@ -701,7 +722,9 @@
         "svc:payment-hub-acl.read",
         "svc:payment-hub-acl.write",
         "svc:core-acl.read",
-        "svc:core-acl.write"
+        "svc:core-acl.write",
+        "svc:iam.step-up.consume",
+        "svc:on-behalf"
       ],
       "optionalClientScopes": []
     },

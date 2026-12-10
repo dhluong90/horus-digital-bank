@@ -3,7 +3,9 @@ package com.horus.bap.iam.config;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Size;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -18,9 +20,12 @@ import org.springframework.validation.annotation.Validated;
  * @param maxAttempts            wrong proofs allowed before the challenge locks
  * @param rateWindow             window for counting new challenges per customer
  * @param maxChallengesPerWindow new challenges a customer may start within the window
+ * @param lockoutWindow          window for counting locked challenges per customer
+ * @param maxLockedChallenges    locked challenges within the window after which the customer may start no new step-up
+ * @param bindingKey             HMAC key for the binding facts, at least 32 characters; set it from the environment or a vault
  * @param actions                actions a challenge may be bound to
  * @param methods                methods offered; the first is the default
- * @param simulated              the demo verifier, used when no other StepUpProofVerifier bean exists
+ * @param simulated              the demo verifier, registered only under the {@code simulator} profile
  */
 @Validated
 @ConfigurationProperties("horus.iam.step-up")
@@ -30,11 +35,14 @@ public record StepUpProperties(
         @DefaultValue("5") @Min(1) @Max(10) int maxAttempts,
         @DefaultValue("15m") Duration rateWindow,
         @DefaultValue("10") @Min(1) int maxChallengesPerWindow,
+        @DefaultValue("24h") Duration lockoutWindow,
+        @DefaultValue("3") @Min(1) int maxLockedChallenges,
+        @NotBlank @Size(min = 32) String bindingKey,
         @DefaultValue({"PAYMENT_ORDER_SIGN", "PAYEE_ADD", "PROXY_REGISTER", "PROXY_REMOVE"}) @NotEmpty List<String> actions,
         @DefaultValue({"PASSKEY", "SMS_OTP"}) @NotEmpty List<String> methods,
         @DefaultValue @Valid Simulated simulated) {
 
-    /** @param code the demo code; set it from the environment, never in a file. Blank refuses every proof. */
+    /** @param code the demo code; allowed only under the simulator profile (SimulatorGuard). Blank refuses every proof. */
     public record Simulated(String code) {
     }
 }

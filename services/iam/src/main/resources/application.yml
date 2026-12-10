@@ -38,7 +38,7 @@ horus:
     issuer: ${OIDC_ISSUER:}
     jwks-uri: ${OIDC_JWKS_URI:}
     audience: ${OIDC_AUDIENCE:iam}
-    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-bff-svc,payment-process-svc}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-bff-svc,payment-process-svc,payments-svc}
   events:
     topic: iam.events.v1
     source: iam
@@ -50,6 +50,9 @@ horus:
       challenge-ttl: ${IAM_STEP_UP_CHALLENGE_TTL:3m}
       token-ttl: ${IAM_STEP_UP_TOKEN_TTL:2m}
       max-attempts: ${IAM_STEP_UP_MAX_ATTEMPTS:5}
+      max-locked-challenges: ${IAM_STEP_UP_MAX_LOCKED_CHALLENGES:3}
+      # HMAC key for the binding facts; required, from the environment or a vault, never in this file.
+      binding-key: ${IAM_STEP_UP_BINDING_KEY:}
       simulated:
-        # Demo only. Blank refuses every proof. Set it from the environment, never in this file.
+        # Demo only, and only with SPRING_PROFILES_ACTIVE=simulator (SimulatorGuard). Blank refuses every proof.
         code: ${IAM_STEP_UP_SIMULATED_CODE:}

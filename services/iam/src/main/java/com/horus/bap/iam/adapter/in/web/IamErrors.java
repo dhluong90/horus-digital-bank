@@ -29,6 +29,7 @@ class IamErrors {
         String title = switch (e.status()) {
             case 404 -> "Not found";
             case 409 -> "Conflict";
+            case 423 -> "Locked";
             case 429 -> "Too many requests";
             default -> "Unprocessable";
         };

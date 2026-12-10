@@ -9,6 +9,14 @@ public interface StepUpStore {
 
     void insert(StepUpChallenge challenge);
 
+    /** Serialises step-up starts of one customer until the transaction ends (transaction-scoped advisory lock). */
+    void lockParty(String tenantId, String partyId);
+
+    /** Reads without a lock, for checks done before any network call. */
+    Optional<StepUpChallenge> find(String tenantId, String challengeId);
+
+    int countLockedSince(String tenantId, String partyId, Instant since);
+
     Optional<StepUpChallenge> lock(String tenantId, String challengeId);
 
     Optional<StepUpChallenge> lockByTokenHash(String tenantId, String tokenHash);

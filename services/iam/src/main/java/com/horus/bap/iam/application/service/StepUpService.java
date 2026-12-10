@@ -1,27 +1,37 @@
 package com.horus.bap.iam.application.service;
 
 import com.horus.bap.iam.application.port.in.StepUpUseCase;
+import com.horus.bap.iam.application.port.out.StepUpHasher;
 import com.horus.bap.iam.application.port.out.StepUpJournal;
 import com.horus.bap.iam.application.port.out.StepUpProofVerifier;
+import com.horus.bap.iam.application.port.out.StepUpProofVerifier.Context;
+import com.horus.bap.iam.application.port.out.StepUpProofVerifier.Prepared;
 import com.horus.bap.iam.application.port.out.StepUpStore;
 import com.horus.bap.iam.application.port.out.Transactions;
 import com.horus.bap.iam.domain.model.StepUpAudit;
 import com.horus.bap.iam.domain.model.StepUpAudit.Outcome;
 import com.horus.bap.iam.domain.model.StepUpBinding;
 import com.horus.bap.iam.domain.model.StepUpChallenge;
+import com.horus.bap.iam.domain.model.StepUpDisplay;
 import com.horus.bap.iam.domain.model.StepUpStatus;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
- * Issues, verifies and consumes customer step-up challenges.
+ * Issues, verifies and consumes customer step-up challenges (ADR-0010).
  *
- * <p>A failed check still changes state (an attempt used, a lock, a burned token) and writes its audit row, so the
- * transaction commits first and the refusal is raised after it.
+ * <ul>
+ *   <li>Starts are serialised per customer (advisory lock), so the rate limit and the lockout hold under parallel calls.</li>
+ *   <li>The method never does network I/O inside a transaction or under a row lock: delivery runs after the commit, and the
+ *       proof is checked before the row is locked; the locked step re-checks the state and applies the result.</li>
+ *   <li>A failed check still changes state (an attempt used, a lock, a burned token) and writes its audit row, so the
+ *       transaction commits first and the refusal is raised after it.</li>
+ * </ul>
  */
 public class StepUpService implements StepUpUseCase {
 
@@ -31,26 +41,41 @@ public class StepUpService implements StepUpUseCase {
     private final StepUpStore store;
     private final StepUpJournal journal;
     private final StepUpProofVerifier verifier;
+    private final StepUpHasher hasher;
     private final Transactions tx;
     private final StepUpPolicy policy;
     private final Clock clock;
     private final Supplier<String> ids;
     private final SecureRandom random = new SecureRandom();
 
-    public StepUpService(StepUpStore store, StepUpJournal journal, StepUpProofVerifier verifier, Transactions tx,
-                         StepUpPolicy policy, Clock clock, Supplier<String> ids) {
+    public StepUpService(StepUpStore store, StepUpJournal journal, StepUpProofVerifier verifier, StepUpHasher hasher,
+                         Transactions tx, StepUpPolicy policy, Clock clock, Supplier<String> ids) {
         this.store = store;
         this.journal = journal;
         this.verifier = verifier;
+        this.hasher = hasher;
         this.tx = tx;
         this.policy = policy;
         this.clock = clock;
         this.ids = ids;
     }
 
-    /** Called inside the idempotent write of the controller, so it is already in a transaction. */
     @Override
-    public Challenge challenge(Actor actor, StepUpBinding binding, String method) {
+    public void admit(Actor actor) {
+        tx.inTransaction(() -> {
+            store.lockParty(actor.tenantId(), actor.partyId());
+            if (lockedOut(actor, clock.instant())) {
+                journal.record(new StepUpAudit(actor.tenantId(), ids.get(), null, actor.partyId(), "STEP_UP_START", null,
+                        Outcome.CUSTOMER_LOCKED, "LOCKED_CHALLENGES_IN_WINDOW", actor.client(), actor.correlationId(), clock.instant()));
+                return Result.refuse(423, "STEP_UP_CUSTOMER_LOCKED",
+                        "Step-up is locked after too many wrong attempts. Contact the bank, or try again later.");
+            }
+            return Result.ok(null);
+        }).get();
+    }
+
+    @Override
+    public Challenge challenge(Actor actor, StepUpBinding binding, String method, StepUpDisplay display) {
         if (!policy.actions().contains(binding.action())) {
             throw new StepUpRefused(422, "STEP_UP_ACTION_UNSUPPORTED", "Step-up is not offered for action " + binding.action() + ".");
         }
@@ -59,59 +84,57 @@ public class StepUpService implements StepUpUseCase {
             throw new StepUpRefused(422, "STEP_UP_METHOD_UNSUPPORTED", "Step-up method " + chosen + " is not offered.");
         }
         Instant now = clock.instant();
+        store.lockParty(actor.tenantId(), actor.partyId());
+        if (lockedOut(actor, now)) {
+            throw new StepUpRefused(423, "STEP_UP_CUSTOMER_LOCKED",
+                    "Step-up is locked after too many wrong attempts. Contact the bank, or try again later.");
+        }
         if (store.countIssuedSince(actor.tenantId(), actor.partyId(), now.minus(policy.rateWindow())) >= policy.maxChallengesPerWindow()) {
             throw new StepUpRefused(429, "STEP_UP_RATE_LIMITED", "Too many step-up requests. Wait a few minutes, then try again.");
         }
         String challengeId = CHALLENGE_PREFIX + ids.get();
-        String state = verifier.issue(actor.tenantId(), actor.partyId(), challengeId, chosen);
+        Context context = new Context(actor.tenantId(), actor.partyId(), challengeId, binding.action(), chosen,
+                display == null ? StepUpDisplay.NONE : display);
+        Prepared prepared = verifier.prepare(context);
         StepUpChallenge c = StepUpChallenge.issue(actor.tenantId(), challengeId, actor.partyId(), binding.action(), chosen,
-                binding.hash(challengeId), state, policy.maxAttempts(), now, now.plus(policy.challengeTtl()));
+                hasher.hash(binding.canonical(challengeId)), prepared.storedState(), policy.maxAttempts(), now, now.plus(policy.challengeTtl()));
         store.insert(c);
         audit(actor, c, Outcome.ISSUED, null, now);
-        return new Challenge(challengeId, c.action(), chosen, c.status().name(), c.expiresAt(), c.attemptsRemaining());
+        tx.afterCommit(() -> verifier.deliver(context, prepared.deliveryPayload()));
+        return new Challenge(challengeId, c.action(), chosen, c.status().name(), c.expiresAt(), c.attemptsRemaining(), prepared.methodData());
+    }
+
+    private boolean lockedOut(Actor actor, Instant now) {
+        return store.countLockedSince(actor.tenantId(), actor.partyId(), now.minus(policy.lockoutWindow())) >= policy.maxLockedChallenges();
     }
 
     @Override
-    public Verified verify(Actor actor, String challengeId, String proof, String idempotencyKey) {
-        return tx.inTransaction(() -> verifyLocked(actor, challengeId, proof, idempotencyKey)).get();
+    public Verified verify(Actor actor, String challengeId, String proof) {
+        StepUpChallenge seen = store.find(actor.tenantId(), challengeId)
+                .filter(found -> found.partyId().equals(actor.partyId()))
+                .orElseThrow(() -> new StepUpRefused(404, "STEP_UP_NOT_FOUND", "No step-up " + challengeId + " for you."));
+        StepUpRefused early = stateRefusal(seen);
+        if (early != null) {
+            throw early;
+        }
+        // The method may call out (SMS gateway, passkey check), so it runs before the lock; the locked step re-checks.
+        boolean passed = !seen.expiredAt(clock.instant()) && proof != null && verifier.verify(seen.method(), proof, seen.verifierState());
+        return tx.inTransaction(() -> apply(actor, challengeId, passed)).get();
     }
 
-    private Result<Verified> verifyLocked(Actor actor, String challengeId, String proof, String key) {
+    private Result<Verified> apply(Actor actor, String challengeId, boolean passed) {
         Instant now = clock.instant();
-        StepUpChallenge c = store.lock(actor.tenantId(), challengeId)
-                .filter(found -> found.partyId().equals(actor.partyId()))
-                .orElse(null);
-        if (c == null) {
-            return Result.refuse(404, "STEP_UP_NOT_FOUND", "No step-up " + challengeId + " for you.");
-        }
-        switch (c.status()) {
-            case VERIFIED -> {
-                if (Objects.equals(c.verifyKey(), key) && c.tokenValidAt(now)) {
-                    String token = newToken();
-                    store.update(c.reissued(StepUpBinding.sha256(token)));
-                    return Result.ok(new Verified(challengeId, StepUpStatus.VERIFIED.name(), token, c.method(), c.tokenExpiresAt()));
-                }
-                return Result.refuse(409, "STEP_UP_ALREADY_VERIFIED", "This step-up was already verified. Start a new one.");
-            }
-            case CONSUMED, REVOKED -> {
-                return Result.refuse(409, "STEP_UP_ALREADY_VERIFIED", "This step-up was already used. Start a new one.");
-            }
-            case LOCKED -> {
-                return Result.refuse(422, "STEP_UP_LOCKED", "Too many wrong attempts. Start a new step-up.");
-            }
-            case EXPIRED -> {
-                return Result.refuse(422, "STEP_UP_EXPIRED", "This step-up has expired. Start a new one.");
-            }
-            case PENDING -> {
-                // checked below
-            }
+        StepUpChallenge c = store.lock(actor.tenantId(), challengeId).orElseThrow();
+        StepUpRefused refusal = stateRefusal(c);
+        if (refusal != null) {
+            return new Result<>(null, refusal);
         }
         if (c.expiredAt(now)) {
             store.update(c.expired());
             audit(actor, c, Outcome.EXPIRED, "CHALLENGE_EXPIRED", now);
             return Result.refuse(422, "STEP_UP_EXPIRED", "This step-up has expired. Start a new one.");
         }
-        if (proof == null || !verifier.verify(c.method(), proof, c.verifierState())) {
+        if (!passed) {
             StepUpChallenge failed = c.failedAttempt();
             store.update(failed);
             if (failed.status() == StepUpStatus.LOCKED) {
@@ -119,14 +142,22 @@ public class StepUpService implements StepUpUseCase {
                 return Result.refuse(422, "STEP_UP_LOCKED", "Too many wrong attempts. Start a new step-up.");
             }
             audit(actor, c, Outcome.VERIFY_FAILED, "PROOF_INVALID", now);
-            return Result.refuse(422, "STEP_UP_PROOF_INVALID",
-                    "That did not match. Attempts left: " + failed.attemptsRemaining() + ".");
+            return Result.refuse(422, "STEP_UP_PROOF_INVALID", "That did not match. Attempts left: " + failed.attemptsRemaining() + ".");
         }
         String token = newToken();
-        StepUpChallenge ok = c.verified(StepUpBinding.sha256(token), now, now.plus(policy.tokenTtl()), key);
+        StepUpChallenge ok = c.verified(StepUpBinding.sha256(token), now, now.plus(policy.tokenTtl()));
         store.update(ok);
         audit(actor, c, Outcome.VERIFIED, null, now);
         return Result.ok(new Verified(challengeId, ok.status().name(), token, ok.method(), ok.tokenExpiresAt()));
+    }
+
+    private static StepUpRefused stateRefusal(StepUpChallenge c) {
+        return switch (c.status()) {
+            case PENDING -> null;
+            case VERIFIED, CONSUMED, REVOKED -> new StepUpRefused(409, "STEP_UP_ALREADY_VERIFIED", "This step-up was already verified. Start a new one.");
+            case LOCKED -> new StepUpRefused(422, "STEP_UP_LOCKED", "Too many wrong attempts. Start a new step-up.");
+            case EXPIRED -> new StepUpRefused(422, "STEP_UP_EXPIRED", "This step-up has expired. Start a new one.");
+        };
     }
 
     @Override
@@ -145,7 +176,7 @@ public class StepUpService implements StepUpUseCase {
         }
         String reason = refusal(c, actor, binding, key, now);
         if (reason == null && c.status() == StepUpStatus.CONSUMED) {
-            // A replay of the same use with the same key answers as the first time.
+            // A replay of the same use with the same key answers as the first time; the acting service treats the ref as single-use.
             return Result.ok(new Consumed(c.challengeId(), c.method(), c.verifiedAt()));
         }
         if (reason != null) {
@@ -161,14 +192,14 @@ public class StepUpService implements StepUpUseCase {
     }
 
     /** The reason a use is refused, or null when it may go ahead (or is a same-key replay of a done use). */
-    private static String refusal(StepUpChallenge c, Actor actor, StepUpBinding binding, String key, Instant now) {
+    private String refusal(StepUpChallenge c, Actor actor, StepUpBinding binding, String key, Instant now) {
         if (!c.partyId().equals(actor.partyId())) {
             return "PARTY_MISMATCH";
         }
         if (!c.action().equals(binding.action())) {
             return "ACTION_MISMATCH";
         }
-        if (!c.bindingHash().equals(binding.hash(c.challengeId()))) {
+        if (!sameHash(c.bindingHash(), hasher.hash(binding.canonical(c.challengeId())))) {
             return "BINDING_MISMATCH";
         }
         if (c.status() == StepUpStatus.CONSUMED) {
@@ -181,6 +212,15 @@ public class StepUpService implements StepUpUseCase {
             return "TOKEN_EXPIRED";
         }
         return null;
+    }
+
+    @Override
+    public String requestFingerprint(String text) {
+        return hasher.hash(text);
+    }
+
+    private static boolean sameHash(String a, String b) {
+        return MessageDigest.isEqual(a.getBytes(StandardCharsets.US_ASCII), b.getBytes(StandardCharsets.US_ASCII));
     }
 
     private Result<Consumed> invalid() {

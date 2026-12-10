@@ -18,6 +18,7 @@ public record StepUpAudit(String tenantId, String auditId, String challengeId, S
         LOCKED,
         EXPIRED,
         CONSUMED,
-        CONSUME_REFUSED
+        CONSUME_REFUSED,
+        CUSTOMER_LOCKED
     }
 }

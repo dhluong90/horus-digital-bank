@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.horus.bap.iam.config.SimulatorGuard;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Clock;
 import java.time.Duration;
@@ -17,6 +18,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +35,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -47,8 +54,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
     "spring.kafka.admin.auto-create=false",
     "horus.iam.step-up.simulated.code=246810",
     "horus.iam.step-up.max-attempts=3",
-    "horus.iam.step-up.max-challenges-per-window=4"
+    "horus.iam.step-up.max-challenges-per-window=4",
+    "horus.iam.step-up.binding-key=test-binding-key-test-binding-key-0001"
 })
+@ActiveProfiles(SimulatorGuard.PROFILE)
 @AutoConfigureMockMvc
 class StepUpApiTest {
 
@@ -226,20 +235,21 @@ class StepUpApiTest {
     }
 
     @Test
-    void aVerifyReplayGivesAFreshTokenAndRetiresTheFirst() throws Exception {
+    void aVerifyReplayMintsNoTokenWithoutAProof() throws Exception {
         String challengeId = challenge("C-2006", PAYEE);
         String verifyKey = key();
         String first = verify("C-2006", challengeId, verifyKey);
-        String second = verify("C-2006", challengeId, verifyKey);
-        assertThat(second).isNotEqualTo(first);
 
-        call("C-2006", "/api/v1/step-ups/" + challengeId + "/verify", "{\"proof\":\"" + CODE + "\"}", key())
+        call("C-2006", "/api/v1/step-ups/" + challengeId + "/verify", "{\"proof\":\"" + CODE + "\"}", verifyKey)
             .andExpect(status().isConflict())
-            .andExpect(jsonPath("$.code").value("STEP_UP_ALREADY_VERIFIED"));
+            .andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.code").value("STEP_UP_ALREADY_VERIFIED"))
+            .andExpect(jsonPath("$.stepUpToken").doesNotExist());
+        call("C-2006", "/api/v1/step-ups/" + challengeId + "/verify", "{\"proof\":\"000000\"}", key())
+            .andExpect(status().isConflict());
         call("C-2006", "/api/v1/step-ups/consume", "{\"stepUpToken\":\"" + first + "\"," + PAYEE_CONSUME + "}", key())
-            .andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
-        call("C-2006", "/api/v1/step-ups/consume", "{\"stepUpToken\":\"" + second + "\"," + PAYEE_CONSUME + "}", key())
             .andExpect(status().isOk());
+        assertThat(outcomes(challengeId)).containsExactly("ISSUED", "VERIFIED", "CONSUMED");
     }
 
     @Test
@@ -279,6 +289,78 @@ class StepUpApiTest {
         mvc.perform(post("/api/v1/step-ups").contentType(MediaType.APPLICATION_JSON).content(PAYEE).header("Idempotency-Key", key())
                 .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.read"))))
             .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void theChannelBffTokenCannotConsume() throws Exception {
+        String challengeId = challenge("C-2011", PAYEE);
+        String token = verify("C-2011", challengeId, key());
+        mvc.perform(post("/api/v1/step-ups/consume").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"stepUpToken\":\"" + token + "\"," + PAYEE_CONSUME + "}")
+                .header("Idempotency-Key", key()).header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-2011")
+                .with(bff()))
+            .andExpect(status().isForbidden());
+        call("C-2011", "/api/v1/step-ups/consume", "{\"stepUpToken\":\"" + token + "\"," + PAYEE_CONSUME + "}", key())
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void twentyParallelStartsGiveExactlyTheFourAllowed() throws Exception {
+        List<Integer> statuses = parallel(20, i -> call("C-2012", "/api/v1/step-ups", PAYEE, key()).andReturn().getResponse().getStatus());
+        assertThat(statuses.stream().filter(s -> s == 201).count()).isEqualTo(4);
+        assertThat(statuses.stream().filter(s -> s == 429).count()).isEqualTo(16);
+        assertThat(jdbc.sql("SELECT count(*) FROM iam_step_up_challenge WHERE tenant_id = 'bank-a' AND party_id = 'C-2012'")
+            .query(Long.class).single()).isEqualTo(4);
+    }
+
+    @Test
+    void parallelWrongProofsNeverExceedTheAttemptBudget() throws Exception {
+        String challengeId = challenge("C-2013", PAYEE);
+        List<String> codes = parallel(12, i -> JsonPath.read(call("C-2013", "/api/v1/step-ups/" + challengeId + "/verify",
+            "{\"proof\":\"00000" + (i % 10) + "\"}", key()).andReturn().getResponse().getContentAsString(), "$.code"));
+        assertThat(codes.stream().filter("STEP_UP_PROOF_INVALID"::equals).count()).isEqualTo(2);
+        assertThat(codes.stream().filter("STEP_UP_LOCKED"::equals).count()).isEqualTo(10);
+        assertThat(jdbc.sql("SELECT attempts FROM iam_step_up_challenge WHERE tenant_id = 'bank-a' AND challenge_id = ?")
+            .param(challengeId).query(Integer.class).single()).isEqualTo(3);
+        assertThat(outcomes(challengeId)).containsExactly("ISSUED", "VERIFY_FAILED", "VERIFY_FAILED", "LOCKED");
+    }
+
+    @Test
+    void parallelRightProofsMintOneTokenAndParallelUsesConsumeItOnce() throws Exception {
+        String challengeId = challenge("C-2014", PAYEE);
+        List<Integer> verifies = parallel(10, i -> call("C-2014", "/api/v1/step-ups/" + challengeId + "/verify",
+            "{\"proof\":\"" + CODE + "\"}", key()).andReturn().getResponse().getStatus());
+        assertThat(verifies.stream().filter(s -> s == 200).count()).isEqualTo(1);
+        assertThat(verifies.stream().filter(s -> s == 409).count()).isEqualTo(9);
+
+        String other = challenge("C-2015", PAYEE);
+        String token = verify("C-2015", other, key());
+        String body = "{\"stepUpToken\":\"" + token + "\"," + PAYEE_CONSUME + "}";
+        List<Integer> uses = parallel(10, i -> call("C-2015", "/api/v1/step-ups/consume", body, key()).andReturn().getResponse().getStatus());
+        assertThat(uses.stream().filter(s -> s == 200).count()).isEqualTo(1);
+        assertThat(uses.stream().filter(s -> s == 422).count()).isEqualTo(9);
+        assertThat(outcomes(other).stream().filter("CONSUMED"::equals).count()).isEqualTo(1);
+    }
+
+    @Test
+    void aCustomerWithThreeLockedChallengesCannotStartAFourth() throws Exception {
+        for (int c = 0; c < 3; c++) {
+            String challengeId = challenge("C-2016", PAYEE);
+            for (int i = 0; i < 3; i++) {
+                call("C-2016", "/api/v1/step-ups/" + challengeId + "/verify", "{\"proof\":\"000000\"}", key());
+            }
+        }
+        call("C-2016", "/api/v1/step-ups", PAYEE, key())
+            .andExpect(status().isLocked())
+            .andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.code").value("STEP_UP_CUSTOMER_LOCKED"));
+        assertThat(jdbc.sql("SELECT count(*) FROM iam_step_up_audit WHERE tenant_id = 'bank-a' AND party_id = 'C-2016' "
+            + "AND outcome = 'CUSTOMER_LOCKED'").query(Long.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM iam_outbox WHERE event_key = 'bank-a:C-2016' AND event_type = 'iam.step-up.refused.v1'")
+            .query(Long.class).single()).isEqualTo(1);
+
+        clock.advance(Duration.ofHours(24).plusSeconds(1));
+        challenge("C-2016", PAYEE);
     }
 
     @Test
@@ -326,14 +408,52 @@ class StepUpApiTest {
         return JsonPath.read(json, "$.stepUpToken");
     }
 
+    /** The channel BFF starts and verifies; the acting service (payments-svc) consumes with its own scope. */
     private ResultActions call(String party, String path, String body, String key) throws Exception {
         MockHttpServletRequestBuilder req = post(path).contentType(MediaType.APPLICATION_JSON).content(body)
             .header("Idempotency-Key", key)
             .header("X-Tenant-Id", "bank-a")
             .header("X-Customer-Id", party)
-            .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payments-bff-svc"))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.write"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf")));
+            .with(path.endsWith("/consume") ? actingService() : bff());
         return mvc.perform(req);
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor bff() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payments-bff-svc"))
+            .authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.write"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+    }
+
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor actingService() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payments-svc"))
+            .authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.step-up.consume"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+    }
+
+    interface Call<T> {
+        T run(int i) throws Exception;
+    }
+
+    /** Runs n calls released together, so they race on the same customer, challenge or token. */
+    private static <T> List<T> parallel(int n, Call<T> call) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<T>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                int index = i;
+                futures.add(pool.submit((Callable<T>) () -> {
+                    start.await();
+                    return call.run(index);
+                }));
+            }
+            start.countDown();
+            List<T> out = new java.util.ArrayList<>();
+            for (Future<T> f : futures) {
+                out.add(f.get());
+            }
+            return out;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private List<String> outcomes(String challengeId) {

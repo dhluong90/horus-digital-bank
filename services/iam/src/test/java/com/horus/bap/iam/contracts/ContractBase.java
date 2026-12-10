@@ -5,6 +5,8 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import io.restassured.module.mockmvc.RestAssuredMockMvc;
+import com.horus.bap.iam.adapter.out.crypto.HmacStepUpHasher;
+import com.horus.bap.iam.config.SimulatorGuard;
 import com.horus.bap.iam.domain.model.StepUpBinding;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +17,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -25,9 +28,13 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(properties = {
         "horus.events.relay-enabled=false",
         "spring.kafka.admin.fail-fast=false",
-        "spring.kafka.admin.auto-create=false"
+        "spring.kafka.admin.auto-create=false",
+        "horus.iam.step-up.binding-key=" + ContractBase.BINDING_KEY
 })
+@ActiveProfiles(SimulatorGuard.PROFILE)
 public abstract class ContractBase {
+
+    static final String BINDING_KEY = "test-binding-key-test-binding-key-0001";
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
 
@@ -61,7 +68,8 @@ public abstract class ContractBase {
 
     /** A verified, unused step-up of Satish for adding Rohan's DBS account, reset before every contract test. */
     void seedVerifiedStepUp() {
-        String bindingHash = new StepUpBinding("PAYEE_ADD", Map.of("payeeType", "ACCOUNT", "payeeRef", "DBSSSGSG:0123456789")).hash(CHALLENGE);
+        String bindingHash = new HmacStepUpHasher(BINDING_KEY).hash(
+                new StepUpBinding("PAYEE_ADD", Map.of("payeeType", "ACCOUNT", "payeeRef", "DBSSSGSG:0123456789")).canonical(CHALLENGE));
         jdbc.sql("DELETE FROM iam_step_up_challenge WHERE tenant_id = 'bank-a' AND challenge_id = ?").param(CHALLENGE).update();
         jdbc.sql("""
                 INSERT INTO iam_step_up_challenge (tenant_id, challenge_id, party_id, action, method, binding_hash, status, attempts,
@@ -75,7 +83,7 @@ public abstract class ContractBase {
     void givenState() {
         seedVerifiedStepUp();
         var service = jwt().jwt(j -> j.claim("tenant_id", "bank-a"))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.read"), new SimpleGrantedAuthority("SCOPE_svc:iam.write"),
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.read"), new SimpleGrantedAuthority("SCOPE_svc:iam.step-up.consume"),
                         new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
         var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
                 .defaultRequest(get("/").with(service)).build();

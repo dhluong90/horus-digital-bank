@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.adapter.out.iam;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
@@ -28,12 +29,14 @@ class RestIamStepUpTest {
             new ServiceTokenProvider("", "payments-bff-svc", null, RestClient.builder(), Clock.systemUTC()));
 
     @Test
-    void sendsTheCustomerInTheOnBehalfHeadersAndReadsTheChallenge() {
+    void sendsTheCustomerInTheOnBehalfHeadersTheDisplayAndReadsTheChallenge() {
         server.expect(requestTo("http://iam/api/v1/step-ups"))
                 .andExpect(header("X-Tenant-Id", "bank-a")).andExpect(header("X-Customer-Id", "C-1001")).andExpect(header("Idempotency-Key", "k-1"))
+                .andExpect(jsonPath("$.display.payee").value("DBSSSGSG ****6789")).andExpect(jsonPath("$.display.amount").doesNotExist())
                 .andRespond(withSuccess("{\"challengeId\":\"sup_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"action\":\"PAYEE_ADD\",\"method\":\"PASSKEY\","
                         + "\"status\":\"PENDING\",\"expiresAt\":\"2026-12-10T09:03:00Z\",\"attemptsRemaining\":5}", MediaType.APPLICATION_JSON));
-        var issued = iam.challenge("bank-a", "C-1001", "k-1", "PAYEE_ADD", "PASSKEY", Map.of("payeeRef", "DBSSSGSG:0123456789"));
+        var issued = iam.challenge("bank-a", "C-1001", "k-1", "PAYEE_ADD", "PASSKEY", Map.of("payeeRef", "DBSSSGSG:0123456789"),
+                new StepUpGateway.Display(null, null, "DBSSSGSG ****6789"));
         assertThat(issued.challenge().attemptsRemaining()).isEqualTo(5);
         assertThat(issued.replay()).isFalse();
     }
@@ -53,11 +56,11 @@ class RestIamStepUpTest {
     @Test
     void aServerErrorOrARefusedServiceTokenIsUnavailable() {
         server.expect(requestTo("http://iam/api/v1/step-ups")).andRespond(withServerError());
-        assertThatThrownBy(() -> iam.challenge("bank-a", "C-1001", "k-3", "PAYEE_ADD", null, Map.of("a", "1")))
+        assertThatThrownBy(() -> iam.challenge("bank-a", "C-1001", "k-3", "PAYEE_ADD", null, Map.of("a", "1"), StepUpGateway.Display.NONE))
                 .isInstanceOf(StepUpGateway.Unavailable.class);
         server.reset();
         server.expect(requestTo("http://iam/api/v1/step-ups")).andRespond(withStatus(HttpStatus.FORBIDDEN));
-        assertThatThrownBy(() -> iam.challenge("bank-a", "C-1001", "k-4", "PAYEE_ADD", null, Map.of("a", "1")))
+        assertThatThrownBy(() -> iam.challenge("bank-a", "C-1001", "k-4", "PAYEE_ADD", null, Map.of("a", "1"), StepUpGateway.Display.NONE))
                 .isInstanceOf(StepUpGateway.Unavailable.class);
     }
 }
