@@ -90,6 +90,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
   /core/v1/simulator/accounts/{accountId}:
+    get:
+      operationId: viewCoreAccount
+      tags: [simulator]
+      summary: Read an account for the simulated hub's funds check
+      description: |
+        The simulated hub, when linked (`acl.payment-hub.simulated.core-link.enabled`, #348), reads the available balance
+        here before it acknowledges a submission. It is not the `/core/v1` product read, whose only caller is `payments`.
+      security:
+        - oidc: [svc:core-acl.simulate]
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountView'
+        '404':
+          description: No such account.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
     put:
       operationId: setCoreAccount
       tags: [simulator]
@@ -131,6 +159,62 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /core/v1/simulator/accounts/{accountId}/bookings:
+    post:
+      operationId: bookCoreEntry
+      tags: [simulator]
+      summary: Book a debit or credit the simulated hub settled
+      description: |
+        Used by the linked simulated hub (#348): a payment that reaches ACSC is booked as a DEBIT with the hub reference,
+        a return as a CREDIT with the return reference, an inbound credit as a CREDIT with its hub reference. Booked once
+        per `reference` and tenant: a replay with the same body changes nothing and answers 200 with `replayed: true`; the
+        same reference with another body is 409. A DEBIT that names an active `holdId` consumes the hold in the same step.
+        The funds check is the hub's, at submission; the booking itself does not refuse a debit for funds.
+      security:
+        - oidc: [svc:core-acl.simulate]
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+      responses:
+        '201':
+          description: Booked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '200':
+          description: Replay of the same reference and body; nothing booked again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '404':
+          description: No such account (CORE_ACCOUNT_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The reference was booked with another body (CORE_BOOKING_REFERENCE_CONFLICT).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: A bad field (VALIDATION_FAILED) or another currency than the account's (CORE_CURRENCY_MISMATCH).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /core/v1/simulator:
     get:
       operationId: describeCore
@@ -149,7 +233,7 @@ paths:
     post:
       operationId: resetCore
       tags: [simulator]
-      summary: Restore the seeded accounts and forget every hold of the tenant
+      summary: Restore the seeded accounts and forget every hold and booking of the tenant
       security:
         - oidc: [svc:core-acl.simulate]
       responses:
@@ -181,8 +265,94 @@ components:
           type: string
         detail:
           type: string
+        instance:
+          type: string
         correlationId:
           type: string
+        violations:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+    Amount:
+      type: object
+      required: [currency, amountMinor]
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+    AccountView:
+      type: object
+      required: [accountId, currency, status, restrictions, balanceMinor, availableMinor]
+      properties:
+        accountId:
+          type: string
+        currency:
+          type: string
+        status:
+          type: string
+          enum: [ACTIVE, DORMANT, RESTRICTED, CLOSED]
+        restrictions:
+          type: array
+          items:
+            type: string
+        balanceMinor:
+          type: integer
+          format: int64
+        availableMinor:
+          type: integer
+          format: int64
+          description: Balance less active holds and liens.
+    BookingRequest:
+      type: object
+      required: [reference, direction, amount]
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The hub reference of the settled payment, or the return or inbound credit reference.
+        direction:
+          type: string
+          enum: [DEBIT, CREDIT]
+        amount:
+          $ref: '#/components/schemas/Amount'
+        holdId:
+          type: string
+          description: DEBIT only; the channel hold the hub consumes with this debit.
+    Booking:
+      type: object
+      required: [reference, accountId, direction, amount, replayed, balanceMinor, availableMinor]
+      properties:
+        reference:
+          type: string
+        accountId:
+          type: string
+        direction:
+          type: string
+          enum: [DEBIT, CREDIT]
+        amount:
+          $ref: '#/components/schemas/Amount'
+        holdId:
+          type: string
+        replayed:
+          type: boolean
+        balanceMinor:
+          type: integer
+          format: int64
+        availableMinor:
+          type: integer
+          format: int64
     Description:
       type: object
       required: [core]

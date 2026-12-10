@@ -22,12 +22,13 @@ import org.springframework.validation.annotation.Validated;
  * @param proxyLookupTtl    how long a proxy lookup id stays valid
  * @param zone              the bank's time zone, for business dates and hub references
  * @param proxies           the seeded PayNow directory
+ * @param coreLink          share one set of books with the simulated core (#348); off unless a test or the demo turns it on
  */
 @Validated
 @ConfigurationProperties("acl.payment-hub.simulated")
 public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold,
                                      Duration stepDelay, Duration lateDelay, Duration recallDelay, Duration proxyLookupTtl,
-                                     ZoneId zone, @Valid List<Proxy> proxies) {
+                                     ZoneId zone, @Valid List<Proxy> proxies, @Valid CoreLink coreLink) {
 
     public SimulatedHubProperties {
         statusPush = statusPush == null || statusPush;
@@ -39,6 +40,27 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
         proxyLookupTtl = proxyLookupTtl == null ? Duration.ofMinutes(5) : proxyLookupTtl;
         zone = zone == null ? ZoneId.of("Asia/Singapore") : zone;
         proxies = proxies == null ? List.of() : List.copyOf(proxies);
+        coreLink = coreLink == null ? new CoreLink(false, null, null, null, null, null) : coreLink;
+    }
+
+    /**
+     * The link to the simulated core (#348): the hub checks the debtor's available balance there on submit (pattern A),
+     * books a settled payment as a debit and a return or inbound credit as a credit, through the core simulator's control
+     * API. Simulator-only; no bank profile sets it.
+     *
+     * @param enabled      turn the link on; false (the default) leaves the hub with no funds check and no booking
+     * @param baseUrl      the base URL of {@code core-acl}, for example http://localhost:8091
+     * @param timeout      connect and read timeout of each call to the core simulator
+     * @param tokenUri     the token endpoint for the hub's service token; blank when the mesh authenticates calls itself
+     * @param clientId     the service client; it needs {@code svc:core-acl.simulate} (and {@code svc:on-behalf} with
+     *                     {@code allowed_tenants} for more than one tenant)
+     * @param clientSecret the client secret, only from the environment ({@code ACL_SIMULATOR_CORE_LINK_CLIENT_SECRET})
+     */
+    public record CoreLink(boolean enabled, String baseUrl, Duration timeout, String tokenUri, String clientId, String clientSecret) {
+
+        public CoreLink {
+            timeout = timeout == null ? Duration.ofSeconds(2) : timeout;
+        }
     }
 
     /**

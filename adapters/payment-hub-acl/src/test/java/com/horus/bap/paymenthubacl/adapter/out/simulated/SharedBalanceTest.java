@@ -1,0 +1,211 @@
+package com.horus.bap.paymenthubacl.adapter.out.simulated;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymenthubacl.application.port.in.HubInbound;
+import com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl.Script;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Acknowledged;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Rejected;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.SubmitOutcome;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Unavailable;
+import com.horus.bap.paymenthubacl.domain.model.HubMessage;
+import com.horus.bap.paymenthubacl.domain.model.HubStatus;
+import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
+import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
+import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The simulated hub and the simulated core share one balance (#348). The core here is an in-memory stand-in for the core
+ * simulator's control API that, like it, books each reference once; the HTTP side is {@link RestSimulatedCoreLinkTest}.
+ * Satish's account 100-200001-1 holds SGD 5,000.00, as in the demo core's seed.
+ */
+class SharedBalanceTest {
+
+    static final String TENANT = "bank-a";
+    static final String SATISH = "100-200001-1";
+    static final Duration WAIT = Duration.ofSeconds(5);
+
+    final Books books = new Books();
+    final List<HubMessage> pushed = new CopyOnWriteArrayList<>();
+    final SimulatedHub hub = new SimulatedHub(props(), inbound(), Clock.systemUTC(), books);
+
+    @AfterEach
+    void stop() {
+        hub.close();
+    }
+
+    static SimulatedHubProperties props() {
+        return new SimulatedHubProperties(false, null, null, null, Duration.ofMillis(20), Duration.ofMillis(200),
+                Duration.ofMillis(20), null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null));
+    }
+
+    java.util.function.Supplier<HubInbound> inbound() {
+        HubInbound in = new HubInbound() {
+            @Override
+            public boolean receive(String tenantId, HubMessage message) {
+                pushed.add(message);
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, RecallAnswer answer) {
+                return true;
+            }
+        };
+        return () -> in;
+    }
+
+    static PaymentInstruction pay(String e2e, long minor, String holdReference) {
+        return new PaymentInstruction("pmt_" + e2e, e2e, null, ServiceLevel.INSTANT, Money.ofMinor("SGD", minor), null,
+                Instant.now().plusSeconds(30), SATISH, "Satish Kumar",
+                new PaymentInstruction.Creditor("ACCOUNT", "200-100777-3", "DBSSSGSG", null, null, null, "Tan Mei Ling"),
+                "Dinner", null, holdReference);
+    }
+
+    void script(String e2e, String scenario, List<String> sequence) {
+        hub.script(TENANT, new Script(e2e, scenario, null, Duration.ofMillis(20), sequence, null));
+    }
+
+    boolean pushedStatus(String e2e, HubStatus status) {
+        return pushed.stream().anyMatch(m -> m.endToEndId().equals(e2e) && m.status() == status);
+    }
+
+    @Test
+    void aTransferAboveTheAvailableBalanceIsRefusedWithAm04AndNothingIsBooked() {
+        books.earmarkedMinor = 100_000; // SGD 1,000.00 held or locked: available SGD 4,000.00
+        SubmitOutcome out = hub.submit(TENANT, pay("E2E-REFUSE-1", 450_000, null));
+
+        assertThat(out).isEqualTo(new Rejected("AM04", null));
+        assertThat(hub.status(TENANT, "E2E-REFUSE-1")).isEmpty();
+        assertThat(hub.submit(TENANT, pay("E2E-REFUSE-2", 400_000, null))).isInstanceOf(Acknowledged.class);
+    }
+
+    @Test
+    void aBlockedAccountIsRefusedWithAc06AndAnUnreachableCoreAnswersUnavailable() {
+        books.status = "RESTRICTED";
+        assertThat(hub.submit(TENANT, pay("E2E-BLOCK-1", 12_000, null))).isEqualTo(new Rejected("AC06", null));
+        books.status = "ACTIVE";
+        books.reachable = false;
+        assertThat(hub.submit(TENANT, pay("E2E-DOWN-1", 12_000, null))).isInstanceOf(Unavailable.class);
+    }
+
+    @Test
+    void aSettledPaymentDebitsTheCoreOnceEvenWhenEveryStatusIsSentTwice() {
+        script("E2E-DUP-1", "DUPLICATE_STATUS", null);
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, pay("E2E-DUP-1", 12_000, null));
+
+        await().atMost(WAIT).until(() -> pushed.stream().filter(m -> m.status() == HubStatus.ACSC).count() == 2);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000");
+        assertThat(books.balanceMinor).isEqualTo(488_000);
+    }
+
+    @Test
+    void aSecondSettledStatusAfterTheFirstNeverDebitsAgain() {
+        script("E2E-TWICE-1", "SETTLE", List.of("ACCP", "ACSC", "ACSC"));
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, pay("E2E-TWICE-1", 12_000, null));
+
+        await().atMost(WAIT).until(() -> pushed.stream().filter(m -> m.status() == HubStatus.ACSC).count() == 2);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000");
+    }
+
+    @Test
+    void aReturnAfterSettlementCreditsTheMoneyBackOnce() {
+        script("E2E-RTN-1", "RETURN_AFTER_SETTLEMENT", null);
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, pay("E2E-RTN-1", 12_000, null));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-RTN-1", HubStatus.RETURNED));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000",
+                "CREDIT RTN-" + ack.hubReference() + " 12000");
+        assertThat(books.balanceMinor).isEqualTo(500_000);
+    }
+
+    @Test
+    void aRejectedPaymentIsNeverBooked() {
+        script("E2E-RJCT-1", "REJECT_AFTER_ACCEPT", null);
+        hub.submit(TENANT, pay("E2E-RJCT-1", 12_000, null));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-RJCT-1", HubStatus.RJCT));
+        assertThat(books.calls).isEmpty();
+    }
+
+    @Test
+    void aChannelHoldCoversTheFundsCheckAndTheSettledDebitConsumesIt() {
+        books.earmarkedMinor = 500_000; // the channel hold took all of it; the hub does not check again (pattern B)
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, pay("E2E-HOLD-1", 12_000, "HLD-000001"));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-HOLD-1", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000 hold HLD-000001");
+    }
+
+    @Test
+    void aFailedBookingIsRetriedAndStillBooksOnce() {
+        books.failNext = 2;
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, pay("E2E-RETRY-1", 12_000, null));
+
+        await().atMost(WAIT).until(() -> books.calls.size() == 1);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000");
+    }
+
+    @Test
+    void theLinkIsOffByDefault() {
+        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null);
+        assertThat(defaults.controlEnabled()).isFalse();
+        assertThat(defaults.coreLink().enabled()).isFalse();
+    }
+
+    /** The core's books for one account, booking each reference once like the core simulator. */
+    static final class Books implements SimulatedCoreLink {
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        final Map<String, String> booked = new HashMap<>();
+        volatile long balanceMinor = 500_000;
+        volatile long earmarkedMinor;
+        volatile String status = "ACTIVE";
+        volatile boolean reachable = true;
+        volatile int failNext;
+
+        @Override
+        public FundsCheck checkFunds(String tenantId, String accountId, Money amount) {
+            if (!reachable) {
+                return new CoreUnreachable("down");
+            }
+            if (!"ACTIVE".equals(status)) {
+                return new Blocked(status);
+            }
+            long available = balanceMinor - earmarkedMinor;
+            return available < amount.minorUnits() ? new Insufficient(available) : new Sufficient();
+        }
+
+        @Override
+        public synchronized void debit(String tenantId, String accountId, Money amount, String reference, String holdId) {
+            book(reference, "DEBIT " + reference + " " + amount.minorUnits() + (holdId == null ? "" : " hold " + holdId),
+                    -amount.minorUnits());
+        }
+
+        @Override
+        public synchronized void credit(String tenantId, String accountId, Money amount, String reference) {
+            book(reference, "CREDIT " + reference + " " + amount.minorUnits(), amount.minorUnits());
+        }
+
+        private void book(String reference, String call, long delta) {
+            if (failNext > 0) {
+                failNext--;
+                throw new IllegalStateException("core-acl answered 503");
+            }
+            if (booked.putIfAbsent(reference, call) == null) {
+                calls.add(call);
+                balanceMinor += delta;
+            }
+        }
+    }
+}

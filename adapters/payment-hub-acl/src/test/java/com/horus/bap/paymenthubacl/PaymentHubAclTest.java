@@ -30,6 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,6 +50,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
         "acl.payment-hub.simulated.control-enabled=true", "acl.payment-hub.simulated.step-delay=100ms",
         "acl.payment-hub.simulated.late-delay=1500ms", "acl.payment-hub.simulated.recall-delay=200ms"})
 @AutoConfigureMockMvc
+@ActiveProfiles("simulator")
 class PaymentHubAclTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
