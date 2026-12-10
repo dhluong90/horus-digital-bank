@@ -51,7 +51,7 @@ class CustomerRoutesApiTest {
     static final String SPEC = "api/openapi.yaml";
     static final String PXL = "pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
     static final String PMT = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
-    static final String E = "acc_01JZ0000000000000000000001";
+    static final String E = "100-200001-1";
     static final String LOOKUP = "{\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6587654321\"}";
     static final String OTHER_BANK = "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"" + E
             + "\",\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},"
@@ -223,7 +223,7 @@ class CustomerRoutesApiTest {
     @Test
     void anAccountPaymentWithoutACreditorOrWithBothFormsIsRefusedBeforeAnyCall() throws Exception {
         String none = OTHER_BANK.replaceAll("\"creditorAccount\":\\{[^}]*\\},", "");
-        String both = OTHER_BANK.replace("\"creditorAccount\"", "\"toAccountId\":\"acc_01JZ0000000000000000000002\",\"creditorAccount\"");
+        String both = OTHER_BANK.replace("\"creditorAccount\"", "\"toAccountId\":\"100-200002-9\",\"creditorAccount\"");
         for (String body : List.of(none, both)) {
             mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "k11").contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
