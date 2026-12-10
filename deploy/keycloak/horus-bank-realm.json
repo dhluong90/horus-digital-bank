@@ -627,7 +627,8 @@
         "roles",
         "svc:payment.start",
         "svc:payment.read",
-        "svc:on-behalf"
+        "svc:on-behalf",
+        "svc:iam.write"
       ],
       "optionalClientScopes": []
     },

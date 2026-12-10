@@ -44,3 +44,12 @@ horus:
     source: iam
     outbox-table: iam_outbox
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
+  iam:
+    step-up:
+      # When step-up is needed is decided by the acting service's rule sets; these only shape the check itself.
+      challenge-ttl: ${IAM_STEP_UP_CHALLENGE_TTL:3m}
+      token-ttl: ${IAM_STEP_UP_TOKEN_TTL:2m}
+      max-attempts: ${IAM_STEP_UP_MAX_ATTEMPTS:5}
+      simulated:
+        # Demo only. Blank refuses every proof. Set it from the environment, never in this file.
+        code: ${IAM_STEP_UP_SIMULATED_CODE:}

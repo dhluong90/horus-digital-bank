@@ -5,6 +5,7 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 - `POST /v1/payments` answers 202, also on an idempotent replay (with `Idempotency-Replayed: true`).
 - `GET /v1/payments/{id}` polls; `Retry-After` while PENDING.
 - `GET /v1/payments/stream` is server-sent events (`payment.status`), fed by the topic `payments.events.v1`. Each instance reads with its own consumer group from the latest offset and sends only the caller's finished payments.
+- `POST /v1/payments/step-ups` and `POST /v1/payments/step-ups/{challengeId}/verify` back the "Confirm it's you" sheet. They forward to iam with the same service token; iam's codes pass through and an iam outage answers 503 `SERVICE_UNAVAILABLE`. The server decides when step-up is needed; the app only shows it.
 - The session cookie is read from Redis (`sess:*`, written by customer-bff) and turned into the stored access token; the tenant comes from the token.
 
 ## Environment
@@ -13,9 +14,10 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 |---|---|---|
 | `PORT` | 8085 | HTTP port |
 | `PAYMENT_PROCESS_URL` | http://localhost:8081 | payment-process |
+| `IAM_URL` | http://localhost:8087 | iam, for customer step-up; `payments-bff-svc` needs `svc:iam.write` |
 | `REDIS_HOST`, `REDIS_PORT` | localhost, 6379 | session store (read only) |
 | `KAFKA_BOOTSTRAP` | localhost:9092 | order events |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | local Keycloak | token validation |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payments-bff`, `customer-pwa,customer-bff` | customer tokens only; a service token is refused |
-| `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payments-bff-svc`, empty | client-credentials sign-in for the call to payment-process |
+| `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payments-bff-svc`, empty | client-credentials sign-in for the calls to payment-process and iam |
 | `SESSION_COOKIE_NAME` | hb_session | cookie name |
