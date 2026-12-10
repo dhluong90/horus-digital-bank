@@ -122,6 +122,16 @@ class CustomerApiTest {
                 new SimpleGrantedAuthority("SCOPE_svc:customer.read"));
     }
 
+    /** customer-bff's service token acting for {@code customer} through {@code X-Customer-Id} (svc:on-behalf). */
+    static RequestPostProcessor bffFor(String tenant, String customer) {
+        RequestPostProcessor token = jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:customer.read"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+        return request -> {
+            request.addHeader("X-Customer-Id", customer);
+            return token.postProcessRequest(request);
+        };
+    }
+
     @Test
     void returnsPartyStatusKycStateAndSegmentForSeededParty() throws Exception {
         mvc.perform(get("/api/v1/parties/C-1001/payment-facts").with(reader("bank-a")))
@@ -193,16 +203,31 @@ class CustomerApiTest {
 
     @Test
     void listsThePartysLinkedAccountsInTheTenantOfTheTokenOnly() throws Exception {
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-a")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(bffFor("bank-a", "C-1001")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].accountId").value("100-200001-1"))
                 .andExpect(jsonPath("$.data[1].accountId").value("100-200002-9"))
                 .andExpect(jsonPath("$.data[0].linked").value(true));
 
-        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-b")))
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(bffFor("bank-b", "C-1001")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void anotherPartysAccountListIsRefusedAndSoIsACallerActingForNoCustomer() throws Exception {
+        // Satish's session (C-1001) asks for the Restricted Party's list (C-1003).
+        mvc.perform(get("/api/v1/parties/C-1003/account-relationships").with(bffFor("bank-a", "C-1001")))
+                .andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("CUSTOMER_MISMATCH"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+        // A service token with the read scope but no customer context: fail closed.
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-a")))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CUSTOMER_MISSING"));
+        // X-Customer-Id without svc:on-behalf is ignored, so it cannot name a customer either.
+        mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-a")).header("X-Customer-Id", "C-1001"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CUSTOMER_MISSING"));
     }
 
     @Test
