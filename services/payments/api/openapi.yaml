@@ -1831,9 +1831,11 @@ paths:
       summary: Read the balances of a customer's core accounts
       description: Balance and available balance of up to 50 core accounts, read from the bank's core through core-acl on every call in the
         caller's tenant (D-098). Nothing is stored. An id the core does not know, or whose owner is not `customerId`, is left out of the
-        reply without saying why, so the reply never tells one customer about another's account. When the caller names the customer it
-        acts for (`X-Customer-Id` with `svc:on-behalf`), `customerId` must be that customer. A core that does not answer is
-        `503 CORE_UNAVAILABLE` and no balance is returned, never a stale one. Read only; called by `customer-bff`.
+        reply without saying why, so the reply never tells one customer about another's account. The caller must act for a customer
+        (`X-Customer-Id` with `svc:on-behalf`, or a token `customer_id`) and `customerId` must be that customer. No customer context
+        is `403 CUSTOMER_MISSING`, a different customer is `403 CUSTOMER_MISMATCH`. A core that does not answer, or does not answer
+        every id within the query deadline (`BALANCES_DEADLINE`, default 5 s), is `503 CORE_UNAVAILABLE` and no balance is returned,
+        never a partial or stale list, and the problem does not say which ids were slow. Read only; called by `customer-bff`.
       x-horus-query: true
       security:
       - oidc:
@@ -1884,6 +1886,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - CUSTOMER_MISSING
       - CUSTOMER_MISMATCH
       - CORE_UNAVAILABLE
   /api/v1/billers:
@@ -2956,7 +2959,8 @@ components:
         asOf:
           type: string
           format: date-time
-          description: When payments read the balance from the core (UTC).
+          description: When payments read the balance from the core, taken from the payments service clock (UTC), not a time
+            the core reports. It says how fresh this reply is, not when the core last posted to the account.
     AccountBalanceList:
       type: object
       required:

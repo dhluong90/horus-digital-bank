@@ -26,6 +26,8 @@ import com.horus.bap.payments.application.service.OrderV2Service;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -96,6 +98,17 @@ class PaymentsV2Config {
                 aclTokenProvider, clock);
     }
 
+    /**
+     * The bounded pool the balances query reads the core on; its size caps the core reads in flight on this replica. Held in
+     * its own type, not as an {@code Executor} bean, so Spring Boot's application task executor stays in place.
+     */
+    record BalanceReads(ExecutorService pool) implements AutoCloseable {
+        @Override
+        public void close() {
+            pool.shutdownNow();
+        }
+    }
+
     @Bean
     @ConditionalOnMissingBean
     CustomerStepUp customerStepUp(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
@@ -104,8 +117,14 @@ class PaymentsV2Config {
     }
 
     @Bean
-    AccountBalancesUseCase accountBalancesUseCase(CoreAccounts core) {
-        return new AccountBalancesService(core);
+    BalanceReads balanceReads(PaymentsV2Properties p) {
+        return new BalanceReads(Executors.newFixedThreadPool(p.balances().coreConcurrency(),
+                Thread.ofPlatform().name("core-balance-read-", 0).daemon(true).factory()));
+    }
+
+    @Bean
+    AccountBalancesUseCase accountBalancesUseCase(CoreAccounts core, BalanceReads balanceReads, PaymentsV2Properties p) {
+        return new AccountBalancesService(core, balanceReads.pool(), p.balances().deadline());
     }
 
     @Bean

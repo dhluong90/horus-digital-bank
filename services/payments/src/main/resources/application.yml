@@ -110,3 +110,8 @@ payments:
       consumer-enabled: ${HUB_EVENTS_CONSUMER_ENABLED:false}
       topic: ${HUB_EVENTS_TOPIC:payment-hub-acl.events.v1}
       group-id: ${HUB_EVENTS_GROUP_ID:payments}
+    balances:
+      # One deadline for the whole balances query (D-098, #407); past it the answer is 503 CORE_UNAVAILABLE.
+      deadline: ${BALANCES_DEADLINE:PT5S}
+      # Core reads in flight on one replica for all balances queries together.
+      core-concurrency: ${BALANCES_CORE_CONCURRENCY:8}

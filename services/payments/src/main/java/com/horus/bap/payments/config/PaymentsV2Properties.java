@@ -26,6 +26,7 @@ import org.springframework.validation.annotation.Validated;
  * @param stepUp        how an order signature is checked against the customer's step-up (#381, ADR-0010)
  * @param serviceAuth   the client-credentials sign-in of payments to the ACLs (client {@code payments-svc})
  * @param hubEvents     the consumer of payment-hub-acl events
+ * @param balances      the balances query for the customer app (D-098)
  */
 @Validated
 @ConfigurationProperties("payments.v2")
@@ -39,7 +40,8 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
                                    @Valid @NotNull @DefaultValue Endpoint iam,
                                    @Valid @NotNull @DefaultValue StepUp stepUp,
                                    @Valid @NotNull @DefaultValue ServiceAuth serviceAuth,
-                                   @Valid @NotNull @DefaultValue HubEvents hubEvents) {
+                                   @Valid @NotNull @DefaultValue HubEvents hubEvents,
+                                   @Valid @NotNull @DefaultValue Balances balances) {
 
     /**
      * @param serviceLevel the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
@@ -96,5 +98,14 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
     public record HubEvents(@DefaultValue("false") boolean consumerEnabled,
                             @NotBlank @DefaultValue("payment-hub-acl.events.v1") String topic,
                             @NotBlank @DefaultValue("payments") String groupId) {
+    }
+
+    /**
+     * @param deadline        the longest one balances query may take; when it passes, the query is 503 CORE_UNAVAILABLE
+     *                        with no balance and does not say which account ids were slow
+     * @param coreConcurrency the most per-id core reads in flight on one replica, shared by all balances queries
+     */
+    public record Balances(@NotNull @DefaultValue("PT5S") Duration deadline,
+                           @Min(1) @DefaultValue("8") int coreConcurrency) {
     }
 }
