@@ -35,12 +35,12 @@ public final class OrderV2ProcessSteps {
         @Override
         public AdapterResult execute(AdapterCall call) {
             try {
-                tenantId(call);
+                TenantGuard.of(call); // checked before any step work; the value is read again by the step itself
                 return body.apply(call);
-            } catch (TenantMismatchException e) {
+            } catch (TenantGuard.TenantMismatchException e) {
                 // Fail closed. The log names the step only: no tenant value, no payment data.
-                LOG.warn("Step " + name + " refused: a tenantId process variable disagrees with the token tenant");
-                return new AdapterResult.Failed("TENANT_MISMATCH", "tenantId variable disagrees with the authenticated tenant", false);
+                LOG.warn("Step " + name + " refused: " + e.getMessage());
+                return new AdapterResult.Failed(TenantGuard.ERROR_CODE, "the tenant of the step cannot be trusted", false);
             } catch (DownstreamUnavailableException e) {
                 return new AdapterResult.Failed("DOWNSTREAM_UNAVAILABLE", e.getMessage(), true);
             } catch (RestClientResponseException e) {
@@ -164,7 +164,7 @@ public final class OrderV2ProcessSteps {
             // The tenant is always the instance's, from the token that started it; no process variable can pick another
             // tenant's policy.
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("due", steps.hubTickDue(call.tenantId(), instant(in, "readAt"), isPending));
+            out.put("due", steps.hubTickDue(TenantGuard.of(call), instant(in, "readAt"), isPending));
             return HandlerResult.completed(out);
         });
     }
@@ -174,20 +174,8 @@ public final class OrderV2ProcessSteps {
         return new Local("case.echo", call -> HandlerResult.completed(new LinkedHashMap<>(call.inputs())));
     }
 
-    /** The tenant is the token's. A {@code tenantId} variable never selects it; one that disagrees fails the step. */
     private static String tenantId(AdapterCall call) {
-        String fromToken = call.tenantId();
-        String variable = text(call.inputs(), "tenantId");
-        if (variable != null && !variable.equals(fromToken)) {
-            throw new TenantMismatchException();
-        }
-        return fromToken;
-    }
-
-    private static final class TenantMismatchException extends RuntimeException {
-        TenantMismatchException() {
-            super("tenantId variable disagrees with the token tenant", null, false, false);
-        }
+        return TenantGuard.of(call);
     }
 
     private static String key(AdapterCall call, String step, String paymentId) {

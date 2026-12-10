@@ -49,11 +49,14 @@ class HubWaitStartupTest {
     }
 
     @Test
-    void theTickStepTakesTheTenantFromTheInstanceNeverFromAVariable() {
+    void theTickStepTakesTheTenantFromTheInstanceAndRefusesAVariableThatDisagrees() {
         OrderV2Steps steps = mock(OrderV2Steps.class);
         when(steps.hubTickDue(any(), any(), anyBoolean())).thenReturn(true);
         OrderV2ProcessSteps.hubTickDue(steps).handle(new ServiceCall("bank-a", "inst-1", "tick-due", "pmt_01", "att-1",
-                Map.of("tenantId", "bank-b", "pending", false)));
+                Map.of("tenantId", "bank-a", "pending", false)));
         verify(steps).hubTickDue(eq("bank-a"), any(), eq(false));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> OrderV2ProcessSteps.hubTickDue(steps).handle(
+                new ServiceCall("bank-a", "inst-1", "tick-due", "pmt_01", "att-1", Map.of("tenantId", "bank-b", "pending", false))))
+                .hasMessageNotContaining("bank-b");
     }
 }
