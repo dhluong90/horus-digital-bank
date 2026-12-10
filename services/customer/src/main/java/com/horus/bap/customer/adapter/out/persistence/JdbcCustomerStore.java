@@ -38,6 +38,14 @@ public class JdbcCustomerStore implements CustomerStore {
     }
 
     @Override
+    public List<AccountRelationship> accountRelationshipsOfParty(String tenantId, String partyId) {
+        return jdbc.sql("SELECT * FROM cus_account_relationship WHERE tenant_id = ? AND party_id = ? ORDER BY account_id")
+                .params(tenantId, partyId)
+                .query(JdbcCustomerStore::mapRelationship)
+                .list();
+    }
+
+    @Override
     public List<Payee> payeesOfParty(String tenantId, String partyId) {
         return jdbc.sql("SELECT * FROM cus_payee WHERE tenant_id = ? AND party_id = ? ORDER BY payee_id")
                 .params(tenantId, partyId)

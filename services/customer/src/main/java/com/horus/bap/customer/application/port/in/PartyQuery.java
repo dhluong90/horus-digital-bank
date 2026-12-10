@@ -11,6 +11,9 @@ public interface PartyQuery {
 
     AccountRelationship relationshipOf(String tenantId, String partyId, String accountId);
 
+    /** Every account linked to the party in this tenant, ordered by account id; empty when there is none. */
+    List<AccountRelationship> relationshipsOf(String tenantId, String partyId);
+
     List<Payee> payeesOf(String tenantId, String partyId);
 
     Payee payeeFacts(String tenantId, String payeeId);
