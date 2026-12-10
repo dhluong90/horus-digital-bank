@@ -35,7 +35,12 @@ public final class OrderV2ProcessSteps {
         @Override
         public AdapterResult execute(AdapterCall call) {
             try {
+                tenantId(call);
                 return body.apply(call);
+            } catch (TenantMismatchException e) {
+                // Fail closed. The log names the step only: no tenant value, no payment data.
+                LOG.warn("Step " + name + " refused: a tenantId process variable disagrees with the token tenant");
+                return new AdapterResult.Failed("TENANT_MISMATCH", "tenantId variable disagrees with the authenticated tenant", false);
             } catch (DownstreamUnavailableException e) {
                 return new AdapterResult.Failed("DOWNSTREAM_UNAVAILABLE", e.getMessage(), true);
             } catch (RestClientResponseException e) {
@@ -169,9 +174,20 @@ public final class OrderV2ProcessSteps {
         return new Local("case.echo", call -> HandlerResult.completed(new LinkedHashMap<>(call.inputs())));
     }
 
+    /** The tenant is the token's. A {@code tenantId} variable never selects it; one that disagrees fails the step. */
     private static String tenantId(AdapterCall call) {
-        String explicit = text(call.inputs(), "tenantId");
-        return explicit != null ? explicit : call.tenantId();
+        String fromToken = call.tenantId();
+        String variable = text(call.inputs(), "tenantId");
+        if (variable != null && !variable.equals(fromToken)) {
+            throw new TenantMismatchException();
+        }
+        return fromToken;
+    }
+
+    private static final class TenantMismatchException extends RuntimeException {
+        TenantMismatchException() {
+            super("tenantId variable disagrees with the token tenant", null, false, false);
+        }
     }
 
     private static String key(AdapterCall call, String step, String paymentId) {
