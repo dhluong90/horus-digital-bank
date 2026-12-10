@@ -186,6 +186,7 @@
         <horus:input name="fastBankCode" value="${instance.fastResult.bankCode}"/>
         <horus:input name="fastOnUs" value="${instance.fastResult.onUs}"/>
         <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+        <horus:input name="creditorName" value="${instance.creditorName}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 

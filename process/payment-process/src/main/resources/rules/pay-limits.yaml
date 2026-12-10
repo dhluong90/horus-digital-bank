@@ -5,7 +5,7 @@ description: Daily and per-transaction payment limits by payment type, channel, 
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
   - { name: channel, type: string, description: "PWA, API or BRANCH" }
   - { name: segment, type: string, description: "RETAIL, MINOR, PRESTIGE, STAFF or BASIC_ONLY" }
   - { name: projectedDailyTotal, type: money, description: "Live orders of the day for the party and type, this payment included" }
@@ -74,7 +74,7 @@ rules:
       reasonCode: "'OK'"
       reasonMessage: "'Within PayNow API limit.'"
   - id: LIM-FAST-PRESTIGE
-    when: { paymentType: "== 'SG_FAST'", segment: "== 'PRESTIGE'" }
+    when: { paymentType: "in ['SG_FAST', 'SG_FAST_ACCOUNT']", segment: "== 'PRESTIGE'" }
     then:
       outcome: "'ALLOW'"
       dailyLimit: "200000 SGD"
@@ -83,7 +83,7 @@ rules:
       reasonCode: "'OK'"
       reasonMessage: "'Within prestige FAST scheme limit.'"
   - id: LIM-FAST-API
-    when: { paymentType: "== 'SG_FAST'", channel: "== 'API'" }
+    when: { paymentType: "in ['SG_FAST', 'SG_FAST_ACCOUNT']", channel: "== 'API'" }
     then:
       outcome: "'ALLOW'"
       dailyLimit: "200000 SGD"
@@ -92,7 +92,7 @@ rules:
       reasonCode: "'OK'"
       reasonMessage: "'Within FAST API limit.'"
   - id: LIM-FAST-RETAIL
-    when: { paymentType: "== 'SG_FAST'" }
+    when: { paymentType: "in ['SG_FAST', 'SG_FAST_ACCOUNT']" }
     then:
       outcome: "'ALLOW'"
       dailyLimit: "50000 SGD"

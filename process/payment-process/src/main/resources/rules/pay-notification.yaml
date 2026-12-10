@@ -4,7 +4,7 @@ description: Outgoing and inbound payment notification routing and message templ
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, BILL_PAYMENT or INBOUND_CREDIT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT, BILL_PAYMENT or INBOUND_CREDIT" }
   - { name: event, type: string, description: "COMPLETED, REJECTED, FAILED, EXPIRED, INBOUND_CREDITED or RETURNED" }
   - { name: aboveThreshold, type: boolean, description: "Whether transaction meets customer notification threshold" }
 

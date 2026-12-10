@@ -53,7 +53,16 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         }
         body.put("debtorAccount", debtor);
         body.put("amount", MoneyDto.of(o.amount()));
-        body.put("creditor", Map.of("kind", "ACCOUNT", "accountNumber", o.creditorAccountNumber()));
+        Map<String, Object> creditor = new LinkedHashMap<>();
+        creditor.put("kind", "ACCOUNT");
+        creditor.put("accountNumber", o.creditorAccountNumber());
+        if (o.creditorBankCode() != null && !o.creditorBankCode().isBlank()) {
+            creditor.put("bankCode", o.creditorBankCode()); // absent means an account at this bank
+        }
+        if (o.creditorName() != null && !o.creditorName().isBlank()) {
+            creditor.put("name", o.creditorName());
+        }
+        body.put("creditor", creditor);
         if (o.remittance() != null) {
             body.put("remittance", Map.of("unstructured", o.remittance()));
         }

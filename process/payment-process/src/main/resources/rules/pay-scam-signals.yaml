@@ -4,7 +4,7 @@ description: Anti-scam risk signal scoring by payment type, amount, payee age, b
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
   - { name: amount, type: money, description: "Instructed payment amount" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
   - { name: balanceDrainPct, type: integer, description: "Percentage of available balance drained by this payment (0-100)" }
@@ -34,35 +34,35 @@ rules:
       reasonMessage: "'This payment has been blocked due to high-risk recipient signals.'"
       scamHint: "'MULE_SUSPECT'"
   - id: SS-RAPID-DRAIN-NEW-PAYEE-BLOCK
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", payeeAgeHours: "< 24", balanceDrainPct: "> 80", amount: ">= 5000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24", balanceDrainPct: "> 80", amount: ">= 5000 SGD" }
     then:
       outcome: "'BLOCK'"
       reasonCode: "'SCAM_SIGNAL_BLOCKED'"
       reasonMessage: "'High-value rapid balance drain to a new payee is blocked for your protection.'"
       scamHint: "'RAPID_DRAIN'"
   - id: SS-VELOCITY-BURST-HOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", velocityCount24h: ">= 10" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", velocityCount24h: ">= 10" }
     then:
       outcome: "'HOLD_FOR_CALLBACK'"
       reasonCode: "'SCAM_CALLBACK_REQUIRED'"
       reasonMessage: "'Unusual transfer frequency detected; held for scam callback verification.'"
       scamHint: "'HIGH_VELOCITY'"
   - id: SS-RAPID-DRAIN-HOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", balanceDrainPct: "> 80", amount: ">= 1000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", balanceDrainPct: "> 80", amount: ">= 1000 SGD" }
     then:
       outcome: "'HOLD_FOR_CALLBACK'"
       reasonCode: "'SCAM_CALLBACK_REQUIRED'"
       reasonMessage: "'Large balance drain detected; held for scam callback verification.'"
       scamHint: "'RAPID_DRAIN'"
   - id: SS-OFF-HOURS-NEW-PAYEE-STEP-UP
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST']", payeeAgeHours: "< 24", hourOfDay: "in [0, 1, 2, 3, 4, 5]" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24", hourOfDay: "in [0, 1, 2, 3, 4, 5]" }
     then:
       outcome: "'STEP_UP'"
       reasonCode: "'SCAM_STEP_UP_REQUIRED'"
       reasonMessage: "'Late-night transfer to a new payee requires step-up authentication.'"
       scamHint: "'OFF_HOURS_NEW_PAYEE'"
   - id: SS-HIGH-AMOUNT-NEW-PAYEE-STEP-UP
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'BILL_PAYMENT']", payeeAgeHours: "< 24", amount: ">= 1000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", payeeAgeHours: "< 24", amount: ">= 1000 SGD" }
     then:
       outcome: "'STEP_UP'"
       reasonCode: "'SCAM_STEP_UP_REQUIRED'"

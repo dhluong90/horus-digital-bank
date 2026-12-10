@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.in.web;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -22,8 +23,20 @@ final class Dtos {
     record Remittance(String unstructured) {
     }
 
-    record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
-                          Remittance remittanceInformation, String endToEndId) {
+    /** An account at another bank as the customer typed it. The name is not checked with that bank yet (#362). */
+    record CreditorAccount(String accountNumber, String bankCode, String name) {
+    }
+
+    /** The account at another bank on a case read: the account number and the typed name are returned masked only. */
+    record CreditorAccountView(String accountNumberMasked, String bankCode, String nameMasked) {
+        static CreditorAccountView of(PaymentCase c) {
+            return c.creditorBankCode() == null ? null : new CreditorAccountView(ExternalCreditor.maskAccountNumber(c.creditorAccountId()),
+                    c.creditorBankCode(), ExternalCreditor.maskName(c.creditorName()));
+        }
+    }
+
+    record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
+                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -53,11 +66,12 @@ final class Dtos {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
-                   MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
+                   CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt) {
         static CaseDto of(PaymentCase c) {
-            return new CaseDto(c.paymentId(), c.status().name(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
-                    MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
+            CreditorAccountView other = CreditorAccountView.of(c);
+            return new CaseDto(c.paymentId(), c.status().name(), c.paymentType(), c.debtorAccountId(),
+                    other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
                     c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt());
         }
     }

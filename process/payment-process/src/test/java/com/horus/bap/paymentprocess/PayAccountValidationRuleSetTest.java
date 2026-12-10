@@ -53,4 +53,14 @@ class PayAccountValidationRuleSetTest {
         assertThat(r.output("outcome", String.class)).isEqualTo("VALID");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
     }
+
+    /** #379: a payment to another bank's account (SG_FAST_ACCOUNT) needs an SGD account, as SG_FAST does. */
+    @Test
+    void anOtherBankAccountPaymentNeedsAnSgdAccount(RuleSetUnderTest rules) {
+        var inputs = with("accountCurrency", "USD");
+        inputs.put("paymentType", "SG_FAST_ACCOUNT");
+        DecisionResult r = rules.evaluate(inputs);
+        assertThat(r.matchedRuleIds()).containsExactly("AV-CURRENCY-UNSUPPORTED");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CURRENCY_MISMATCH");
+    }
 }
