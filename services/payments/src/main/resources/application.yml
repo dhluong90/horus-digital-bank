@@ -120,7 +120,7 @@ payments:
       # The iam action an order signature consumes; iam's binding for it is rebuilt from the stored order.
       order-sign-action: ${PAYMENTS_ORDER_SIGN_ACTION:PAYMENT_ORDER_SIGN}
       # The iam action a PayNow registration consumes; its binding (proxyType, proxyValue, accountId) is rebuilt from the request.
-      proxy-register-action: ${PAYMENTS_PROXY_REGISTER_ACTION:PAYNOW_PROXY_REGISTER}
+      proxy-register-action: ${PAYMENTS_PROXY_REGISTER_ACTION:PROXY_REGISTER}
     service-auth:
       token-uri: ${SERVICE_TOKEN_URI:}
       client-id: ${PAYMENTS_SVC_CLIENT_ID:payments-svc}

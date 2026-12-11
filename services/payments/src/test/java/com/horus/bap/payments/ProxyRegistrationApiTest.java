@@ -148,7 +148,7 @@ class ProxyRegistrationApiTest {
                 .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.accountId").value("100-200001-1"));
 
         ArgumentCaptor<Map<String, String>> binding = ArgumentCaptor.captor();
-        verify(iam).consume(eq("bank-a"), eq("C-1001"), anyString(), eq(TOKEN), eq("PAYNOW_PROXY_REGISTER"), binding.capture());
+        verify(iam).consume(eq("bank-a"), eq("C-1001"), anyString(), eq(TOKEN), eq("PROXY_REGISTER"), binding.capture());
         assertThat(binding.getValue()).containsEntry("proxyType", "MOBILE").containsEntry("proxyValue", "+6591234567")
                 .containsEntry("accountId", "100-200001-1");
         verify(hub).register(eq("bank-a"), anyString(), eq("C-1001"), eq("100-200001-1"), eq("Satish Kumar"), eq("MOBILE"), eq("+6591234567"));

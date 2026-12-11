@@ -21,6 +21,8 @@ tags:
   description: Send a payment and follow its status.
 - name: lookups
   description: Check who a proxy or QR belongs to, and list the banks.
+- name: proxy-registrations
+  description: Receive with PayNow. The customer links their own mobile number or NRIC to one of their accounts, and removes it.
 - name: payees
   description: The caller's saved payees.
 - name: step-up
@@ -290,6 +292,151 @@ paths:
       - PROXY_LOOKUP_ALREADY_CONFIRMED
       - PROXY_LOOKUP_EXPIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/proxy-registrations:
+    post:
+      operationId: registerProxy
+      tags:
+      - proxy-registrations
+      summary: Link my mobile number or NRIC to my account for PayNow
+      description: 'Needs the customer''s step-up: start one with `POST /v1/payments/step-ups` (action `PROXY_REGISTER`, binding proxyType,
+        proxyValue and accountId), verify it, and send the one-time `stepUpToken` here. The account and the number or NRIC must be the
+        signed-in customer''s own (`404 ACCOUNT_NOT_FOUND`, `422 PROXY_NOT_OWNED`); the body cannot name a customer or a tenant. A proxy
+        already linked at this bank answers `409 PROXY_ALREADY_REGISTERED`; one linked at another bank answers `409 PROXY_REGISTERED_AT_OTHER_BANK`.
+        After it, another customer''s name check of this proxy shows this customer''s masked name. Only the masked proxy is returned. Repeat
+        with the same `Idempotency-Key` to get the original answer. Token submissions share the per-customer limit of payment signing
+        (`429 STEP_UP_RATE_LIMITED`).
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyRegistrationRequest'
+      responses:
+        '200':
+          description: The first answer, repeated for a replay of the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyRegistration'
+        '201':
+          description: The proxy is linked.
+          headers:
+            Location:
+              description: The registration, /v1/payments/proxy-registrations/{registrationId}.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyRegistration'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - ACCOUNT_NOT_FOUND
+      - ACCOUNT_NOT_ACTIVE
+      - PROXY_NOT_OWNED
+      - PROXY_TYPE_NOT_SUPPORTED
+      - PROXY_ALREADY_REGISTERED
+      - PROXY_REGISTERED_AT_OTHER_BANK
+      - PROXY_REGISTRATION_REFUSED
+      - STEP_UP_INVALID
+      - STEP_UP_RATE_LIMITED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+    get:
+      operationId: listProxyRegistrations
+      tags:
+      - proxy-registrations
+      summary: List the PayNow proxies I have linked
+      description: The signed-in customer's own, masked, oldest first. Not paged.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The registrations; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyRegistrationList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+  /v1/payments/proxy-registrations/{registrationId}:
+    delete:
+      operationId: removeProxyRegistration
+      tags:
+      - proxy-registrations
+      summary: Remove one of my PayNow proxies
+      description: 'A registration that is not the signed-in customer''s, one already removed, and an unknown id all answer
+        `404 PROXY_REGISTRATION_NOT_FOUND`. If PayNow cannot be reached the proxy stays linked; repeat with the same key.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: registrationId
+        in: path
+        required: true
+        description: The `registrationId` from the registration.
+        schema:
+          type: string
+          pattern: ^ppr_[0-9A-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PROXY_REGISTRATION_NOT_FOUND
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
   /v1/payments/payees:
@@ -1204,6 +1351,85 @@ components:
         tokenExpiresAt:
           type: string
           format: date-time
+    ProxyRegistrationRequest:
+      type: object
+      required:
+      - proxyType
+      - proxyValue
+      - accountId
+      - stepUpToken
+      properties:
+        proxyType:
+          type: string
+          enum:
+          - MOBILE
+          - NRIC
+        proxyValue:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: MOBILE in E.164 (+6591234567) or NRIC as nine characters (S1234567D). Never echoed back or stored in full.
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 34
+          description: The customer's own account that receives PayNow credits to the proxy.
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The one-time token from a verified `PROXY_REGISTER` step-up.
+      example:
+        proxyType: MOBILE
+        proxyValue: '+6591234567'
+        accountId: 100-200001-1
+        stepUpToken: sut_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    ProxyRegistration:
+      type: object
+      required:
+      - registrationId
+      - proxyType
+      - maskedProxy
+      - accountId
+      - maskedName
+      - registeredAt
+      properties:
+        registrationId:
+          type: string
+          pattern: ^ppr_[0-9A-Z]{26}$
+        proxyType:
+          type: string
+          enum:
+          - MOBILE
+          - NRIC
+        maskedProxy:
+          type: string
+          description: The last digits only, for example ****4567.
+        accountId:
+          type: string
+        maskedName:
+          type: string
+          description: What another customer sees when they check this proxy.
+        registeredAt:
+          type: string
+          format: date-time
+      example:
+        registrationId: ppr_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        proxyType: MOBILE
+        maskedProxy: '****4567'
+        accountId: 100-200001-1
+        maskedName: S***** K****
+        registeredAt: '2026-12-11T09:12:45Z'
+    ProxyRegistrationList:
+      type: object
+      required:
+      - registrations
+      properties:
+        registrations:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/ProxyRegistration'
     Problem:
       type: object
       required:

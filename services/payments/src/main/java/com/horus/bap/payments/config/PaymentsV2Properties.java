@@ -130,7 +130,7 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      *                            proxyValue and accountId, rebuilt from the request
      */
     public record StepUp(@NotBlank @DefaultValue("PAYMENT_ORDER_SIGN") String orderSignAction,
-                         @NotBlank @DefaultValue("PAYNOW_PROXY_REGISTER") String proxyRegisterAction) {
+                         @NotBlank @DefaultValue("PROXY_REGISTER") String proxyRegisterAction) {
     }
 
     /**

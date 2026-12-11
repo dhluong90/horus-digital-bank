@@ -1753,7 +1753,7 @@ paths:
         one the calling service acts for (`X-Customer-Id` with `svc:on-behalf`); no body field names it. The account must be the customer's
         own and active, and the mobile number or NRIC must be the one the bank holds for the customer, otherwise `422 PROXY_NOT_OWNED`
         (another customer's account answers `404 ACCOUNT_NOT_FOUND`, the same as an unknown one). The customer's one-time `stepUpToken`
-        is spent here at iam `consumeStepUp` with the action `PAYNOW_PROXY_REGISTER` and the binding proxyType, proxyValue and accountId
+        is spent here at iam `consumeStepUp` with the action `PROXY_REGISTER` and the binding proxyType, proxyValue and accountId
         built from this request; it is not stored. A token iam refuses answers `422 STEP_UP_INVALID`; iam not reachable answers
         `503 STEP_UP_UNAVAILABLE` and nothing is registered. A proxy that is already linked at this bank answers `409 PROXY_ALREADY_REGISTERED`;
         one linked at another bank answers `409 PROXY_REGISTERED_AT_OTHER_BANK`. A replay with the same key answers the first result and calls
