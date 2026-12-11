@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.service.CaseNotFound;
 import com.horus.bap.paymentprocess.application.service.PaymentFailure;
+import com.horus.bap.paymentprocess.application.service.StepUpRefusal;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -24,6 +25,16 @@ class PaymentErrors {
     @ExceptionHandler(PaymentFailure.class)
     ResponseEntity<ProblemBody> refused(PaymentFailure e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable(e.code(), "Unprocessable", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(StepUpRefusal.class)
+    ResponseEntity<ProblemBody> stepUp(StepUpRefusal e, HttpServletRequest r) {
+        ProblemException p = switch (e.status()) {
+            case 409 -> ProblemException.conflict(e.code(), e.getMessage());
+            case 503 -> ProblemException.unavailable(e.code(), e.getMessage());
+            default -> ProblemException.unprocessable(e.code(), "Unprocessable", e.getMessage());
+        };
+        return problems.problem(p, r);
     }
 
     @ExceptionHandler(CaseNotFound.class)

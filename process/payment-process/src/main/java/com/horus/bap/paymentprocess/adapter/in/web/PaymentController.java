@@ -9,7 +9,10 @@ import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpAccepted;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
+import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import java.nio.charset.StandardCharsets;
@@ -30,10 +33,35 @@ class PaymentController {
 
     private final PaymentUseCase payments;
     private final IdempotentExecutor idempotent;
+    private final StepUpTokens stepUps;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent) {
+    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps) {
         this.payments = payments;
         this.idempotent = idempotent;
+        this.stepUps = stepUps;
+    }
+
+    /** The customer's one-time step-up token for a payment waiting in PENDING_AUTH. The process hands it to payments. */
+    @PostMapping("/{paymentId}/step-up")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
+    ResponseEntity<StepUpAccepted> stepUp(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
+                                          @RequestBody StepUpCommand b) {
+        if (b == null || b.stepUpToken() == null || b.stepUpToken().isBlank()) {
+            throw ProblemException.validation("stepUpToken", "is required");
+        }
+        Caller caller = Caller.current();
+        String customer = caller.requireCustomer();
+        Result<StepUpAccepted> r = idempotent.execute(caller.tenantId(), "stepUp:" + customer + ":" + paymentId, key,
+                // The token is part of the request, so another token under the same key is a mismatch; it is stored hashed only.
+                Integer.toHexString(b.stepUpToken().hashCode()) + ":" + b.stepUpToken().length(), 202, StepUpAccepted.class, () -> {
+                    stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), "step-up:" + paymentId + ":" + key);
+                    return new StepUpAccepted(paymentId);
+                });
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status());
+        if (r.replay()) {
+            builder.header("Idempotency-Replayed", "true");
+        }
+        return builder.body(r.body());
     }
 
     @PostMapping

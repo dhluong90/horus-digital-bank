@@ -58,6 +58,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         hub = Hub.SETTLE;
         limitExceeded = false;
         v2.clear();
+        signedWith.clear();
+        iamDown = false;
     }
 
     @Override
@@ -195,6 +197,47 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         o.status = "REJECTED";
         o.reasonCode = reasonCode;
         return view(paymentId, o);
+    }
+
+    /** Tokens payments (stood in here) hands to iam: {@code sut_valid} signs, {@code sut_other} is refused as another amount. */
+    final List<String> signedWith = new ArrayList<>();
+    boolean iamDown;
+
+    @Override
+    public synchronized Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        calls.add("requestAuthorisation");
+        order(paymentId).status = "PENDING_AUTH";
+        return new Done(view(paymentId, order(paymentId)));
+    }
+
+    @Override
+    public synchronized Outcome sign(String tenantId, String key, String paymentId, String stepUpToken) {
+        calls.add("sign");
+        signedWith.add(stepUpToken);
+        if (iamDown) {
+            throw new DownstreamUnavailableException("payments answered 503", null);
+        }
+        V2 o = order(paymentId);
+        if (!"PENDING_AUTH".equals(o.status)) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not pending"));
+        }
+        if (!stepUpToken.startsWith("sut_valid")) {
+            return new Refused(new Refusal("STEP_UP_INVALID", "iam refused the token"));
+        }
+        o.status = "VALIDATED";
+        return new Done(view(paymentId, o));
+    }
+
+    @Override
+    public synchronized Outcome expire(String tenantId, String key, String paymentId) {
+        calls.add("expire");
+        V2 o = order(paymentId);
+        if (!"PENDING_AUTH".equals(o.status)) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not pending"));
+        }
+        orderAmount.remove(paymentId);
+        o.status = "EXPIRED";
+        return new Done(view(paymentId, o));
     }
 
     @Override

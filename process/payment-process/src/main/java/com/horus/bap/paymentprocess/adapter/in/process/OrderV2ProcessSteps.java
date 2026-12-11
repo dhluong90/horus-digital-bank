@@ -2,6 +2,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
+import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
@@ -124,6 +125,46 @@ public final class OrderV2ProcessSteps {
             String paymentId = text(in, "paymentId");
             return AdapterResult.completed(steps.authorise(tenantId(call), key(call, "authorise", paymentId), paymentId,
                     text(in, "limitReservationId")));
+        });
+    }
+
+    /** VALIDATED to PENDING_AUTH; the result carries when the wait for the customer began. */
+    public static ServiceAdapter requestAuthorisation(StepUpSteps steps) {
+        return new Remote("payments.requestAuthorisation", call -> {
+            String paymentId = text(call.inputs(), "paymentId");
+            return AdapterResult.completed(steps.requestAuthorisation(tenantId(call), key(call, "request-auth", paymentId), paymentId));
+        });
+    }
+
+    /** Hands the customer's one-time token to payments, which spends it at iam. The token is never logged. */
+    public static ServiceAdapter signOrder(StepUpSteps steps) {
+        return new Remote("payments.signOrder", call -> {
+            String paymentId = text(call.inputs(), "paymentId");
+            String token = text(call.inputs(), "stepUpToken");
+            if (token == null) {
+                return new AdapterResult.Failed("STEP_ERROR", "no step-up token", false);
+            }
+            // One key per token, so a retry of this step repeats the request and a second token is a second request.
+            String key = StepKey.fromInputs(call.inputs(), paymentId, PROCESS, "sign").value() + ":"
+                    + Integer.toHexString(token.hashCode());
+            return AdapterResult.completed(steps.sign(tenantId(call), key, paymentId, token));
+        });
+    }
+
+    /** The step-up window passed: PENDING_AUTH to EXPIRED. */
+    public static ServiceAdapter expireOrder(StepUpSteps steps) {
+        return new Remote("payments.expireOrder", call -> {
+            String paymentId = text(call.inputs(), "paymentId");
+            return AdapterResult.completed(steps.expire(tenantId(call), key(call, "expire", paymentId), paymentId));
+        });
+    }
+
+    /** Local step on each engine beat of the step-up wait: whether the tenant's window has passed. Calls nothing. */
+    public static ServiceTaskHandler stepUpDue(StepUpSteps steps) {
+        return new Local("case.stepUpDue", call -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("due", steps.windowPassed(TenantGuard.of(call), instant(call.inputs(), "waitingSince")));
+            return HandlerResult.completed(out);
         });
     }
 

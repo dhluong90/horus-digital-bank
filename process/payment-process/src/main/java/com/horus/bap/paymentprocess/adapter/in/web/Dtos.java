@@ -40,6 +40,17 @@ final class Dtos {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    /** The customer's one-time step-up token. It is never logged. */
+    record StepUpCommand(String stepUpToken) {
+        @Override
+        public String toString() {
+            return "StepUpCommand[stepUpToken=****]";
+        }
+    }
+
+    record StepUpAccepted(String paymentId) {
+    }
+
     record Accepted(String paymentId, String status, String uetr) {
         static Accepted of(PaymentCase c) {
             return new Accepted(c.paymentId(), c.status().name(), c.uetr());

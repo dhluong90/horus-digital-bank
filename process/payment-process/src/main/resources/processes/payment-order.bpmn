@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- payment-order: one payment on Payment Order v2 (#274, ADR-0008), with reusable subprocesses (W06a).
      Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> validate-order -> check-limit -> reserve-limit
+           -> check-step-up (pay-step-up) -> [request-auth -> wait for the customer's token or the window -> sign-order]
            -> authorise-order -> pay-hub-submit-v1 -> finish-completed after notify.
+     Step-up (#409, ADR-0010): when pay-step-up requires it, payments moves the order to PENDING_AUTH and the process waits for
+     the message payment.step-up.token (the customer's token, correlated on paymentId) or the window (payment-process.step-up.timeout,
+     checked on a five-second beat because engine timers are literal). The process hands the token to payments :sign and never
+     calls iam; an invalid token leaves the order in PENDING_AUTH and the wait continues until the window ends, then the order
+     expires, the limit reservation is released and the customer is told it was rejected with STEP_UP_EXPIRED.
      The hub moves the money; this process keeps no ledger posting. A failure at the hub releases the limit reservation
      and is notified as a rejection; an outcome the hub wait could not establish parks the case in repair.
      Business refusals route via reject-* -> pay-notify-v1 -> finish-rejected -> end-rejected.
@@ -12,6 +18,7 @@
                   id="Definitions_payment-order"
                   targetNamespace="urn:horus-bank:payments"
                   expressionLanguage="urn:horus-bpm:expr:v1">
+  <bpmn:message id="m-step-up-token" name="payment.step-up.token"/>
   <bpmn:process id="payment-order" name="Payment order" isExecutable="true">
     <bpmn:startEvent id="start" name="Payment requested"/>
 
@@ -104,6 +111,62 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="reserve-gw" name="Limit reserved?" default="reserve-default-repair"/>
+
+    <bpmn:businessRuleTask id="check-step-up" name="Does this payment need step-up?" horus:ruleSet="pay-step-up" horus:resultVariable="stepUpRule">
+      <bpmn:extensionElements>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="payeeNew" value="${instance.payeeNew}"/>
+        <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
+        <horus:input name="scamHint" value="${instance.scamHint}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="stepup-gw" name="Step-up needed?" default="stepup-default-repair"/>
+
+    <bpmn:serviceTask id="request-auth" name="Ask the customer to confirm" horus:mode="remote" horus:handler="payments.requestAuthorisation" horus:resultVariable="stepUp">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="request-gw" name="Waiting for the customer?" default="request-default-repair"/>
+
+    <bpmn:eventBasedGateway id="step-race" name="Token or window?"/>
+    <bpmn:intermediateCatchEvent id="catch-step-token" name="Customer's step-up token" horus:correlationKey="paymentId">
+      <bpmn:extensionElements>
+        <horus:output name="stepUpToken" from="stepUpToken"/>
+      </bpmn:extensionElements>
+      <bpmn:messageEventDefinition messageRef="m-step-up-token"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="step-tick" name="Beat">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT5S</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="step-due" name="Window passed?" horus:handler="case.stepUpDue" horus:resultVariable="stepBeat">
+      <bpmn:extensionElements>
+        <horus:input name="waitingSince" value="${instance.stepUp.waitingSince}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="step-due-gw" name="Expire now?" default="step-not-due"/>
+
+    <bpmn:serviceTask id="sign-order" name="Sign the order with the token" horus:mode="remote" horus:handler="payments.signOrder" horus:resultVariable="stepSign">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stepUpToken" value="${instance.stepUpToken}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="sign-gw" name="Signed?" default="sign-default-repair"/>
+
+    <bpmn:serviceTask id="expire-order" name="Expire the unsigned order" horus:mode="remote" horus:handler="payments.expireOrder" horus:resultVariable="stepExpire">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="expire-gw" name="Expired?" default="expire-default-repair"/>
+    <bpmn:serviceTask id="expired-rejection" name="Expiry as the rejection" horus:handler="case.echo" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="reasonCode" value="${instance.stepExpire.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.stepExpire.reasonMessage}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:serviceTask id="authorise-order" name="Authorise the order" horus:mode="remote" horus:handler="payments.authoriseOrder" horus:resultVariable="auth">
       <bpmn:extensionElements>
@@ -284,13 +347,53 @@
     <bpmn:sequenceFlow id="limit-declined" sourceRef="limit-gw" targetRef="reject-limit"/>
 
     <bpmn:sequenceFlow id="f-reserve-gw" sourceRef="reserve-limit" targetRef="reserve-gw"/>
-    <bpmn:sequenceFlow id="reserve-ok" sourceRef="reserve-gw" targetRef="authorise-order">
+    <bpmn:sequenceFlow id="reserve-ok" sourceRef="reserve-gw" targetRef="check-step-up">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'RESERVED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="reserve-refused" sourceRef="reserve-gw" targetRef="reject-reserve">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'EXCEEDED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="reserve-default-repair" sourceRef="reserve-gw" targetRef="repair-stub"/>
+
+    <bpmn:sequenceFlow id="f-stepup-gw" sourceRef="check-step-up" targetRef="stepup-gw"/>
+    <bpmn:sequenceFlow id="stepup-not-needed" sourceRef="stepup-gw" targetRef="authorise-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'NOT_REQUIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="stepup-needed" sourceRef="stepup-gw" targetRef="request-auth">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'STEP_UP_REQUIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="stepup-default-repair" sourceRef="stepup-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-request-gw" sourceRef="request-auth" targetRef="request-gw"/>
+    <bpmn:sequenceFlow id="request-ok" sourceRef="request-gw" targetRef="step-race">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUp.outcome == 'REQUESTED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="request-default-repair" sourceRef="request-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-race-token" sourceRef="step-race" targetRef="catch-step-token"/>
+    <bpmn:sequenceFlow id="f-race-tick" sourceRef="step-race" targetRef="step-tick"/>
+    <bpmn:sequenceFlow id="f-token-sign" sourceRef="catch-step-token" targetRef="sign-order"/>
+    <bpmn:sequenceFlow id="f-tick-due" sourceRef="step-tick" targetRef="step-due"/>
+    <bpmn:sequenceFlow id="f-due-gw" sourceRef="step-due" targetRef="step-due-gw"/>
+    <bpmn:sequenceFlow id="step-expired" sourceRef="step-due-gw" targetRef="expire-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepBeat.due == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="step-not-due" sourceRef="step-due-gw" targetRef="step-race"/>
+    <bpmn:sequenceFlow id="f-sign-gw" sourceRef="sign-order" targetRef="sign-gw"/>
+    <bpmn:sequenceFlow id="sign-ok" sourceRef="sign-gw" targetRef="authorise-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepSign.outcome == 'SIGNED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="sign-invalid" sourceRef="sign-gw" targetRef="step-race">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepSign.reasonCode == 'STEP_UP_INVALID'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="sign-default-repair" sourceRef="sign-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-expire-gw" sourceRef="expire-order" targetRef="expire-gw"/>
+    <bpmn:sequenceFlow id="expire-ok" sourceRef="expire-gw" targetRef="release-limit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepExpire.outcome == 'EXPIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="expire-default-repair" sourceRef="expire-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="release-after-expiry" sourceRef="release-gw" targetRef="expired-rejection">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepExpire.outcome == 'EXPIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-expired-notify" sourceRef="expired-rejection" targetRef="call-notify-rejected"/>
 
     <bpmn:sequenceFlow id="f-auth-gw" sourceRef="authorise-order" targetRef="auth-gw"/>
     <bpmn:sequenceFlow id="auth-ok" sourceRef="auth-gw" targetRef="call-hub-submit">

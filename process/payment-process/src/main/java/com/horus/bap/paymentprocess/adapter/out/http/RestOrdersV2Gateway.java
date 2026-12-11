@@ -95,6 +95,21 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     @Override
+    public Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key, null));
+    }
+
+    @Override
+    public Outcome sign(String tenantId, String key, String paymentId, String stepUpToken) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":sign", tenantId, key, Map.of("stepUpToken", stepUpToken)));
+    }
+
+    @Override
+    public Outcome expire(String tenantId, String key, String paymentId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":expire", tenantId, key, null));
+    }
+
+    @Override
     public Order submitToHub(String tenantId, String key, String paymentId) {
         return post(BASE + "/" + paymentId + ":submit-to-hub", tenantId, key, null);
     }
