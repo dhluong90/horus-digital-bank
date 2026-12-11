@@ -1234,7 +1234,7 @@ components:
       - SGQR
       description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
         `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR
-        (`lookupId` and `qrPayload`). A payment read back shows `PAYNOW_PROXY` for both.'
+        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.'
     PaymentState:
       type: string
       enum:

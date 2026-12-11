@@ -62,7 +62,7 @@ public class RestPaymentProcess implements PaymentProcess {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
-                MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt) {
+                MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -120,10 +120,10 @@ public class RestPaymentProcess implements PaymentProcess {
         }
     }
 
-    /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY. */
+    /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY, a scanned SGQR as SGQR (#441). */
     private static String typeOf(Case c) {
         if (PROXY.equals(c.paymentType())) {
-            return PAYNOW_PROXY;
+            return Boolean.TRUE.equals(c.scannedQr()) ? SGQR : PAYNOW_PROXY;
         }
         return c.creditorAccount() == null ? OWN : OTHER_BANK;
     }
