@@ -16,6 +16,10 @@ public interface CustomerGateway {
                                       String relationshipType, String mandateType, boolean canDebit) {
     }
 
+    /** What the customer record says about one saved payee; {@code newPayee} stays true until a payment to it was signed with step-up. */
+    record PayeeFacts(String payeeId, boolean newPayee) {
+    }
+
     /** Command payload sent to {@code POST /api/v1/alerts}. */
     record AlertCommand(String partyId, String channel, String event, String template, String message,
                         Money amount, String payeeNameMasked, String reference) {
@@ -37,4 +41,11 @@ public interface CustomerGateway {
 
     /** Dispatches a payer notification alert idempotently using {@code Idempotency-Key}. */
     SentAlert sendAlert(String tenantId, String key, AlertCommand command);
+
+    /**
+     * Fetches a saved payee of the customer.
+     *
+     * @return the payee facts, or empty when customer does not know the payee ({@code 404})
+     */
+    Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId);
 }

@@ -58,6 +58,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         forcePartySuspended = false;
         hub = Hub.SETTLE;
         limitExceeded = false;
+        newPayees.clear();
         v2.clear();
         signedWith.clear();
         iamDown = false;
@@ -90,6 +91,15 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         calls.add("partyFacts");
         String status = forcePartySuspended ? "SUSPENDED" : "ACTIVE";
         return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", "PRESTIGE", false, "PWA"));
+    }
+
+    /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
+    final java.util.Set<String> newPayees = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Override
+    public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
+        calls.add("payeeFacts");
+        return Optional.of(new PayeeFacts(payeeId, newPayees.contains(payeeId)));
     }
 
     @Override

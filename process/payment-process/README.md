@@ -44,7 +44,7 @@ The token is never a process variable or job input. The route stores it in `prc_
 
 Timer cost: the wait uses a 5 s beat with a local check (no network call), so one pending order costs about 12 timer fires a minute; 1,000 pending orders are about 200 fires a second. It is replaced when the engine supports a timer duration taken from a variable or an expression (follow-up issue).
 
-Known limits: the payee-newness and scam-hint inputs of `pay-step-up` have no source yet (no anti-scam stage), so they are launched neutral (`payeeNew=false`, `scamHint=NONE`) and only the amount and type rules apply (source tracked in a follow-up issue); payments' own `signature-required-from` floor refuses an unsigned order at or above the threshold at `:authorise`.
+Known limits: the scam-hint input of `pay-step-up` has no source yet (no anti-scam stage), so it is launched neutral (`scamHint=NONE`). Payee newness comes from the customer record when the payment names a `payeeId` (`GET /api/v1/payees/{id}/facts`, #453): a payee that is new, unknown or not reachable launches with `payeeNew=true`, so the process asks for step-up before payments' `:authorise` would refuse the unsigned order. Payments' own `signature-required-from` floor stays as a second check.
 
 `GET /process/v1/payments/{paymentId}/creditor` (scope `svc:payment.creditor.read`, held by `payments-bff-svc` only) gives the payments-bff the stored creditor unmasked, so it can build the `creditorRef` of the step-up binding for an account at another bank. It is never passed to the app.
 

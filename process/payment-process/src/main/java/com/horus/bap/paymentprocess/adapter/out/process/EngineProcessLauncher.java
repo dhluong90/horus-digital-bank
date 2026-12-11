@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.adapter.out.process;
 
+import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
@@ -22,6 +23,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
     private final ProcessEngine engine;
     private final StageToggleProperties stages;
     private final PaymentTypeCatalog types;
+    private final PayeeNewness payees;
 
     public EngineProcessLauncher(ProcessEngine engine) {
         this(engine, StageToggleProperties.defaults());
@@ -32,9 +34,34 @@ public class EngineProcessLauncher implements ProcessLauncher {
     }
 
     public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types) {
+        this(engine, stages, types, (tenantId, customerId, payeeId) -> false);
+    }
+
+    /** Whether the payee the payment names has not yet been paid with step-up (the customer record decides). */
+    @FunctionalInterface
+    public interface PayeeNewness {
+        boolean isNew(String tenantId, String customerId, String payeeId);
+    }
+
+    public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types, PayeeNewness payees) {
+        this.payees = payees;
         this.engine = engine;
         this.stages = stages == null ? StageToggleProperties.defaults() : stages;
         this.types = types;
+    }
+
+    /**
+     * Reads newness from the customer record. Fails strict: a payee customer does not know, or cannot be asked about, counts as new, as
+     * payments treats it at :authorise.
+     */
+    public static PayeeNewness payeeNewness(CustomerGateway customers) {
+        return (tenantId, customerId, payeeId) -> {
+            try {
+                return customers.payeeFacts(tenantId, customerId, payeeId).map(CustomerGateway.PayeeFacts::newPayee).orElse(true);
+            } catch (RuntimeException e) {
+                return true;
+            }
+        };
     }
 
     @Override
@@ -82,11 +109,12 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("rail", Map.of());
         vars.put("posting", Map.of());
         vars.put("notify", Map.of());
-        // pay-step-up inputs (#409). Payee newness and the scam hint come from an anti-scam stage that is not built yet (source: issue #415), so
-        // they stay at their neutral value; payments' own signature floor (signature-required-from) still refuses an unsigned
-        // order at or above the amount threshold at :authorise.
+        // pay-step-up inputs (#409). Payee newness comes from the customer record (#453), so a payment to a saved payee that was never paid
+        // with step-up is asked for step-up here, as payments (:authorise) will require. The scam hint comes from an anti-scam stage that
+        // is not built yet (source: issue #415) and stays neutral.
         vars.put("amount", io.github.dhluong90.bpm.expr.api.Money.ofMinor(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()));
-        vars.put("payeeNew", false);
+        vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
+                && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
         vars.put("auth", Map.of());

@@ -42,6 +42,26 @@ public class RestCustomerGateway implements CustomerGateway {
     }
 
     @Override
+    public Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
+        try {
+            PayeeFactsDto dto = http.get()
+                    .uri("/api/v1/payees/{payeeId}/facts", payeeId)
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, partyId, null))
+                    .retrieve()
+                    .body(PayeeFactsDto.class);
+            if (dto == null) {
+                return Optional.empty();
+            }
+            // A record without the flag is read as new: only an explicit false lowers the step-up.
+            return Optional.of(new PayeeFacts(dto.payeeId(), !Boolean.FALSE.equals(dto.newPayee())));
+        } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientException e) {
+            throw new DownstreamUnavailableException("customer payee facts unavailable: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public AccountRelationship accountRelationship(String tenantId, String partyId, String accountId) {
         try {
             AccountRelationshipDto dto = http.get()
@@ -90,6 +110,10 @@ public class RestCustomerGateway implements CustomerGateway {
 
     private record PartyFactsDto(String partyId, String fullName, String status, String kycState,
                                 String segment, boolean restricted, String channel) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    private record PayeeFactsDto(String payeeId, Boolean newPayee) {
     }
 
     private record AccountRelationshipDto(String partyId, String accountId, boolean linked,

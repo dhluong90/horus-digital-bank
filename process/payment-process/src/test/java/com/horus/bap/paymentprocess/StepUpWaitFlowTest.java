@@ -114,8 +114,13 @@ class StepUpWaitFlowTest {
     }
 
     private String startPayment(String key, long minor) throws Exception {
+        return startPayment(key, minor, null);
+    }
+
+    private String startPayment(String key, long minor, String payeeId) throws Exception {
+        String body = payeeId == null ? toDbs(minor) : toDbs(minor).replaceFirst("\\{", "{\"payeeId\":\"" + payeeId + "\",");
         MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
-                .contentType(MediaType.APPLICATION_JSON).content(toDbs(minor))).andReturn());
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
         assertThat(r.getResponse().getStatus()).isEqualTo(202);
         return json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
     }
@@ -173,6 +178,31 @@ class StepUpWaitFlowTest {
 
         assertThat(sendTokenWhenWaiting(id, "t-state", "sut_valid_faceid")).isEqualTo(202);
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void aFirstPaymentOfS30ToAJustAddedPayeeWaitsInPendingAuthAndAfterTheSignEndsCompleted() throws Exception {
+        String payee = "pye_01JD0000000000000000000001";
+        downstream.newPayees.add(payee);
+        String id = startPayment("k-new-payee", 3_000, payee);
+        await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
+                .until(() -> downstream.calls.contains("requestAuthorisation"));
+
+        JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+
+        assertThat(sendTokenWhenWaiting(id, "t-new-payee", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).doesNotContain("rejectOrder");
+    }
+
+    @Test
+    void aS30PaymentToAnEstablishedPayeeIsNotAskedToStepUp() throws Exception {
+        String id = startPayment("k-old-payee", 3_000, "pye_01JD0000000000000000000002");
+
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).doesNotContain("requestAuthorisation", "sign", "expire");
     }
 
     @Test
