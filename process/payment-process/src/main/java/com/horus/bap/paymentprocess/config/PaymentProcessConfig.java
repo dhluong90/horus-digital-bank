@@ -181,9 +181,17 @@ class PaymentProcessConfig {
 
     @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                                  Clock clock, LimitProperties limit, PaymentTypeProperties types) {
+                                  Clock clock, LimitProperties limit, PaymentTypeProperties types,
+                                  com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
+                                  @org.springframework.beans.factory.annotation.Value("${horus.payment-process.qr-payload-ttl:PT1H}")
+                                  java.time.Duration qrPayloadTtl) {
         return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
-                types.catalog());
+                types.catalog(), qrVault, qrPayloadTtl);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrPayloadVault(JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcQrPayloadVault(jdbc, clock);
     }
 
     @Bean
@@ -243,8 +251,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceAdapter createOrderV2Step(OrderV2Steps steps) {
-        return OrderV2ProcessSteps.create(steps);
+    ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault) {
+        return OrderV2ProcessSteps.create(steps, qrVault);
     }
 
     @Bean

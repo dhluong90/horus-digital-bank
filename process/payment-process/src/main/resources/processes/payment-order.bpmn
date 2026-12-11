@@ -33,7 +33,7 @@
         <horus:input name="creditorName" value="${instance.creditorName}"/>
         <horus:input name="payeeId" value="${instance.payeeId}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
-        <horus:input name="qrPayload" value="${instance.qrPayload}"/>
+        <horus:input name="qrRef" value="${instance.qrRef}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="remittance" value="${instance.remittance}"/>

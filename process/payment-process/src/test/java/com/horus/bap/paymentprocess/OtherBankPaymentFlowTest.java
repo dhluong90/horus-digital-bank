@@ -49,6 +49,23 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 class OtherBankPaymentFlowTest {
 
+    @Autowired
+    org.springframework.jdbc.core.simple.JdbcClient jdbc;
+
+    /** Every table of the process schema, as text, that mentions the marker. */
+    private java.util.List<String> tablesHolding(String marker) {
+        java.util.List<String> hits = new java.util.ArrayList<>();
+        for (String t : jdbc.sql("select table_name from information_schema.tables where table_schema = 'payment_process' "
+                + "and table_type = 'BASE TABLE'").query(String.class).list()) {
+            long n = jdbc.sql("select count(*) from payment_process.\"" + t + "\" x where x::text like :m").param("m", "%" + marker + "%")
+                    .query(Long.class).single();
+            if (n > 0) {
+                hits.add(t);
+            }
+        }
+        return hits;
+    }
+
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
     static final String SPEC = "api/openapi.yaml";
 
@@ -211,6 +228,9 @@ class OtherBankPaymentFlowTest {
         assertThat(downstream.created.get(qrId).qrPayload()).isEqualTo(qr);
         assertThat(qrDone.toString()).doesNotContain("ROHAN SHOP", qr);
         assertThat(downstream.created.get(qrId).toString()).doesNotContain("ROHAN SHOP");
+        // An (#440): the payload is in no table of the schema (case, engine variables, jobs, history, vault) once payments has answered.
+        assertThat(tablesHolding("ROHAN SHOP")).isEmpty();
+        assertThat(tablesHolding("SG.PAYNOW0101021320191234")).isEmpty();
         assertThat(downstream.calls).contains("confirmProxyLookup");
         // The same key replays the same payment.
         MvcResult replay = start("k-qr", toProxy(1_250, qr));
@@ -226,6 +246,7 @@ class OtherBankPaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("REJECTED");
         assertThat(done.get("reasonCode").asString()).isEqualTo("QR_AMOUNT_MISMATCH");
         assertThat(downstream.calls).contains("createOrderRefused").doesNotContain("reserveLimit", "rejectOrder", "submitToHub");
+        assertThat(tablesHolding("ROHAN SHOP")).isEmpty();
     }
 
     @Test

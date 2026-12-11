@@ -32,9 +32,14 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final Clock clock;
     private final ZoneId limitZone;
     private final PaymentTypeCatalog types;
+    private final com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault;
+    private final java.time.Duration qrPayloadTtl;
 
     public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
-                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types) {
+                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
+                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl) {
+        this.qrVault = qrVault;
+        this.qrPayloadTtl = qrPayloadTtl;
         this.cases = cases;
         this.launcher = launcher;
         this.accounts = accounts;
@@ -102,8 +107,12 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (isBlank(c.proxyLookupId()) || c.creditorAccountId() != null || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a PayNow proxy or QR: send proxyLookupId and no account.");
         }
-        return PaymentCase.openProxy(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
-                c.proxyLookupId().trim(), isBlank(c.qrPayload()) ? null : c.qrPayload(), c.amount(), c.remittanceInformation(),
+        String paymentId = paymentIds.get();
+        // The payload waits in the vault under an opaque reference; the case and the process only hold the reference.
+        String qrRef = isBlank(c.qrPayload()) ? null
+                : qrVault.put(c.tenantId(), paymentId, c.qrPayload(), clock.instant().plus(qrPayloadTtl));
+        return PaymentCase.openProxy(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(),
+                c.proxyLookupId().trim(), qrRef, c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

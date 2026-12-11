@@ -38,13 +38,13 @@ public class JdbcCaseStore implements CaseStore {
         jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, "
                         + "creditor_account_id, amount_minor, currency, remittance_info, end_to_end_id, uetr, status, created_at, "
                         + "stage, profile_version, attempts, reservations, limit_result, reserve_result, screen_result, "
-                        + "creditor_bank_code, creditor_name, payee_id, proxy_lookup_id, qr_payload) "
+                        + "creditor_bank_code, creditor_name, payee_id, proxy_lookup_id, qr_ref) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(c.tenantId(), c.paymentId(), c.customerId(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
                         c.amount().minorUnits(), c.amount().currency().getCurrencyCode(), c.remittanceInformation(), c.endToEndId(),
                         c.uetr(), c.status().name(), Timestamp.from(c.createdAt()), c.stage(), c.profileVersion(),
                         writeJson(c.attempts()), writeJson(c.reservations()), writeJson(c.limit()),
-                        writeJson(c.reserve()), writeJson(c.screen()), c.creditorBankCode(), c.creditorName(), c.payeeId(), c.proxyLookupId(), c.qrPayload())
+                        writeJson(c.reserve()), writeJson(c.screen()), c.creditorBankCode(), c.creditorName(), c.payeeId(), c.proxyLookupId(), c.qrRef())
                 .update();
     }
 
@@ -119,6 +119,6 @@ public class JdbcCaseStore implements CaseStore {
                 readJson(rs.getString("reserve_result"), RESULT_TYPE),
                 readJson(rs.getString("screen_result"), RESULT_TYPE),
                 rs.getString("creditor_bank_code"), rs.getString("creditor_name"), rs.getString("payee_id"),
-                rs.getString("proxy_lookup_id"), rs.getString("qr_payload"));
+                rs.getString("proxy_lookup_id"), rs.getString("qr_ref"));
     }
 }
