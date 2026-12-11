@@ -15,4 +15,10 @@ public interface StepUpTokens {
      *                                                                         (not a token), 503 STEP_UP_UNAVAILABLE
      */
     void submit(String tenantId, String customerId, String paymentId, String stepUpToken, String idempotencyKey);
+
+    /**
+     * Whether payments holds the order in PENDING_AUTH, so the customer is asked to confirm. A payments outage answers false:
+     * the case then reads as PENDING and the next read tells.
+     */
+    boolean awaitingConfirmation(String tenantId, String paymentId);
 }

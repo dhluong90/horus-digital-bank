@@ -72,6 +72,15 @@ public class StepUpTokenService implements StepUpTokens {
         }
     }
 
+    @Override
+    public boolean awaitingConfirmation(String tenantId, String paymentId) {
+        try {
+            return PENDING_AUTH.equals(orders.get(tenantId, paymentId).status());
+        } catch (RuntimeException e) { // a status read never fails because payments does not answer
+            return false;
+        }
+    }
+
     private static StepUpRefusal notPending() {
         return new StepUpRefusal(409, "PAYMENT_NOT_PENDING", "This payment is not waiting for you to confirm it.");
     }

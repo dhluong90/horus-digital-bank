@@ -37,6 +37,7 @@ public class PaymentEventListener {
             State state = switch (data.path("status").asString("")) {
                 case "COMPLETED" -> State.COMPLETED;
                 case "REJECTED" -> State.REJECTED;
+                case "PENDING_AUTH" -> State.PENDING_AUTH;
                 default -> null;
             };
             String tenant = event.path("tenantid").asString("");
@@ -44,7 +45,8 @@ public class PaymentEventListener {
             if (state == null || tenant.isEmpty() || party.isEmpty()) {
                 return;
             }
-            JsonNode amount = data.path("instructedAmount");
+            // The v1 events carry instructedAmount, the v2 order events amount.
+            JsonNode amount = data.hasNonNull("instructedAmount") ? data.path("instructedAmount") : data.path("amount");
             Instant time = event.hasNonNull("time") ? Instant.parse(event.get("time").asString()) : Instant.now();
             PaymentStatus status = new PaymentStatus(data.path("paymentId").asString(), state,
                     "SG_FAST_ACCOUNT".equals(data.path("paymentType").asString("")) ? "SG_FAST_ACCOUNT" : "OWN_TRANSFER",

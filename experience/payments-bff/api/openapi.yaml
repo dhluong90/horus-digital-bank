@@ -802,7 +802,7 @@ paths:
       tags:
       - payments
       summary: Read the status of one payment
-      description: 'The polling fallback for the stream. While `PENDING`, the response carries `Retry-After` (seconds); wait that long before
+      description: 'The polling fallback for the stream. While `PENDING` or `PENDING_AUTH`, the response carries `Retry-After` (seconds); wait that long before
         the next read.
 
         A payment of another customer or tenant answers `404`.
@@ -819,7 +819,7 @@ paths:
           description: The payment and its status.
           headers:
             Retry-After:
-              description: Seconds to wait before polling again; present while PENDING
+              description: Seconds to wait before polling again; present while PENDING or PENDING_AUTH
               schema:
                 type: string
           content:
@@ -1239,9 +1239,12 @@ components:
       type: string
       enum:
       - PENDING
+      - PENDING_AUTH
       - COMPLETED
       - REJECTED
-      description: PENDING until the process ends. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
+      description: PENDING until the process ends. PENDING_AUTH means the payment waits for the customer to confirm it with step-up ("Confirm it's you");
+        the app reacts to this state only and then calls `createStepUp`, `verifyStepUp` and `sendStepUpToken`. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
+        Clients treat an unknown value as PENDING.
     PaymentRequest:
       type: object
       description: Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; any other combination answers `422 VALIDATION_FAILED`.
