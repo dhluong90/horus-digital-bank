@@ -44,4 +44,19 @@ class HolderNameMaskTest {
         assertThat(HolderNameMask.mask("   ")).isEmpty();
         assertThat(HolderNameMask.mask(null)).isNull();
     }
+
+    @Test
+    void ideographicSpaceSeparatesWords() {
+        assertThat(HolderNameMask.mask("陈\u3000伟明")).isEqualTo("陈 伟***");
+    }
+
+    @Test
+    void noBreakSpaceSeparatesWords() {
+        assertThat(HolderNameMask.mask("Tan\u00A0Wei\u00A0Ming")).isEqualTo("Tan W*** M***");
+    }
+
+    @Test
+    void mixedSpacesAreCollapsedAndTrimmed() {
+        assertThat(HolderNameMask.mask("\u00A0 Tan \u3000 Wei\u00A0\u3000Ming \u3000")).isEqualTo("Tan W*** M***");
+    }
 }
