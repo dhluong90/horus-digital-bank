@@ -181,6 +181,10 @@ paths:
         Both mean the name could not be checked and nothing was sent or held: screen 12 offers a retry. When the network limit is reached
         the answer is the same `429 RATE_LIMITED` with `Retry-After` (screen 13).
 
+        A scanned QR (`method: SGQR` with `qrPayload`) answers the same shape with `qr` carrying the merchant name, the fixed amount and reference,
+        and `amountEditable`. A QR that has passed its expiry date answers `422 QR_EXPIRED`; one that cannot be read `422 QR_PAYLOAD_INVALID`.
+        The payload is never logged or echoed.
+
         Pay with the `lookupId`: type `PAYNOW_PROXY` or `SGQR` of `POST /v1/payments`.
 
         '
@@ -202,6 +206,11 @@ paths:
                 value:
                   method: PAYNOW_MOBILE
                   value: '+6587654321'
+              scannedQr:
+                summary: Satish scans a shop's SGQR (the payload is never logged)
+                value:
+                  method: SGQR
+                  qrPayload: 00020101021226370009SG.PAYNOW010120213201912345K0301152040000530370254044.505802SG5911KOPI CORNER6009Singapore62070303T-1263041D3A
       responses:
         '200':
           description: The name check. Also the replay of an earlier request with the same key.
@@ -246,6 +255,7 @@ paths:
       - PAYMENT_METHOD_UNKNOWN
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
+      - QR_EXPIRED
       - PROXY_NOT_FOUND
       - RATE_LIMITED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
@@ -1418,7 +1428,7 @@ components:
           type: string
         amountEditable:
           type: boolean
-          description: Always false, because a QR amount and reference cannot be changed.
+          description: As payments reports it. False when the QR fixes the amount or reference, which then cannot be changed.
     ProxyLookup:
       type: object
       description: The masked name and an opaque id. No account number or bank code is ever returned.

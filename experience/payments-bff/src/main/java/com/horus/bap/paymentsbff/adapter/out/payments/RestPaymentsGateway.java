@@ -37,7 +37,7 @@ public class RestPaymentsGateway implements PaymentsGateway {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record QrDto(String resolvedMethod, String merchantName, MoneyDto amount, String reference) {
+    record QrDto(String resolvedMethod, String merchantName, MoneyDto amount, String reference, boolean amountEditable) {
     }
 
     /** bankCode and accountNumber are deliberately not read, so they can never reach the app. */
@@ -46,7 +46,7 @@ public class RestPaymentsGateway implements PaymentsGateway {
                      boolean onUs, String status, Instant expiresAt, Instant createdAt, Instant confirmedAt) {
         ProxyLookup toDomain() {
             ProxyLookup.Qr q = qr == null ? null : new ProxyLookup.Qr(qr.resolvedMethod(), qr.merchantName(),
-                    qr.amount() == null ? null : Money.ofMinor(qr.amount().currency(), qr.amount().amountMinor()), qr.reference());
+                    qr.amount() == null ? null : Money.ofMinor(qr.amount().currency(), qr.amount().amountMinor()), qr.reference(), qr.amountEditable());
             return new ProxyLookup(lookupId, method, proxyType, proxyValue, payeeNameMasked, onUs, status, q, expiresAt, createdAt, confirmedAt,
                     partyId);
         }
