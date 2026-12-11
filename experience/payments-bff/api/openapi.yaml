@@ -1353,7 +1353,7 @@ components:
           type: string
         reasonCode:
           type: string
-          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, CORE_UNAVAILABLE
+          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, CORE_UNAVAILABLE, NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442)
           example: LIMIT_EXCEEDED
         reasonMessage:
           type: string
