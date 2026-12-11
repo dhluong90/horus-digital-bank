@@ -147,6 +147,7 @@ paths:
   /api/v1/parties/{partyId}/proxy-ownership-checks:
     post:
       operationId: checkProxyOwnership
+      x-horus-query: true
       tags:
       - parties
       summary: Ask whether a mobile number or NRIC is this party's own

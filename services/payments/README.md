@@ -21,6 +21,8 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `SERVICE_TOKEN_URI`, `PAYMENTS_SVC_CLIENT_ID`, `PAYMENTS_SVC_CLIENT_SECRET` | empty, `payments-svc`, empty | client-credentials sign-in for the ACL and iam calls; the client holds `svc:payment-hub-acl.read/write`, `svc:core-acl.read/write`, `svc:iam.step-up.consume` and `svc:on-behalf` |
 | `IAM_URL`, `IAM_CONNECT_TIMEOUT`, `IAM_READ_TIMEOUT` | localhost:8087, PT2S, PT3S | iam, for spending the customer's step-up when an order is signed; unreachable or slower than the timeout means nothing is signed |
 | `PAYMENTS_ORDER_SIGN_ACTION` | `PAYMENT_ORDER_SIGN` | the iam step-up action an order signature consumes |
+| `CUSTOMER_URL`, `CUSTOMER_CONNECT_TIMEOUT`, `CUSTOMER_READ_TIMEOUT` | localhost:8084, PT2S, PT3S | customer, to check a PayNow mobile number or NRIC is the customer's own (#295); unreachable means nothing is registered |
+| `PAYMENTS_PROXY_REGISTER_ACTION` | `PROXY_REGISTER` | the iam step-up action a PayNow registration consumes; binding proxyType, proxyValue, accountId |
 | `BALANCES_DEADLINE`, `BALANCES_CORE_CONCURRENCY` | `PT5S`, `8` | one deadline per balances query (then `503 CORE_UNAVAILABLE`) and the most core balance reads in flight on one replica |
 | `HUB_EVENTS_CONSUMER_ENABLED`, `HUB_EVENTS_TOPIC`, `HUB_EVENTS_GROUP_ID` | false, `payment-hub-acl.events.v1`, `payments` | the inbox for hub status events |
 | `PAYMENTS_HOLD_PATTERN` | A | `holds.pattern` of the bank profile: A, the hub checks funds; B, a channel hold through core-acl at authorise |
@@ -95,3 +97,14 @@ curl -s -X POST localhost:8082/api/v1/proxy-lookups -H "Authorization: Bearer $T
 # 201 {"lookupId":"pxl_01J...","method":"PAYNOW_MOBILE","proxyValue":"*******4567","payeeNameMasked":"TAN W** M***","onUs":false,...}
 ```
 
+
+## PayNow registration (#295)
+
+`POST /api/v1/proxy-registrations` links the customer's own mobile number or NRIC to one of their own active accounts through
+`payment-hub-acl`. The customer comes from `X-Customer-Id` (on-behalf service token), never from the body. The one-time
+`stepUpToken` is spent here at iam, once, and is not stored; only the masked proxy is stored and returned. `GET` lists the
+customer's proxies, `DELETE /api/v1/proxy-registrations/{id}` removes one. Another customer's id answers the same `404` as an
+unknown one. The service client `payments-svc` needs the scope `svc:customer.read` (added to the demo realm).
+
+Sample, as Satish (C-1001) through the BFF: `POST /v1/payments/proxy-registrations` with
+`{"proxyType":"MOBILE","proxyValue":"+6591234567","accountId":"100-200001-1","stepUpToken":"<from verify>"}`.
