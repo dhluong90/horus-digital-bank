@@ -11,7 +11,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -71,7 +70,7 @@ class PayeesController {
         return ResponseEntity.status(201).body(PayeeDto.of(saved));
     }
 
-    @PatchMapping("/{payeeId}")
+    @PostMapping("/{payeeId}:rename")
     @PreAuthorize("hasAuthority('SCOPE_payments:write')")
     ResponseEntity<PayeeDto> rename(@RequestHeader("Idempotency-Key") String key,
                                     @RequestHeader(value = "X-Step-Up-Token", required = false) String stepUpToken, @PathVariable String payeeId,

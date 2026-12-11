@@ -18,7 +18,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -66,7 +65,7 @@ class PayeeController {
                 () -> PayeeDto.of(payees.add(cmd, spent))));
     }
 
-    @PatchMapping("/{payeeId}")
+    @PostMapping("/{payeeId}:rename")
     @PreAuthorize("hasAuthority('SCOPE_svc:customer.write')")
     ResponseEntity<PayeeDto> rename(@PathVariable String partyId, @PathVariable String payeeId, @RequestHeader("Idempotency-Key") String key,
                                     @RequestHeader(value = STEP_UP_HEADER, required = false) String token,

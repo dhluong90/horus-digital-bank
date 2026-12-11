@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -237,7 +236,7 @@ class PayeeManagementApiTest {
 
     @Test
     void satishRenamesAPayeeWithAStepUpBoundToTheIdAndTheNewName() throws Exception {
-        mvc.perform(patch(P + "/" + SEEDED).with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-ren-1").header("X-Step-Up-Token", "tok-r1")
+        mvc.perform(post(P + "/" + SEEDED + ":rename").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-ren-1").header("X-Step-Up-Token", "tok-r1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"  Rohan (rent)  \"}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid("api/openapi.yaml")).andExpect(jsonPath("$.name").value("Rohan (rent)"));
         assertThat(iam.spends.get(0).action()).isEqualTo("PAYEE_RENAME");
@@ -267,7 +266,7 @@ class PayeeManagementApiTest {
         String b = mvc.perform(delete(P + "/" + unknown).with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-del-3").header("X-Step-Up-Token", "tok-d3"))
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid("api/openapi.yaml")).andExpect(jsonPath("$.code").value("PAYEE_NOT_FOUND")).andReturn().getResponse().getContentAsString();
         assertThat(a.replaceAll("\"(correlationId|instance)\":\"[^\"]*\"", "")).isEqualTo(b.replaceAll("\"(correlationId|instance)\":\"[^\"]*\"", ""));
-        mvc.perform(patch(P + "/" + foreign).with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-ren-2").header("X-Step-Up-Token", "tok-r2")
+        mvc.perform(post(P + "/" + foreign + ":rename").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-ren-2").header("X-Step-Up-Token", "tok-r2")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Mine now\"}"))
                 .andExpect(status().isNotFound());
         assertThat(jdbc.sql("SELECT name FROM cus_payee WHERE payee_id = ?").param(foreign).query(String.class).single()).isEqualTo("Mei Lin Savings");

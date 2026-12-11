@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -110,7 +109,7 @@ class PayeeChangesApiTest {
     void aStepUpTheCustomerServiceRefusesIsPassedOnPlainly() throws Exception {
         when(directory.rename("bank-a", "C-1005", "pr-1", TOKEN, "pye_1", "Rohan (rent)"))
                 .thenThrow(new PaymentProcess.Refused(422, "STEP_UP_INVALID", "That confirmation does not match this change. Confirm it's you again.", null));
-        mvc.perform(patch("/v1/payments/payees/pye_1").with(customer("C-1005")).header("Idempotency-Key", "pr-1").header("X-Step-Up-Token", TOKEN)
+        mvc.perform(post("/v1/payments/payees/pye_1:rename").with(customer("C-1005")).header("Idempotency-Key", "pr-1").header("X-Step-Up-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Rohan (rent)\"}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
     }
@@ -119,7 +118,7 @@ class PayeeChangesApiTest {
     void renameAndDeleteAnswerThePayeeAndAnotherCustomersPayeeIsTheSame404() throws Exception {
         when(directory.rename("bank-a", "C-1006", "pr-2", TOKEN, "pye_1", "Rohan (rent)"))
                 .thenReturn(new Payee("pye_1", "C-1006", "Rohan (rent)", "0123456789", "DBSSSGSG", null, null, true, T, false));
-        mvc.perform(patch("/v1/payments/payees/pye_1").with(customer("C-1006")).header("Idempotency-Key", "pr-2").header("X-Step-Up-Token", TOKEN)
+        mvc.perform(post("/v1/payments/payees/pye_1:rename").with(customer("C-1006")).header("Idempotency-Key", "pr-2").header("X-Step-Up-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Rohan (rent)\"}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.name").value("Rohan (rent)"))
                 .andExpect(jsonPath("$.newPayee").value(false));

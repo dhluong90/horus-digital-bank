@@ -86,7 +86,7 @@ public class RestPayeeDirectory implements PayeeDirectory {
     @Override
     public Payee rename(String tenantId, String partyId, String idempotencyKey, String stepUpToken, String payeeId, String name) {
         try {
-            return client.patch().uri("/api/v1/parties/{partyId}/payees/{id}", partyId, payeeId).headers(h -> tokens.apply(h, tenantId, partyId))
+            return client.post().uri("/api/v1/parties/{partyId}/payees/{id}:rename", partyId, payeeId).headers(h -> tokens.apply(h, tenantId, partyId))
                     .header("Idempotency-Key", idempotencyKey).header(STEP_UP_HEADER, stepUpToken)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON).body(java.util.Map.of("name", name))
                     .retrieve().body(PayeeDto.class).toDomain();

@@ -18,7 +18,7 @@ Gap G5: a payment order, a new payee or a PayNow link must be approved with a cu
 4. **Bound guess budget.** Rate limit per customer and window (`429`), a fixed attempt budget per challenge (the last wrong proof locks it), and a customer lockout after a configured number of locked challenges in the lockout window (`423 STEP_UP_CUSTOMER_LOCKED`, audited and published as `iam.step-up.refused.v1` with outcome `CUSTOMER_LOCKED`). All thresholds are configuration.
 5. **Binding is derived by the server and kept as a keyed hash.** The BFF derives the `PAYMENT_ORDER_SIGN` facts (accounts, currency, amount) from the stored order and passes the amount and masked payee as `display` for dynamic linking. iam stores only HMAC-SHA256 (key from `IAM_STEP_UP_BINDING_KEY`) of the challenge id and the canonical facts, compares in constant time, and keeps only a keyed fingerprint in the idempotency table.
 6. **One-time token, one-time use.** The token is minted once; any later verify answers `409` without a token. The acting service consumes it with the binding rebuilt from its own data; any mismatch answers one generic `422 STEP_UP_INVALID`, burns the token and writes the precise reason to the append-only audit only. `authorisationRef` is single-use.
-7. **Dedicated consume scope.** `svc:iam.step-up.consume` is granted to acting services (payments-svc now), never to a channel BFF. The BFF holds `svc:iam.write` (start and verify).
+7. **Dedicated consume scope.** `svc:iam.step-up.consume` is granted to acting services (payments-svc for orders, customer-svc for payees), never to a channel BFF. The BFF holds `svc:iam.write` (start and verify).
 
 ```mermaid
 stateDiagram-v2
@@ -73,6 +73,10 @@ sequenceDiagram
 | SU-16 | A token iam refuses (another amount, another order, expired) leaves the order in PENDING_AUTH | `OrderV2SignApiTest.aStepUpForAnotherAmountOrAnExpiredTokenIsRefusedAndTheOrderStaysPendingAuth`, `CustomerStepUpContractTest` |
 | SU-17 | iam unreachable, slow, 5xx or refusing the service token: nothing is signed (fail closed) | `OrderV2SignApiTest.whenIamIsDownNothingIsSignedAndTheSameKeyWorksOnceIamIsBack`, `RestCustomerStepUpTest` |
 | SU-18 | An `authorisationRef` signs one order once; a same-key replay answers the first result without a second consume | `OrderV2SignApiTest.oneAuthorisationReferenceSignsOneOrderOnly`, `aReplayWithTheSameKeyAnswersTheFirstResultAndDoesNotSpendAgain` |
+| SU-19 | A payee is added, renamed or deleted only after iam accepts a one-time step-up for the facts customer rebuilt itself; nothing changes when it is missing, refused or iam is down | `PayeeManagementApiTest.satishAddsADbsAccountWithAStepUpBoundToTheAccountHeApproved`, `addingWithoutAStepUpTokenChangesNothing`, `aStepUpIamRefusesChangesNothingAndTheAnswerIsGeneric`, `whenIamIsDownNothingChangesAndTheSameKeyWorksOnceItIsBack` |
+| SU-20 | Another customer's payee and an unknown id answer the same 404; a payee of another tenant is not found | `PayeeManagementApiTest.anotherCustomersPayeeAndAnUnknownIdAnswerTheSame404`, `aPayeeOfAnotherTenantIsNotFoundEvenForTheSamePartyId` |
+| SU-21 | The first payment to a payee needs step-up, keyed by the payee; a claimed payee id that is not the order's creditor does not help | `FirstPaymentToPayeeApiTest.theFirstPaymentToANewPayeeIsRefusedUntilSignedThenTheNextOneNeedsNoStepUp`, `anEstablishedPayeeIdClaimedForAnotherAccountIsStillAFirstPayment` |
+| SU-22 | The BFF relays the token for one call and limits attempts per customer | `PayeeChangesApiTest.aCustomerWhoKeepsTryingTokensIsSlowedDown`, `satishAddsAnAccountAndTheTokenIsRelayedForThatOneCall` |
 
 ## Consequences
 

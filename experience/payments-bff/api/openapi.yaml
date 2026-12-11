@@ -421,7 +421,60 @@ paths:
       x-horus-error-codes:
       - PAYEE_NOT_FOUND
       - SERVICE_UNAVAILABLE
-    patch:
+    delete:
+      operationId: deletePayee
+      tags:
+      - payees
+      summary: Delete a saved payee
+      description: >-
+        Needs a step-up for the action `PAYEE_DELETE` with `payeeId`. Answers the removed payee. Saving the same destination again makes a
+        new payee, and the first payment to it asks for step-up again. A payee of another customer answers `404 PAYEE_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_DELETE`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The removed payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PAYEE_NOT_FOUND
+      - RATE_LIMITED
+      - SERVICE_UNAVAILABLE
+  /v1/payments/payees/{payeeId}:rename:
+    post:
       operationId: renamePayee
       tags:
       - payees
@@ -475,58 +528,6 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - VALIDATION_FAILED
-      - STEP_UP_REQUIRED
-      - STEP_UP_INVALID
-      - PAYEE_NOT_FOUND
-      - RATE_LIMITED
-      - SERVICE_UNAVAILABLE
-    delete:
-      operationId: deletePayee
-      tags:
-      - payees
-      summary: Delete a saved payee
-      description: >-
-        Needs a step-up for the action `PAYEE_DELETE` with `payeeId`. Answers the removed payee. Saving the same destination again makes a
-        new payee, and the first payment to it asks for step-up again. A payee of another customer answers `404 PAYEE_NOT_FOUND`.
-      security:
-      - oidc:
-        - payments:write
-      parameters:
-      - name: payeeId
-        in: path
-        required: true
-        schema:
-          type: string
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - name: X-Step-Up-Token
-        in: header
-        required: false
-        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_DELETE`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 512
-      - $ref: '#/components/parameters/CorrelationId'
-      responses:
-        '200':
-          description: The removed payee.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Payee'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '422':
-          $ref: '#/components/responses/Problem422'
-        '429':
-          $ref: '#/components/responses/Problem429'
-        '503':
-          $ref: '#/components/responses/Problem503'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      x-horus-error-codes:
       - STEP_UP_REQUIRED
       - STEP_UP_INVALID
       - PAYEE_NOT_FOUND

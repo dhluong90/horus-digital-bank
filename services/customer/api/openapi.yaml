@@ -222,7 +222,64 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/parties/{partyId}/payees/{payeeId}:
-    patch:
+    delete:
+      operationId: deletePayee
+      tags:
+      - payees
+      summary: Delete a saved payee
+      description: >-
+        Removes the payee after a one-time step-up bound to the payee id (`PAYEE_DELETE`, `payeeId`) and answers the removed payee. A later payment to
+        the same destination is a first payment again. A payee of another customer or tenant answers `404 PAYEE_NOT_FOUND`.
+      security:
+      - oidc:
+        - svc:customer.write
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: The customer the calling service acts for (X-Customer-Id with svc:on-behalf). Another party is 403 CUSTOMER_MISMATCH.
+        schema:
+          type: string
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: Required in practice, answered `422 STEP_UP_REQUIRED` when missing so the app can start a step-up. The one-time token from a verified iam step-up for exactly this change. Spent at iam before anything changes; never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The removed payee, or the first answer of a replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISMATCH
+      - PAYEE_NOT_FOUND
+  /api/v1/parties/{partyId}/payees/{payeeId}:rename:
+    post:
       operationId: renamePayee
       tags:
       - payees
@@ -280,62 +337,6 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - VALIDATION_FAILED
-      - STEP_UP_REQUIRED
-      - STEP_UP_INVALID
-      - STEP_UP_UNAVAILABLE
-      - CUSTOMER_MISMATCH
-      - PAYEE_NOT_FOUND
-    delete:
-      operationId: deletePayee
-      tags:
-      - payees
-      summary: Delete a saved payee
-      description: >-
-        Removes the payee after a one-time step-up bound to the payee id (`PAYEE_DELETE`, `payeeId`) and answers the removed payee. A later payment to
-        the same destination is a first payment again. A payee of another customer or tenant answers `404 PAYEE_NOT_FOUND`.
-      security:
-      - oidc:
-        - svc:customer.write
-      parameters:
-      - name: partyId
-        in: path
-        required: true
-        description: The customer the calling service acts for (X-Customer-Id with svc:on-behalf). Another party is 403 CUSTOMER_MISMATCH.
-        schema:
-          type: string
-      - name: payeeId
-        in: path
-        required: true
-        schema:
-          type: string
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - name: X-Step-Up-Token
-        in: header
-        required: false
-        description: Required in practice, answered `422 STEP_UP_REQUIRED` when missing so the app can start a step-up. The one-time token from a verified iam step-up for exactly this change. Spent at iam before anything changes; never stored or logged here.
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 512
-      - $ref: '#/components/parameters/CorrelationId'
-      responses:
-        '200':
-          description: The removed payee, or the first answer of a replay.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Payee'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '422':
-          $ref: '#/components/responses/Problem422'
-        '503':
-          $ref: '#/components/responses/Problem503'
-        '404':
-          $ref: '#/components/responses/Problem404'
-      x-horus-error-codes:
       - STEP_UP_REQUIRED
       - STEP_UP_INVALID
       - STEP_UP_UNAVAILABLE
