@@ -768,6 +768,7 @@
         "svc:payment-hub-acl.write",
         "svc:core-acl.read",
         "svc:core-acl.write",
+        "svc:customer.read",
         "svc:customer.write",
         "svc:iam.step-up.consume",
         "svc:on-behalf"

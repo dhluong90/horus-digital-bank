@@ -25,6 +25,7 @@ import org.springframework.validation.annotation.Validated;
  * @param hub           the payment-hub-acl endpoint
  * @param core          the core-acl endpoint
  * @param iam           the iam endpoint, for spending the customer's step-up when an order is signed (#381)
+ * @param customer      the customer endpoint, for reading a payee and recording its first signed payment (#294)
  * @param stepUp        how an order signature is checked against the customer's step-up (#381, ADR-0010)
  * @param serviceAuth   the client-credentials sign-in of payments to the ACLs (client {@code payments-svc})
  * @param hubEvents     the consumer of payment-hub-acl events
@@ -40,6 +41,7 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
                                    @Valid @NotNull @DefaultValue Endpoint hub,
                                    @Valid @NotNull @DefaultValue Endpoint core,
                                    @Valid @NotNull @DefaultValue Endpoint iam,
+                                   @Valid @NotNull @DefaultValue Endpoint customer,
                                    @Valid @NotNull @DefaultValue StepUp stepUp,
                                    @Valid @NotNull @DefaultValue ServiceAuth serviceAuth,
                                    @Valid @NotNull @DefaultValue HubEvents hubEvents,

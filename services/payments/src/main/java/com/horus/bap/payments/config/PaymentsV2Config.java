@@ -16,6 +16,8 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
+import com.horus.bap.payments.application.port.out.PayeeRegistry;
+import com.horus.bap.payments.adapter.out.customer.RestPayeeRegistry;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
@@ -126,6 +128,13 @@ class PaymentsV2Config {
     }
 
     @Bean
+    @ConditionalOnMissingBean
+    PayeeRegistry payeeRegistry(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+        return new RestPayeeRegistry(RestClient.builder(), p.customer().url(), p.customer().connectTimeout(), p.customer().readTimeout(),
+                aclTokenProvider);
+    }
+
+    @Bean
     BalanceReads balanceReads(PaymentsV2Properties p) {
         return new BalanceReads(Executors.newFixedThreadPool(p.balances().coreConcurrency(),
                 Thread.ofPlatform().name("core-balance-read-", 0).daemon(true).factory()));
@@ -144,9 +153,9 @@ class PaymentsV2Config {
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
-                                  PaymentsV2Properties v2, ProxyLookupUseCase lookups) {
+                                  PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees) {
         return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction(), lookups);
+                v2.stepUp().orderSignAction(), lookups, payees);
     }
 
     @Bean
