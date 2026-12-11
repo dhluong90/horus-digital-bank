@@ -25,7 +25,7 @@ final class Dtos {
     }
 
     record PaymentRequest(String type, String fromAccountId, String toAccountId, CreditorAccountDto creditorAccount, MoneyDto amount,
-                          String reference) {
+                          String reference, String payeeId) {
     }
 
     record LookupRequest(String method, String value, String qrPayload) {

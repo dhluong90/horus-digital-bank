@@ -36,7 +36,7 @@ final class Dtos {
     }
 
     record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
-                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId) {
+                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

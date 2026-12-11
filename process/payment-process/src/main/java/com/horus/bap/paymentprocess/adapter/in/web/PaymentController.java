@@ -94,7 +94,7 @@ class PaymentController {
                 fingerprint(b, remittance, creditorAccount), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId()))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -121,6 +121,11 @@ class PaymentController {
      * (trimmed) values, so no field value can be read as part of another.
      */
     private static String fingerprint(PaymentCommand b, String remittance, ExternalCreditor to) {
+        String base = fingerprintBase(b, remittance, to);
+        return b.payeeId() == null ? base : base + "#payee=" + b.payeeId();
+    }
+
+    private static String fingerprintBase(PaymentCommand b, String remittance, ExternalCreditor to) {
         if (to == null) {
             return String.join("|", b.paymentType(), b.debtorAccountId(), String.valueOf(b.creditorAccountId()),
                     b.instructedAmount().currency(), String.valueOf(b.instructedAmount().amountMinor()), String.valueOf(remittance),

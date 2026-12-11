@@ -33,7 +33,7 @@ public interface PaymentProcess {
     record Creditor(String accountNumber, String bankCode, String name) {
     }
 
-    record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference) {
+    record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId) {
     }
 
     record Started(String paymentId, PaymentStatus.State status, boolean replay) {

@@ -1020,6 +1020,12 @@ components:
           type: string
           maxLength: 140
           description: Optional note shown on the receipt
+        payeeId:
+          type: string
+          maxLength: 64
+          description: >-
+            Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the
+            first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`.
     CreditorAccount:
       type: object
       description: An account at another bank, as the customer typed it.

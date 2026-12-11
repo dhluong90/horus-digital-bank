@@ -47,6 +47,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         body.put("paymentId", o.paymentId());
         body.put("paymentType", o.paymentType());
         body.put("partyId", o.partyId());
+        if (o.payeeId() != null) {
+            body.put("payeeId", o.payeeId()); // the saved payee, so payments can apply the first-payment step-up (#294)
+        }
         Map<String, Object> debtor = new LinkedHashMap<>();
         debtor.put("accountId", o.debtorAccountId());
         if (o.debtorName() != null) {
