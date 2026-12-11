@@ -1,2 +1,7 @@
 # One-time exception for contract 0.6.0 (#381, granted in the PR #410 review). Delete this file with #411.
 POST /api/v2/payment-orders/{paymentId}:sign new-required-request-property added the new required request property `stepUpToken`
+# One-time exception for #293 (see #411): QrDetails.amountEditable is truthful, no longer const false; only our BFF consumes it. Delete this block with #411.
+POST /api/v1/proxy-lookups response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `200`
+POST /api/v1/proxy-lookups response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `201`
+GET /api/v1/proxy-lookups/{lookupId} response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `200`
+POST /api/v1/proxy-lookups/{lookupId}:confirm response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `200`

@@ -76,8 +76,9 @@ class BeanConfig {
     }
 
     @Bean
-    PayeesUseCase payeesUseCase(PayeeDirectory directory) {
-        return new PayeesService(directory);
+    PayeesUseCase payeesUseCase(PayeeDirectory directory, PaymentsGateway payments, StepUpRateLimitProperties p, java.time.Clock clock) {
+        // Its own window: payee changes do not use up the customer's budget for confirming a payment, and the other way round.
+        return new PayeesService(directory, payments, new com.horus.bap.paymentsbff.application.service.StepUpRateLimiter(p.maxRequests(), p.window(), clock));
     }
 
     @Bean

@@ -5,6 +5,7 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.domain.model.AccountBalance;
 import com.horus.bap.payments.domain.model.AccountFacts;
+import com.horus.bap.payments.domain.model.AccountHolder;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -40,7 +41,8 @@ public class RestCoreAccounts implements CoreAccounts {
     }
 
     record CoreAccountReply(String accountId, String customerId, String productCode, String currency, String status,
-                            List<String> restrictions, MoneyReply balance, MoneyReply availableBalance) {
+                            List<String> restrictions, MoneyReply balance, MoneyReply availableBalance,
+                            String holderName) {
     }
 
     @Override
@@ -58,6 +60,11 @@ public class RestCoreAccounts implements CoreAccounts {
     public Optional<AccountFacts> facts(String tenantId, String accountId) {
         return read(tenantId, accountId).map(a -> new AccountFacts(a.accountId(), a.customerId(), a.productCode(), a.currency(),
                 a.status(), a.restrictions()));
+    }
+
+    @Override
+    public Optional<AccountHolder> holder(String tenantId, String accountId) {
+        return read(tenantId, accountId).map(a -> new AccountHolder(a.accountId(), a.holderName(), a.status(), a.restrictions()));
     }
 
     private Optional<CoreAccountReply> read(String tenantId, String accountId) {

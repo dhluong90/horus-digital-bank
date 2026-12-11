@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.adapter.in.web;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.OwnBankName;
 import com.horus.bap.paymentsbff.domain.model.Payee;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
@@ -25,7 +26,7 @@ final class Dtos {
     }
 
     record PaymentRequest(String type, String fromAccountId, String toAccountId, CreditorAccountDto creditorAccount, MoneyDto amount,
-                          String reference) {
+                          String reference, String payeeId) {
     }
 
     record LookupRequest(String method, String value, String qrPayload) {
@@ -47,6 +48,18 @@ final class Dtos {
         }
     }
 
+    /** The holder's name; personal data, so {@code toString} omits it. */
+    record OwnBankNameDto(String accountNumber, String holderName) {
+        static OwnBankNameDto of(OwnBankName n) {
+            return new OwnBankNameDto(n.accountNumber(), n.holderName());
+        }
+
+        @Override
+        public String toString() {
+            return "OwnBankNameDto[accountNumber=" + accountNumber + "]";
+        }
+    }
+
     record ParticipantDto(String bankCode, String bankName, String bic, String accountFormatRegex, int minLength, int maxLength, boolean active) {
         static ParticipantDto of(FastParticipant p) {
             return new ParticipantDto(p.bankCode(), p.bankName(), p.bic(), p.accountFormatRegex(), p.minLength(), p.maxLength(), p.active());
@@ -58,9 +71,10 @@ final class Dtos {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record PayeeDto(String payeeId, String name, String accountId, String bankCode, String proxyType, String proxyValue, boolean thirdParty,
-                    Instant addedAt) {
+                    Instant addedAt, boolean newPayee) {
         static PayeeDto of(Payee p) {
-            return new PayeeDto(p.payeeId(), p.name(), p.accountId(), p.bankCode(), p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt());
+            return new PayeeDto(p.payeeId(), p.name(), p.accountId(), p.bankCode(), p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt(),
+                    p.newPayee());
         }
     }
 

@@ -89,7 +89,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
                     "This payment type pays an account at another bank: send creditorAccount with accountNumber, bankCode and name.");
         }
         return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
-                to.accountNumber(), to.bankCode(), to.name(), c.amount(), c.remittanceInformation(),
+                to.accountNumber(), to.bankCode(), to.name(), c.payeeId(), c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

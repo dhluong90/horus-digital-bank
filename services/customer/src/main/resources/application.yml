@@ -38,7 +38,7 @@ horus:
     issuer: ${OIDC_ISSUER:}
     jwks-uri: ${OIDC_JWKS_URI:}
     audience: ${OIDC_AUDIENCE:customer}
-    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-bff-svc,payment-process-svc}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-bff-svc,payment-process-svc,payments-bff-svc,payments-svc}
   events:
     topic: customer.events.v1
     source: customer
@@ -54,3 +54,15 @@ customer:
     keys:
       # Secret per tenant, never committed. Empty means NRIC ownership checks answer no for that tenant.
       bank-a: ${CUSTOMER_NRIC_KEY_BANK_A:}
+  # A customer changes a payee only with a one-time step-up, spent at iam with this service's own token
+  # (svc:iam.step-up.consume, svc:on-behalf). iam unreachable or slow: nothing changes (fail closed).
+  iam:
+    url: ${IAM_URL:http://localhost:8087}
+    connect-timeout: 2s
+    read-timeout: 3s
+    token-uri: ${SERVICE_TOKEN_URI:}
+    client-id: ${CUSTOMER_SVC_CLIENT_ID:customer-svc}
+    client-secret: ${CUSTOMER_SVC_CLIENT_SECRET:}
+  payees:
+    max-per-customer: ${CUSTOMER_PAYEES_MAX:50}
+    max-name-length: ${CUSTOMER_PAYEE_NAME_MAX:60}

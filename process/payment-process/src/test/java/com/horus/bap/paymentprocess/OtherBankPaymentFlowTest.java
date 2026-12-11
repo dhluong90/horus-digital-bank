@@ -169,6 +169,17 @@ class OtherBankPaymentFlowTest {
     }
 
     @Test
+    void aSavedPayeeIdReachesThePaymentsOrderSoTheFirstPaymentRuleCanApply() throws Exception {
+        String body = toDbs(12_000, "DBSSSGSG", "0123456789").replaceFirst("\\{", "{\"payeeId\":\"pye_01JD0000000000000000000001\",");
+        String id = paymentId(start("k-dbs-payee", body));
+        awaitFinished(id);
+        assertThat(downstream.created.get(id).payeeId()).isEqualTo("pye_01JD0000000000000000000001");
+        String plain = paymentId(start("k-dbs-nopayee", toDbs(12_000, "DBSSSGSG", "0123456789")));
+        awaitFinished(plain);
+        assertThat(downstream.created.get(plain).payeeId()).isNull();
+    }
+
+    @Test
     void aRejectAtTheOtherBankEndsRejectedWithTheHubReasonAndReleasesTheLimit() throws Exception {
         downstream.hub = FakeDownstreams.Hub.REJECT_AC04;
         String id = paymentId(start("k-dbs-ac04", toDbs(12_000, "DBSSSGSG", "0123456789")));

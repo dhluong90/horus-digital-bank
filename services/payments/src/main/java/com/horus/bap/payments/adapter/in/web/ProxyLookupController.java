@@ -9,8 +9,8 @@ import com.horus.bap.payments.adapter.in.web.Dtos.CreateProxyLookupRequest;
 import com.horus.bap.payments.adapter.in.web.Dtos.ProxyLookupDto;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.QrResolution;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
-import com.horus.bap.payments.application.service.PaymentMethodUnknown;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.http.ResponseEntity;
@@ -132,8 +132,7 @@ class ProxyLookupController {
         String method = b.method().trim();
         lookups.spendLookupBudget(tenant, partyId);
         if (b.qrPayload() != null) {
-            // No QR method is configured for the proxy directory; decoding an SGQR payload in resolve mode is #293.
-            throw new PaymentMethodUnknown();
+            return resolveQr(key, tenant, partyId, method, b.qrPayload());
         }
         String value = b.value().trim();
         String text = String.join("|", "resolveProxyLookup", partyId, method, value);
@@ -146,6 +145,33 @@ class ProxyLookupController {
             ProxyLookupDto body = tx.execute(status -> {
                 ProxyLookupDto dto = ProxyLookupDto.of(lookups.create(new Create(tenant, null, partyId, r.method(), r.proxyType(),
                     value, r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId())));
+                idempotency.complete(tenant, "createProxyLookup", key, 201, json.writeValueAsString(dto));
+                return dto;
+            });
+            return answer(new Result<>(201, body, false));
+        } catch (RuntimeException e) {
+            idempotency.abandon(tenant, "createProxyLookup", key);
+            throw e;
+        }
+    }
+
+    /**
+     * Resolve mode from a scanned SGQR (#293). The payload is decoded, bounded and refused before any hub call; the proxy found in it
+     * is then resolved exactly as a typed proxy is, so the standard name check and limits apply to the order. The idempotency hash
+     * covers the payload, which is never stored or logged. Violations never repeat the payload or any decoded field.
+     */
+    private ResponseEntity<ProxyLookupDto> resolveQr(String key, String tenant, String partyId, String method, String payload) {
+        String text = String.join("|", "resolveQrLookup", partyId, method, payload);
+        Idempotency.Claim claim = idempotency.claim(tenant, "createProxyLookup", key, Idempotency.hash(text));
+        if (claim.replay()) {
+            return answer(new Result<>(200, json.readValue(claim.body(), ProxyLookupDto.class), true));
+        }
+        try {
+            QrResolution q = lookups.resolveQr(tenant, method, payload);
+            Resolution r = q.resolution();
+            ProxyLookupDto body = tx.execute(status -> {
+                ProxyLookupDto dto = ProxyLookupDto.of(lookups.create(new Create(tenant, null, partyId, method, r.proxyType(),
+                    q.proxyValue(), r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId(), q.qr())));
                 idempotency.complete(tenant, "createProxyLookup", key, 201, json.writeValueAsString(dto));
                 return dto;
             });

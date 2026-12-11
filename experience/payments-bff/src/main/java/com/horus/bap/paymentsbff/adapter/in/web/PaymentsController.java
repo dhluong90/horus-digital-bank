@@ -51,6 +51,9 @@ class PaymentsController {
             }
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
         } else {
+            if (b.payeeId() != null) {
+                throw ProblemException.validation("payeeId", "a saved payee applies to a payment to another bank only");
+            }
             if (b.toAccountId() == null || b.creditorAccount() != null) {
                 throw ProblemException.validation("toAccountId", "send toAccountId and no creditorAccount");
             }
@@ -61,7 +64,7 @@ class PaymentsController {
         Caller caller = Caller.current();
         Started s = payments.send(caller.tenantId(), caller.requireCustomer(), key,
                 new Start(b.type(), b.fromAccountId(), b.toAccountId(), creditor, Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
-                        b.reference()));
+                        b.reference(), b.payeeId()));
         ResponseEntity.BodyBuilder out = ResponseEntity.accepted().header("Location", "/v1/payments/" + s.paymentId());
         if (s.replay()) {
             out.header("Idempotency-Replayed", "true");

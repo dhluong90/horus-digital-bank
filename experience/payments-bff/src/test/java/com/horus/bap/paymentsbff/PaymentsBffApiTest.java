@@ -69,6 +69,19 @@ class PaymentsBffApiTest {
     }
 
     @Test
+    void aSavedPayeeIdIsRelayedToTheProcessSoTheFirstPaymentStepUpCanApply() throws Exception {
+        when(process.start(any(), any(), eq("key-p"), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        String body = "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"" + E + "\",\"payeeId\":\"pye_01JD0000000000000000000001\","
+                + "\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},"
+                + "\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000}}";
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-p").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+        var sent = org.mockito.ArgumentCaptor.forClass(PaymentProcess.Start.class);
+        org.mockito.Mockito.verify(process).start(any(), any(), eq("key-p"), sent.capture());
+        org.assertj.core.api.Assertions.assertThat(sent.getValue().payeeId()).isEqualTo("pye_01JD0000000000000000000001");
+    }
+
+    @Test
     void aReplayIsAnswered202WithTheReplayHeader() throws Exception {
         when(process.start(any(), any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.COMPLETED, true));
         mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))

@@ -4,11 +4,17 @@ import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.service.NameCheckRequired;
+import com.horus.bap.payments.application.service.OwnBankNameUnavailable;
 import com.horus.bap.payments.application.service.PaymentMethodUnknown;
+import com.horus.bap.payments.application.service.ProxyLookupHubTimeout;
+import com.horus.bap.payments.application.service.ProxyLookupHubUnavailable;
 import com.horus.bap.payments.application.service.ProxyLookupMismatch;
 import com.horus.bap.payments.application.service.ProxyLookupRateLimited;
 import com.horus.bap.payments.application.service.ProxyNotFound;
+import com.horus.bap.payments.application.service.QrAmountMismatch;
+import com.horus.bap.payments.application.service.QrExpired;
 import com.horus.bap.payments.application.service.QrProxyTypeUnsupported;
+import com.horus.bap.payments.application.service.QrReferenceMismatch;
 import com.horus.bap.payments.domain.model.qr.QrPayloadInvalid;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -28,6 +34,9 @@ class ProxyLookupErrors {
     static final String QR_INVALID_DETAIL = "The QR code could not be read.";
     static final String QR_UNSUPPORTED_DETAIL = "This QR code type is not supported.";
     static final String RATE_LIMITED_DETAIL = "Too many lookups. Try again shortly.";
+    static final String HUB_TIMEOUT_DETAIL = "The name could not be checked in time. Nothing was sent. Try again.";
+    static final String HUB_UNAVAILABLE_DETAIL = "The name could not be checked now. Nothing was sent. Try again shortly.";
+    static final String OWN_NAME_DETAIL = "No name can be shown for this account.";
     static final String MISMATCH_DETAIL = "The proxy lookup does not belong to this payment.";
     static final String NAME_CHECK_DETAIL = "This payment needs a confirmed name check.";
     static final String METHOD_UNKNOWN_DETAIL = "This payment method cannot resolve a proxy.";
@@ -56,6 +65,23 @@ class ProxyLookupErrors {
             QR_UNSUPPORTED_DETAIL), r);
     }
 
+    @ExceptionHandler(QrExpired.class)
+    ResponseEntity<ProblemBody> qrExpired(QrExpired e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("QR_EXPIRED", "QR expired", "This QR code has expired."), r);
+    }
+
+    @ExceptionHandler(QrAmountMismatch.class)
+    ResponseEntity<ProblemBody> qrAmount(QrAmountMismatch e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("QR_AMOUNT_MISMATCH", "QR amount mismatch",
+            "The amount is fixed by the QR code."), r);
+    }
+
+    @ExceptionHandler(QrReferenceMismatch.class)
+    ResponseEntity<ProblemBody> qrReference(QrReferenceMismatch e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("QR_REFERENCE_MISMATCH", "QR reference mismatch",
+            "The reference is fixed by the QR code."), r);
+    }
+
     @ExceptionHandler(PaymentMethodUnknown.class)
     ResponseEntity<ProblemBody> methodUnknown(PaymentMethodUnknown e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("PAYMENT_METHOD_UNKNOWN", "Payment method unknown",
@@ -80,5 +106,21 @@ class ProxyLookupErrors {
             .headers(answer.getHeaders())
             .header(HttpHeaders.RETRY_AFTER, Long.toString(e.retryAfterSeconds()))
             .body(answer.getBody());
+    }
+
+    @ExceptionHandler(ProxyLookupHubTimeout.class)
+    ResponseEntity<ProblemBody> hubTimeout(ProxyLookupHubTimeout e, HttpServletRequest r) {
+        return problems.problem(new ProblemException(504, "HUB_TIMEOUT", "Gateway timeout", HUB_TIMEOUT_DETAIL), r);
+    }
+
+    @ExceptionHandler(ProxyLookupHubUnavailable.class)
+    ResponseEntity<ProblemBody> hubUnavailable(ProxyLookupHubUnavailable e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unavailable("HUB_UNAVAILABLE", HUB_UNAVAILABLE_DETAIL), r);
+    }
+
+    /** Unknown, closed, credit-blocked and nameless accounts all land here: one status, one code, one text. */
+    @ExceptionHandler(OwnBankNameUnavailable.class)
+    ResponseEntity<ProblemBody> ownNameUnavailable(OwnBankNameUnavailable e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("ACCOUNT_NAME_UNAVAILABLE", "Account name unavailable", OWN_NAME_DETAIL), r);
     }
 }

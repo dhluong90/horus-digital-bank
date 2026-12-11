@@ -61,6 +61,26 @@ class SgqrDecoderTest {
         assertThat(qr.amountEditable()).isTrue();
     }
 
+    private static String withExpiry(String expiry) {
+        return signed(tlv("00", "01") + tlv("01", "11")
+            + tlv("26", tlv("00", "SG.PAYNOW") + tlv("01", "2") + tlv("02", "201912345K") + tlv("03", "1") + tlv("04", expiry))
+            + tlv("53", "702") + tlv("59", "KOPI CORNER PTE LTD"));
+    }
+
+    @Test
+    void thePayNowExpiryDateIsReadAsACalendarDate() {
+        DecodedQr qr = decoder.decode(withExpiry("20261231"));
+        assertThat(qr.expiry()).isEqualTo(java.time.LocalDate.of(2026, 12, 31));
+        assertThat(decoder.decode(KOPI_CORNER).expiry()).isNull();
+    }
+
+    @Test
+    void aMalformedExpiryIsAFormatError() {
+        for (String bad : new String[] {"2026123", "202612311", "20261301", "20260230", "2026-12-3", "2O261231", "00000000"}) {
+            assertReason(withExpiry(bad), Reason.FORMAT);
+        }
+    }
+
     @Test
     void aLowerCaseCrcIsAccepted() {
         String lower = KOPI_CORNER.substring(0, KOPI_CORNER.length() - 4) + KOPI_CORNER.substring(KOPI_CORNER.length() - 4).toLowerCase();

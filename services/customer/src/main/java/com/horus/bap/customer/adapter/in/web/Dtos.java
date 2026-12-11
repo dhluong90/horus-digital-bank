@@ -43,11 +43,18 @@ final class Dtos {
     }
 
     record PayeeDto(String payeeId, String partyId, String name, String accountId, String bankCode,
-                    String proxyType, String proxyValue, boolean thirdParty, Instant addedAt) {
+                    String proxyType, String proxyValue, boolean thirdParty, Instant addedAt, boolean newPayee, Instant firstPaidAt) {
         static PayeeDto of(Payee p) {
             return new PayeeDto(p.payeeId(), p.partyId(), p.name(), p.accountId(), p.bankCode(),
-                    p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt());
+                    p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt(), p.isNew(), p.firstPaidAt());
         }
+    }
+
+    /** The new payee. The party is the path, which must be the caller; the body never names another customer. */
+    record AddPayeeRequest(String name, String accountId, String bankCode, String proxyType, String proxyValue) {
+    }
+
+    record RenamePayeeRequest(String name) {
     }
 
     record PayeeList(List<PayeeDto> data) {

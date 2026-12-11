@@ -67,7 +67,7 @@ public final class OrderV2ProcessSteps {
             Order o = steps.create(tenantId(call), key(call, "create", paymentId), new NewOrder(paymentId, text(in, "paymentType"),
                     text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
                     text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
-                    text(in, "uetr")));
+                    text(in, "uetr"), text(in, "payeeId")));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());

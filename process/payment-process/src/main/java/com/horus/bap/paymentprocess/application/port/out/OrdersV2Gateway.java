@@ -17,16 +17,16 @@ public interface OrdersV2Gateway {
      */
     record NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
                     String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
-                    String endToEndId, String uetr) {
+                    String endToEndId, String uetr, String payeeId) {
 
         public NewOrder withDebtorName(String name) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, name, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, endToEndId, uetr);
+                    creditorName, amount, remittance, endToEndId, uetr, payeeId);
         }
 
         public NewOrder withEndToEndId(String id) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, id, uetr);
+                    creditorName, amount, remittance, id, uetr, payeeId);
         }
 
         /** Names and account numbers appear masked only, so an order never prints them in a log. */

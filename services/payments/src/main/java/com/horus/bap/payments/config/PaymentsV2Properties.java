@@ -25,7 +25,7 @@ import org.springframework.validation.annotation.Validated;
  * @param hub           the payment-hub-acl endpoint
  * @param core          the core-acl endpoint
  * @param iam           the iam endpoint, for spending the customer's step-up when an order is signed (#381)
- * @param customer      the customer service, for checking a PayNow proxy is the customer's own (#295)
+ * @param customer      the customer endpoint, for checking a PayNow proxy is the customer's own (#295), reading a payee and recording its first signed payment (#294)
  * @param stepUp        how an order signature is checked against the customer's step-up (#381, ADR-0010)
  * @param serviceAuth   the client-credentials sign-in of payments to the ACLs (client {@code payments-svc})
  * @param hubEvents     the consumer of payment-hub-acl events

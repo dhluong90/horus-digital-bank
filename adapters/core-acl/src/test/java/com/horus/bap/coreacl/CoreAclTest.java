@@ -144,6 +144,7 @@ class CoreAclTest {
         mvc.perform(get("/core/v1/accounts/" + SATISH).with(payments(tenant))).andExpect(status().isOk())
                 .andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.customerId").value("C-1001"))
+                .andExpect(jsonPath("$.holderName").value("Satish Kumar"))
                 .andExpect(jsonPath("$.productCode").value("EVERYDAY"))
                 .andExpect(jsonPath("$.currency").value("SGD"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"));

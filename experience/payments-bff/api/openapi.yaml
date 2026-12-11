@@ -177,6 +177,10 @@ paths:
         Who is asking is the signed-in customer; the body cannot name a party or a tenant.
         Nothing the customer typed is echoed in an error. Repeat with the same `Idempotency-Key` to get the original answer.
 
+        When the payment network is slow the answer is `504 NAME_CHECK_TIMEOUT`; when it cannot be reached it is `503 NAME_CHECK_UNAVAILABLE`.
+        Both mean the name could not be checked and nothing was sent or held: screen 12 offers a retry. When the network limit is reached
+        the answer is the same `429 RATE_LIMITED` with `Retry-After` (screen 13).
+
         TODO: paying with the `lookupId` (type `PAYNOW_PROXY` and the QR types) arrives with #292 and #293.
 
         '
@@ -235,6 +239,8 @@ paths:
           $ref: '#/components/responses/Problem429'
         '503':
           $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_METHOD_UNKNOWN
@@ -244,6 +250,8 @@ paths:
       - RATE_LIMITED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - NAME_CHECK_TIMEOUT
+      - NAME_CHECK_UNAVAILABLE
       - SERVICE_UNAVAILABLE
   /v1/payments/proxy-lookups/{lookupId}:confirm:
     post:
@@ -439,13 +447,67 @@ paths:
       - PROXY_REGISTRATION_NOT_FOUND
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+  /v1/payments/own-bank-accounts/{accountId}/holder-name:
+    get:
+      operationId: getOwnBankAccountHolderName
+      tags:
+      - lookups
+      summary: Show the holder's name of a Harbour Bank account
+      description: 'Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned only
+        when the account can be paid; an unknown, closed or credit-blocked account gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`.
+        Who is asking is the signed-in customer. The read counts against the same name-check limit as `createProxyLookup` (`429 RATE_LIMITED`
+        with `Retry-After`). The name is personal data: never logged, never cached (`Cache-Control: no-store`).
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        description: The Harbour Bank account number the customer typed.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 34
+        example: 100-300001-5
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The holder's name.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnBankName'
+              example:
+                accountNumber: 100-300001-5
+                holderName: Rohan Nair
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ACCOUNT_NAME_UNAVAILABLE
+      - RATE_LIMITED
+      - SERVICE_UNAVAILABLE
   /v1/payments/payees:
     get:
       operationId: listPayees
       tags:
       - payees
       summary: List the signed-in customer's saved payees
-      description: 'Screens 03 and 34 to 36. TODO: add, rename and delete arrive with #294.'
+      description: 'Screens 03 and 34 to 36. `newPayee` is true until the first payment to the payee was signed; the next payment then asks "Confirm it''s you".'
       security:
       - oidc:
         - payments:read
@@ -465,6 +527,73 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+    post:
+      operationId: addPayee
+      tags:
+      - payees
+      summary: Save a new payee
+      description: >-
+        Needs a step-up for the action `PAYEE_ADD` with `payeeType` (`ACCOUNT` or `PROXY`) and `payeeRef` (`bankCode:accountNumber`, or `proxyType:proxyValue`).
+        For a PayNow proxy the name is checked on the value being saved before anything is stored. The same destination twice is `409 PAYEE_EXISTS`.
+        A replay with the same `Idempotency-Key` answers the first result and spends nothing again. At most a configured number of attempts per minute
+        per customer; more is `429 RATE_LIMITED`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_ADD`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPayeeRequest'
+            examples:
+              dbsAccount:
+                summary: Satish saves Rohan's DBS account
+                value:
+                  name: Rohan at DBS
+                  accountNumber: '0123456789'
+                  bankCode: DBSSSGSG
+      responses:
+        '201':
+          description: The payee was saved; `newPayee` is true.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PROXY_NOT_FOUND
+      - PAYEE_EXISTS
+      - PAYEE_LIMIT_REACHED
+      - RATE_LIMITED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
   /v1/payments/payees/{payeeId}:
     get:
@@ -500,6 +629,118 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYEE_NOT_FOUND
+      - SERVICE_UNAVAILABLE
+    delete:
+      operationId: deletePayee
+      tags:
+      - payees
+      summary: Delete a saved payee
+      description: >-
+        Needs a step-up for the action `PAYEE_DELETE` with `payeeId`. Answers the removed payee. Saving the same destination again makes a
+        new payee, and the first payment to it asks for step-up again. A payee of another customer answers `404 PAYEE_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_DELETE`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The removed payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PAYEE_NOT_FOUND
+      - RATE_LIMITED
+      - SERVICE_UNAVAILABLE
+  /v1/payments/payees/{payeeId}:rename:
+    post:
+      operationId: renamePayee
+      tags:
+      - payees
+      summary: Rename a saved payee
+      description: >-
+        Needs a step-up for the action `PAYEE_RENAME` with `payeeId` and `name` (the new name, without edge blanks). A payee of another customer
+        answers `404 PAYEE_NOT_FOUND`, the same as an unknown one.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_RENAME`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenamePayeeRequest'
+      responses:
+        '200':
+          description: The renamed payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PAYEE_NOT_FOUND
+      - RATE_LIMITED
       - SERVICE_UNAVAILABLE
   /v1/payments/stream:
     get:
@@ -943,13 +1184,37 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    Problem504:
+      description: The payment network did not answer the name check in time (NAME_CHECK_TIMEOUT). Nothing was sent or held; try again.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Problem503:
-      description: A downstream service is not available.
+      description: A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held).
+      headers:
+        Retry-After:
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    OwnBankName:
+      type: object
+      required:
+      - accountNumber
+      - holderName
+      properties:
+        accountNumber:
+          type: string
+          example: 100-300001-5
+        holderName:
+          type: string
+          maxLength: 140
+          description: The name Harbour Bank holds for the account. Personal data.
+          example: Rohan Nair
     PaymentType:
       type: string
       enum:
@@ -988,6 +1253,12 @@ components:
           type: string
           maxLength: 140
           description: Optional note shown on the receipt
+        payeeId:
+          type: string
+          maxLength: 64
+          description: >-
+            Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the
+            first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`.
     CreditorAccount:
       type: object
       description: An account at another bank, as the customer typed it.
@@ -1233,6 +1504,39 @@ components:
         addedAt:
           type: string
           format: date-time
+        newPayee:
+          type: boolean
+          description: True until the first payment to this payee was signed; the next payment then asks "Confirm it's you".
+    AddPayeeRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+        accountNumber:
+          type: string
+          maxLength: 64
+        bankCode:
+          type: string
+          maxLength: 32
+        proxyType:
+          type: string
+          maxLength: 32
+        proxyValue:
+          type: string
+          maxLength: 128
+    RenamePayeeRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
     PayeeList:
       type: object
       required:

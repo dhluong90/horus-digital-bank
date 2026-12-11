@@ -46,7 +46,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class})
+@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class})
 class PaymentsConfig {
 
     @Bean
@@ -103,10 +103,10 @@ class PaymentsConfig {
 
     @Bean
     ProxyLookupUseCase proxyLookupUseCase(ProxyLookupStore store, ProxyLookupBudget budget, ProxyLookupProperties props,
-                                          PaymentHub hub, Clock clock) {
+                                          PaymentHub hub, Clock clock, PaymentsProperties payments) {
         ProxyLookupPolicy policy = new ProxyLookupPolicy(props.validity(), props.rateLimit().maxLookups(),
-            props.rateLimit().window(), props.methods(), props.onUsBankCodes());
-        return new ProxyLookupService(store, budget, policy, hub, clock, Ulid::next);
+            props.rateLimit().window(), props.methods(), props.onUsBankCodes(), props.qrMethods());
+        return new ProxyLookupService(store, budget, policy, hub, clock, Ulid::next, ZoneId.of(payments.businessZone()));
     }
 
     @Bean

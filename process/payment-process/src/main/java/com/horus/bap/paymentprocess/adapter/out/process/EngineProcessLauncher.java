@@ -48,6 +48,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("creditorAccountId", c.creditorAccountId());
         vars.put("bankCode", c.creditorBankCode() == null ? "" : c.creditorBankCode());
         vars.put("creditorName", c.creditorName() == null ? "" : c.creditorName());
+        vars.put("payeeId", c.payeeId() == null ? "" : c.payeeId());
         vars.put("currency", c.amount().currency().getCurrencyCode());
         vars.put("amountMinor", c.amount().minorUnits());
         vars.put("remittance", c.remittanceInformation() == null ? "" : c.remittanceInformation());

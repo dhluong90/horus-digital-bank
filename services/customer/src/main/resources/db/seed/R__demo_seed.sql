@@ -29,11 +29,11 @@ ON CONFLICT (tenant_id, party_id, account_id) DO UPDATE SET
   mandate_type      = EXCLUDED.mandate_type,
   can_debit         = EXCLUDED.can_debit;
 
-INSERT INTO cus_payee (tenant_id, payee_id, party_id, name, account_id, bank_code, proxy_type, proxy_value, third_party, added_at) VALUES
-  ('bank-a', 'pye_01JD0000000000000000000001', 'C-1001', 'Rohan Nair (Everyday)', '100-300001-5', 'HORUSSGSG', NULL, NULL, true, '2026-10-01T00:00:00Z'),
-  ('bank-a', 'pye_01JD0000000000000000000002', 'C-1001', 'Satish Savings',        '100-200002-9', 'HORUSSGSG', NULL, NULL, false, '2026-10-01T00:00:00Z'),
-  ('bank-a', 'pye_01JD0000000000000000000003', 'C-1001', 'Tan Wei Ming (PayNow)', '7171-998877-01',               'DBSSSGSG', 'PAYNOW_MOBILE', '+6591112222', true, '2026-11-28T00:00:00Z'),
-  ('bank-a', 'pye_01JD0000000000000000000004', 'C-1002', 'SP Services Ltd',       'SP-UTIL-001',                  'HORUSSGSG', NULL, NULL, true, '2026-09-15T00:00:00Z')
+INSERT INTO cus_payee (tenant_id, payee_id, party_id, name, account_id, bank_code, proxy_type, proxy_value, third_party, added_at, first_paid_at, target_key) VALUES
+  ('bank-a', 'pye_01JD0000000000000000000001', 'C-1001', 'Rohan Nair (Everyday)', '100-300001-5', 'HORUSSGSG', NULL, NULL, true, '2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z', 'HORUSSGSG:100-300001-5'),
+  ('bank-a', 'pye_01JD0000000000000000000002', 'C-1001', 'Satish Savings',        '100-200002-9', 'HORUSSGSG', NULL, NULL, false, '2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z', 'HORUSSGSG:100-200002-9'),
+  ('bank-a', 'pye_01JD0000000000000000000003', 'C-1001', 'Tan Wei Ming (PayNow)', '7171-998877-01',               'DBSSSGSG', 'PAYNOW_MOBILE', '+6591112222', true, '2026-11-28T00:00:00Z', NULL, 'PAYNOW_MOBILE:+6591112222'),
+  ('bank-a', 'pye_01JD0000000000000000000004', 'C-1002', 'SP Services Ltd',       'SP-UTIL-001',                  'HORUSSGSG', NULL, NULL, true, '2026-09-15T00:00:00Z', '2026-09-16T00:00:00Z', 'HORUSSGSG:SP-UTIL-001')
 ON CONFLICT (tenant_id, payee_id) DO UPDATE SET
   party_id    = EXCLUDED.party_id,
   name        = EXCLUDED.name,
@@ -42,4 +42,6 @@ ON CONFLICT (tenant_id, payee_id) DO UPDATE SET
   proxy_type  = EXCLUDED.proxy_type,
   proxy_value = EXCLUDED.proxy_value,
   third_party = EXCLUDED.third_party,
-  added_at    = EXCLUDED.added_at;
+  added_at    = EXCLUDED.added_at,
+  first_paid_at = EXCLUDED.first_paid_at,
+  target_key  = EXCLUDED.target_key;
