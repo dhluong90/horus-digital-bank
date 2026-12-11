@@ -68,6 +68,7 @@ services:
       PAYMENTS_BFF_SVC_SECRET: ${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}
       PAYMENTS_SVC_SECRET: ${PAYMENTS_SVC_SECRET:-horus-payments-svc-demo}
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-Satish-demo-1}
+      DEMO_USER2_PASSWORD: ${DEMO_USER2_PASSWORD:-Rohan-demo-1}
     volumes:
       - ./keycloak/horus-bank-realm.json:/opt/keycloak/data/import/horus-bank-realm.json:ro
     # The browser sign-in page; bound to the laptop loopback only.
@@ -235,6 +236,8 @@ services:
       PAYMENTS_SVC_CLIENT_SECRET: ${PAYMENTS_SVC_SECRET:-horus-payments-svc-demo}
       # Signing an order spends the customer's step-up at iam with the payments-svc token (#381); iam down means not signed.
       IAM_URL: http://iam:8087
+      # PayNow registration checks account ownership, and payee first-payment tracking, at customer (#452); unset means 503.
+      CUSTOMER_URL: http://customer:8086
       HUB_EVENTS_CONSUMER_ENABLED: "true"
       # holds.pattern of profiles/bank-a/profile.yaml: A, the hub checks the funds.
       PAYMENTS_HOLD_PATTERN: A
