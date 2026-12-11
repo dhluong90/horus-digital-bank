@@ -31,6 +31,16 @@ class UpstreamErrorsTest {
     }
 
     @Test
+    void theQrRulesKeepTheirCodeAndGetFixedWordingThatEchoesNoPayload() {
+        for (String code : new String[] {"QR_EXPIRED", "QR_AMOUNT_MISMATCH", "QR_REFERENCE_MISMATCH"}) {
+            var e = (Refused) UpstreamErrors.of(upstream(422, code, "000201 KOPI CORNER 4.50", new HttpHeaders()), json);
+            assertThat(e.code()).isEqualTo(code);
+            assertThat(e.status()).isEqualTo(422);
+            assertThat(e.getMessage()).doesNotContain("KOPI").doesNotContain("000201");
+        }
+    }
+
+    @Test
     void theHubRateLimitBecomesRateLimitedWithItsRetryAfter() {
         HttpHeaders h = new HttpHeaders();
         h.set("Retry-After", "300");
