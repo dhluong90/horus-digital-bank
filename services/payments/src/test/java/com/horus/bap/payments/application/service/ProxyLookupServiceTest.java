@@ -271,4 +271,42 @@ class ProxyLookupServiceTest {
         assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567"))
             .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(60));
     }
+
+    @Test
+    void aSlowHubIsAHubTimeoutAndADownHubIsHubUnavailableAndNothingIsStored() {
+        InMemoryProxyLookupStore store = new InMemoryProxyLookupStore();
+        PaymentHub hub = org.mockito.Mockito.mock(PaymentHub.class);
+        ProxyLookupPolicy policy = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1),
+            Map.of("PAYNOW_MOBILE", "MOBILE"), Set.of());
+        ProxyLookupService service = new ProxyLookupService(store, new InMemoryBudget(), policy, hub,
+            new MutableClock(Instant.parse("2026-12-10T09:00:00Z")), () -> "x");
+
+        org.mockito.Mockito.when(hub.lookupProxy("bank-a", "MOBILE", "+6591234567"))
+            .thenThrow(new PaymentHub.HubTimeout("no answer", null));
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567")).isInstanceOf(ProxyLookupHubTimeout.class)
+            .hasMessageNotContaining("6591234567");
+
+        org.mockito.Mockito.doThrow(new PaymentHub.HubDown("down", null)).when(hub).lookupProxy("bank-a", "MOBILE", "+6591234567");
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567"))
+            .isInstanceOf(ProxyLookupHubUnavailable.class);
+
+        assertThat(store.rows).isEmpty();
+    }
+
+    @Test
+    void theHubsOwnLimitIsPassedOnAsTheLookupRateLimitWithItsRetryAfter() {
+        PaymentHub hub = org.mockito.Mockito.mock(PaymentHub.class);
+        ProxyLookupPolicy policy = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1),
+            Map.of("PAYNOW_MOBILE", "MOBILE"), Set.of());
+        ProxyLookupService service = new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), policy, hub,
+            new MutableClock(Instant.parse("2026-12-10T09:00:00Z")), () -> "x");
+
+        org.mockito.Mockito.when(hub.lookupProxy("bank-a", "MOBILE", "+6591234567")).thenReturn(new PaymentHub.ProxyThrottled(30L));
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567"))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(30));
+
+        org.mockito.Mockito.doReturn(new PaymentHub.ProxyThrottled(null)).when(hub).lookupProxy("bank-a", "MOBILE", "+6591234567");
+        assertThatThrownBy(() -> service.resolve("bank-a", "PAYNOW_MOBILE", "+6591234567"))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(60));
+    }
 }

@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentsbff.application.port.in.LookupsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.OwnBankName;
 import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
 import java.util.List;
 
@@ -28,6 +29,11 @@ public class LookupsService implements LookupsUseCase {
             throw ProblemException.notFound("PROXY_LOOKUP_NOT_FOUND", "There is no name check like this for you. Check the name again.");
         }
         return payments.confirmLookup(tenantId, customerId, idempotencyKey, lookupId);
+    }
+
+    @Override
+    public OwnBankName ownBankName(String tenantId, String customerId, String accountNumber) {
+        return payments.ownBankName(tenantId, customerId, accountNumber);
     }
 
     @Override

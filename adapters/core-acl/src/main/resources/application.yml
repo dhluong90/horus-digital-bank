@@ -49,9 +49,9 @@ acl:
       zone: Asia/Singapore
       # The demo core's seed (libs/adapter-sdk/mock-servers/core/seed.json), customer accounts.
       accounts:
-        - { id: 100-200001-1, customer-id: C-1001, product-code: EVERYDAY, currency: SGD, balance-minor: 500000 }
-        - { id: 100-200002-9, customer-id: C-1001, product-code: SAVINGS, currency: SGD, balance-minor: 1000000 }
-        - { id: 100-300001-5, customer-id: C-1002, product-code: EVERYDAY, currency: SGD, balance-minor: 30000 }
-        - { id: 100-300002-3, customer-id: C-1002, product-code: SAVINGS, currency: SGD, balance-minor: 200000 }
-        - { id: 100-300003-1, customer-id: C-1003, product-code: EVERYDAY, currency: SGD, balance-minor: 150000 }
+        - { id: 100-200001-1, holder-name: Satish Kumar, customer-id: C-1001, product-code: EVERYDAY, currency: SGD, balance-minor: 500000 }
+        - { id: 100-200002-9, holder-name: Satish Kumar, customer-id: C-1001, product-code: SAVINGS, currency: SGD, balance-minor: 1000000 }
+        - { id: 100-300001-5, holder-name: Rohan Nair, customer-id: C-1002, product-code: EVERYDAY, currency: SGD, balance-minor: 30000 }
+        - { id: 100-300002-3, holder-name: Rohan Nair, customer-id: C-1002, product-code: SAVINGS, currency: SGD, balance-minor: 200000 }
+        - { id: 100-300003-1, holder-name: Mei Lin Tan, customer-id: C-1003, product-code: EVERYDAY, currency: SGD, balance-minor: 150000 }
         - { id: 100-300004-9, customer-id: C-1004, product-code: EVERYDAY, currency: SGD, balance-minor: 50000, status: RESTRICTED, restrictions: [DEBIT_BLOCKED] }

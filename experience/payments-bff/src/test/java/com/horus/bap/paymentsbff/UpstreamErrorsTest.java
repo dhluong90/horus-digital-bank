@@ -47,4 +47,33 @@ class UpstreamErrorsTest {
         assertThat(UpstreamErrors.of(new RestClientResponseException("x", HttpStatusCode.valueOf(400), "x", null, "not json".getBytes(StandardCharsets.UTF_8), null), json))
                 .isInstanceOf(Unavailable.class);
     }
+
+    @Test
+    void aSlowOrDownHubOnTheNameCheckKeepsItsStatusWithOwnCodeAndNothingElseIsEchoed() {
+        var slow = (Refused) UpstreamErrors.of(upstream(504, "HUB_TIMEOUT", "no answer for +6587654321", new HttpHeaders()), json);
+        assertThat(slow.code()).isEqualTo("NAME_CHECK_TIMEOUT");
+        assertThat(slow.status()).isEqualTo(504);
+        assertThat(slow.retryAfterSeconds()).isNull();
+        assertThat(slow.getMessage()).contains("Nothing was sent").doesNotContain("8765");
+
+        HttpHeaders h = new HttpHeaders();
+        h.set("Retry-After", "5");
+        var down = (Refused) UpstreamErrors.of(upstream(503, "HUB_UNAVAILABLE", "x", h), json);
+        assertThat(down.code()).isEqualTo("NAME_CHECK_UNAVAILABLE");
+        assertThat(down.status()).isEqualTo(503);
+        assertThat(down.retryAfterSeconds()).isEqualTo(5);
+    }
+
+    @Test
+    void aNamedCodeAtTheWrongStatusOrAnUnnamed503StaysUnavailable() {
+        assertThat(UpstreamErrors.of(upstream(500, "HUB_TIMEOUT", "x", new HttpHeaders()), json)).isInstanceOf(Unavailable.class);
+        assertThat(UpstreamErrors.of(upstream(503, "CORE_UNAVAILABLE", "x", new HttpHeaders()), json)).isInstanceOf(Unavailable.class);
+    }
+
+    @Test
+    void anAccountWithoutAShowableNameKeepsOneRefusal() {
+        var e = (Refused) UpstreamErrors.of(upstream(422, "ACCOUNT_NAME_UNAVAILABLE", "Account 100-300009-0 is CLOSED", new HttpHeaders()), json);
+        assertThat(e.code()).isEqualTo("ACCOUNT_NAME_UNAVAILABLE");
+        assertThat(e.getMessage()).doesNotContain("CLOSED").doesNotContain("100-300009-0");
+    }
 }

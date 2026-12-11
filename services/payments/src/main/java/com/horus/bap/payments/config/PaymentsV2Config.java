@@ -12,6 +12,7 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
 import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.OwnBankNameUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
@@ -24,6 +25,8 @@ import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.application.service.AccountBalancesService;
 import com.horus.bap.payments.application.service.AccountFactsService;
+import com.horus.bap.payments.application.service.OwnBankNamePolicy;
+import com.horus.bap.payments.application.service.OwnBankNameService;
 import com.horus.bap.payments.application.service.OrderLimits;
 import com.horus.bap.payments.application.service.OrderV2Policy;
 import com.horus.bap.payments.application.service.OrderV2Service;
@@ -143,6 +146,11 @@ class PaymentsV2Config {
     @Bean
     AccountBalancesUseCase accountBalancesUseCase(CoreAccounts core, BalanceReads balanceReads, PaymentsV2Properties p) {
         return new AccountBalancesService(core, balanceReads.pool(), p.balances().deadline());
+    }
+
+    @Bean
+    OwnBankNameUseCase ownBankNameUseCase(CoreAccounts core, ProxyLookupUseCase lookups, OwnBankNameProperties props) {
+        return new OwnBankNameService(core, lookups, new OwnBankNamePolicy(props.payableStatuses(), props.blockingRestrictions()));
     }
 
     @Bean
