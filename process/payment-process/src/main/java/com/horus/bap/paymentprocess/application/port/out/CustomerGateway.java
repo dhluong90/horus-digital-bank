@@ -17,7 +17,7 @@ public interface CustomerGateway {
     }
 
     /** What the customer record says about one saved payee; {@code newPayee} stays true until a payment to it was signed with step-up. */
-    record PayeeFacts(String payeeId, boolean newPayee) {
+    record PayeeFacts(String payeeId, String partyId, boolean newPayee) {
     }
 
     /** Command payload sent to {@code POST /api/v1/alerts}. */

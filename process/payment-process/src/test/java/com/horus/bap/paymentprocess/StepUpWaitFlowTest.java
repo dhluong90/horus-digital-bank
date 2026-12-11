@@ -198,6 +198,18 @@ class StepUpWaitFlowTest {
     }
 
     @Test
+    void aPayeeOwnedByAnotherCustomerCountsAsNewSoTheStepUpIsRequired() throws Exception {
+        String payee = "pye_01JD0000000000000000000002"; // established, but it is C-2002's payee, not the payer's
+        downstream.payeeOwners.put(payee, "C-2002");
+        String id = startPayment("k-foreign-payee", 3_000, payee);
+        await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
+                .until(() -> downstream.calls.contains("requestAuthorisation"));
+
+        assertThat(sendTokenWhenWaiting(id, "t-foreign-payee", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
+    @Test
     void aS30PaymentToAnEstablishedPayeeIsNotAskedToStepUp() throws Exception {
         String id = startPayment("k-old-payee", 3_000, "pye_01JD0000000000000000000002");
 

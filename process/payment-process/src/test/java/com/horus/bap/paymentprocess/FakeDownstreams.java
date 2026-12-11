@@ -59,6 +59,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         hub = Hub.SETTLE;
         limitExceeded = false;
         newPayees.clear();
+        payeeOwners.clear();
         v2.clear();
         signedWith.clear();
         iamDown = false;
@@ -96,10 +97,13 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
     final java.util.Set<String> newPayees = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /** Payees owned by someone other than the asking customer; any other payee belongs to the asker. */
+    final java.util.Map<String, String> payeeOwners = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
         calls.add("payeeFacts");
-        return Optional.of(new PayeeFacts(payeeId, newPayees.contains(payeeId)));
+        return Optional.of(new PayeeFacts(payeeId, payeeOwners.getOrDefault(payeeId, partyId), newPayees.contains(payeeId)));
     }
 
     @Override

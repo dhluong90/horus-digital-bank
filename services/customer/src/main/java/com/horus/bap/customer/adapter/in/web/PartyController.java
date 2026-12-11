@@ -8,6 +8,8 @@ import com.horus.bap.customer.adapter.in.web.Dtos.PartyPaymentFactsDto;
 import com.horus.bap.customer.adapter.in.web.Dtos.PayeeDto;
 import com.horus.bap.customer.adapter.in.web.Dtos.PayeeList;
 import com.horus.bap.customer.application.port.in.PartyQuery;
+import com.horus.bap.customer.application.service.NotFound;
+import com.horus.bap.customer.domain.model.Payee;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -63,6 +65,12 @@ class PartyController {
     @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
     PayeeDto payeeFacts(@PathVariable String payeeId) {
         Caller caller = Caller.current();
-        return PayeeDto.of(parties.payeeFacts(caller.tenantId(), payeeId));
+        // Fail closed: the caller must act for a customer, and a payee that is not that customer's is the same 404 as a missing one.
+        String customerId = caller.requireCustomer();
+        Payee payee = parties.payeeFacts(caller.tenantId(), payeeId);
+        if (!customerId.equals(payee.partyId())) {
+            throw new NotFound("PAYEE_NOT_FOUND", "Payee " + payeeId + " not found");
+        }
+        return PayeeDto.of(payee);
     }
 }

@@ -53,7 +53,7 @@ public class RestCustomerGateway implements CustomerGateway {
                 return Optional.empty();
             }
             // A record without the flag is read as new: only an explicit false lowers the step-up.
-            return Optional.of(new PayeeFacts(dto.payeeId(), !Boolean.FALSE.equals(dto.newPayee())));
+            return Optional.of(new PayeeFacts(dto.payeeId(), dto.partyId(), !Boolean.FALSE.equals(dto.newPayee())));
         } catch (HttpClientErrorException.NotFound e) {
             return Optional.empty();
         } catch (RestClientException e) {
@@ -113,7 +113,7 @@ public class RestCustomerGateway implements CustomerGateway {
     }
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-    private record PayeeFactsDto(String payeeId, Boolean newPayee) {
+    private record PayeeFactsDto(String payeeId, String partyId, Boolean newPayee) {
     }
 
     private record AccountRelationshipDto(String partyId, String accountId, boolean linked,

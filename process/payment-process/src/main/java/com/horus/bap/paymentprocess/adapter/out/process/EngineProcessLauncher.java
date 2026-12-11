@@ -8,12 +8,16 @@ import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import io.github.dhluong90.bpm.process.api.StartRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Starts the {@code payment-order} process in the embedded Process Engine, in the caller's transaction. What differs between
  * payment types (the creditor validation method) comes from the {@link PaymentTypeCatalog}, never from a branch on the type.
  */
 public class EngineProcessLauncher implements ProcessLauncher {
+
+    private static final Logger LOG = LoggerFactory.getLogger(EngineProcessLauncher.class);
 
     public static final String DEFINITION_KEY = "payment-order";
 
@@ -57,8 +61,12 @@ public class EngineProcessLauncher implements ProcessLauncher {
     public static PayeeNewness payeeNewness(CustomerGateway customers) {
         return (tenantId, customerId, payeeId) -> {
             try {
-                return customers.payeeFacts(tenantId, customerId, payeeId).map(CustomerGateway.PayeeFacts::newPayee).orElse(true);
+                // A payee that is not the paying customer's own (or has no owner in the answer) counts as new.
+                return customers.payeeFacts(tenantId, customerId, payeeId)
+                        .map(f -> !customerId.equals(f.partyId()) || f.newPayee())
+                        .orElse(true);
             } catch (RuntimeException e) {
+                LOG.warn("payee lookup failed, counting payee {} as new: {}", payeeId, e.getClass().getSimpleName());
                 return true;
             }
         };
