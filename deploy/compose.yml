@@ -113,6 +113,10 @@ services:
       DB_USER: customer
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       NOTIFY_URL: http://notify-mock:9091
+      IAM_URL: http://iam:8087
+      CUSTOMER_URL: http://customer:8086
+      SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      CUSTOMER_SVC_CLIENT_SECRET: ${CUSTOMER_SVC_SECRET:-horus-customer-svc-demo}
       KAFKA_BOOTSTRAP: kafka:9092
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank

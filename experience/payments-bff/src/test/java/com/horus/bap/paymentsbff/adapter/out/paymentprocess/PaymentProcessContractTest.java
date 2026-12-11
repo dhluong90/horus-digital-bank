@@ -42,7 +42,7 @@ class PaymentProcessContractTest {
     @Test
     void startingATransferIsAcceptedAndPending() {
         var started = adapter().start("bank-a", "C-1001", "contract-start-200",
-                new Start("OWN_TRANSFER", EVERYDAY, SAVINGS, null, Money.ofMinor("SGD", 20000), "Top up savings"));
+                new Start("OWN_TRANSFER", EVERYDAY, SAVINGS, null, Money.ofMinor("SGD", 20000), "Top up savings", null));
         assertThat(started.paymentId()).startsWith("pmt_");
         assertThat(started.status()).isEqualTo(State.PENDING);
         assertThat(started.replay()).isFalse();

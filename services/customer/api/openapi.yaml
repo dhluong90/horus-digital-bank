@@ -144,6 +144,246 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+    post:
+      operationId: addPayee
+      tags:
+      - payees
+      summary: Save a new payee
+      description: >-
+        Adds a payee to the customer's list after a one-time step-up bound to the destination (`PAYEE_ADD`, `payeeType`, `payeeRef`).
+        The facts are rebuilt here from the body, not taken from the app. The new payee is `newPayee: true` until the first payment to it is signed.
+        Send exactly one destination: `accountId` (with `bankCode` for another bank) or `proxyType` with `proxyValue`.
+        The name check of a proxy runs in the channel before this call. The same destination twice is `409 PAYEE_EXISTS`. A replay with the same
+        key answers the first result and spends nothing again.
+      security:
+      - oidc:
+        - svc:customer.write
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: The customer the calling service acts for (X-Customer-Id with svc:on-behalf). Another party is 403 CUSTOMER_MISMATCH.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: Required in practice, answered `422 STEP_UP_REQUIRED` when missing so the app can start a step-up. The one-time token from a verified iam step-up for exactly this change. Spent at iam before anything changes; never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPayeeRequest'
+            examples:
+              dbsAccount:
+                summary: Satish saves Rohan's DBS account
+                value:
+                  name: Rohan at DBS
+                  accountId: '0123456789'
+                  bankCode: DBSSSGSG
+      responses:
+        '201':
+          description: The payee was saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '200':
+          description: A replay of an earlier add with the same key; `Idempotency-Replayed` is true.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISMATCH
+      - PAYEE_EXISTS
+      - PAYEE_LIMIT_REACHED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/parties/{partyId}/payees/{payeeId}:
+    delete:
+      operationId: deletePayee
+      tags:
+      - payees
+      summary: Delete a saved payee
+      description: >-
+        Removes the payee after a one-time step-up bound to the payee id (`PAYEE_DELETE`, `payeeId`) and answers the removed payee. A later payment to
+        the same destination is a first payment again. A payee of another customer or tenant answers `404 PAYEE_NOT_FOUND`.
+      security:
+      - oidc:
+        - svc:customer.write
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: The customer the calling service acts for (X-Customer-Id with svc:on-behalf). Another party is 403 CUSTOMER_MISMATCH.
+        schema:
+          type: string
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: Required in practice, answered `422 STEP_UP_REQUIRED` when missing so the app can start a step-up. The one-time token from a verified iam step-up for exactly this change. Spent at iam before anything changes; never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The removed payee, or the first answer of a replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISMATCH
+      - PAYEE_NOT_FOUND
+  /api/v1/parties/{partyId}/payees/{payeeId}:rename:
+    post:
+      operationId: renamePayee
+      tags:
+      - payees
+      summary: Rename a saved payee
+      description: >-
+        Changes the name after a one-time step-up bound to the payee id and the new name (`PAYEE_RENAME`, `payeeId`, `name`). A payee of another
+        customer or another tenant answers `404 PAYEE_NOT_FOUND`, the same as an unknown id.
+      security:
+      - oidc:
+        - svc:customer.write
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: The customer the calling service acts for (X-Customer-Id with svc:on-behalf). Another party is 403 CUSTOMER_MISMATCH.
+        schema:
+          type: string
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: Required in practice, answered `422 STEP_UP_REQUIRED` when missing so the app can start a step-up. The one-time token from a verified iam step-up for exactly this change. Spent at iam before anything changes; never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenamePayeeRequest'
+      responses:
+        '200':
+          description: The renamed payee, or the first answer of a replay.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISMATCH
+      - PAYEE_NOT_FOUND
+  /api/v1/parties/{partyId}/payees/{payeeId}/first-payment:
+    post:
+      operationId: recordFirstPayeePayment
+      tags:
+      - payees
+      summary: Record that the first payment to a payee was signed
+      description: >-
+        Called by `payments` after it spent the customer's step-up for a payment to this payee. Clears `newPayee`; the first time wins and a repeat
+        changes nothing. No step-up is spent here. Caller: `payments-svc` only, with the dedicated scope; the BFF does not hold it.
+      security:
+      - oidc:
+        - svc:customer.payee.first-payment
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: The customer the calling service acts for (X-Customer-Id with svc:on-behalf). Another party is 403 CUSTOMER_MISMATCH.
+        schema:
+          type: string
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The payee, no longer new.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - CUSTOMER_MISMATCH
+      - PAYEE_NOT_FOUND
   /api/v1/payees/{payeeId}/facts:
     get:
       operationId: getPayeeFacts
@@ -242,6 +482,7 @@ components:
           scopes:
             svc:customer.read: Read party, mandate and payee facts
             svc:customer.write: Manage payees, alerts and dispute reports
+            svc:customer.payee.first-payment: Mark a payee as paid (payments-svc only)
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -521,6 +762,44 @@ components:
         addedAt:
           type: string
           format: date-time
+        newPayee:
+          type: boolean
+          description: True until the first payment to this payee was signed with step-up (#294). Keyed by the payee, not by the account number.
+        firstPaidAt:
+          type: string
+          format: date-time
+          description: When the first signed payment to this payee was recorded; absent while the payee is new.
+    AddPayeeRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+          description: The customer's own label. The configured limit is customer.payees.max-name-length.
+        accountId:
+          type: string
+          maxLength: 64
+        bankCode:
+          type: string
+          maxLength: 32
+        proxyType:
+          type: string
+          maxLength: 32
+        proxyValue:
+          type: string
+          maxLength: 128
+    RenamePayeeRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
     PayeeList:
       type: object
       required:

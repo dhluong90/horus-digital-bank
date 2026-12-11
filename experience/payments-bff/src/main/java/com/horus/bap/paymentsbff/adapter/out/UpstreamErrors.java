@@ -31,6 +31,10 @@ public final class UpstreamErrors {
             Map.entry("PROXY_LOOKUP_EXPIRED", new Known(409, "PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again.")),
             Map.entry("PROXY_LOOKUP_MISMATCH", new Known(422, "PROXY_LOOKUP_MISMATCH", "The name no longer matches. Nothing was sent. Check the name again.")),
             Map.entry("PAYEE_NOT_FOUND", new Known(404, "PAYEE_NOT_FOUND", "There is no such payee in your list.")),
+            Map.entry("STEP_UP_REQUIRED", new Known(422, "STEP_UP_REQUIRED", "Confirm it's you first.")),
+            Map.entry("STEP_UP_INVALID", new Known(422, "STEP_UP_INVALID", "That confirmation does not match this change. Confirm it's you again.")),
+            Map.entry("PAYEE_EXISTS", new Known(409, "PAYEE_EXISTS", "This payee is already in your list.")),
+            Map.entry("PAYEE_LIMIT_REACHED", new Known(409, "PAYEE_LIMIT_REACHED", "Your payee list is full. Delete one first.")),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
 

@@ -12,7 +12,7 @@ public interface PaymentUseCase {
      */
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
-                        String endToEndId) {
+                        String endToEndId, String payeeId) {
     }
 
     /** Records the case and starts the process. The stages then run on their own; the result is read with {@link #get}. */

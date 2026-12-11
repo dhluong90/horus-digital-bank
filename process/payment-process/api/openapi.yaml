@@ -481,6 +481,10 @@ components:
         endToEndId:
           type: string
           maxLength: 35
+        payeeId:
+          type: string
+          maxLength: 64
+          description: The customer's saved payee this payment goes to (`SG_FAST_ACCOUNT` only). Passed on to payments, which applies the first-payment step-up.
     PaymentCaseAccepted:
       type: object
       required:

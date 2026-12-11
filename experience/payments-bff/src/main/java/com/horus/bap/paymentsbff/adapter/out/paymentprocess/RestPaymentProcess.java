@@ -41,8 +41,9 @@ public class RestPaymentProcess implements PaymentProcess {
     record CreditorDto(String accountNumber, String bankCode, String name) {
     }
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
-                   MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId) {
+                   MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -74,7 +75,7 @@ public class RestPaymentProcess implements PaymentProcess {
         CreditorDto other = own ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
         Command body = new Command(own ? "INTERNAL_TRANSFER" : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
-                c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null);
+                c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId());
         try {
             var response = client.post().uri("/process/v1/payments").headers(h -> tokens.apply(h, tenantId, customerId))
                     .header("Idempotency-Key", idempotencyKey).body(body).retrieve().toEntity(Accepted.class);

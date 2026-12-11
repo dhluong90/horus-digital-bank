@@ -6,6 +6,7 @@ import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
+import com.horus.bap.payments.application.port.out.PayeeRegistry;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
@@ -64,6 +65,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private final ZoneId businessZone;
     private final ProxyLookupUseCase lookups;
     private final CustomerStepUp stepUp;
+    private final PayeeRegistry payees;
     private final String orderSignAction;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
@@ -76,6 +78,13 @@ public class OrderV2Service implements OrderV2UseCase {
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
                           String orderSignAction, ProxyLookupUseCase lookups) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, PayeeRegistry.NONE);
+    }
+
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees) {
+        this.payees = payees;
         this.lookups = lookups;
         this.stepUp = stepUp;
         this.orderSignAction = orderSignAction;
@@ -236,7 +245,7 @@ public class OrderV2Service implements OrderV2UseCase {
                 throw stepUpInvalid();
             }
         };
-        return tx.inTransaction(() -> {
+        View signed = tx.inTransaction(() -> {
             PaymentOrderV2 current = loadForUpdate(tenantId, paymentId);
             if (current.status() != OrderStateV2.PENDING_AUTH) {
                 throw conflict("Order " + paymentId + " is " + current.status() + ", not PENDING_AUTH.");
@@ -249,6 +258,72 @@ public class OrderV2Service implements OrderV2UseCase {
             return view(commit(apply(current, o -> o.signed(used.authorisationRef(), used.authMethod(), used.verifiedAt(), now)),
                     correlationId));
         });
+        rememberFirstPayment(order);
+        return signed;
+    }
+
+    /**
+     * After the signature is committed, tells customer that a payment to this payee was signed with step-up, so the next payment to
+     * the same payee needs none. Outside any transaction; if customer cannot be reached the payee stays new and the next payment asks
+     * for step-up again, which is the safe side.
+     */
+    private void rememberFirstPayment(PaymentOrderV2 order) {
+        if (payeeCheck(order) != PayeeCheck.FIRST_PAYMENT) {
+            return;
+        }
+        try {
+            payees.recordFirstPayment(order.tenantId(), order.partyId(), order.payeeId(), "first-payment:" + order.paymentId());
+        } catch (PayeeRegistry.Unavailable e) {
+            LOG.warn("order {}: payee {} stays new, customer did not record the first payment ({})", order.paymentId(),
+                    order.payeeId(), e.getMessage());
+        }
+    }
+
+    /** What the customer record says about the payee an order names (ADR-0009). The client's {@code payeeId} is only a claim. */
+    enum PayeeCheck {
+        /** No payeeId on the order: the amount floors and the rule set decide. */
+        NOT_APPLICABLE,
+        /** The payee is the party's, its destination is the order's creditor, and no payment to it was signed yet. */
+        FIRST_PAYMENT,
+        /** Unknown, another party's, not the order's creditor, or customer cannot be asked: treated as a first payment, never as known. */
+        UNVERIFIED,
+        /** The payee is the party's, matches the creditor, and an earlier payment to it was signed with step-up. */
+        ESTABLISHED
+    }
+
+    PayeeCheck payeeCheck(PaymentOrderV2 order) {
+        if (order.payeeId() == null || order.payeeId().isBlank()) {
+            return PayeeCheck.NOT_APPLICABLE;
+        }
+        try {
+            return payees.find(order.tenantId(), order.partyId(), order.payeeId())
+                    .filter(p -> order.partyId().equals(p.partyId()) && creditorIs(order, p))
+                    .map(p -> p.newPayee() ? PayeeCheck.FIRST_PAYMENT : PayeeCheck.ESTABLISHED)
+                    .orElse(PayeeCheck.UNVERIFIED);
+        } catch (PayeeRegistry.Unavailable e) {
+            LOG.warn("order {}: payee {} not checked, customer unavailable ({}); treated as a first payment", order.paymentId(),
+                    order.payeeId(), e.getMessage());
+            return PayeeCheck.UNVERIFIED;
+        }
+    }
+
+    /** The order's creditor is the destination saved in the payee: the account number and bank, or the proxy value of its lookup. */
+    private boolean creditorIs(PaymentOrderV2 order, PayeeRegistry.PayeeRecord p) {
+        String kind = order.creditorKind();
+        if ("ACCOUNT".equals(kind)) {
+            return p.proxyValue() == null && p.accountId() != null && p.accountId().equals(order.creditorField("accountNumber"))
+                    && java.util.Objects.equals(blankToNull(p.bankCode()) == null ? null : p.bankCode().toUpperCase(java.util.Locale.ROOT),
+                    blankToNull(order.creditorField("bankCode")) == null ? null : order.creditorField("bankCode").toUpperCase(java.util.Locale.ROOT));
+        }
+        if ("PROXY".equals(kind) && p.proxyValue() != null && lookups != null) {
+            String lookupId = order.creditorField("proxyLookupId");
+            return lookupId != null && p.proxyValue().equals(lookups.get(order.tenantId(), lookupId).proxyValue());
+        }
+        return false;
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v;
     }
 
     private static ProblemException stepUpInvalid() {
@@ -258,6 +333,8 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View authorise(String tenantId, String paymentId, String limitReservationId, String holdReference, String correlationId) {
+        // Asked before any lock is taken: customer is a network call (ADR-0010: no I/O under a database lock).
+        boolean firstPayee = firstPaymentSignatureDue(load(tenantId, paymentId));
         String hold = holdReference;
         if (policy.holdsAtChannel() && hold == null) {
             PaymentOrderV2 current = load(tenantId, paymentId);
@@ -267,7 +344,7 @@ public class OrderV2Service implements OrderV2UseCase {
             if (current.status() != OrderStateV2.VALIDATED) {
                 throw conflict("Order " + paymentId + " is " + current.status() + " and cannot be authorised.");
             }
-            requireSignatureWhenDue(current);
+            requireSignatureWhenDue(current, firstPayee);
             // The hold is placed before the transaction below. If that transaction fails, the hold stays in the core
             // until its TTL; a retry finds the same hold, because its reference and Idempotency-Key are the paymentId.
             CoreHolds.PlaceOutcome placed = holds.place(tenantId, paymentId, current.debtorAccountId(), current.amount(),
@@ -283,7 +360,7 @@ public class OrderV2Service implements OrderV2UseCase {
             if (order.status() == OrderStateV2.AUTHORISED && limitReservationId.equals(order.limitReservationId())) {
                 return view(order);
             }
-            requireSignatureWhenDue(order);
+            requireSignatureWhenDue(order, firstPayee);
             return view(commit(apply(order, o -> o.authorised(limitReservationId, finalHold, clock.instant())), correlationId));
         });
     }
@@ -294,9 +371,17 @@ public class OrderV2Service implements OrderV2UseCase {
      * skips {@code :request-authorisation} cannot authorise it. Below the floor the {@code pay-step-up} rule set of the
      * orchestrator decides (new payee, scam hints); that residual is recorded in the service README.
      */
-    private void requireSignatureWhenDue(PaymentOrderV2 order) {
+    private boolean firstPaymentSignatureDue(PaymentOrderV2 order) {
+        if (order.authorisationRef() != null || order.status() != OrderStateV2.VALIDATED) {
+            return false;
+        }
+        PayeeCheck check = payeeCheck(order);
+        return check == PayeeCheck.FIRST_PAYMENT || check == PayeeCheck.UNVERIFIED;
+    }
+
+    private void requireSignatureWhenDue(PaymentOrderV2 order, boolean firstPaymentToPayee) {
         if (order.authorisationRef() == null && order.status() == OrderStateV2.VALIDATED
-                && policy.signatureRequired(order.paymentType(), order.amount())) {
+                && (firstPaymentToPayee || policy.signatureRequired(order.paymentType(), order.amount()))) {
             LOG.warn("order {} not authorised: {} {} needs the customer's signed step-up", order.paymentId(), order.paymentType(),
                     order.amount().currency().getCurrencyCode());
             throw new ProblemException(409, "CONTROL_OUTCOME_MISSING", "Control outcome missing",
