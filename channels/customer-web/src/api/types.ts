@@ -38,3 +38,8 @@ export function dailyLimitOf(status: PaymentStatus | null | undefined): DailyLim
   if (Number.isNaN(Date.parse(l.resetsAt))) return null;
   return { daily: l.daily, usedToday: l.usedToday, remaining: l.remaining, resetsAt: l.resetsAt };
 }
+
+export type Payee = P['schemas']['Payee'];
+export type Participant = P['schemas']['Participant'];
+export type StepUpChallenge = P['schemas']['StepUpChallenge'];
+export type StepUpVerified = P['schemas']['StepUpVerified'];

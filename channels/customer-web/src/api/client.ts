@@ -10,6 +10,8 @@ export interface Problem {
   code?: string;
   detail?: string;
   correlationId?: string;
+  /** Seconds from the Retry-After header of a 429 or 503, copied into the problem by `retryAfter`. */
+  retryAfterSeconds?: number;
 }
 
 export class ApiError extends Error {
@@ -54,12 +56,28 @@ export const unauthorized: Middleware = {
   },
 };
 
+/** Copies Retry-After into the problem body so an error carries how long to wait. */
+export const retryAfter: Middleware = {
+  async onResponse({ response }) {
+    const seconds = Number(response.headers.get('Retry-After'));
+    if (response.ok || !(seconds > 0) || !response.headers.get('Content-Type')?.includes('json')) return undefined;
+    try {
+      const body = (await response.clone().json()) as Record<string, unknown>;
+      const headers = new Headers(response.headers);
+      return new Response(JSON.stringify({ ...body, retryAfterSeconds: seconds }), { status: response.status, statusText: response.statusText, headers });
+    } catch {
+      return undefined;
+    }
+  },
+};
+
 export const customerApi = createClient<CustomerPaths>(common);
 export const paymentsApi = createClient<PaymentsPaths>(common);
 customerApi.use(traceparent);
 paymentsApi.use(traceparent);
 customerApi.use(unauthorized);
 paymentsApi.use(unauthorized);
+paymentsApi.use(retryAfter);
 
 export function toApiError(error: unknown, status: number): ApiError {
   if (error && typeof error === 'object') {

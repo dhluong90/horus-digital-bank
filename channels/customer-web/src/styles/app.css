@@ -247,3 +247,34 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .opts .btn.primary{border-radius:18px}
 .foot{display:flex;justify-content:space-between;margin-top:8px}
 .link{color:var(--c-accent);font-weight:700;font-size:14px;line-height:1.4;padding:12px 4px;min-height:44px}
+
+/* Pay by account, payees, confirm it's you */
+.stepup{padding-top:24px}
+.terminus.soft{background:var(--c-mint);color:var(--c-accent)}
+.codeform{display:grid;gap:8px;margin-top:20px}
+.codebtn{margin-top:12px}
+.notice{display:flex;flex-direction:column;align-items:center;text-align:center;padding:48px 8px 0;gap:8px}
+.notice .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--c-mint-2);color:var(--c-ink-2);margin-bottom:8px}
+.notice.error .mark{background:var(--c-error-soft);color:var(--c-error)}
+.notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700}
+.notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch}
+.amountwrap{padding-top:8px}
+.amountwrap .amount{margin:16px 0 4px}
+.who{margin-top:4px}
+.who .n{font-size:17px;font-weight:700;line-height:1.4}
+.who .s{font-size:var(--t-small);color:var(--c-ink-3)}
+.fieldlbl{display:block;margin-top:20px}
+.fieldlbl:first-child{margin-top:0}
+.bankbtn{margin-top:6px}
+.listpad{padding-bottom:16px}
+.payeerow .tx span.cap{color:var(--c-ink-3)}
+.payeehead{display:flex;flex-direction:column;align-items:center;text-align:center;padding:24px 0 12px;gap:4px}
+.payeehead .av{width:64px;height:64px;border-radius:50%;background:var(--c-mint);color:var(--c-accent);display:grid;place-items:center;font-size:24px;font-weight:700;margin-bottom:8px}
+.payeehead h2{font-size:var(--t-title);line-height:1.25}
+.payeehead p{color:var(--c-ink-3);font-size:var(--t-small)}
+.btn.danger{background:var(--c-error);color:#fff;box-shadow:var(--e3)}
+.btn.dangerquiet{height:48px;color:var(--c-error);font-size:15px}
+.skelrow{height:68px;margin-top:10px;border-radius:var(--r-card)}
+.emptybox{text-align:center;padding:56px 12px 0;display:grid;gap:8px;justify-items:center}
+.emptybox h2{font-size:var(--t-title)}
+.emptybox p{color:var(--c-ink-2);max-width:28ch;line-height:1.5}

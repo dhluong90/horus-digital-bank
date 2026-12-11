@@ -1,0 +1,392 @@
+import { useEffect, useState } from 'react';
+import { ApiError } from '../../api/client';
+import { useAddPayee, useBanks, useDeletePayee, usePayees, useRenamePayee, type Guarded } from '../../api/payeesApi';
+import type { Participant, Payee } from '../../api/types';
+import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { Icon } from '../../components/Icon';
+import { NoticeView } from '../../components/NoticeView';
+import { t } from '../../i18n';
+import { noticeFor } from '../payacct/problems';
+import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
+
+type View =
+  | { name: 'list' }
+  | { name: 'add' }
+  | { name: 'detail'; payee: Payee }
+  | { name: 'rename'; payee: Payee }
+  | { name: 'delete'; payee: Payee };
+
+/** What a guarded write needs after the server said "confirm it's you". */
+interface Pending {
+  action: string;
+  binding: Record<string, string>;
+  what: string;
+  run: (token: string) => Promise<void>;
+  back: View;
+}
+
+interface Props {
+  onPay: (payee: Payee) => void;
+  /** True while a screen other than the list is open, so the app can hide its tab bar. */
+  onSubview: (open: boolean) => void;
+}
+
+const initials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w.charAt(0).toUpperCase())
+    .join('');
+
+function subtitle(p: Payee, banks: Participant[] | undefined): string {
+  if (p.proxyType) return t('payees.proxy', { value: p.proxyValue ?? '' });
+  const bank = banks?.find((b) => b.bankCode === p.bankCode)?.bankName ?? p.bankCode ?? '';
+  return t('payees.bankAccount', { bank, last: (p.accountId ?? '').slice(-4) });
+}
+
+export function Payees({ onPay, onSubview }: Props) {
+  const [view, setView] = useState<View>({ name: 'list' });
+  const [pending, setPending] = useState<Pending | null>(null);
+  const open = view.name !== 'list' || pending !== null;
+  useEffect(() => {
+    onSubview(open);
+    return () => onSubview(false);
+  }, [open, onSubview]);
+  const payees = usePayees();
+  const banks = useBanks();
+
+  if (pending) {
+    return (
+      <ConfirmItsYou
+        action={pending.action}
+        binding={pending.binding}
+        what={pending.what}
+        onToken={async (token) => {
+          await pending.run(token);
+          setPending(null);
+        }}
+        onCancel={() => {
+          setView(pending.back);
+          setPending(null);
+        }}
+      />
+    );
+  }
+
+  switch (view.name) {
+    case 'add':
+      return <AddPayee banks={banks.data ?? []} onBack={() => setView({ name: 'list' })} onSaved={() => setView({ name: 'list' })} onNeedStepUp={setPending} />;
+    case 'detail':
+      return (
+        <Detail
+          payee={view.payee}
+          subtitle={subtitle(view.payee, banks.data)}
+          onBack={() => setView({ name: 'list' })}
+          onPay={() => onPay(view.payee)}
+          onRename={() => setView({ name: 'rename', payee: view.payee })}
+          onDelete={() => setView({ name: 'delete', payee: view.payee })}
+        />
+      );
+    case 'rename':
+      return <Rename payee={view.payee} onBack={() => setView({ name: 'detail', payee: view.payee })} onDone={(p) => setView({ name: 'detail', payee: p })} onNeedStepUp={setPending} />;
+    case 'delete':
+      return <Delete payee={view.payee} onBack={() => setView({ name: 'detail', payee: view.payee })} onDone={() => setView({ name: 'list' })} onNeedStepUp={setPending} />;
+    case 'list':
+      break;
+  }
+
+  return (
+    <>
+      <AppBar root title={t('payees.title')} />
+      <div className="content listpad">
+        {payees.isPending ? (
+          <div role="status" aria-label={t('common.loading')}>
+            <div className="skeleton skelrow" />
+            <div className="skeleton skelrow" />
+            <div className="skeleton skelrow" />
+          </div>
+        ) : payees.isError ? (
+          <>
+            <ErrorBanner>{t('payees.loadError')}</ErrorBanner>
+            <button type="button" className="btn quiet" onClick={() => void payees.refetch()}>
+              {t('common.retry')}
+            </button>
+          </>
+        ) : payees.data.length === 0 ? (
+          <div className="emptybox">
+            <h2>{t('payees.empty')}</h2>
+            <p>{t('payees.emptyBody')}</p>
+          </div>
+        ) : (
+          <ul className="panelcard" aria-label={t('payees.title')}>
+            {payees.data.map((p) => (
+              <li key={p.payeeId}>
+                <button type="button" className="lrow payeerow" onClick={() => setView({ name: 'detail', payee: p })}>
+                  <span className="tx">
+                    <b>{p.name}</b>
+                    <span>{subtitle(p, banks.data)}</span>
+                    {p.newPayee ? <span className="cap">{t('payees.newCaption')}</span> : null}
+                  </span>
+                  <Icon name="chev" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <Dock>
+        <button type="button" className="btn primary" onClick={() => setView({ name: 'add' })}>
+          {t('payees.add')}
+        </button>
+      </Dock>
+    </>
+  );
+}
+
+function Detail(props: { payee: Payee; subtitle: string; onBack: () => void; onPay: () => void; onRename: () => void; onDelete: () => void }) {
+  const { payee } = props;
+  return (
+    <div className="view">
+      <AppBar title={t('tab.payees')} onBack={props.onBack} />
+      <div className="content">
+        <div className="payeehead">
+          <div className="av" aria-hidden="true">
+            {initials(payee.name)}
+          </div>
+          <h2>{payee.name}</h2>
+          <p>{props.subtitle}</p>
+          {payee.newPayee ? <p>{t('payees.newCaption')}</p> : null}
+        </div>
+      </div>
+      <Dock>
+        {payee.proxyType ? null : (
+          <button type="button" className="btn primary" onClick={props.onPay}>
+            {t('payees.pay')}
+          </button>
+        )}
+        <button type="button" className="btn outline" onClick={props.onRename}>
+          {t('payees.rename')}
+        </button>
+        <button type="button" className="btn dangerquiet" onClick={props.onDelete}>
+          {t('payees.delete')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+/** Runs a guarded write. The first call goes without a token; if the server wants a step-up, the screen asks and runs it again. */
+function useGuarded<I, R>(
+  mutate: (g: Guarded<I>) => Promise<R>,
+  step: (input: I, run: (token: string) => Promise<void>) => void,
+  done: (r: R) => void,
+) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (input: I) => {
+    setBusy(true);
+    setError(null);
+    try {
+      done(await mutate({ input, idempotencyKey: crypto.randomUUID() }));
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'STEP_UP_REQUIRED') {
+        step(input, async (token) => {
+          done(await mutate({ input, idempotencyKey: crypto.randomUUID(), stepUpToken: token }));
+        });
+      } else {
+        setError(failure(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { run, error, busy };
+}
+
+function failure(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === 'PAYEE_EXISTS') return t('payees.exists');
+    if (e.code === 'PAYEE_LIMIT_REACHED') return t('payees.limit');
+    if (e.code === 'PAYEE_NOT_FOUND') return t('payees.gone');
+    if (e.code === 'PROXY_NOT_FOUND') return noticeFor(e).title;
+    if (e.code === 'RATE_LIMITED') {
+      const n = noticeFor(e);
+      return `${n.title}. ${n.body}`;
+    }
+  }
+  return t('payees.fail');
+}
+
+function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: () => void; onNeedStepUp: (p: Pending) => void }) {
+  const [name, setName] = useState('');
+  const [bank, setBank] = useState<Participant | null>(null);
+  const [number, setNumber] = useState('');
+  const [choosing, setChoosing] = useState(false);
+  const add = useAddPayee();
+  const guarded = useGuarded(
+    (g: Guarded<{ name: string; accountNumber: string; bankCode: string }>) => add.mutateAsync(g),
+    (input, run) =>
+      props.onNeedStepUp({
+        action: 'PAYEE_ADD',
+        binding: { payeeType: 'ACCOUNT', payeeRef: `${input.bankCode}:${input.accountNumber}` },
+        what: t('stepup.addPayee', { name: input.name }),
+        run,
+        back: { name: 'add' },
+      }),
+    () => props.onSaved(),
+  );
+
+  if (choosing) {
+    return (
+      <div className="view">
+        <AppBar title={t('acct.chooseBank')} onBack={() => setChoosing(false)} />
+        <div className="content listpad">
+          <ul className="panelcard" aria-label={t('acct.chooseBank')}>
+            {props.banks.map((b) => (
+              <li key={b.bankCode}>
+                <button
+                  type="button"
+                  className="lrow"
+                  aria-pressed={bank?.bankCode === b.bankCode}
+                  onClick={() => {
+                    setBank(b);
+                    setChoosing(false);
+                  }}
+                >
+                  <span className="tx">
+                    <b>{b.bankName}</b>
+                  </span>
+                  <span className={bank?.bankCode === b.bankCode ? 'radio on' : 'radio'}>{bank?.bankCode === b.bankCode ? <Icon name="check" /> : null}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  const ready = name.trim() !== '' && !!bank && number.trim() !== '';
+  return (
+    <div className="view">
+      <AppBar title={t('payees.add')} onBack={props.onBack} />
+      <div className="content">
+        <label className="caps fieldlbl" htmlFor="payee-name">
+          {t('payees.name')}
+        </label>
+        <div className="field">
+          <input id="payee-name" maxLength={140} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="caps fieldlbl">{t('acct.bank')}</div>
+        <button type="button" className="acct bankbtn" onClick={() => setChoosing(true)}>
+          <span>
+            <div className="n">{bank ? bank.bankName : t('acct.chooseBank')}</div>
+          </span>
+          <Icon name="chev" />
+        </button>
+        <label className="caps fieldlbl" htmlFor="payee-number">
+          {t('acct.number')}
+        </label>
+        <div className="field">
+          <input id="payee-number" inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} />
+        </div>
+        {guarded.error ? <ErrorBanner>{guarded.error}</ErrorBanner> : null}
+      </div>
+      <Dock>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!ready || guarded.busy}
+          onClick={() => bank && void guarded.run({ name: name.trim(), accountNumber: number.trim(), bankCode: bank.bankCode })}
+        >
+          {guarded.busy ? t('payees.saving') : t('payees.save')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+function Rename(props: { payee: Payee; onBack: () => void; onDone: (p: Payee) => void; onNeedStepUp: (p: Pending) => void }) {
+  const [name, setName] = useState(props.payee.name);
+  const rename = useRenamePayee();
+  const guarded = useGuarded(
+    (g: Guarded<{ payeeId: string; name: string }>) => rename.mutateAsync(g),
+    (input, run) =>
+      props.onNeedStepUp({
+        action: 'PAYEE_RENAME',
+        binding: { payeeId: input.payeeId, name: input.name },
+        what: t('stepup.renamePayee', { old: props.payee.name, name: input.name }),
+        run,
+        back: { name: 'rename', payee: props.payee },
+      }),
+    (p) => props.onDone(p),
+  );
+  const changed = name.trim() !== '' && name.trim() !== props.payee.name;
+  return (
+    <div className="view">
+      <AppBar title={t('payees.renameTitle')} onBack={props.onBack} />
+      <div className="content">
+        <label className="caps fieldlbl" htmlFor="payee-rename">
+          {t('payees.name')}
+        </label>
+        <div className="field">
+          <input id="payee-rename" maxLength={140} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <p className="hint">{t('payees.nameHint')}</p>
+        {guarded.error ? <ErrorBanner>{guarded.error === t('payees.fail') ? t('payees.renameFail') : guarded.error}</ErrorBanner> : null}
+      </div>
+      <Dock>
+        <button type="button" className="btn primary" disabled={!changed || guarded.busy} onClick={() => void guarded.run({ payeeId: props.payee.payeeId, name: name.trim() })}>
+          {guarded.busy ? t('payees.saving') : t('payees.renameSave')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+function Delete(props: { payee: Payee; onBack: () => void; onDone: () => void; onNeedStepUp: (p: Pending) => void }) {
+  const del = useDeletePayee();
+  const guarded = useGuarded(
+    (g: Guarded<{ payeeId: string }>) => del.mutateAsync(g),
+    (input, run) =>
+      props.onNeedStepUp({
+        action: 'PAYEE_DELETE',
+        binding: { payeeId: input.payeeId },
+        what: t('stepup.deletePayee', { name: props.payee.name }),
+        run,
+        back: { name: 'delete', payee: props.payee },
+      }),
+    () => props.onDone(),
+  );
+  if (guarded.error) {
+    return (
+      <NoticeView
+        title={t('payees.fail')}
+        body={guarded.error === t('payees.fail') ? t('err.server.body') : guarded.error}
+        tone="wait"
+        primary={{ label: t('common.retry'), onClick: () => void guarded.run({ payeeId: props.payee.payeeId }) }}
+        secondary={{ label: t('payees.keep'), onClick: props.onBack }}
+      />
+    );
+  }
+  return (
+    <div className="view">
+      <AppBar title={t('payees.deleteTitle')} onBack={props.onBack} />
+      <div className="content">
+        <div className="payeehead">
+          <h2>{props.payee.name}</h2>
+          <p>{t('payees.deleteBody', { name: props.payee.name })}</p>
+        </div>
+      </div>
+      <Dock>
+        <button type="button" className="btn danger" disabled={guarded.busy} onClick={() => void guarded.run({ payeeId: props.payee.payeeId })}>
+          {guarded.busy ? t('payees.saving') : t('payees.deleteConfirm')}
+        </button>
+        <button type="button" className="btn quiet" onClick={props.onBack}>
+          {t('payees.keep')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
