@@ -136,7 +136,8 @@ class PayeeChangesApiTest {
                 .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
         String unknown = mvc.perform(delete("/v1/payments/payees/pye_none").with(customer("C-1006")).header("Idempotency-Key", "pd-3").header("X-Step-Up-Token", TOKEN))
                 .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
-        assertThat(foreign.replace("pye_x", "ID")).isEqualTo(unknown.replace("pye_none", "ID"));
+        assertThat(foreign.replace("pye_x", "ID").replaceAll("\"correlationId\":\"[^\"]*\"", ""))
+                .isEqualTo(unknown.replace("pye_none", "ID").replaceAll("\"correlationId\":\"[^\"]*\"", ""));
     }
 
     @Test
