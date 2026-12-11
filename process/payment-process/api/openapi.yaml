@@ -240,6 +240,11 @@ paths:
       responses:
         '202':
           description: Delivered to the waiting process. A replay with the same key answers the same.
+          headers:
+            Location:
+              description: URL of the payment case, `GET /process/v1/payments/{paymentId}`
+              schema:
+                type: string
           content:
             application/json:
               schema:

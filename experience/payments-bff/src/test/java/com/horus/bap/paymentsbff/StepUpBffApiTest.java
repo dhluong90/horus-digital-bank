@@ -158,6 +158,7 @@ class StepUpBffApiTest {
         mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", "k-s1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
                 .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.paymentId").value(PMT))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Location", "/v1/payments/" + PMT))
                 .andExpect(jsonPath("$.status").value("PENDING"));
         org.mockito.Mockito.verify(process).sendStepUpToken("bank-a", "C-1001", "k-s1", PMT, TOKEN);
         // The token goes to the process only: no consume at iam from the BFF (ADR-0010 SU-15).

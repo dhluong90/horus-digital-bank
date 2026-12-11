@@ -513,6 +513,11 @@ paths:
       responses:
         '202':
           description: The approval reached the payment.
+          headers:
+            Location:
+              description: URL of the payment status resource, `GET /v1/payments/{paymentId}`
+              schema:
+                type: string
           content:
             application/json:
               schema:

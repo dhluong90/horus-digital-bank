@@ -58,7 +58,8 @@ class PaymentController {
                     stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), "step-up:" + paymentId + ":" + key);
                     return new StepUpAccepted(paymentId);
                 });
-        ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status());
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
+                .header("Location", "/process/v1/payments/" + paymentId);
         if (r.replay()) {
             builder.header("Idempotency-Replayed", "true");
         }

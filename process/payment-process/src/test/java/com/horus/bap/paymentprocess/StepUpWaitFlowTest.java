@@ -121,9 +121,13 @@ class StepUpWaitFlowTest {
     }
 
     private int sendToken(String id, String key, String token, RequestPostProcessor who) throws Exception {
-        return mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(who).header("Idempotency-Key", key)
+        var response = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(who).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + token + "\"}")).andReturn()
-                .getResponse().getStatus();
+                .getResponse();
+        if (response.getStatus() == 202) {
+            assertThat(response.getHeader("Location")).isEqualTo("/process/v1/payments/" + id);
+        }
+        return response.getStatus();
     }
 
     /** The token can be delivered only while the process waits for it; the engine arms the wait a moment after PENDING_AUTH. */
