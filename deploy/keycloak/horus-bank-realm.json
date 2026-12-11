@@ -691,6 +691,8 @@
         "svc:payment.start",
         "svc:payment.read",
         "svc:payment.creditor.read",
+        "svc:customer.read",
+        "svc:customer.write",
         "svc:on-behalf",
         "svc:iam.write"
       ],
@@ -766,6 +768,39 @@
         "svc:payment-hub-acl.write",
         "svc:core-acl.read",
         "svc:core-acl.write",
+        "svc:customer.write",
+        "svc:iam.step-up.consume",
+        "svc:on-behalf"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "customer-svc",
+      "name": "customer service: spends the step-up of a payee change at iam (service token)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${CUSTOMER_SVC_SECRET:horus-customer-svc-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
         "svc:iam.step-up.consume",
         "svc:on-behalf"
       ],

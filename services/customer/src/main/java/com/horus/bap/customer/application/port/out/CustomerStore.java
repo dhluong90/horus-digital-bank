@@ -19,6 +19,24 @@ public interface CustomerStore {
 
     Optional<Payee> payee(String tenantId, String payeeId);
 
+    /** The payee only when it is the party's; empty for an unknown id or another party's payee. */
+    Optional<Payee> payeeOfParty(String tenantId, String partyId, String payeeId);
+
+    long countPayees(String tenantId, String partyId);
+
+    /** False when the party already has a payee for this destination (unique target). */
+    boolean insertPayee(Payee payee, String targetKey);
+
+    boolean renamePayee(String tenantId, String partyId, String payeeId, String name, java.time.Instant at);
+
+    boolean deletePayee(String tenantId, String partyId, String payeeId);
+
+    /** Sets first_paid_at when it is still empty; true when this call set it. */
+    boolean markPayeePaid(String tenantId, String partyId, String payeeId, java.time.Instant at);
+
+    void appendPayeeAudit(String tenantId, String auditId, String payeeId, String partyId, String action, String detail,
+                          String authorisationRef, String authMethod, String actor, String correlationId, java.time.Instant at);
+
     void insertAlert(Alert alert);
 
     List<Alert> alertsOfParty(String tenantId, String partyId);

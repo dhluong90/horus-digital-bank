@@ -62,6 +62,67 @@ public class JdbcCustomerStore implements CustomerStore {
     }
 
     @Override
+    public Optional<Payee> payeeOfParty(String tenantId, String partyId, String payeeId) {
+        return jdbc.sql("SELECT * FROM cus_payee WHERE tenant_id = ? AND party_id = ? AND payee_id = ?")
+                .params(tenantId, partyId, payeeId)
+                .query(JdbcCustomerStore::mapPayee)
+                .optional();
+    }
+
+    @Override
+    public long countPayees(String tenantId, String partyId) {
+        return jdbc.sql("SELECT count(*) FROM cus_payee WHERE tenant_id = ? AND party_id = ?")
+                .params(tenantId, partyId).query(Long.class).single();
+    }
+
+    @Override
+    public boolean insertPayee(Payee p, String targetKey) {
+        return jdbc.sql("""
+                        INSERT INTO cus_payee (tenant_id, payee_id, party_id, name, account_id, bank_code, proxy_type, proxy_value,
+                                               third_party, added_at, target_key, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT DO NOTHING
+                        """)
+                .params(p.tenantId(), p.payeeId(), p.partyId(), p.name(), p.accountId(), p.bankCode(), p.proxyType(), p.proxyValue(),
+                        p.thirdParty(), Timestamp.from(p.addedAt()), targetKey, Timestamp.from(p.addedAt()))
+                .update() == 1;
+    }
+
+    @Override
+    public boolean renamePayee(String tenantId, String partyId, String payeeId, String name, java.time.Instant at) {
+        return jdbc.sql("UPDATE cus_payee SET name = ?, updated_at = ? WHERE tenant_id = ? AND party_id = ? AND payee_id = ?")
+                .params(name, Timestamp.from(at), tenantId, partyId, payeeId).update() == 1;
+    }
+
+    @Override
+    public boolean deletePayee(String tenantId, String partyId, String payeeId) {
+        return jdbc.sql("DELETE FROM cus_payee WHERE tenant_id = ? AND party_id = ? AND payee_id = ?")
+                .params(tenantId, partyId, payeeId).update() == 1;
+    }
+
+    @Override
+    public boolean markPayeePaid(String tenantId, String partyId, String payeeId, java.time.Instant at) {
+        return jdbc.sql("""
+                        UPDATE cus_payee SET first_paid_at = ?, updated_at = ?
+                        WHERE tenant_id = ? AND party_id = ? AND payee_id = ? AND first_paid_at IS NULL
+                        """)
+                .params(Timestamp.from(at), Timestamp.from(at), tenantId, partyId, payeeId).update() == 1;
+    }
+
+    @Override
+    public void appendPayeeAudit(String tenantId, String auditId, String payeeId, String partyId, String action, String detail,
+                                 String authorisationRef, String authMethod, String actor, String correlationId, java.time.Instant at) {
+        jdbc.sql("""
+                        INSERT INTO cus_payee_audit (tenant_id, audit_id, payee_id, party_id, action, detail, authorisation_ref,
+                                                     auth_method, actor, correlation_id, occurred_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """)
+                .params(tenantId, auditId, payeeId, partyId, action, detail, authorisationRef, authMethod, actor, correlationId,
+                        Timestamp.from(at))
+                .update();
+    }
+
+    @Override
     public void insertAlert(Alert a) {
         jdbc.sql("""
                         INSERT INTO cus_alert (tenant_id, alert_id, party_id, channel, event, template, message,
@@ -99,10 +160,11 @@ public class JdbcCustomerStore implements CustomerStore {
 
     private static Payee mapPayee(ResultSet rs, int n) throws SQLException {
         Timestamp added = rs.getTimestamp("added_at");
+        Timestamp paid = rs.getTimestamp("first_paid_at");
         return new Payee(rs.getString("tenant_id"), rs.getString("payee_id"), rs.getString("party_id"),
                 rs.getString("name"), rs.getString("account_id"), rs.getString("bank_code"),
                 rs.getString("proxy_type"), rs.getString("proxy_value"), rs.getBoolean("third_party"),
-                added == null ? null : added.toInstant());
+                added == null ? null : added.toInstant(), paid == null ? null : paid.toInstant());
     }
 
     private static Alert mapAlert(ResultSet rs, int n) throws SQLException {

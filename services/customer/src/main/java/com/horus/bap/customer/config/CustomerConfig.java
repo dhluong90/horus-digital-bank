@@ -4,6 +4,13 @@ import com.horus.bap.commons.events.Outbox;
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
+import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.customer.adapter.out.iam.IamProperties;
+import com.horus.bap.customer.adapter.out.iam.RestPayeeStepUp;
+import com.horus.bap.customer.application.port.in.PayeeUseCase;
+import com.horus.bap.customer.application.port.out.PayeeStepUp;
+import com.horus.bap.customer.application.service.PayeeService;
+import java.time.Clock;
 import com.horus.bap.customer.adapter.out.notify.NotificationRestAdapter;
 import com.horus.bap.customer.adapter.out.notify.NotifyProperties;
 import com.horus.bap.customer.adapter.out.outbox.OutboxEventPublisher;
@@ -13,6 +20,7 @@ import com.horus.bap.customer.application.port.out.EventPublisher;
 import com.horus.bap.customer.application.port.out.NotificationPort;
 import com.horus.bap.customer.application.service.CustomerService;
 import java.net.http.HttpClient;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,7 +32,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties(NotifyProperties.class)
+@EnableConfigurationProperties({NotifyProperties.class, PayeeProperties.class, IamProperties.class})
 class CustomerConfig {
 
     @Bean
@@ -53,5 +61,24 @@ class CustomerConfig {
     @Bean
     IdempotentExecutor idempotentExecutor(JdbcClient jdbc, PlatformTransactionManager tm, ObjectMapper json) {
         return new IdempotentExecutor(new Idempotency(jdbc, "cus_idempotency"), new TransactionTemplate(tm), json);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    PayeeUseCase payeeUseCase(CustomerStore store, EventPublisher events, Clock clock, PayeeProperties props) {
+        return new PayeeService(store, events, clock, () -> Ulid.prefixed("pye"), () -> Ulid.prefixed("pau"),
+                new PayeeService.Limits(props.maxPerCustomer(), props.maxNameLength()));
+    }
+
+    /** The token of client customer-svc, used only to spend a customer's step-up at iam. */
+    @Bean
+    PayeeStepUp payeeStepUp(IamProperties p, Clock clock, ObjectMapper json) {
+        ServiceTokenProvider tokens = new ServiceTokenProvider(p.tokenUri(), p.clientId(), p.clientSecret(), RestClient.builder(), clock);
+        return new RestPayeeStepUp(RestClient.builder(), p.url(), p.connectTimeout(), p.readTimeout(), tokens, json);
     }
 }

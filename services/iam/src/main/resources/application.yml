@@ -38,7 +38,7 @@ horus:
     issuer: ${OIDC_ISSUER:}
     jwks-uri: ${OIDC_JWKS_URI:}
     audience: ${OIDC_AUDIENCE:iam}
-    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-bff-svc,payment-process-svc,payments-svc}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payments-bff-svc,payment-process-svc,payments-svc,customer-svc}
   events:
     topic: iam.events.v1
     source: iam
