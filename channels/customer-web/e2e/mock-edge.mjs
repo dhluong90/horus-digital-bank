@@ -36,7 +36,7 @@ const QRS = {
 };
 const lookups = new Map();
 let registrations = [];
-const HOLDERS = { 1003000015: 'Rohan Nair' };
+const HOLDERS = { 1003000015: 'Rohan N***' };
 let payees = [];
 const challenges = new Map();
 const tokens = new Set();

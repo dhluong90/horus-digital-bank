@@ -159,11 +159,11 @@ class CustomerRoutesApiTest {
     @Test
     void aHarbourBankAccountShowsItsHoldersNameForTheSignedInCustomerAndIsNotCached() throws Exception {
         when(payments.ownBankName("bank-a", "C-1001", "100-300001-5"))
-                .thenReturn(new com.horus.bap.paymentsbff.domain.model.OwnBankName("100-300001-5", "Rohan Nair"));
+                .thenReturn(new com.horus.bap.paymentsbff.domain.model.OwnBankName("100-300001-5", "Rohan N***"));
         mvc.perform(get("/v1/payments/own-bank-accounts/100-300001-5/holder-name").with(satish()))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
-                .andExpect(jsonPath("$.holderName").value("Rohan Nair")).andExpect(jsonPath("$.accountNumber").value("100-300001-5"));
+                .andExpect(jsonPath("$.holderName").value("Rohan N***")).andExpect(jsonPath("$.accountNumber").value("100-300001-5"));
     }
 
     @Test

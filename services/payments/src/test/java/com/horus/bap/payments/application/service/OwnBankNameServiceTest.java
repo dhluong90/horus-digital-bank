@@ -38,7 +38,7 @@ class OwnBankNameServiceTest {
 
         HolderName name = service.holderName("bank-a", "C-1001", ROHAN);
 
-        assertThat(name.holderName()).isEqualTo("Rohan Nair");
+        assertThat(name.holderName()).isEqualTo("Rohan N***");
         assertThat(name.accountId()).isEqualTo(ROHAN);
         verify(lookups).spendLookupBudget("bank-a", "C-1001");
     }
@@ -61,7 +61,7 @@ class OwnBankNameServiceTest {
     @Test
     void aDebitBlockOnlyDoesNotHideTheNameBecauseTheAccountCanStillBePaid() {
         core(ROHAN, "Rohan Nair", "ACTIVE", "DEBIT_BLOCKED");
-        assertThat(service.holderName("bank-a", "C-1001", ROHAN).holderName()).isEqualTo("Rohan Nair");
+        assertThat(service.holderName("bank-a", "C-1001", ROHAN).holderName()).isEqualTo("Rohan N***");
     }
 
     @Test
