@@ -2005,7 +2005,7 @@ paths:
       summary: Read the holder's name of a payable account at this bank
       description: >-
         Lets a customer confirm who gets the money before paying another account at this bank. The name comes from the bank's core
-        through core-acl and is returned only when the account can be paid. An account that is unknown, closed, blocked for credit or
+        through core-acl, is masked here (first word in full, each later word as its first letter and `***`) and is returned only when the account can be paid. An account that is unknown, closed, blocked for credit or
         without a name gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`; the answer does not say which. The party that is asking is the
         customer the calling service acts for (`X-Customer-Id`), never a value from the request. The read spends one unit of that party's
         lookup budget, shared with `createProxyLookup`: when it is used, `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After`. The name is
@@ -2029,7 +2029,7 @@ paths:
                 $ref: '#/components/schemas/AccountHolderName'
               example:
                 accountId: 100-300001-5
-                holderName: Rohan Nair
+                holderName: Rohan N***
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -3110,8 +3110,8 @@ components:
         holderName:
           type: string
           maxLength: 140
-          description: The name the core holds for the account holder. Personal data.
-          example: Rohan Nair
+          description: The holder's name, masked on the server (PO decision 12 Dec 2026). The first word is kept in full; every later word is its first letter followed by `***`, so "Tan Wei Ming" is shown as "Tan W*** M***" and "Lim" as "Lim". The full name never leaves the payments service. Personal data.
+          example: Rohan N***
     AccountFacts:
       type: object
       required:
