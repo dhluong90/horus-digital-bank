@@ -261,6 +261,19 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
 
     @Override
     public ProxyOutcome lookupProxy(String tenantId, ProxyQuery query) {
+        TenantHub th = hub(tenantId);
+        String fault;
+        synchronized (th) {
+            fault = th.lookupFault;
+        }
+        switch (fault) {
+            case "TIMEOUT" -> throw new HubTimeout("scripted proxy lookup timeout");
+            case "UNAVAILABLE" -> throw new HubUnavailable("scripted proxy lookup outage");
+            case "RATE_LIMITED" -> {
+                return new ProxyRateLimited();
+            }
+            default -> { }
+        }
         return directory.lookup(tenantId, query.proxyType(), query.proxyValue())
                 .<ProxyOutcome>map(p -> new ProxyResolved(Ulid.prefixed("plk"), p.maskedName(), p.bankCode(),
                         clock.instant().plus(props.proxyLookupTtl())))
@@ -381,12 +394,20 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     @Override
+    public void lookupFault(String tenantId, String fault) {
+        TenantHub th = hub(tenantId);
+        synchronized (th) {
+            th.lookupFault = fault;
+        }
+    }
+
+    @Override
     public String describe(String tenantId) {
         TenantHub th = hub(tenantId);
         synchronized (th) {
             return "statusPush=" + th.push + " honoursValidUntil=" + th.honoursValidUntil + " consumesHold=" + th.consumesHold
                     + " window=" + (th.window == null ? "none" : th.window.state + " until " + th.window.endsAt)
-                    + " held=" + th.held.size() + " orders=" + th.orders.size();
+                    + " lookupFault=" + th.lookupFault + " held=" + th.held.size() + " orders=" + th.orders.size();
         }
     }
 
@@ -600,6 +621,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         boolean honoursValidUntil;
         boolean consumesHold;
         long referenceSequence;
+        /** NONE, TIMEOUT, UNAVAILABLE or RATE_LIMITED: how every proxy lookup fails (simulator control). */
+        String lookupFault = "NONE";
 
         TenantHub(boolean push, boolean honoursValidUntil, boolean consumesHold) {
             this.push = push;
