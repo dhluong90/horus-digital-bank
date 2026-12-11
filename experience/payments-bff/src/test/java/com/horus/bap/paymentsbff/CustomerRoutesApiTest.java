@@ -98,13 +98,13 @@ class CustomerRoutesApiTest {
     @Test
     void aQrNameCheckCarriesTheFixedAmount() throws Exception {
         ProxyLookup qr = new ProxyLookup(PXL, "SGQR", "UEN", "2019****5K", "KOPI CORNER", false, "PENDING",
-                new ProxyLookup.Qr("PAYNOW_UEN", "Kopi Corner", Money.ofMinor("SGD", 450), "T-12"), Instant.parse("2026-12-10T09:15:00Z"),
+                new ProxyLookup.Qr("PAYNOW_UEN", "Kopi Corner", Money.ofMinor("SGD", 450), "T-12", true), Instant.parse("2026-12-10T09:15:00Z"),
                 Instant.parse("2026-12-10T09:12:00Z"), null, "C-1001");
         when(payments.createLookup(any(), any(), any(), eq("SGQR"), isNull(), eq("000201..."))).thenReturn(qr);
         mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k2").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"method\":\"SGQR\",\"qrPayload\":\"000201...\"}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.qr.amount.amountMinor").value(450))
-                .andExpect(jsonPath("$.qr.amountEditable").value(false));
+                .andExpect(jsonPath("$.qr.amountEditable").value(true));
     }
 
     @Test
@@ -119,7 +119,7 @@ class CustomerRoutesApiTest {
 
     @Test
     void everyNameCheckErrorHasItsOwnCodeAndNothingTheCustomerTypedIsEchoed() throws Exception {
-        String[][] cases = {{"422", "PROXY_NOT_FOUND"}, {"422", "QR_PAYLOAD_INVALID"}, {"422", "QR_PROXY_TYPE_UNSUPPORTED"},
+        String[][] cases = {{"422", "PROXY_NOT_FOUND"}, {"422", "QR_PAYLOAD_INVALID"}, {"422", "QR_PROXY_TYPE_UNSUPPORTED"}, {"422", "QR_EXPIRED"},
                 {"422", "PAYMENT_METHOD_UNKNOWN"}, {"422", "IDEMPOTENCY_KEY_REUSE_MISMATCH"}, {"409", "IDEMPOTENCY_IN_FLIGHT"}};
         for (String[] c : cases) {
             org.mockito.Mockito.doThrow(new Refused(Integer.parseInt(c[0]), c[1], "Plain message.", "IDEMPOTENCY_IN_FLIGHT".equals(c[1]) ? 1 : null))

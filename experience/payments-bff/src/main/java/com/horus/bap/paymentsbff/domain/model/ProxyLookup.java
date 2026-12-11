@@ -7,6 +7,6 @@ import java.time.Instant;
 public record ProxyLookup(String lookupId, String method, String proxyType, String proxyValueMasked, String payeeNameMasked, boolean onUs,
                           String status, Qr qr, Instant expiresAt, Instant createdAt, Instant confirmedAt, String partyId) {
 
-    public record Qr(String resolvedMethod, String merchantName, Money amount, String reference) {
+    public record Qr(String resolvedMethod, String merchantName, Money amount, String reference, boolean amountEditable) {
     }
 }

@@ -42,7 +42,7 @@ final class Dtos {
                      String status, QrDto qr, Instant expiresAt, Instant createdAt, Instant confirmedAt) {
         static LookupDto of(ProxyLookup l) {
             QrDto qr = l.qr() == null ? null : new QrDto(l.qr().resolvedMethod(), l.qr().merchantName(),
-                    l.qr().amount() == null ? null : MoneyDto.of(l.qr().amount()), l.qr().reference(), false);
+                    l.qr().amount() == null ? null : MoneyDto.of(l.qr().amount()), l.qr().reference(), l.qr().amountEditable());
             return new LookupDto(l.lookupId(), l.method(), l.proxyType(), l.proxyValueMasked(), l.payeeNameMasked(), l.onUs(), l.status(), qr,
                     l.expiresAt(), l.createdAt(), l.confirmedAt());
         }
