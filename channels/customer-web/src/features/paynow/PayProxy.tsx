@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { confirmLookup, createLookup, QR_METHOD, type ProxyMethod } from '../../api/proxyApi';
+import { createLookup, QR_METHOD, type ProxyMethod } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Payee, ProxyLookup } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
@@ -33,7 +33,7 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 const REASONS = [...REJECTIONS, 'QR_AMOUNT_MISMATCH', 'QR_REFERENCE_MISMATCH', 'QR_EXPIRED'];
 
-/** Pay a PayNow proxy or a scanned QR: check the name, then amount, review (which confirms the name) and pay. */
+/** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
 export function PayProxy({ mode, accounts, payee, onExit }: Props) {
   const [fromId, setFromId] = useState<string | null>(null);
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
@@ -49,8 +49,6 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
   const [rejection, setRejection] = useState<{ code: string | null } | null>(null);
   const lookupKey = useRef<string | null>(null);
   const intentKey = useRef<string | null>(null);
-  const confirmKey = useRef<string | null>(null);
-  const confirmed = useRef(false);
 
   const proxyMethod = payee?.proxyType ? (METHOD_OF_TYPE[payee.proxyType] ?? draft.method) : draft.method;
   const value = payee?.proxyValue ?? proxyValueOf(draft);
@@ -87,8 +85,6 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
   const restart = () => {
     lookupKey.current = null;
     intentKey.current = null;
-    confirmKey.current = null;
-    confirmed.current = false;
     setLookup(null);
     setPaymentId(null);
     setRejection(null);
@@ -208,8 +204,6 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
           lookup={lookup}
           qrPayload={qrText.trim()}
           intentKey={intentKey}
-          confirmKey={confirmKey}
-          confirmed={confirmed}
           onBack={() => setStep(fixed ? 'name' : 'amount')}
           onPickSource={() => setStep('source')}
           onGone={(n) => setNotice(n)}
@@ -276,8 +270,6 @@ function Review(props: {
   lookup: ProxyLookup;
   qrPayload: string;
   intentKey: { current: string | null };
-  confirmKey: { current: string | null };
-  confirmed: { current: boolean };
   onBack: () => void;
   onPickSource: () => void;
   onGone: (n: Notice) => void;
@@ -321,21 +313,6 @@ function Review(props: {
     );
   };
 
-  // Sending confirms the name the customer just saw, once, then pays with the same lookupId.
-  const send = async () => {
-    setBusy(true);
-    setError(null);
-    if (!props.confirmed.current) {
-      try {
-        await confirmLookup(lookup.lookupId, (props.confirmKey.current ??= crypto.randomUUID()));
-        props.confirmed.current = true;
-      } catch (e) {
-        return fail(e);
-      }
-    }
-    pay();
-  };
-
   return (
     <div className="view">
       <AppBar title={t('acct.review')} onBack={props.onBack} />
@@ -356,7 +333,11 @@ function Review(props: {
         ) : null}
       </div>
       <Dock>
-        <button type="button" className="btn primary" disabled={busy || create.isPending || cooldown.active} onClick={() => void send()}>
+        <button type="button" className="btn primary" disabled={busy || create.isPending || cooldown.active} onClick={() => {
+            setBusy(true);
+            setError(null);
+            pay();
+          }}>
           {busy || create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
         </button>
       </Dock>

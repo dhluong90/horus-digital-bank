@@ -88,6 +88,7 @@ function push(p) {
 }
 
 function finishFast(p) {
+  if (p.alreadyConfirmed) { Object.assign(p, { status: 'REJECTED', reasonCode: 'PROXY_LOOKUP_ALREADY_CONFIRMED', reasonMessage: 'Lookup already confirmed.' }); return push(p); }
   const from = accounts.find((a) => a.accountId === p.fromAccountId);
   if (p.lookup?.mismatch) { Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' }); return push(p); }
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
@@ -142,7 +143,7 @@ createServer(async (req, res) => {
     keys.set(key, paymentId);
     const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR';
     const lk = proxied ? lookups.get(b.lookupId) : null;
-    if (proxied && (!lk || !lk.confirmed)) { keys.delete(key); return problem(res, 409, 'PROXY_LOOKUP_EXPIRED', 'Lookup expired'); }
+    if (proxied && !lk) { keys.delete(key); return problem(res, 409, 'PROXY_LOOKUP_EXPIRED', 'Lookup expired'); }
     const fast = b.type === 'SG_FAST_ACCOUNT' || proxied;
     const p = { paymentId, status: 'PENDING', type: b.type ?? 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString() };
     payments.set(paymentId, p);
@@ -152,6 +153,8 @@ createServer(async (req, res) => {
       const needs = payee ? payee.newPayee : b.amount.amountMinor >= 100000;
       p.creditor = b.creditorAccount;
       p.lookup = lk;
+      // Like payment-process: the pay confirms the lookup; a lookup that is already confirmed ends the payment REJECTED.
+      if (lk) { p.alreadyConfirmed = lk.confirmed === true; lk.confirmed = true; lk.status = 'CONFIRMED'; }
       p.payeeId = b.payeeId;
       setTimeout(() => {
         if (needs) { p.status = 'PENDING_AUTH'; push(p); return; }
@@ -211,15 +214,6 @@ createServer(async (req, res) => {
     if (!hit) return problem(res, 422, 'PROXY_NOT_FOUND', 'Not found');
     const l = { lookupId: `pxl_${ulid()}`, method: b.method, proxyType: b.method.replace('PAYNOW_', ''), proxyValueMasked: hit[1], payeeNameMasked: hit[0], onUs: false, status: 'PENDING', mismatch: v === '+6591111111', expiresAt: new Date(Date.now() + 900000).toISOString(), createdAt: new Date().toISOString() };
     lookups.set(l.lookupId, l);
-    return json(res, 200, l);
-  }
-  const cm = path.match(/^\/v1\/payments\/proxy-lookups\/(pxl_\w+):confirm$/);
-  if (cm && req.method === 'POST') {
-    const l = lookups.get(cm[1]);
-    if (!l) return problem(res, 404, 'PROXY_LOOKUP_NOT_FOUND', 'Not found');
-    if (l.confirmed) return problem(res, 409, 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'Used');
-    l.confirmed = true;
-    l.status = 'CONFIRMED';
     return json(res, 200, l);
   }
   if (path === '/v1/payments/proxy-registrations' && req.method === 'GET') return json(res, 200, { registrations });

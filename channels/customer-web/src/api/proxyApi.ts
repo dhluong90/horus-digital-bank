@@ -18,14 +18,6 @@ export async function createLookup(input: { method: string; value?: string; qrPa
   return data;
 }
 
-export async function confirmLookup(lookupId: string, idempotencyKey: string): Promise<ProxyLookup> {
-  const { data, error, response } = await paymentsApi.POST('/v1/payments/proxy-lookups/{lookupId}:confirm', {
-    params: { path: { lookupId }, header: { 'Idempotency-Key': idempotencyKey } },
-  });
-  if (!data) throw toApiError(error, response.status);
-  return data;
-}
-
 export function useRegistrations() {
   return useQuery<ProxyRegistration[], ApiError>({
     queryKey: proxyKeys.registrations,
