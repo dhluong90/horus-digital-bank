@@ -41,6 +41,7 @@ import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
+import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
 import com.horus.bap.paymentprocess.application.service.StepUpStepsService;
 import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
 import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
@@ -196,14 +197,19 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    StepUpSteps stepUpSteps(OrdersV2Gateway orders, StepUpWaitProperties wait, Clock clock) {
-        return new StepUpStepsService(orders, wait::windowFor, clock);
+    StepUpSteps stepUpSteps(OrdersV2Gateway orders, StepUpWaitProperties wait, Clock clock, StepUpTokenVault vault) {
+        return new StepUpStepsService(orders, wait::windowFor, clock, wait.maxRefusedSigns(), vault);
     }
 
     @Bean
     StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
-                              StepUpWaitProperties stepUp) {
-        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix());
+                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock) {
+        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX);
+    }
+
+    @Bean
+    StepUpTokenVault stepUpTokenVault(JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStepUpTokenVault(jdbc, clock);
     }
 
     @Bean
@@ -224,6 +230,16 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler stepUpDueStep(StepUpSteps steps) {
         return OrderV2ProcessSteps.stepUpDue(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpRefusedStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.stepUpRefused(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler clearStepUpTokenStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.clearStepUpToken(steps);
     }
 
     @Bean

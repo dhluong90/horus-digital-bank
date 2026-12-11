@@ -38,9 +38,18 @@ public interface OrdersV2Gateway {
         }
     }
 
-    /** What the process reads from an order. {@code submittedAt} is null until the hub was called. */
+    /**
+     * What the process reads from an order. {@code submittedAt} is null until the hub was called. {@code validUntil} is the
+     * order's own deadline (D-083) when payments states one, else null; the step-up wait never outlives it.
+     */
     record Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
-                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
+                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil) {
+
+        public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                     String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
+            this(paymentId, status, hubPending, submissionState, submittedAt, reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal, null);
+        }
 
         public boolean settled() {
             return "SETTLED".equals(status);

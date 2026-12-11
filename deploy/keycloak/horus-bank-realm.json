@@ -300,6 +300,27 @@
       ]
     },
     {
+      "name": "svc:payment.creditor.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#409): the unmasked creditor of a payment, for the step-up binding only. Held by service clients only; the audience limits it to one downstream service.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-process",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-process",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:customer.read",
       "protocol": "openid-connect",
       "description": "Service token scope (#77). Held by service clients only; the audience limits it to customer.",
@@ -669,6 +690,7 @@
         "roles",
         "svc:payment.start",
         "svc:payment.read",
+        "svc:payment.creditor.read",
         "svc:on-behalf",
         "svc:iam.write"
       ],

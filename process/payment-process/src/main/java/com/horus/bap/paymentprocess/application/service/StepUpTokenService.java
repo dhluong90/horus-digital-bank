@@ -6,6 +6,9 @@ import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableEx
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator;
 import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator.CorrelationOutcome;
+import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Map;
 
 /**
@@ -22,8 +25,15 @@ public class StepUpTokenService implements StepUpTokens {
     private final OrdersV2Gateway orders;
     private final ProcessMessageCorrelator correlator;
     private final String tokenPrefix;
+    private final StepUpTokenVault vault;
+    private final Clock clock;
+    private final Duration keep;
 
-    public StepUpTokenService(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator, String tokenPrefix) {
+    public StepUpTokenService(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator, String tokenPrefix,
+                              StepUpTokenVault vault, Clock clock, Duration keep) {
+        this.vault = vault;
+        this.clock = clock;
+        this.keep = keep;
         this.cases = cases;
         this.orders = orders;
         this.correlator = correlator;
@@ -47,9 +57,17 @@ public class StepUpTokenService implements StepUpTokens {
         if (!PENDING_AUTH.equals(status)) {
             throw notPending();
         }
-        CorrelationOutcome outcome = correlator.correlate(tenantId, MESSAGE, paymentId, Map.of("stepUpToken", stepUpToken),
-                idempotencyKey);
+        // The engine keeps message variables and job inputs; it gets a reference, never the token.
+        String ref = vault.put(tenantId, paymentId, stepUpToken, clock.instant().plus(keep));
+        CorrelationOutcome outcome;
+        try {
+            outcome = correlator.correlate(tenantId, MESSAGE, paymentId, Map.of("stepUpTokenRef", ref), idempotencyKey);
+        } catch (RuntimeException e) {
+            vault.discard(tenantId, ref);
+            throw e;
+        }
         if (outcome != CorrelationOutcome.DELIVERED) {
+            vault.discard(tenantId, ref);
             throw notPending();
         }
     }

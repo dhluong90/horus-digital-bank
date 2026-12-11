@@ -176,6 +176,17 @@ class StepUpWaitFlowTest {
                 .doesNotContain("sign", "submitToHub", "authorise");
         // The window passed: a late token finds nothing waiting.
         assertThat(sendToken(id, "t-late", "sut_valid_late", satish())).isEqualTo(409);
+        // A refusal is not stored as the answer to the key: the same key is judged again (409), never replayed as 200.
+        assertThat(sendToken(id, "t-late", "sut_valid_late", satish())).isEqualTo(409);
+    }
+
+    @Test
+    void theSameKeyWithAnotherTokenIsAMismatchEvenWhenTheTwoTokensWouldCollideAsJavaHashes() throws Exception {
+        String id = startPayment("k-1000-collide", 100_000);
+        // "Aa" and "BB" have the same String.hashCode(); the fingerprint must still tell them apart.
+        assertThat(sendTokenWhenWaiting(id, "t-same", "sut_wrong_Aa")).isEqualTo(202);
+        assertThat(sendToken(id, "t-same", "sut_wrong_BB", satish())).isEqualTo(422);
+        assertThat(sendToken(id, "t-same", "sut_wrong_Aa", satish())).isEqualTo(200); // the same request is a replay
     }
 
     @Test
@@ -209,7 +220,14 @@ class StepUpWaitFlowTest {
         String id = startPayment("k-1000-rohan", 100_000);
         await("pending").atMost(Duration.ofSeconds(20)).until(() -> downstream.calls.contains("requestAuthorisation"));
 
-        assertThat(sendToken(id, "t-rohan", "sut_valid_rohan", rohan())).isEqualTo(404);
+        MvcResult foreign = mvc.perform(post("/process/v1/payments/" + id + "/step-up").with(rohan()).header("Idempotency-Key", "t-rohan")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_rohan\"}")).andReturn();
+        MvcResult unknown = mvc.perform(post("/process/v1/payments/pmt_unknown/step-up").with(rohan()).header("Idempotency-Key", "t-none")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"sut_valid_rohan\"}")).andReturn();
+        assertThat(foreign.getResponse().getStatus()).isEqualTo(404);
+        // Not yours looks exactly like not there: same status, code and wording, whatever the id.
+        assertThat(foreign.getResponse().getContentAsString().replace(id, "ID").replaceAll("\"(traceId|correlationId|instance)\":\"[^\"]*\"", ""))
+                .isEqualTo(unknown.getResponse().getContentAsString().replace("pmt_unknown", "ID").replaceAll("\"(traceId|correlationId|instance)\":\"[^\"]*\"", ""));
         assertThat(downstream.signedWith).isEmpty();
     }
 
@@ -220,5 +238,81 @@ class StepUpWaitFlowTest {
 
         assertThat(sendToken(id, "t-junk", "not-a-token", satish())).isEqualTo(422);
         assertThat(downstream.signedWith).isEmpty();
+    }
+
+    @Test
+    void theWaitEndsAtTheOrdersOwnDeadlineWhenThatIsEarlierThanTheWindow() throws Exception {
+        downstream.validUntilIn = Duration.ofSeconds(2); // the window is 8 s: the first beat (5 s) must already expire it
+        String id = startPayment("k-1000-deadline", 100_000);
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("reasonCode").asString()).isEqualTo("STEP_UP_EXPIRED");
+        assertThat(Duration.between(downstream.requestedAt, downstream.expiredAt)).isLessThan(Duration.ofSeconds(8));
+    }
+
+    @Test
+    void ifPaymentsAlreadyExpiredTheOrderTheProcessEndsAsExpiredAndDoesNotParkIt() throws Exception {
+        downstream.movedBeforeExpire = "EXPIRED";
+        String id = startPayment("k-1000-pay-expired", 100_000);
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("STEP_UP_EXPIRED");
+        assertThat(downstream.calls).doesNotContain("repairStub", "submitToHub", "authorise");
+    }
+
+    @Test
+    void ifPaymentsAlreadySignedTheOrderTheProcessCarriesOnAsSigned() throws Exception {
+        downstream.movedBeforeExpire = "VALIDATED"; // signed in payments: PENDING_AUTH to VALIDATED with the authorisation
+        String id = startPayment("k-1000-pay-signed", 100_000);
+
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsSubsequence("expire", "authorise", "submitToHub").doesNotContain("releaseLimit");
+    }
+
+    @Test
+    void afterThreeRefusedTokensTheOrderExpiresAndAFourthTokenFindsNothingWaiting() throws Exception {
+        String id = startPayment("k-1000-guess", 100_000);
+
+        for (int i = 1; i <= 3; i++) {
+            int before = downstream.signedWith.size();
+            assertThat(sendTokenWhenWaiting(id, "t-guess-" + i, "sut_wrong_" + i)).isEqualTo(202);
+            await("refused token " + i + " tried").atMost(Duration.ofSeconds(10)).until(() -> downstream.signedWith.size() > before);
+        }
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("STEP_UP_ATTEMPTS_EXCEEDED");
+        assertThat(downstream.calls).containsSubsequence("sign", "sign", "sign", "expire", "releaseLimit");
+        assertThat(sendToken(id, "t-guess-4", "sut_valid_late", satish())).isEqualTo(409);
+        assertThat(downstream.signedWith).hasSize(3);
+    }
+
+    /** Every table of the process schema, as text, that mentions the marker. */
+    private java.util.List<String> tablesHolding(String marker) {
+        java.util.List<String> hits = new java.util.ArrayList<>();
+        for (String t : jdbc.sql("select table_name from information_schema.tables where table_schema = 'payment_process' "
+                + "and table_type = 'BASE TABLE'").query(String.class).list()) {
+            long n = jdbc.sql("select count(*) from payment_process.\"" + t + "\" x where x::text like :m").param("m", "%" + marker + "%")
+                    .query(Long.class).single();
+            if (n > 0) {
+                hits.add(t);
+            }
+        }
+        return hits;
+    }
+
+    @Test
+    void theTokenIsNotInTheEngineOrCaseTablesOnceTheSignWasAnswered() throws Exception {
+        String id = startPayment("k-1000-at-rest", 100_000);
+        assertThat(sendTokenWhenWaiting(id, "t-rest-bad", "sut_wrong_atrest")).isEqualTo(202);
+        await("refused").atMost(Duration.ofSeconds(10)).until(() -> downstream.calls.contains("sign"));
+        // The refused token is gone while the order still waits.
+        await("cleared after a refusal").atMost(Duration.ofSeconds(10)).untilAsserted(
+                () -> assertThat(tablesHolding("sut_wrong_atrest")).isEmpty());
+
+        assertThat(sendTokenWhenWaiting(id, "t-rest-ok", "sut_valid_atrest")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(tablesHolding("sut_valid_atrest")).isEmpty();
     }
 }

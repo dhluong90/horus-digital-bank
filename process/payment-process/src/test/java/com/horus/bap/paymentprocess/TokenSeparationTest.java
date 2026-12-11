@@ -143,4 +143,13 @@ class TokenSeparationTest {
         mvc.perform(post("/process/v1/payments").header("Authorization", readOnly).header("Idempotency-Key", "k-2")
                 .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
     }
+
+    @Test
+    void theUnmaskedCreditorNeedsItsOwnScope() throws Exception {
+        mvc.perform(get("/process/v1/payments/pmt_unknown/creditor").header("Authorization", bffServiceToken())
+                .header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-1001")).andExpect(status().isForbidden());
+        String withScope = token("payments-bff-svc", List.of("payment-process"), "svc:payment.read svc:payment.creditor.read svc:on-behalf");
+        mvc.perform(get("/process/v1/payments/pmt_unknown/creditor").header("Authorization", withScope)
+                .header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-1001")).andExpect(status().isNotFound());
+    }
 }

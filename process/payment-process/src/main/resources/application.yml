@@ -119,6 +119,7 @@ payment-process:
     # payment-order: how long the customer has to confirm with step-up before the order expires (PENDING_AUTH to EXPIRED).
     # The engine beats every 5 s, so the window is rounded up to the next beat. Per bank: payment-process.step-up.tenants.<tenantId>.
     timeout: ${STEP_UP_TIMEOUT:PT5M}
+    max-refused-signs: ${STEP_UP_MAX_REFUSED:3}
     token-prefix: ${STEP_UP_TOKEN_PREFIX:sut_}
   events:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}

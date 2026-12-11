@@ -140,13 +140,12 @@ public final class OrderV2ProcessSteps {
     public static ServiceAdapter signOrder(StepUpSteps steps) {
         return new Remote("payments.signOrder", call -> {
             String paymentId = text(call.inputs(), "paymentId");
-            String token = text(call.inputs(), "stepUpToken");
+            String token = text(call.inputs(), "stepUpTokenRef");
             if (token == null) {
                 return new AdapterResult.Failed("STEP_ERROR", "no step-up token", false);
             }
             // One key per token, so a retry of this step repeats the request and a second token is a second request.
-            String key = StepKey.fromInputs(call.inputs(), paymentId, PROCESS, "sign").value() + ":"
-                    + Integer.toHexString(token.hashCode());
+            String key = StepKey.fromInputs(call.inputs(), paymentId, PROCESS, "sign").value() + ":" + sha256(token);
             return AdapterResult.completed(steps.sign(tenantId(call), key, paymentId, token));
         });
     }
@@ -155,7 +154,8 @@ public final class OrderV2ProcessSteps {
     public static ServiceAdapter expireOrder(StepUpSteps steps) {
         return new Remote("payments.expireOrder", call -> {
             String paymentId = text(call.inputs(), "paymentId");
-            return AdapterResult.completed(steps.expire(tenantId(call), key(call, "expire", paymentId), paymentId));
+            boolean exhausted = Boolean.TRUE.equals(call.inputs().get("attemptsExhausted"));
+            return AdapterResult.completed(steps.expire(tenantId(call), key(call, "expire", paymentId), paymentId, exhausted));
         });
     }
 
@@ -163,8 +163,25 @@ public final class OrderV2ProcessSteps {
     public static ServiceTaskHandler stepUpDue(StepUpSteps steps) {
         return new Local("case.stepUpDue", call -> {
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("due", steps.windowPassed(TenantGuard.of(call), instant(call.inputs(), "waitingSince")));
+            out.put("due", steps.windowPassed(TenantGuard.of(call), instant(call.inputs(), "waitingSince"),
+                    instant(call.inputs(), "validUntil")));
             return HandlerResult.completed(out);
+        });
+    }
+
+    /** Local step after a refused sign: counts it against the per-order cap. */
+    public static ServiceTaskHandler stepUpRefused(StepUpSteps steps) {
+        return new Local("case.stepUpRefused", call -> {
+            Object n = call.inputs().get("refused");
+            return HandlerResult.completed(steps.countRefusal(n instanceof Number num ? num.intValue() : 0));
+        });
+    }
+
+    /** Local step that removes the stored step-up token once payments has answered the sign; the instance only ever held its reference. */
+    public static ServiceTaskHandler clearStepUpToken(StepUpSteps steps) {
+        return new Local("case.clearStepUpToken", call -> {
+            steps.discardToken(TenantGuard.of(call), text(call.inputs(), "stepUpTokenRef"));
+            return HandlerResult.completed(Map.of());
         });
     }
 
@@ -221,6 +238,16 @@ public final class OrderV2ProcessSteps {
 
     private static String key(AdapterCall call, String step, String paymentId) {
         return StepKey.fromInputs(call.inputs(), paymentId != null ? paymentId : call.idempotencyKey(), PROCESS, step).value();
+    }
+
+    /** First 16 hex characters of SHA-256: the token itself never appears in a key. */
+    static String sha256(String value) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(d, 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static Instant instant(Map<String, Object> in, String name) {

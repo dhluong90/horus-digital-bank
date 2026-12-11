@@ -89,7 +89,7 @@ public abstract class ContractBase {
         downstream.reset();
         var satish = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
                 new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
-                new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
+                new SimpleGrantedAuthority("SCOPE_svc:payment.creditor.read"), new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
         RestAssuredMockMvc.mockMvc(MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
                 .defaultRequest(post("/").with(satish)).build());
 

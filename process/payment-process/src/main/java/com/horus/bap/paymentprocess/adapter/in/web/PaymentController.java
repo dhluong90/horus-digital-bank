@@ -54,7 +54,7 @@ class PaymentController {
         String customer = caller.requireCustomer();
         Result<StepUpAccepted> r = idempotent.execute(caller.tenantId(), "stepUp:" + customer + ":" + paymentId, key,
                 // The token is part of the request, so another token under the same key is a mismatch; it is stored hashed only.
-                Integer.toHexString(b.stepUpToken().hashCode()) + ":" + b.stepUpToken().length(), 202, StepUpAccepted.class, () -> {
+                sha256(b.stepUpToken()), 202, StepUpAccepted.class, () -> {
                     stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), "step-up:" + paymentId + ":" + key);
                     return new StepUpAccepted(paymentId);
                 });
@@ -63,6 +63,16 @@ class PaymentController {
             builder.header("Idempotency-Replayed", "true");
         }
         return builder.body(r.body());
+    }
+
+    /** SHA-256 of the token as hex: the request fingerprint never holds the token and two tokens do not collide. */
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @PostMapping
@@ -134,7 +144,7 @@ class PaymentController {
      * the stored order. It is a service-to-service read (the customer comes from the verified header) and is never shown to the app.
      */
     @GetMapping("/{paymentId}/creditor")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.creditor.read')")
     CreditorRefDto creditor(@PathVariable String paymentId) {
         Caller caller = Caller.current();
         var c = payments.get(caller.tenantId(), caller.requireCustomer(), paymentId);

@@ -31,9 +31,19 @@ After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whe
 3. The process passes the token to payments `:sign`. **The process never calls iam consume**: payments spends the token with the binding of the stored order. A token iam refuses (`422 STEP_UP_INVALID`) leaves the order in `PENDING_AUTH` and the wait goes on until the window ends; `503 STEP_UP_UNAVAILABLE` is retried by the engine with the same key.
 4. When the window passes, the order is expired (`:expire`), the limit reservation is released and the customer is told it was rejected with `STEP_UP_EXPIRED`.
 
-Known limits: the payee-newness and scam-hint inputs of `pay-step-up` have no source yet (no anti-scam stage), so they are launched neutral (`payeeNew=false`, `scamHint=NONE`) and only the amount and type rules apply; payments' own `signature-required-from` floor refuses an unsigned order at or above the threshold at `:authorise`. The token is held in the process variable `stepUpToken` until the instance ends (it is one-time, bound to the order, and short-lived).
+Deadline: the wait ends at `min(order validUntil, waitingSince + window)`; `validUntil` is read from the order when payments states one (D-083). Payments does not state one before the order is submitted today (tracked in a follow-up issue), so the configured window is the cap and the only limit until it does.
 
-`GET /process/v1/payments/{paymentId}/creditor` gives the payments-bff the stored creditor unmasked, so it can build the `creditorRef` of the step-up binding for an account at another bank. It is never passed to the app.
+Guesses: after `STEP_UP_MAX_REFUSED` (default 3) tokens that iam refused for one order, the order is expired with reason `STEP_UP_ATTEMPTS_EXCEEDED` (payments has no state between `PENDING_AUTH` and `EXPIRED`) and the limit is released. The BFF also limits one customer to 5 tokens a minute (`429 STEP_UP_RATE_LIMITED`).
+
+Payments wins: if `:expire` is refused because payments already expired the order, the process ends as expired; if payments already signed it, the process carries on to `:authorise`. Only any other state is parked in repair.
+
+The token is never a process variable or job input. The route stores it in `prc_step_up_token` (short TTL, at most 30 minutes) and the process holds a reference; the sign step reads it, and `clear-token` deletes it after payments answered. The table holds the token in clear for that short time: restrict access to the schema and enable disk encryption at the database; application-level encryption of the row is a follow-up for the security review.
+
+Timer cost: the wait uses a 5 s beat with a local check (no network call), so one pending order costs about 12 timer fires a minute; 1,000 pending orders are about 200 fires a second. It is replaced when the engine supports a timer duration taken from a variable or an expression (follow-up issue).
+
+Known limits: the payee-newness and scam-hint inputs of `pay-step-up` have no source yet (no anti-scam stage), so they are launched neutral (`payeeNew=false`, `scamHint=NONE`) and only the amount and type rules apply (source tracked in a follow-up issue); payments' own `signature-required-from` floor refuses an unsigned order at or above the threshold at `:authorise`.
+
+`GET /process/v1/payments/{paymentId}/creditor` (scope `svc:payment.creditor.read`, held by `payments-bff-svc` only) gives the payments-bff the stored creditor unmasked, so it can build the `creditorRef` of the step-up binding for an account at another bank. It is never passed to the app.
 
 Demo: `tools/demo-step-up.sh` (S$1,000.00 confirmed with Face ID is sent; left too long it expires).
 
@@ -54,6 +64,7 @@ Demo: `tools/demo-step-up.sh` (S$1,000.00 confirmed with Face ID is sent; left t
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payment-process`, `payments-bff-svc` | the audience and calling clients (`azp`) this service accepts; a customer token has neither, so `/process/**` and `/api/bpm/**` refuse it |
+| `STEP_UP_MAX_REFUSED` | 3 | refused tokens one order accepts before it expires |
 | `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |

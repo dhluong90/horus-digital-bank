@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess.config;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
@@ -16,6 +17,8 @@ import org.springframework.validation.annotation.Validated;
  * cannot hold a daily-limit reservation for days.
  *
  * @param timeout default window
+ * @param maxRefusedSigns refused signs (a token iam refused) one order accepts; the order then expires with
+ *                        STEP_UP_ATTEMPTS_EXCEEDED, because payments has no state between PENDING_AUTH and EXPIRED
  * @param tokenPrefix prefix of a step-up token as iam issues it; anything else is refused before the process is told
  * @param tenants per-tenant windows keyed by tenant id
  */
@@ -23,6 +26,7 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("payment-process.step-up")
 public record StepUpWaitProperties(@NotNull @DurationMin(seconds = 5) @DefaultValue("PT5M") Duration timeout,
                                    @NotBlank @DefaultValue("sut_") String tokenPrefix,
+                                   @Min(1) @DefaultValue("3") int maxRefusedSigns,
                                    Map<String, Duration> tenants) {
 
     public static final Duration MAX = Duration.ofMinutes(30);

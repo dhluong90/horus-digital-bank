@@ -88,6 +88,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("auth", Map.of());
         vars.put("stepExpire", Map.of());
         vars.put("stepSign", Map.of());
+        vars.put("signRefusal", Map.of("count", 0, "exhausted", false));
         return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(vars)
                 .withIdempotencyKey("pay:" + c.paymentId())).id();
     }

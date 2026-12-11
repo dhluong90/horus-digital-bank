@@ -133,7 +133,7 @@
     <bpmn:eventBasedGateway id="step-race" name="Token or window?"/>
     <bpmn:intermediateCatchEvent id="catch-step-token" name="Customer's step-up token" horus:correlationKey="paymentId">
       <bpmn:extensionElements>
-        <horus:output name="stepUpToken" from="stepUpToken"/>
+        <horus:output name="stepUpTokenRef" from="stepUpTokenRef"/>
       </bpmn:extensionElements>
       <bpmn:messageEventDefinition messageRef="m-step-up-token"/>
     </bpmn:intermediateCatchEvent>
@@ -143,6 +143,7 @@
     <bpmn:serviceTask id="step-due" name="Window passed?" horus:handler="case.stepUpDue" horus:resultVariable="stepBeat">
       <bpmn:extensionElements>
         <horus:input name="waitingSince" value="${instance.stepUp.waitingSince}"/>
+        <horus:input name="validUntil" value="${instance.stepUp.validUntil}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="step-due-gw" name="Expire now?" default="step-not-due"/>
@@ -150,14 +151,26 @@
     <bpmn:serviceTask id="sign-order" name="Sign the order with the token" horus:mode="remote" horus:handler="payments.signOrder" horus:resultVariable="stepSign">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="stepUpToken" value="${instance.stepUpToken}"/>
+        <horus:input name="stepUpTokenRef" value="${instance.stepUpTokenRef}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="clear-token" name="Remove the stored token" horus:handler="case.clearStepUpToken" horus:resultVariable="stepUpTokenRef">
+      <bpmn:extensionElements>
+        <horus:input name="stepUpTokenRef" value="${instance.stepUpTokenRef}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="sign-gw" name="Signed?" default="sign-default-repair"/>
+    <bpmn:serviceTask id="count-refusal" name="Count the refused token" horus:handler="case.stepUpRefused" horus:resultVariable="signRefusal">
+      <bpmn:extensionElements>
+        <horus:input name="refused" value="${instance.signRefusal.count}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="refusal-gw" name="Too many refused?" default="refusal-more"/>
 
     <bpmn:serviceTask id="expire-order" name="Expire the unsigned order" horus:mode="remote" horus:handler="payments.expireOrder" horus:resultVariable="stepExpire">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="attemptsExhausted" value="${instance.signRefusal.exhausted}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="expire-gw" name="Expired?" default="expire-default-repair"/>
@@ -377,17 +390,29 @@
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepBeat.due == true</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="step-not-due" sourceRef="step-due-gw" targetRef="step-race"/>
-    <bpmn:sequenceFlow id="f-sign-gw" sourceRef="sign-order" targetRef="sign-gw"/>
+    <bpmn:sequenceFlow id="f-sign-clear" sourceRef="sign-order" targetRef="clear-token"/>
+    <bpmn:sequenceFlow id="f-sign-gw" sourceRef="clear-token" targetRef="sign-gw"/>
     <bpmn:sequenceFlow id="sign-ok" sourceRef="sign-gw" targetRef="authorise-order">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepSign.outcome == 'SIGNED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
-    <bpmn:sequenceFlow id="sign-invalid" sourceRef="sign-gw" targetRef="step-race">
+    <bpmn:sequenceFlow id="sign-invalid" sourceRef="sign-gw" targetRef="count-refusal">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepSign.reasonCode == 'STEP_UP_INVALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="sign-conflict" sourceRef="sign-gw" targetRef="expire-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepSign.reasonCode == 'PAYMENT_STATE_CONFLICT'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-count-gw" sourceRef="count-refusal" targetRef="refusal-gw"/>
+    <bpmn:sequenceFlow id="refusal-exhausted" sourceRef="refusal-gw" targetRef="expire-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">signRefusal.exhausted == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="refusal-more" sourceRef="refusal-gw" targetRef="step-race"/>
     <bpmn:sequenceFlow id="sign-default-repair" sourceRef="sign-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-expire-gw" sourceRef="expire-order" targetRef="expire-gw"/>
     <bpmn:sequenceFlow id="expire-ok" sourceRef="expire-gw" targetRef="release-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepExpire.outcome == 'EXPIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="expire-signed" sourceRef="expire-gw" targetRef="authorise-order">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepExpire.outcome == 'SIGNED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="expire-default-repair" sourceRef="expire-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="release-after-expiry" sourceRef="release-gw" targetRef="expired-rejection">
