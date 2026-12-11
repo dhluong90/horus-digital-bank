@@ -112,32 +112,4 @@ public class RestPaymentsGateway implements PaymentsGateway {
             throw UpstreamErrors.unreachable(e);
         }
     }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record CreditorDto(String kind, String accountNumber, String bankCode) {
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record OrderDto(CreditorDto creditor) {
-    }
-
-    @Override
-    public Optional<OrderCreditor> findOrderCreditor(String tenantId, String partyId, String paymentId) {
-        try {
-            OrderDto o = client.get().uri("/api/v2/payment-orders/{id}", paymentId).headers(h -> tokens.apply(h, tenantId, partyId))
-                    .retrieve().body(OrderDto.class);
-            CreditorDto c = o == null ? null : o.creditor();
-            if (c == null || !"ACCOUNT".equals(c.kind()) || c.accountNumber() == null || c.accountNumber().isBlank()) {
-                return Optional.empty();
-            }
-            return Optional.of(new OrderCreditor(c.accountNumber(), c.bankCode()));
-        } catch (RestClientResponseException e) {
-            if (e.getStatusCode().value() == 404) {
-                return Optional.empty();
-            }
-            throw UpstreamErrors.of(e, json);
-        } catch (ResourceAccessException e) {
-            throw UpstreamErrors.unreachable(e);
-        }
-    }
 }

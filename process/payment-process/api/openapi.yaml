@@ -178,6 +178,38 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+  /process/v1/payments/{paymentId}/creditor:
+    get:
+      operationId: getPaymentCreditor
+      tags:
+      - payments
+      summary: Read the creditor of a payment, unmasked
+      description: 'For the channel BFF only: the account number and, for an account at another bank, the bank code, so the BFF can build the
+        creditor reference of the step-up binding exactly as `payments` rebuilds it (`bankCode:accountNumber`). A case read shows the number
+        masked; this read does not, so it is never passed on to the app. Another customer''s payment answers `404`.
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The creditor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditorRef'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
   /process/v1/payments/{paymentId}/step-up:
     post:
       operationId: sendStepUpToken
@@ -320,6 +352,16 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    CreditorRef:
+      type: object
+      required:
+      - accountNumber
+      properties:
+        accountNumber:
+          type: string
+        bankCode:
+          type: string
+          description: Set for an account at another bank only.
     StepUpCommand:
       type: object
       required:

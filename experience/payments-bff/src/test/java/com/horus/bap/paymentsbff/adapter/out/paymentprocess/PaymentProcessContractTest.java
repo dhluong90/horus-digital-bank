@@ -98,4 +98,16 @@ class PaymentProcessContractTest {
         assertThat(e.status()).isEqualTo(422);
         assertThat(e.code()).isEqualTo("STEP_UP_INVALID");
     }
+
+    @Test
+    void theStoredCreditorOfAPaymentToAnotherBankIsReadUnmaskedForTheBindingOnly() {
+        var c = adapter().findCreditor("bank-a", "C-1001", "pmt_01JD00000000000000000000C5").orElseThrow();
+        assertThat(com.horus.bap.paymentsbff.domain.model.CreditorRef.of(c.accountNumber(), c.bankCode())).isEqualTo("DBSSSGSG:0123456789");
+        assertThat(c.toString()).doesNotContain("0123456789");
+    }
+
+    @Test
+    void aPaymentThatIsNotTheCallersHasNoCreditor() {
+        assertThat(adapter().findCreditor("bank-a", "C-1001", "pmt_01JD0000000000000000000099")).isEmpty();
+    }
 }

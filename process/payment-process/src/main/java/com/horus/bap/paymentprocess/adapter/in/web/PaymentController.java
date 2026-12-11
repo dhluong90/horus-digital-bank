@@ -9,6 +9,7 @@ import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorRefDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpAccepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
@@ -126,6 +127,18 @@ class PaymentController {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * The creditor of the caller's own payment, unmasked, for the BFF to build the step-up binding that payments rebuilds from
+     * the stored order. It is a service-to-service read (the customer comes from the verified header) and is never shown to the app.
+     */
+    @GetMapping("/{paymentId}/creditor")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
+    CreditorRefDto creditor(@PathVariable String paymentId) {
+        Caller caller = Caller.current();
+        var c = payments.get(caller.tenantId(), caller.requireCustomer(), paymentId);
+        return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode());
     }
 
     @GetMapping("/{paymentId}")

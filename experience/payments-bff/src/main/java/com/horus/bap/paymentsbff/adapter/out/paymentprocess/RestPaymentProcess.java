@@ -107,6 +107,26 @@ public class RestPaymentProcess implements PaymentProcess {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record StoredCreditorDto(String accountNumber, String bankCode) {
+    }
+
+    @Override
+    public Optional<StoredCreditor> findCreditor(String tenantId, String customerId, String paymentId) {
+        try {
+            StoredCreditorDto c = client.get().uri("/process/v1/payments/{id}/creditor", paymentId)
+                    .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(StoredCreditorDto.class);
+            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode()));
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 404) {
+                return Optional.empty();
+            }
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
+    }
+
     record StepUpBody(String stepUpToken) {
     }
 

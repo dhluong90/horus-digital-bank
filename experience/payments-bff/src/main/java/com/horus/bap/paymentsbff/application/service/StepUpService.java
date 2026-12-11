@@ -2,8 +2,7 @@ package com.horus.bap.paymentsbff.application.service;
 
 import com.horus.bap.paymentsbff.application.port.in.StepUps;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
-import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
-import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway.OrderCreditor;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.StoredCreditor;
 import com.horus.bap.paymentsbff.domain.model.CreditorRef;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Display;
@@ -23,7 +22,6 @@ public class StepUpService implements StepUps {
 
     private final StepUpGateway iam;
     private final PaymentProcess process;
-    private final PaymentsGateway payments;
     private final String orderSignAction;
     private final List<String> payeeKeys;
 
@@ -31,11 +29,9 @@ public class StepUpService implements StepUps {
      * @param orderSignAction the action whose binding is derived from the stored payment order
      * @param payeeKeys       binding keys, in order of preference, whose value is shown masked as the payee
      */
-    public StepUpService(StepUpGateway iam, PaymentProcess process, PaymentsGateway payments, String orderSignAction,
-                         List<String> payeeKeys) {
+    public StepUpService(StepUpGateway iam, PaymentProcess process, String orderSignAction, List<String> payeeKeys) {
         this.iam = iam;
         this.process = process;
-        this.payments = payments;
         this.orderSignAction = orderSignAction;
         this.payeeKeys = List.copyOf(payeeKeys);
     }
@@ -65,13 +61,14 @@ public class StepUpService implements StepUps {
 
     /**
      * The reference payments rebuilds from its stored order. For an account at this bank it is the account id; for another
-     * bank {@code bankCode:accountNumber}, read from the order itself because the case read shows the number masked only.
+     * bank {@code bankCode:accountNumber}. The case read shows the other bank's number masked, so the stored creditor is read
+     * from payment-process (never from the app).
      */
     private String creditorRef(String tenantId, String customerId, PaymentStatus order) {
         if (order.toAccountId() != null) {
             return order.toAccountId();
         }
-        OrderCreditor c = payments.findOrderCreditor(tenantId, customerId, order.paymentId())
+        StoredCreditor c = process.findCreditor(tenantId, customerId, order.paymentId())
                 .orElseThrow(() -> new Refused(404, "PAYMENT_NOT_FOUND", "No payment " + order.paymentId() + " for you."));
         return CreditorRef.of(c.accountNumber(), c.bankCode());
     }

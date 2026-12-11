@@ -48,6 +48,14 @@ final class Dtos {
         }
     }
 
+    /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
+    record CreditorRefDto(String accountNumber, String bankCode) {
+        @Override
+        public String toString() {
+            return "CreditorRefDto[bankCode=" + bankCode + "]";
+        }
+    }
+
     record StepUpAccepted(String paymentId) {
     }
 

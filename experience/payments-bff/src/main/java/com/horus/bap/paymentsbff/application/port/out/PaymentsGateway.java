@@ -16,15 +16,4 @@ public interface PaymentsGateway {
     ProxyLookup confirmLookup(String tenantId, String partyId, String idempotencyKey, String lookupId);
 
     List<FastParticipant> listParticipants(String tenantId, String partyId, Boolean active);
-
-    /** The creditor of a stored order: the account number and, for another bank, its code. Never returned to the app. */
-    record OrderCreditor(String accountNumber, String bankCode) {
-        @Override
-        public String toString() {
-            return "OrderCreditor[bankCode=" + bankCode + "]";
-        }
-    }
-
-    /** Empty when payments has no such order or its creditor is not an account (this channel pays accounts only). */
-    Optional<OrderCreditor> findOrderCreditor(String tenantId, String partyId, String paymentId);
 }

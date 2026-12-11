@@ -1,0 +1,17 @@
+# Edge payments-bff -> payment-process (#409). Consumer: RestPaymentProcess.findCreditor. The BFF builds bankCode:accountNumber from it.
+name: creditor_of_other_bank_payment
+description: The unmasked creditor of Satish's own payment to DBS, for the step-up binding only
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD00000000000000000000C5/creditor
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    accountNumber: "0123456789"
+    bankCode: DBSSSGSG
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

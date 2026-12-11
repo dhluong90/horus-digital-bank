@@ -18,6 +18,17 @@ public interface PaymentProcess {
      */
     void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
 
+    /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
+    record StoredCreditor(String accountNumber, String bankCode) {
+        @Override
+        public String toString() {
+            return "StoredCreditor[bankCode=" + bankCode + "]";
+        }
+    }
+
+    /** Empty when the payment does not exist or belongs to someone else. */
+    Optional<StoredCreditor> findCreditor(String tenantId, String customerId, String paymentId);
+
     /** An account at another bank, as the customer typed it. Set for SG_FAST_ACCOUNT only; toAccountId is then null. */
     record Creditor(String accountNumber, String bankCode, String name) {
     }

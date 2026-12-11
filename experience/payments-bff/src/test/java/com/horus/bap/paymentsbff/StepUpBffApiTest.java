@@ -52,7 +52,6 @@ class StepUpBffApiTest {
     @Autowired MockMvc mvc;
     @MockitoBean StepUpGateway iam;
     @MockitoBean PaymentProcess process;
-    @MockitoBean com.horus.bap.paymentsbff.application.port.out.PaymentsGateway payments;
     @MockitoBean SessionStore store;
     @MockitoBean JwtDecoder decoder;
 
@@ -111,8 +110,8 @@ class StepUpBffApiTest {
     void signingAnOrderBindsTheStoredAmountAndPayeeNotWhatTheAppSent() throws Exception {
         when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(ORDER_SGD_100));
         // The case read shows the other bank's account masked only; the binding needs bankCode:accountNumber as payments rebuilds it.
-        when(payments.findOrderCreditor("bank-a", "C-1001", PMT)).thenReturn(Optional.of(
-                new com.horus.bap.paymentsbff.application.port.out.PaymentsGateway.OrderCreditor("0123456789", "DBSSSGSG")));
+        when(process.findCreditor("bank-a", "C-1001", PMT)).thenReturn(Optional.of(
+                new PaymentProcess.StoredCreditor("0123456789", "DBSSSGSG")));
         Map<String, String> facts = Map.of("paymentId", PMT, "debtorAccountId", "acc_01JZ0000000000000000000001",
                 "creditorRef", "DBSSSGSG:0123456789", "currency", "SGD", "amountMinor", "10000");
         when(iam.challenge(eq("bank-a"), eq("C-1001"), eq("k-6"), eq("PAYMENT_ORDER_SIGN"), eq(null), eq(facts),
