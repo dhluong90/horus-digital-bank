@@ -79,9 +79,37 @@ public abstract class ContractBase {
                 """).params(CHALLENGE, bindingHash, StepUpBinding.sha256(TOKEN)).update();
     }
 
+    static final String SIGN_CHALLENGE = "sup_01JZ00000000000000000000S2";
+    static final String SIGN_TOKEN = "sut_paymentssignpaymentssignpaymentssignpayment";
+    static final String SIGN_EXPIRED_CHALLENGE = "sup_01JZ00000000000000000000S3";
+    static final String SIGN_EXPIRED_TOKEN = "sut_paymentsexpiredpaymentsexpiredpaymentsexpir";
+
+    /**
+     * For payments signing an order (#381): Satish's verified step-up for S$1,000.00 from his savings account to Rohan's account
+     * (order pmt_01JD00000000000000000000S1), and one for order pmt_01JD00000000000000000000S3 whose token has expired.
+     */
+    void seedOrderSignStepUps() {
+        seedSign(SIGN_CHALLENGE, SIGN_TOKEN, "pmt_01JD00000000000000000000S1", "now() + interval '2 minutes'");
+        seedSign(SIGN_EXPIRED_CHALLENGE, SIGN_EXPIRED_TOKEN, "pmt_01JD00000000000000000000S3", "now() - interval '1 minute'");
+    }
+
+    private void seedSign(String challenge, String token, String paymentId, String tokenExpiresAt) {
+        Map<String, String> facts = Map.of("paymentId", paymentId, "debtorAccountId", "100-200001-1", "creditorRef", "100-300001-1",
+                "currency", "SGD", "amountMinor", "100000");
+        String bindingHash = new HmacStepUpHasher(BINDING_KEY).hash(new StepUpBinding("PAYMENT_ORDER_SIGN", facts).canonical(challenge));
+        jdbc.sql("DELETE FROM iam_step_up_challenge WHERE tenant_id = 'bank-a' AND challenge_id = ?").param(challenge).update();
+        jdbc.sql("""
+                INSERT INTO iam_step_up_challenge (tenant_id, challenge_id, party_id, action, method, binding_hash, status, attempts,
+                    max_attempts, created_at, expires_at, verified_at, token_hash, token_expires_at)
+                VALUES ('bank-a', ?, 'C-1001', 'PAYMENT_ORDER_SIGN', 'PASSKEY', ?, 'VERIFIED', 0, 5, now(), now() + interval '3 minutes',
+                    now(), ?, %s)
+                """.formatted(tokenExpiresAt)).params(challenge, bindingHash, StepUpBinding.sha256(token)).update();
+    }
+
     @BeforeEach
     void givenState() {
         seedVerifiedStepUp();
+        seedOrderSignStepUps();
         var service = jwt().jwt(j -> j.claim("tenant_id", "bank-a"))
                 .authorities(new SimpleGrantedAuthority("SCOPE_svc:iam.read"), new SimpleGrantedAuthority("SCOPE_svc:iam.step-up.consume"),
                         new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));

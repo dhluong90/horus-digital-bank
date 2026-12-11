@@ -1,6 +1,7 @@
 package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.OrderUseCase;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderStore;
@@ -93,6 +94,11 @@ public class OrderService implements OrderUseCase {
         PaymentOrder order = store.findForUpdate(tenantId, paymentId).orElseThrow(() -> new OrderNotFound(paymentId));
         if (order.authorisedAt() != null) {
             return view(order);
+        }
+        if (order.status() == OrderStatus.PENDING_AUTH) {
+            // #381 S3: an order waiting for the customer's step-up is not authorised on a caller's word; v1 has no sign path.
+            throw ProblemException.unprocessable("STEP_UP_REQUIRED", "Step-up required",
+                    "Order " + paymentId + " waits for the customer's step-up; v1 cannot record it. Use Payment Orders v2 and :sign.");
         }
         PaymentOrder updated;
         try {

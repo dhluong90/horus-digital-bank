@@ -107,12 +107,20 @@ class OrderController {
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_payments:write')")
     ResponseEntity<OrderDto> authorise(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                        @RequestBody(required = false) AuthoriseOrder b) {
+        // #381 S3: the caller cannot name the customer's authorisation. Only payments records it, from what iam answers when
+        // an order is signed (v2 :sign). Nothing calls this deprecated route with a reference today.
+        if (b != null && (hasText(b.authorisationRef()) || hasText(b.authMethod()))) {
+            throw ProblemException.unprocessable("AUTHORISATION_REF_NOT_ACCEPTED", "Authorisation reference not accepted",
+                    "payments records the customer's authorisation itself; sign the order with its step-up on v2 :sign.");
+        }
         Caller caller = Caller.current();
-        String ref = b == null ? null : b.authorisationRef();
-        String method = b == null ? null : b.authMethod();
-        String fingerprint = "authorise|" + paymentId + "|" + String.valueOf(ref) + "|" + String.valueOf(method);
+        String fingerprint = "authorise|" + paymentId;
         return answer(idempotent.execute(caller.tenantId(), "authoriseOrder", key, fingerprint,
-                200, OrderDto.class, () -> OrderDto.of(orders.authorise(caller.tenantId(), paymentId, ref, method, Correlation.current()))));
+                200, OrderDto.class, () -> OrderDto.of(orders.authorise(caller.tenantId(), paymentId, null, null, Correlation.current()))));
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
     }
 
     private static <T> ResponseEntity<T> answer(Result<T> result) {

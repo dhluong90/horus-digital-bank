@@ -227,6 +227,8 @@ services:
       CORE_ACL_URL: http://core-acl:8091
       SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       PAYMENTS_SVC_CLIENT_SECRET: ${PAYMENTS_SVC_SECRET:-horus-payments-svc-demo}
+      # Signing an order spends the customer's step-up at iam with the payments-svc token (#381); iam down means not signed.
+      IAM_URL: http://iam:8087
       HUB_EVENTS_CONSUMER_ENABLED: "true"
       # holds.pattern of profiles/bank-a/profile.yaml: A, the hub checks the funds.
       PAYMENTS_HOLD_PATTERN: A
