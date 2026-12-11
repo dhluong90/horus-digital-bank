@@ -418,8 +418,8 @@ components:
           type: string
           minLength: 1
           maxLength: 34
-          pattern: ^[A-Za-z0-9]+$
-          description: 'The account number, letters and digits only. Its format is checked
+          pattern: ^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$
+          description: 'The account number, letters and digits, in groups joined by single hyphens (for example 100-300001-5, the form the own-bank name check accepts). Its format is checked
             against the bank''s FAST participant record in the process.'
           example: '0123456789'
         bankCode:

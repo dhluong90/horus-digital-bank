@@ -296,6 +296,16 @@ class OtherBankPaymentFlowTest {
         assertThat(start("k-dbs-replay", toDbs(12_000, "DBSSSGSG", "0123456780")).getResponse().getStatus()).isEqualTo(422);
     }
 
+    /** #450: the number the own-bank name check accepted (100-300001-5) is accepted on pay and completes. */
+    @Test
+    void satishPaysAnOwnBankAccountNumberTheNameCheckAccepted() throws Exception {
+        String id = paymentId(start("k-own-bank-450", toDbs(5_000, "HORUSSGSG", "100-300001-5")));
+
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(done.at("/creditorAccount/bankCode").asString()).isEqualTo("HORUSSGSG");
+    }
+
     @Test
     void anOtherBankPaymentWithoutTheAccountIsRefused() throws Exception {
         String noCreditor = "{\"paymentType\":\"SG_FAST_ACCOUNT\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
@@ -355,7 +365,7 @@ class OtherBankPaymentFlowTest {
         assertRefused("k-name-tab", toDbs("0123456789", "DBSSSGSG", "Lim\tMei Ling", "Dinner", null), "name");
         assertRefused("k-name-blank", toDbs("0123456789", "DBSSSGSG", "   ", "Dinner", null), "name");
         assertRefused("k-acct-35", toDbs("1".repeat(35), "DBSSSGSG", "Lim Mei Ling", "Dinner", null), "accountNumber");
-        assertRefused("k-acct-dash", toDbs("012-345678-9", "DBSSSGSG", "Lim Mei Ling", "Dinner", null), "accountNumber");
+        assertRefused("k-acct-double-dash", toDbs("012--345678", "DBSSSGSG", "Lim Mei Ling", "Dinner", null), "accountNumber");
         assertRefused("k-bank-12", toDbs("0123456789", "DBSSSGSGXXXX", "Lim Mei Ling", "Dinner", null), "bankCode");
         assertRefused("k-bank-lf", toDbs("0123456789", "DBSS\nSGSG", "Lim Mei Ling", "Dinner", null), "bankCode");
         assertThat(downstream.calls).doesNotContain("createOrder");

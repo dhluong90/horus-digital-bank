@@ -34,6 +34,14 @@ class ExternalCreditorTest {
     }
 
     @Test
+    void anOwnBankAccountNumberTheNameCheckAcceptedIsAcceptedOnPay() {
+        assertThat(ExternalCreditor.of("100-300001-5", "HORUSSGSG", "Rohan Nair").accountNumber()).isEqualTo("100-300001-5");
+        assertInvalid("-100-3", "HORUSSGSG", "Rohan Nair", "accountNumber");
+        assertInvalid("100--3", "HORUSSGSG", "Rohan Nair", "accountNumber");
+        assertInvalid("100-3-", "HORUSSGSG", "Rohan Nair", "accountNumber");
+    }
+
+    @Test
     void lineBreaksTabsAndOtherControlCharactersAreRefused() {
         assertInvalid("0123456789", "DBSSSGSG", "Lim Mei Ling\nMallory", "name");
         assertInvalid("0123456789", "DBSSSGSG", "Lim Mei Ling\r", "name");
