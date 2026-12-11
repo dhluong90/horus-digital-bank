@@ -19,6 +19,7 @@ import com.horus.bap.payments.application.port.out.PaymentHub.Unavailable;
 import com.horus.bap.payments.application.port.out.PaymentHub.Unconfirmed;
 import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.domain.model.ProxyLookup;
+import com.horus.bap.payments.domain.model.QrFacts;
 import com.horus.bap.payments.domain.model.ProxyLookupStatus;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
@@ -159,11 +160,14 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         Object method = c.creditor().get("method");
         Object value = c.creditor().get("value");
-        if (c.creditor().get("qrPayload") != null
+        Object payload = c.creditor().get("qrPayload");
+        if ((payload != null && !lookups.qrMatches(lookup, payload.toString()))
+                || (payload == null && lookup.qr() != null)
                 || (lookup.method() != null && method != null && !lookup.method().equals(method.toString().trim()))
                 || (value != null && !lookup.proxyValue().equals(value.toString().trim()))) {
             throw new ProxyLookupMismatch();
         }
+        requireQrFacts(lookup, c);
         Map<String, Object> stored = new LinkedHashMap<>();
         stored.put("kind", "PROXY");
         String storedMethod = lookup.method() != null ? lookup.method() : method == null ? null : method.toString().trim();
@@ -176,6 +180,20 @@ public class OrderV2Service implements OrderV2UseCase {
             stored.put("name", lookup.payeeNameMasked());
         }
         return stored;
+    }
+
+    /** What a scanned QR fixed binds the order: another amount or reference is refused, and nothing says which was expected. */
+    private static void requireQrFacts(ProxyLookup lookup, Create c) {
+        QrFacts qr = lookup.qr();
+        if (qr == null) {
+            return;
+        }
+        if (qr.amount() != null && !qr.amount().equals(c.amount())) {
+            throw new QrAmountMismatch();
+        }
+        if (qr.reference() != null && !qr.reference().equals(c.creditorReference() == null ? null : c.creditorReference().trim())) {
+            throw new QrReferenceMismatch();
+        }
     }
 
     @Override

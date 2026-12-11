@@ -162,7 +162,7 @@ class ProxyLookupContractTest {
             named.add(m.group(1));
         }
         assertThat(named).contains("QR_AMOUNT_MISMATCH", "QR_REFERENCE_MISMATCH", "QR_PAYLOAD_INVALID",
-                "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED");
+                "QR_PROXY_TYPE_UNSUPPORTED", "QR_EXPIRED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED");
         assertThat(errorCodes("/api/v2/payment-orders", "post")).containsAll(named);
     }
 

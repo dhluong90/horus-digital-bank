@@ -11,7 +11,10 @@ import com.horus.bap.payments.application.service.ProxyLookupHubUnavailable;
 import com.horus.bap.payments.application.service.ProxyLookupMismatch;
 import com.horus.bap.payments.application.service.ProxyLookupRateLimited;
 import com.horus.bap.payments.application.service.ProxyNotFound;
+import com.horus.bap.payments.application.service.QrAmountMismatch;
+import com.horus.bap.payments.application.service.QrExpired;
 import com.horus.bap.payments.application.service.QrProxyTypeUnsupported;
+import com.horus.bap.payments.application.service.QrReferenceMismatch;
 import com.horus.bap.payments.domain.model.qr.QrPayloadInvalid;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -60,6 +63,23 @@ class ProxyLookupErrors {
     ResponseEntity<ProblemBody> qrUnsupported(QrProxyTypeUnsupported e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("QR_PROXY_TYPE_UNSUPPORTED", "QR type not supported",
             QR_UNSUPPORTED_DETAIL), r);
+    }
+
+    @ExceptionHandler(QrExpired.class)
+    ResponseEntity<ProblemBody> qrExpired(QrExpired e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("QR_EXPIRED", "QR expired", "This QR code has expired."), r);
+    }
+
+    @ExceptionHandler(QrAmountMismatch.class)
+    ResponseEntity<ProblemBody> qrAmount(QrAmountMismatch e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("QR_AMOUNT_MISMATCH", "QR amount mismatch",
+            "The amount is fixed by the QR code."), r);
+    }
+
+    @ExceptionHandler(QrReferenceMismatch.class)
+    ResponseEntity<ProblemBody> qrReference(QrReferenceMismatch e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("QR_REFERENCE_MISMATCH", "QR reference mismatch",
+            "The reference is fixed by the QR code."), r);
     }
 
     @ExceptionHandler(PaymentMethodUnknown.class)

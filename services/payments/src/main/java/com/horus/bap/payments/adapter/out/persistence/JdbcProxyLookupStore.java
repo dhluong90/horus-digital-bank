@@ -1,5 +1,7 @@
 package com.horus.bap.payments.adapter.out.persistence;
 
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.domain.model.QrFacts;
 import com.horus.bap.payments.application.port.out.ProxyLookupStore;
 import com.horus.bap.payments.domain.model.ProxyLookup;
 import com.horus.bap.payments.domain.model.ProxyLookupStatus;
@@ -22,8 +24,9 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
         jdbc.sql("""
             INSERT INTO pay_proxy_lookup (
                 tenant_id, lookup_id, party_id, method, proxy_type, proxy_value, bank_code, account_number,
-                payee_name_masked, on_us, status, expires_at, created_at, confirmed_at, hub_lookup_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                payee_name_masked, on_us, status, expires_at, created_at, confirmed_at, hub_lookup_id,
+                qr_resolved_method, qr_merchant_name, qr_currency, qr_amount_minor, qr_reference
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(
                 l.tenantId(),
@@ -40,7 +43,12 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
                 Timestamp.from(l.expiresAt()),
                 Timestamp.from(l.createdAt()),
                 l.confirmedAt() == null ? null : Timestamp.from(l.confirmedAt()),
-                l.hubLookupId()
+                l.hubLookupId(),
+                l.qr() == null ? null : l.qr().resolvedMethod(),
+                l.qr() == null ? null : l.qr().merchantName(),
+                l.qr() == null || l.qr().amount() == null ? null : l.qr().amount().currency().getCurrencyCode(),
+                l.qr() == null || l.qr().amount() == null ? null : l.qr().amount().minorUnits(),
+                l.qr() == null ? null : l.qr().reference()
             )
             .update();
     }
@@ -94,7 +102,19 @@ public class JdbcProxyLookupStore implements ProxyLookupStore {
             rs.getTimestamp("expires_at").toInstant(),
             rs.getTimestamp("created_at").toInstant(),
             confirmed == null ? null : confirmed.toInstant(),
-            rs.getString("hub_lookup_id")
+            rs.getString("hub_lookup_id"),
+            qr(rs)
         );
+    }
+
+    private static QrFacts qr(ResultSet rs) throws SQLException {
+        String method = rs.getString("qr_resolved_method");
+        if (method == null) {
+            return null;
+        }
+        String currency = rs.getString("qr_currency");
+        long minor = rs.getLong("qr_amount_minor");
+        Money amount = currency == null ? null : Money.ofMinor(currency.trim(), minor);
+        return new QrFacts(method, rs.getString("qr_merchant_name"), amount, rs.getString("qr_reference"));
     }
 }

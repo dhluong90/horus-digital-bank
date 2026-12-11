@@ -1,6 +1,7 @@
 package com.horus.bap.payments.domain.model.qr;
 
 import com.horus.bap.commons.money.Money;
+import java.time.LocalDate;
 import java.util.Optional;
 
 /**
@@ -13,9 +14,15 @@ import java.util.Optional;
  * @param amount         the amount the QR fixes (tags 53 and 54), or null
  * @param reference      the reference the QR fixes (tag 62, bill number or reference label), or null
  * @param amountEditable false when the QR fixes an amount and marks it not editable
+ * @param expiry         the last day the QR may be paid (PayNow template tag 04, a calendar date), or null when it has none
  */
 public record DecodedQr(String proxyType, String proxyValue, String merchantName, Money amount, String reference,
-                        boolean amountEditable) {
+                        boolean amountEditable, LocalDate expiry) {
+
+    public DecodedQr(String proxyType, String proxyValue, String merchantName, Money amount, String reference,
+                     boolean amountEditable) {
+        this(proxyType, proxyValue, merchantName, amount, reference, amountEditable, null);
+    }
 
     /** The proxy type of a payload whose account the bank cannot resolve. */
     public static final String UNSUPPORTED = "UNSUPPORTED";

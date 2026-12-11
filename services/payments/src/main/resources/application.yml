@@ -64,6 +64,10 @@ payments:
       PAYNOW_MOBILE: MOBILE
       PAYNOW_NRIC: NRIC
       PAYNOW_UEN: UEN
+    # QR_DECODER methods of the bank profile (methods.*.resolveWith): the proxy type found in the payload picks the directory method
+    # that resolves it. A proxy type with no entry answers 422 QR_PROXY_TYPE_UNSUPPORTED.
+    qr-methods:
+      SGQR: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN }
     # This bank's codes at the hub: a proxy resolved to one of them is on-us.
     on-us-bank-codes: ${PAYMENTS_ON_US_BANK_CODES:HORUSSGSG}
   # Own-bank name check (#370): an account at this bank shows its holder's name only when it can be paid.

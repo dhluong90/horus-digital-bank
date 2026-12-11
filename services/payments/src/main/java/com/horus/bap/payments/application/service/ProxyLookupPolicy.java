@@ -13,17 +13,27 @@ import java.util.Set;
  *
  * @param directoryMethods profile method code of each {@code PROXY_DIRECTORY} method to the proxy type it resolves (#292)
  * @param onUsBankCodes    bank codes of this bank: a proxy resolved to one of them is on-us
+ * @param qrMethods        profile method code of each {@code QR_DECODER} method to its {@code resolveWith} map: the proxy type found in
+ *                         the payload to the directory method that resolves it (#293)
  */
 public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
-                                Set<String> onUsBankCodes) {
+                                Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods) {
 
     public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window) {
-        this(validity, maxLookups, window, Map.of(), Set.of());
+        this(validity, maxLookups, window, Map.of(), Set.of(), Map.of());
+    }
+
+    public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
+                             Set<String> onUsBankCodes) {
+        this(validity, maxLookups, window, directoryMethods, onUsBankCodes, Map.of());
     }
 
     public ProxyLookupPolicy {
         directoryMethods = Map.copyOf(directoryMethods);
         onUsBankCodes = Set.copyOf(onUsBankCodes);
+        Map<String, Map<String, String>> copy = new java.util.LinkedHashMap<>();
+        qrMethods.forEach((k, v) -> copy.put(k, Map.copyOf(v)));
+        qrMethods = Map.copyOf(copy);
         Objects.requireNonNull(validity, "validity");
         Objects.requireNonNull(window, "window");
         if (maxLookups < 1) {
@@ -37,6 +47,11 @@ public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration wind
     /** The proxy type a directory method resolves, or empty when the method is not a proxy directory method. */
     public Optional<String> proxyType(String method) {
         return method == null ? Optional.empty() : Optional.ofNullable(directoryMethods.get(method));
+    }
+
+    /** The {@code resolveWith} map of a QR method, or empty when the method is not a QR method. */
+    public Optional<Map<String, String>> resolveWith(String method) {
+        return method == null ? Optional.empty() : Optional.ofNullable(qrMethods.get(method));
     }
 
     /** The start of the counting window that holds {@code now}. */

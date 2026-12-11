@@ -381,6 +381,7 @@ paths:
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
+      - QR_EXPIRED
       - QR_AMOUNT_MISMATCH
       - QR_REFERENCE_MISMATCH
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
@@ -1611,7 +1612,8 @@ paths:
         more than 86400 seconds). Record mode stores a lookup the caller already resolved and also needs the scope `payments:proxy-record`
         (`403` without it). An unknown method answers `422 PAYMENT_METHOD_UNKNOWN`, a payload that does not decode
         `422 QR_PAYLOAD_INVALID`, a payload that decodes but carries a proxy type the method's `resolveWith` map has no entry for
-        `422 QR_PROXY_TYPE_UNSUPPORTED`, a proxy the directory does not know, or knows but cannot name-check, `422 PROXY_NOT_FOUND` (the two
+        `422 QR_PROXY_TYPE_UNSUPPORTED`, a QR whose expiry date (PayNow template tag 04, a calendar date in the bank's time zone) has passed
+        `422 QR_EXPIRED` (checked before any directory lookup), a proxy the directory does not know, or knows but cannot name-check, `422 PROXY_NOT_FOUND` (the two
         are indistinguishable to the caller). Lookups are rate-limited per `partyId` against enumeration: `429 PROXY_LOOKUP_RATE_LIMITED` with
         `Retry-After`.
         A hub that does not answer in time gives `504 HUB_TIMEOUT`; a hub that cannot be reached gives `503 HUB_UNAVAILABLE`. In both cases no
@@ -1672,6 +1674,7 @@ paths:
       - PAYMENT_METHOD_UNKNOWN
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
+      - QR_EXPIRED
       - PROXY_NOT_FOUND
       - PROXY_LOOKUP_RATE_LIMITED
       - HUB_TIMEOUT
@@ -2942,8 +2945,7 @@ components:
           description: Reference fixed by the QR (tag 62), when present.
         amountEditable:
           type: boolean
-          const: false
-          description: Always false when `amount` is present; the client shows the amount read-only.
+          description: True when the QR fixes no amount and the customer chooses it; false when `amount` is present, which the client shows read-only and the order must carry.
     AccountHolderName:
       type: object
       required:
@@ -3266,6 +3268,10 @@ components:
           const: PROXY
         method:
           $ref: '#/components/schemas/PaymentMethodCode'
+        name:
+          type: string
+          readOnly: true
+          description: Masked creditor name, returned on the order response only; never sent by the client.
         value:
           type: string
           minLength: 1

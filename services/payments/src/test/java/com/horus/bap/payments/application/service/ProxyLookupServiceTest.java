@@ -272,6 +272,108 @@ class ProxyLookupServiceTest {
             .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(60));
     }
 
+    // ---- scan to pay (#293): five sample payloads ---------------------------------------------------------------------------
+
+    private static final ProxyLookupPolicy QR_POLICY = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1),
+        Map.of("PAYNOW_MOBILE", "MOBILE", "PAYNOW_UEN", "UEN"), Set.of("HORUSSGSG"),
+        Map.of("SGQR", Map.of("UEN", "PAYNOW_UEN")));
+
+    private static String tlv(String tag, String value) {
+        return tag + String.format("%02d", value.length()) + value;
+    }
+
+    private static String signed(String body) {
+        String head = body + "6304";
+        int crc = 0xFFFF;
+        for (byte b : head.getBytes(java.nio.charset.StandardCharsets.US_ASCII)) {
+            crc ^= (b & 0xFF) << 8;
+            for (int bit = 0; bit < 8; bit++) {
+                crc = (crc & 0x8000) != 0 ? (crc << 1) ^ 0x1021 : crc << 1;
+                crc &= 0xFFFF;
+            }
+        }
+        return head + String.format("%04X", crc);
+    }
+
+    private static String qr(String proxyTypeCode, String proxy, String expiry, String amount) {
+        String account = tlv("00", "SG.PAYNOW") + tlv("01", proxyTypeCode) + tlv("02", proxy) + tlv("03", amount == null ? "1" : "0")
+            + (expiry == null ? "" : tlv("04", expiry));
+        return signed(tlv("00", "01") + tlv("01", amount == null ? "11" : "12") + tlv("26", account) + tlv("52", "0000")
+            + tlv("53", "702") + (amount == null ? "" : tlv("54", amount)) + tlv("58", "SG") + tlv("59", "KOPI CORNER PTE LTD")
+            + tlv("60", "Singapore") + (amount == null ? "" : tlv("62", tlv("01", "INV-2026-0042"))));
+    }
+
+    private static ProxyLookupService scanning(StubHub hub, String now) {
+        return new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), QR_POLICY, hub,
+            new MutableClock(Instant.parse(now)), () -> "X", ZoneId.of("Asia/Singapore"));
+    }
+
+    @Test
+    void aStaticMerchantQrResolvesTheUenAndLeavesTheAmountToTheCustomer() {
+        StubHub hub = new StubHub();
+        hub.answer = new PaymentHub.ProxyFound("HUB-PXL-9", "KOPI C*****", "HORUSSGSG", Instant.parse("2026-12-09T10:00:00Z"));
+        var q = scanning(hub, "2026-12-09T09:00:00Z").resolveQr("bank-a", "SGQR", qr("2", "201912345K", null, null));
+
+        assertThat(hub.asked).containsExactly("bank-a UEN 201912345K");
+        assertThat(q.resolution().method()).isEqualTo("PAYNOW_UEN");
+        assertThat(q.qr().resolvedMethod()).isEqualTo("PAYNOW_UEN");
+        assertThat(q.qr().amount()).isNull();
+        assertThat(q.qr().amountEditable()).isTrue();
+        assertThat(q.qr().merchantName()).isEqualTo("KOPI CORNER PTE LTD");
+    }
+
+    @Test
+    void aDynamicQrKeepsItsAmountAndReferenceAndNeverLivesPastItsExpiryDay() {
+        StubHub hub = new StubHub();
+        hub.answer = new PaymentHub.ProxyFound("HUB-PXL-9", "KOPI C*****", "DBSSSGSG", Instant.parse("2026-12-09T16:00:00Z"));
+        // 09 Dec 23:50 in Singapore: the QR is good until the end of 09 Dec there, 16:00 UTC
+        var q = scanning(hub, "2026-12-09T15:50:00Z").resolveQr("bank-a", "SGQR", qr("2", "201912345K", "20261209", "12.50"));
+
+        assertThat(q.qr().amount()).isEqualTo(com.horus.bap.commons.money.Money.ofMinor("SGD", 1250));
+        assertThat(q.qr().amountEditable()).isFalse();
+        assertThat(q.qr().reference()).isEqualTo("INV-2026-0042");
+        assertThat(q.resolution().expiresAt()).isEqualTo(Instant.parse("2026-12-09T16:00:00Z"));
+    }
+
+    @Test
+    void anExpiredQrIsRefusedBeforeTheHubIsAsked() {
+        StubHub hub = new StubHub();
+        // 10 Dec 00:05 in Singapore; the QR expired on 09 Dec
+        assertThatThrownBy(() -> scanning(hub, "2026-12-09T16:05:00Z").resolveQr("bank-a", "SGQR", qr("2", "201912345K", "20261209", null)))
+            .isInstanceOf(QrExpired.class);
+        assertThat(hub.asked).isEmpty();
+    }
+
+    @Test
+    void aBadCrcOrAMalformedPayloadIsRefusedBeforeTheHubIsAsked() {
+        StubHub hub = new StubHub();
+        ProxyLookupService service = scanning(hub, "2026-12-09T09:00:00Z");
+        String good = qr("2", "201912345K", null, "12.50");
+        String tampered = good.replace("12.50", "02.50");
+        assertThatThrownBy(() -> service.resolveQr("bank-a", "SGQR", tampered))
+            .isInstanceOfSatisfying(com.horus.bap.payments.domain.model.qr.QrPayloadInvalid.class,
+                e -> assertThat(e.reason()).isEqualTo(com.horus.bap.payments.domain.model.qr.QrPayloadInvalid.Reason.CRC));
+        assertThatThrownBy(() -> service.resolveQr("bank-a", "SGQR", "0002"))
+            .isInstanceOf(com.horus.bap.payments.domain.model.qr.QrPayloadInvalid.class);
+        assertThat(hub.asked).isEmpty();
+    }
+
+    @Test
+    void aProxyTypeWithoutAResolveWithEntryIsUnsupportedAndNeverReachesTheHub() {
+        StubHub hub = new StubHub();
+        ProxyLookupService service = scanning(hub, "2026-12-09T09:00:00Z");
+        // A mobile number is a valid PayNow proxy, but this profile maps only UEN
+        assertThatThrownBy(() -> service.resolveQr("bank-a", "SGQR", qr("0", "+6591234567", null, null)))
+            .isInstanceOf(QrProxyTypeUnsupported.class);
+        // An unknown PayNow proxy type code (1 is not defined for QR)
+        assertThatThrownBy(() -> service.resolveQr("bank-a", "SGQR", qr("1", "S1234567D", null, null)))
+            .isInstanceOf(QrProxyTypeUnsupported.class);
+        // A method that is not a QR method
+        assertThatThrownBy(() -> service.resolveQr("bank-a", "PAYNOW_UEN", qr("2", "201912345K", null, null)))
+            .isInstanceOf(PaymentMethodUnknown.class);
+        assertThat(hub.asked).isEmpty();
+    }
+
     @Test
     void aSlowHubIsAHubTimeoutAndADownHubIsHubUnavailableAndNothingIsStored() {
         InMemoryProxyLookupStore store = new InMemoryProxyLookupStore();

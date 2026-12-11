@@ -18,13 +18,17 @@ import org.springframework.validation.annotation.Validated;
  * @param methods   the {@code PROXY_DIRECTORY} methods of the bank profile ({@code methods.*.proxyType}): method code to the proxy
  *                  type sent to the hub; a method not listed answers 422 PAYMENT_METHOD_UNKNOWN in resolve mode
  * @param onUsBankCodes bank codes of this bank; a proxy the hub resolves to one of them is on-us
+ * @param qrMethods the {@code QR_DECODER} methods of the bank profile ({@code methods.*.resolveWith}): QR method code to the map from
+ *                  the proxy type found in the payload to the directory method that resolves it (#293); a proxy type with no
+ *                  entry answers 422 QR_PROXY_TYPE_UNSUPPORTED
  */
 @Validated
 @ConfigurationProperties("payments.proxy-lookup")
 public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration validity,
                                     @Valid @NotNull @DefaultValue RateLimit rateLimit,
                                     @NotNull @DefaultValue Map<String, String> methods,
-                                    @NotNull @DefaultValue Set<String> onUsBankCodes) {
+                                    @NotNull @DefaultValue Set<String> onUsBankCodes,
+                                    @NotNull @DefaultValue Map<String, Map<String, String>> qrMethods) {
 
     /** The contract caps a lookup's validity at 86400 seconds. */
     public static final Duration MAX_VALIDITY = Duration.ofSeconds(86_400);
