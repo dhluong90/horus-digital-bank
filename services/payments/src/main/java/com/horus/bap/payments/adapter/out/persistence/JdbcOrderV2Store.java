@@ -140,6 +140,13 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
+    public boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt) {
+        return jdbc.sql("INSERT INTO pay_step_up_use (tenant_id, authorisation_ref, payment_id, used_at) VALUES (?, ?, ?, ?) "
+                        + "ON CONFLICT (tenant_id, authorisation_ref) DO NOTHING")
+                .params(tenantId, authorisationRef, paymentId, Timestamp.from(usedAt)).update() == 1;
+    }
+
+    @Override
     public boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId) {
         return jdbc.sql("INSERT INTO pay_hub_inbox (tenant_id, event_id, event_type, payment_id) VALUES (?, ?, ?, ?) "
                         + "ON CONFLICT DO NOTHING")

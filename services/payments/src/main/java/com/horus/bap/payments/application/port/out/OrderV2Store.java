@@ -38,6 +38,12 @@ public interface OrderV2Store {
      */
     List<PaymentOrderV2> claimHoldsToRelease(int limit, Instant now, Instant leaseUntil);
 
+    /**
+     * Records that a customer step-up ({@code authorisationRef} from iam) signed this order. False when the reference was
+     * already used, for this or any other order of the tenant: a reference is accepted once (#381).
+     */
+    boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt);
+
     /** Records a hub event id; false when it was seen before (the inbox). */
     boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId);
 }

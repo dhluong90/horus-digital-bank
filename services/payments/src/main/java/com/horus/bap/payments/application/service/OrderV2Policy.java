@@ -1,5 +1,6 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.money.Money;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
@@ -17,23 +18,40 @@ import java.util.Set;
  * @param holdTtl             how long a channel hold lives in the core before it expires by itself
  * @param holdReleaseLease    how long one replica owns a hold it is releasing before another may claim it again
  * @param nameCheckTypes      payment types whose profile says {@code nameCheck: REQUIRED} (#292)
+ * @param signatureRequiredFrom payment type to the amount from which payments itself refuses {@code :authorise} without the
+ *                            customer's signed step-up (#381 S2); a type not listed leaves the decision to the orchestrator
  */
 public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
                             Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
-                            Duration holdReleaseLease, Set<String> nameCheckTypes) {
-
-    public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
-                         Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
-                         Duration holdReleaseLease) {
-        this(serviceLevels, inactiveTypes, validUntil, defaultValidUntil, clockSkewGrace, holdsAtChannel, holdTtl, holdReleaseLease,
-                Set.of());
-    }
+                            Duration holdReleaseLease, Set<String> nameCheckTypes, Map<String, Money> signatureRequiredFrom) {
 
     public OrderV2Policy {
         nameCheckTypes = Set.copyOf(nameCheckTypes);
         serviceLevels = Map.copyOf(serviceLevels);
         inactiveTypes = Set.copyOf(inactiveTypes);
         validUntil = Map.copyOf(validUntil);
+        signatureRequiredFrom = Map.copyOf(signatureRequiredFrom);
+    }
+
+    /** A policy with no signature floor, for tests that do not exercise step-up. */
+    public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
+                         Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
+                         Duration holdReleaseLease) {
+        this(serviceLevels, inactiveTypes, validUntil, defaultValidUntil, clockSkewGrace, holdsAtChannel, holdTtl, holdReleaseLease,
+                Set.of(), Map.of());
+    }
+
+    /**
+     * Whether an order of this type and amount must carry the customer's signed step-up before it is authorised. The floor
+     * mirrors the amount thresholds of the {@code pay-step-up} rule set, so a caller that skips {@code :request-authorisation}
+     * cannot authorise a large payment unsigned. An amount in another currency than the floor's needs a signature (fail closed).
+     */
+    public boolean signatureRequired(String paymentType, Money amount) {
+        Money floor = signatureRequiredFrom.get(paymentType);
+        if (floor == null) {
+            return false;
+        }
+        return !floor.currency().equals(amount.currency()) || amount.amount().compareTo(floor.amount()) >= 0;
     }
 
     public Optional<String> serviceLevel(String paymentType) {

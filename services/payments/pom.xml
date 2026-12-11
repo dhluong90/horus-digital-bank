@@ -105,6 +105,25 @@
       <version>${swagger-request-validator.version}</version>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-contract-stub-runner</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- iam's contracts for consumeStepUp (#381); built by the iam module in the same reactor. -->
+    <dependency>
+      <groupId>com.horus.bap</groupId>
+      <artifactId>iam</artifactId>
+      <version>${project.version}</version>
+      <classifier>stubs</classifier>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
   </dependencies>
 
   <build>

@@ -1,11 +1,13 @@
 package com.horus.bap.payments.config;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
 import com.horus.bap.payments.adapter.out.acl.RestCoreAccounts;
 import com.horus.bap.payments.adapter.out.acl.RestCoreHolds;
 import com.horus.bap.payments.adapter.out.acl.RestPaymentHub;
+import com.horus.bap.payments.adapter.out.iam.RestCustomerStepUp;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
 import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
@@ -13,6 +15,7 @@ import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
@@ -30,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -67,11 +71,15 @@ class PaymentsV2Config {
                 .collect(Collectors.toSet());
         var nameCheck = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().nameCheckRequired()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
+        Map<String, Money> floors = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().signatureFloor() != null)
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().signatureFloor()));
+        LoggerFactory.getLogger(PaymentsV2Config.class).info("payments.v2 effective signature-required-from floors: {}",
+                new java.util.TreeMap<>(floors));
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck);
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
     }
 
-    /** The token of client payments-svc, for the two ACLs only. */
+    /** The token of client payments-svc, for the two ACLs and for spending a customer's step-up at iam. */
     @Bean
     ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
@@ -111,6 +119,13 @@ class PaymentsV2Config {
     }
 
     @Bean
+    @ConditionalOnMissingBean
+    CustomerStepUp customerStepUp(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
+        return new RestCustomerStepUp(RestClient.builder(), p.iam().url(), p.iam().connectTimeout(), p.iam().readTimeout(),
+                aclTokenProvider, json);
+    }
+
+    @Bean
     BalanceReads balanceReads(PaymentsV2Properties p) {
         return new BalanceReads(Executors.newFixedThreadPool(p.balances().coreConcurrency(),
                 Thread.ofPlatform().name("core-balance-read-", 0).daemon(true).factory()));
@@ -128,9 +143,10 @@ class PaymentsV2Config {
 
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
-                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props,
-                                  ProxyLookupUseCase lookups) {
-        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), lookups);
+                                  Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
+                                  PaymentsV2Properties v2, ProxyLookupUseCase lookups) {
+        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
+                v2.stepUp().orderSignAction(), lookups);
     }
 
     @Bean

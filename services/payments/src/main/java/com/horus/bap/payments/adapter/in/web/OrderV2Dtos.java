@@ -41,7 +41,12 @@ final class OrderV2Dtos {
     record BlockV2(String reasonCode, String reviewCaseId) {
     }
 
-    record SignV2(String authorisationRef, String authMethod, Instant signedAt) {
+    /** The customer's one-time step-up token (#381); payments spends it at iam, the caller never names the authorisation. */
+    record SignV2(String stepUpToken) {
+    }
+
+    /** The step-up that signed the order, as iam answered it. */
+    record AuthorisationV2(String authorisationRef, String authMethod, Instant signedAt) {
     }
 
     record AuthoriseV2(String limitReservationId, String holdReference) {
@@ -65,13 +70,13 @@ final class OrderV2Dtos {
                       MoneyV2 amount, Map<String, Object> creditor, String creditorDisplayName, RemittanceV2 remittance, String uetr,
                       String endToEndId, LocalDate requestedExecutionDate, MoneyV2 projectedDailyTotal, String limitReservationId,
                       String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
-                      String isoReasonCode, SignV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
+                      String isoReasonCode, AuthorisationV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
                       Instant settledAt) {
         static OrderV2Dto of(View v) {
             PaymentOrderV2 o = v.order();
             RemittanceV2 remittance = o.remittance() == null && o.creditorReference() == null ? null
                     : new RemittanceV2(o.remittance(), o.creditorReference());
-            SignV2 auth = o.authorisationRef() == null ? null : new SignV2(o.authorisationRef(), o.authMethod(), o.signedAt());
+            AuthorisationV2 auth = o.authorisationRef() == null ? null : new AuthorisationV2(o.authorisationRef(), o.authMethod(), o.signedAt());
             return new OrderV2Dto(o.paymentId(), o.status().name(), o.paymentType(), o.partyId(), Map.of("accountId", o.debtorAccountId()),
                     MoneyV2.of(o.amount()), o.creditor(), o.creditorDisplayName(), remittance, o.uetr(), o.endToEndId(),
                     o.requestedExecutionDate(), MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),

@@ -69,16 +69,20 @@ payments:
   v2:
     # Payment types of the bank profile (profiles/bank-a/profile.yaml paymentTypes) and the hub service level each is
     # submitted with. The hub has no on-us level: own and internal transfers go as INSTANT and the hub books them on-us.
+    # signature-required-from (#381 S2): from this amount :authorise refuses an order without the customer's signed step-up.
+    # It mirrors the amount thresholds of the pay-step-up rule set (process/payment-process rules/pay-step-up.yaml); below
+    # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
+    # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
     payment-types:
       OWN_TRANSFER: { service-level: INSTANT }
-      INTERNAL_TRANSFER: { service-level: INSTANT }
+      INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD" }
       SG_INTERNAL_OWN: { service-level: INSTANT }
       SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT }
-      SG_P2P: { service-level: INSTANT, name-check: REQUIRED }
-      SG_FAST: { service-level: INSTANT }
-      SG_FAST_ACCOUNT: { service-level: INSTANT }
+      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD" }
+      SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
+      SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_BILL: { service-level: INSTANT }
-      BILL_PAYMENT: { service-level: INSTANT }
+      BILL_PAYMENT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_XB_PAYNOW: { service-level: XB_PAYNOW }
       SG_SWIFT_OUT: { service-level: SWIFT }
     # hubSubmission.validUntil of the profile (D-083).
@@ -100,6 +104,15 @@ payments:
       url: ${PAYMENT_HUB_ACL_URL:http://localhost:8092}
     core:
       url: ${CORE_ACL_URL:http://localhost:8091}
+    # iam, for spending the customer's step-up when an order is signed (#381). Called with the payments-svc token
+    # (svc:iam.step-up.consume, svc:on-behalf). Unreachable or slow: the order is not signed (fail closed).
+    iam:
+      url: ${IAM_URL:http://localhost:8087}
+      connect-timeout: ${IAM_CONNECT_TIMEOUT:PT2S}
+      read-timeout: ${IAM_READ_TIMEOUT:PT3S}
+    step-up:
+      # The iam action an order signature consumes; iam's binding for it is rebuilt from the stored order.
+      order-sign-action: ${PAYMENTS_ORDER_SIGN_ACTION:PAYMENT_ORDER_SIGN}
     service-auth:
       token-uri: ${SERVICE_TOKEN_URI:}
       client-id: ${PAYMENTS_SVC_CLIENT_ID:payments-svc}
