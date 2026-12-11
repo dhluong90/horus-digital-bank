@@ -1,0 +1,25 @@
+# payment-process -> payments (#409). The process hands the customer's token to :sign; payments spends it at iam and signs the order.
+name: sign_ok
+description: Satish's verified step-up signs his S$1,000.00 order, which returns to VALIDATED
+request:
+  method: POST
+  url: /api/v2/payment-orders/pmt_01JD0000000000000000000CS1:sign
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-sign-ok
+  body:
+    stepUpToken: sut_contractsignokcontractsignokcontractsignok
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD0000000000000000000CS1
+    status: VALIDATED
+    authorisation:
+      authorisationRef: sup_01JZ00000000000000000000C9
+      authMethod: PASSKEY
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

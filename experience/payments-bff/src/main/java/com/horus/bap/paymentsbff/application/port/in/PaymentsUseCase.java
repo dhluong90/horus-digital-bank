@@ -10,4 +10,7 @@ public interface PaymentsUseCase {
 
     /** Empty when the payment does not exist or belongs to someone else. */
     java.util.Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId);
+
+    /** The customer's step-up token for a payment waiting in PENDING_AUTH; the server decided that step-up is needed. */
+    void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
 }

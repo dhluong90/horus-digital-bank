@@ -44,6 +44,10 @@ horus:
     cookie-name: ${SESSION_COOKIE_NAME:hb_session}
 
 payments-bff:
+  step-up-rate-limit:
+    # Token submissions one customer may make; a refused token leaves the order waiting, so this bounds guessing.
+    max-requests: ${STEP_UP_RATE_MAX:5}
+    window: ${STEP_UP_RATE_WINDOW:PT1M}
   process:
     url: ${PAYMENT_PROCESS_URL:http://localhost:8081}
     payments-url: ${PAYMENTS_URL:http://localhost:8082}

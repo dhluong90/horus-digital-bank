@@ -45,8 +45,8 @@ class StepUpBffApiTest {
             + "\"proxyValue\":\"+6591234567\",\"accountId\":\"acc_01JZ0000000000000000000002\"}}";
     static final Challenge PENDING = new Challenge(SUP, "PROXY_REGISTER", "PASSKEY", "PENDING", Instant.parse("2026-12-10T09:03:00Z"), 5, Map.of());
     static final String PMT = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
-    static final PaymentStatus ORDER_SGD_100 = new PaymentStatus(PMT, PaymentStatus.State.PENDING, "PAY_ANOTHER_BANK",
-            "acc_01JZ0000000000000000000001", "DBSSSGSG:0123456789", Money.ofMinor("SGD", 10000), "Rent", null, null, null,
+    static final PaymentStatus ORDER_SGD_100 = new PaymentStatus(PMT, PaymentStatus.State.PENDING, "SG_FAST_ACCOUNT",
+            "acc_01JZ0000000000000000000001", null, Money.ofMinor("SGD", 10000), "Rent", null, null, null,
             Instant.parse("2026-12-10T09:00:00Z"), null);
 
     @Autowired MockMvc mvc;
@@ -109,6 +109,9 @@ class StepUpBffApiTest {
     @Test
     void signingAnOrderBindsTheStoredAmountAndPayeeNotWhatTheAppSent() throws Exception {
         when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(ORDER_SGD_100));
+        // The case read shows the other bank's account masked only; the binding needs bankCode:accountNumber as payments rebuilds it.
+        when(process.findCreditor("bank-a", "C-1001", PMT)).thenReturn(Optional.of(
+                new PaymentProcess.StoredCreditor("0123456789", "DBSSSGSG")));
         Map<String, String> facts = Map.of("paymentId", PMT, "debtorAccountId", "acc_01JZ0000000000000000000001",
                 "creditorRef", "DBSSSGSG:0123456789", "currency", "SGD", "amountMinor", "10000");
         when(iam.challenge(eq("bank-a"), eq("C-1001"), eq("k-6"), eq("PAYMENT_ORDER_SIGN"), eq(null), eq(facts),
@@ -146,5 +149,65 @@ class StepUpBffApiTest {
         mvc.perform(post("/v1/payments/step-ups").with(readOnly).header("Idempotency-Key", "k-5").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(iam);
+    }
+
+    private static final String TOKEN = "sut_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    @Test
+    void satishSendsTheApprovalAndTheBffNeverSpendsIt() throws Exception {
+        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", "k-s1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.paymentId").value(PMT))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Location", "/v1/payments/" + PMT))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        org.mockito.Mockito.verify(process).sendStepUpToken("bank-a", "C-1001", "k-s1", PMT, TOKEN);
+        // The token goes to the process only: no consume at iam from the BFF (ADR-0010 SU-15).
+        verifyNoInteractions(iam);
+    }
+
+    @Test
+    void theErrorCodesOfTheProcessReachTheAppUnchanged() throws Exception {
+        Object[][] cases = {{409, "PAYMENT_NOT_PENDING"}, {422, "STEP_UP_INVALID"}, {503, "STEP_UP_UNAVAILABLE"}, {404, "PAYMENT_NOT_FOUND"}};
+        for (Object[] c : cases) {
+            String key = "k-e-" + c[1];
+            org.mockito.Mockito.doThrow(new PaymentProcess.Refused((Integer) c[0], (String) c[1], "refused")).when(process)
+                    .sendStepUpToken(any(), any(), eq(key), any(), any());
+            mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                    .andExpect(status().is((Integer) c[0])).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value(c[1]));
+        }
+    }
+
+    @Test
+    void aMissingTokenIsRefusedBeforeAnyCall() throws Exception {
+        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", "k-s2")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\" \"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC));
+        verifyNoInteractions(process);
+    }
+
+    @Test
+    void aCustomerWhoSendsTokensTooFastIsRefusedWithRetryAfterAndTheProcessIsNotCalled() throws Exception {
+        for (int i = 1; i <= 5; i++) {
+            mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(rohan()).header("Idempotency-Key", "k-r" + i)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isAccepted());
+        }
+        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(rohan()).header("Idempotency-Key", "k-r6")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED")).andExpect(header().exists("Retry-After"));
+        org.mockito.Mockito.verify(process, org.mockito.Mockito.times(5)).sendStepUpToken(eq("bank-a"), eq("C-1002"), any(), eq(PMT), eq(TOKEN));
+        // Another customer is not affected by Rohan's limit.
+        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(customer("C-1009")).header("Idempotency-Key", "k-r7")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isAccepted());
+    }
+
+    static RequestPostProcessor rohan() {
+        return customer("C-1002");
+    }
+
+    static RequestPostProcessor customer(String id) {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", id))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
     }
 }

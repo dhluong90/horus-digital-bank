@@ -477,6 +477,77 @@ paths:
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - RATE_LIMITED
+  /v1/payments/{paymentId}/step-up:
+    post:
+      operationId: sendStepUpToken
+      tags:
+      - step-up
+      summary: Send the approval for a payment that waits for it
+      description: 'After "Confirm it''s you" (`verifyStepUp`) the app sends the one-time `stepUpToken` for a payment in `PENDING_AUTH` that asked for
+        step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the
+        approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses
+        (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window
+        ends (5 minutes by default), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends
+        `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value
+        is not a step-up token at all. The token is never logged and never echoed.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepUpTokenRequest'
+            examples:
+              satishConfirmsWithFaceId:
+                summary: Satish confirms his SGD 1,000 payment with Face ID
+                value:
+                  stepUpToken: sut_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      responses:
+        '202':
+          description: The approval reached the payment.
+          headers:
+            Location:
+              description: URL of the payment status resource, `GET /v1/payments/{paymentId}`
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentAccepted'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_NOT_PENDING
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - STEP_UP_RATE_LIMITED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
   /v1/payments/step-ups:
     post:
       operationId: createStepUp
@@ -792,6 +863,17 @@ components:
           minLength: 1
           maxLength: 140
           description: The name the customer typed; it is not checked with the other bank yet.
+    StepUpTokenRequest:
+      type: object
+      required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 200
+          writeOnly: true
+          description: The one-time token from `verifyStepUp`.
     PaymentAccepted:
       type: object
       required:

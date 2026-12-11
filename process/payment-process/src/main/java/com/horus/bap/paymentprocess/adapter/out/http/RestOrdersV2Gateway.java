@@ -25,15 +25,16 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         this.tokens = tokens;
     }
 
-    record SubmissionReply(String state, Instant submittedAt) {
+    record SubmissionReply(String state, Instant submittedAt, Instant validUntil) {
     }
 
     record OrderReply(String paymentId, String status, Boolean hubPending, SubmissionReply submission, String reasonCode,
-                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal) {
+                      String reasonMessage, String isoReasonCode, MoneyDto projectedDailyTotal, Instant validUntil) {
         Order toOrder() {
             return new Order(paymentId, status, Boolean.TRUE.equals(hubPending), submission == null ? null : submission.state(),
                     submission == null ? null : submission.submittedAt(), reasonCode, reasonMessage, isoReasonCode,
-                    projectedDailyTotal == null ? null : projectedDailyTotal.toMoney());
+                    projectedDailyTotal == null ? null : projectedDailyTotal.toMoney(),
+                    validUntil != null ? validUntil : submission == null ? null : submission.validUntil());
         }
     }
 
@@ -92,6 +93,21 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     public Outcome authorise(String tenantId, String key, String paymentId, String limitReservationId) {
         return refusable(() -> post(BASE + "/" + paymentId + ":authorise", tenantId, key,
                 Map.of("limitReservationId", limitReservationId)));
+    }
+
+    @Override
+    public Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":request-authorisation", tenantId, key, null));
+    }
+
+    @Override
+    public Outcome sign(String tenantId, String key, String paymentId, String stepUpToken) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":sign", tenantId, key, Map.of("stepUpToken", stepUpToken)));
+    }
+
+    @Override
+    public Outcome expire(String tenantId, String key, String paymentId) {
+        return refusable(() -> post(BASE + "/" + paymentId + ":expire", tenantId, key, null));
     }
 
     @Override

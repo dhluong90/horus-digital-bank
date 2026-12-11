@@ -41,6 +41,11 @@ import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
+import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
+import com.horus.bap.paymentprocess.application.service.StepUpStepsService;
+import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
+import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
+import com.horus.bap.paymentprocess.application.service.StepUpTokenService;
 import com.horus.bap.paymentprocess.application.service.PaymentService;
 import com.horus.bap.paymentprocess.application.service.RepairStubService;
 import io.github.dhluong90.bpm.process.api.MessageService;
@@ -66,6 +71,7 @@ import tools.jackson.databind.ObjectMapper;
 @EnableConfigurationProperties({
     DownstreamProperties.class,
     HubWaitProperties.class,
+    StepUpWaitProperties.class,
     LimitProperties.class,
     OrderEventsProperties.class,
     PaymentTypeProperties.class,
@@ -188,6 +194,52 @@ class PaymentProcessConfig {
     @Bean
     OrderV2Steps orderV2Steps(OrdersV2Gateway orders, CustomerGateway customers, HubWaitProperties wait, Clock clock) {
         return new OrderV2StepsService(orders, customers, wait::policyFor, clock);
+    }
+
+    @Bean
+    StepUpSteps stepUpSteps(OrdersV2Gateway orders, StepUpWaitProperties wait, Clock clock, StepUpTokenVault vault) {
+        return new StepUpStepsService(orders, wait::windowFor, clock, wait.maxRefusedSigns(), vault);
+    }
+
+    @Bean
+    StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
+                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock) {
+        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX);
+    }
+
+    @Bean
+    StepUpTokenVault stepUpTokenVault(JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStepUpTokenVault(jdbc, clock);
+    }
+
+    @Bean
+    ServiceAdapter requestAuthorisationStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.requestAuthorisation(steps);
+    }
+
+    @Bean
+    ServiceAdapter signOrderStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.signOrder(steps);
+    }
+
+    @Bean
+    ServiceAdapter expireOrderStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.expireOrder(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpDueStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.stepUpDue(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler stepUpRefusedStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.stepUpRefused(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler clearStepUpTokenStep(StepUpSteps steps) {
+        return OrderV2ProcessSteps.clearStepUpToken(steps);
     }
 
     @Bean

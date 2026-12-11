@@ -32,6 +32,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         String iso;
         int reads;
         Money total;
+        Instant validUntil;
     }
 
     static final String EVERYDAY = "100-200001-1";
@@ -58,6 +59,12 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         hub = Hub.SETTLE;
         limitExceeded = false;
         v2.clear();
+        signedWith.clear();
+        iamDown = false;
+        validUntilIn = null;
+        movedBeforeExpire = null;
+        requestedAt = null;
+        expiredAt = null;
     }
 
     @Override
@@ -130,7 +137,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     private OrdersV2Gateway.Order view(String paymentId, V2 o) {
         return new OrdersV2Gateway.Order(paymentId, o.status, o.hubPending, o.submittedAt == null ? null : "ACKNOWLEDGED",
-                o.submittedAt, o.reasonCode, null, o.iso, o.total);
+                o.submittedAt, o.reasonCode, null, o.iso, o.total, o.validUntil);
     }
 
     private V2 order(String paymentId) {
@@ -195,6 +202,61 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         o.status = "REJECTED";
         o.reasonCode = reasonCode;
         return view(paymentId, o);
+    }
+
+    /** Tokens payments (stood in here) hands to iam: {@code sut_valid} signs, {@code sut_other} is refused as another amount. */
+    final List<String> signedWith = new ArrayList<>();
+    boolean iamDown;
+    /** When set, payments states an order deadline this long after the order enters PENDING_AUTH (D-083). */
+    java.time.Duration validUntilIn;
+    /** When set, payments moved the order to this status on its own just before the process asks to expire it. */
+    String movedBeforeExpire;
+    Instant requestedAt;
+    Instant expiredAt;
+
+    @Override
+    public synchronized Outcome requestAuthorisation(String tenantId, String key, String paymentId) {
+        calls.add("requestAuthorisation");
+        order(paymentId).status = "PENDING_AUTH";
+        requestedAt = Instant.now();
+        if (validUntilIn != null) {
+            order(paymentId).validUntil = requestedAt.plus(validUntilIn);
+        }
+        return new Done(view(paymentId, order(paymentId)));
+    }
+
+    @Override
+    public synchronized Outcome sign(String tenantId, String key, String paymentId, String stepUpToken) {
+        calls.add("sign");
+        signedWith.add(stepUpToken);
+        if (iamDown) {
+            throw new DownstreamUnavailableException("payments answered 503", null);
+        }
+        V2 o = order(paymentId);
+        if (!"PENDING_AUTH".equals(o.status)) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not pending"));
+        }
+        if (!stepUpToken.startsWith("sut_valid")) {
+            return new Refused(new Refusal("STEP_UP_INVALID", "iam refused the token"));
+        }
+        o.status = "VALIDATED";
+        return new Done(view(paymentId, o));
+    }
+
+    @Override
+    public synchronized Outcome expire(String tenantId, String key, String paymentId) {
+        calls.add("expire");
+        expiredAt = Instant.now();
+        V2 o = order(paymentId);
+        if (movedBeforeExpire != null) {
+            o.status = movedBeforeExpire;
+        }
+        if (!"PENDING_AUTH".equals(o.status)) {
+            return new Refused(new Refusal("PAYMENT_STATE_CONFLICT", "not pending"));
+        }
+        orderAmount.remove(paymentId);
+        o.status = "EXPIRED";
+        return new Done(view(paymentId, o));
     }
 
     @Override

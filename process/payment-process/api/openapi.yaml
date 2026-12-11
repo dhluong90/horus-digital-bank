@@ -178,6 +178,97 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+  /process/v1/payments/{paymentId}/creditor:
+    get:
+      operationId: getPaymentCreditor
+      tags:
+      - payments
+      summary: Read the creditor of a payment, unmasked
+      description: 'For the channel BFF only: the account number and, for an account at another bank, the bank code, so the BFF can build the
+        creditor reference of the step-up binding exactly as `payments` rebuilds it (`bankCode:accountNumber`). A case read shows the number
+        masked; this read does not, so it is never passed on to the app. Another customer''s payment answers `404`.
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The creditor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditorRef'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+  /process/v1/payments/{paymentId}/step-up:
+    post:
+      operationId: sendStepUpToken
+      tags:
+      - payments
+      summary: Send the customer's step-up token to a payment waiting for it
+      description: 'The payment is in `PENDING_AUTH` and the process waits for the message `payment.step-up.token`, correlated on the payment id.
+        This call checks that the order is in `PENDING_AUTH`, that the token looks like a step-up token, and delivers it; it answers `202`.
+        The process then hands the token to `payments` (`:sign`), which spends it at iam; this service never calls iam. A token iam refuses
+        (another amount or order, expired, used) leaves the order in `PENDING_AUTH` and the customer may send another until the window
+        (`payment-process.step-up.timeout`, 5 minutes by default) ends, when the order expires with `STEP_UP_EXPIRED`. That refusal is not
+        returned by this call; the case shows it through its status. The token is never logged and is not echoed.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepUpCommand'
+      responses:
+        '202':
+          description: Delivered to the waiting process. A replay with the same key answers the same.
+          headers:
+            Location:
+              description: URL of the payment case, `GET /process/v1/payments/{paymentId}`
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepUpAccepted'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_NOT_PENDING
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
 components:
   securitySchemes:
     oidc:
@@ -266,6 +357,34 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    CreditorRef:
+      type: object
+      required:
+      - accountNumber
+      properties:
+        accountNumber:
+          type: string
+        bankCode:
+          type: string
+          description: Set for an account at another bank only.
+    StepUpCommand:
+      type: object
+      required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 200
+          writeOnly: true
+          description: The one-time token iam gave the customer after "Confirm it's you" (ADR-0010).
+    StepUpAccepted:
+      type: object
+      required:
+      - paymentId
+      properties:
+        paymentId:
+          type: string
     PaymentType:
       type: string
       x-extensible-enum:

@@ -2,6 +2,8 @@ package com.horus.bap.paymentsbff.application.service;
 
 import com.horus.bap.paymentsbff.application.port.in.StepUps;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.StoredCreditor;
+import com.horus.bap.paymentsbff.domain.model.CreditorRef;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Display;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Issued;
@@ -41,10 +43,11 @@ public class StepUpService implements StepUps {
             Map<String, String> facts = new LinkedHashMap<>();
             facts.put("paymentId", order.paymentId());
             facts.put("debtorAccountId", order.fromAccountId());
-            facts.put("creditorRef", order.toAccountId());
+            String creditorRef = creditorRef(tenantId, customerId, order);
+            facts.put("creditorRef", creditorRef);
             facts.put("currency", order.amount().currency().getCurrencyCode());
             facts.put("amountMinor", Long.toString(order.amount().minorUnits()));
-            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(order.toAccountId()));
+            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(creditorRef));
             return iam.challenge(tenantId, customerId, idempotencyKey, action, method, facts, display);
         }
         String payee = payeeKeys.stream().map(binding::get).filter(v -> v != null && !v.isBlank()).findFirst().map(StepUpService::mask).orElse(null);
@@ -54,6 +57,20 @@ public class StepUpService implements StepUps {
     @Override
     public Verified verify(String tenantId, String customerId, String idempotencyKey, String challengeId, String proof) {
         return iam.verify(tenantId, customerId, idempotencyKey, challengeId, proof);
+    }
+
+    /**
+     * The reference payments rebuilds from its stored order. For an account at this bank it is the account id; for another
+     * bank {@code bankCode:accountNumber}. The case read shows the other bank's number masked, so the stored creditor is read
+     * from payment-process (never from the app).
+     */
+    private String creditorRef(String tenantId, String customerId, PaymentStatus order) {
+        if (order.toAccountId() != null) {
+            return order.toAccountId();
+        }
+        StoredCreditor c = process.findCreditor(tenantId, customerId, order.paymentId())
+                .orElseThrow(() -> new Refused(404, "PAYMENT_NOT_FOUND", "No payment " + order.paymentId() + " for you."));
+        return CreditorRef.of(c.accountNumber(), c.bankCode());
     }
 
     private PaymentStatus order(String tenantId, String customerId, String paymentId) {

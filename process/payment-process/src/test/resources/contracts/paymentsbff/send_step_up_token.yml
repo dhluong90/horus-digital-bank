@@ -1,0 +1,21 @@
+# Edge payments-bff -> payment-process (#409). Consumer: RestPaymentProcess.sendStepUpToken. Satish confirms S$1,000.00 with Face ID.
+name: send_step_up_token
+description: The customer's step-up token for a payment in PENDING_AUTH is delivered to the waiting process and answered 202
+request:
+  method: POST
+  url: /process/v1/payments/pmt_01JD00000000000000000000C3/step-up
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-step-up-ok
+  body:
+    stepUpToken: sut_contractbffprocesscontractbffprocesscontract
+response:
+  status: 202
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C3
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

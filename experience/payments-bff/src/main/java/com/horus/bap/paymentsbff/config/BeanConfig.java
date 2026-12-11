@@ -30,7 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({ProcessProperties.class, IamProperties.class})
+@EnableConfigurationProperties({ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class})
 class BeanConfig {
 
     @Bean
@@ -90,8 +90,13 @@ class BeanConfig {
     }
 
     @Bean
-    PaymentsUseCase paymentsUseCase(PaymentProcess process) {
-        return new PaymentsService(process);
+    com.horus.bap.paymentsbff.application.service.StepUpRateLimiter stepUpRateLimiter(StepUpRateLimitProperties p, java.time.Clock clock) {
+        return new com.horus.bap.paymentsbff.application.service.StepUpRateLimiter(p.maxRequests(), p.window(), clock);
+    }
+
+    @Bean
+    PaymentsUseCase paymentsUseCase(PaymentProcess process, com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
+        return new PaymentsService(process, limiter);
     }
 
     @Bean

@@ -9,7 +9,11 @@ import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.PaymentCommand;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorRefDto;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpAccepted;
+import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
+import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import java.nio.charset.StandardCharsets;
@@ -30,10 +34,46 @@ class PaymentController {
 
     private final PaymentUseCase payments;
     private final IdempotentExecutor idempotent;
+    private final StepUpTokens stepUps;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent) {
+    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps) {
         this.payments = payments;
         this.idempotent = idempotent;
+        this.stepUps = stepUps;
+    }
+
+    /** The customer's one-time step-up token for a payment waiting in PENDING_AUTH. The process hands it to payments. */
+    @PostMapping("/{paymentId}/step-up")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
+    ResponseEntity<StepUpAccepted> stepUp(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
+                                          @RequestBody StepUpCommand b) {
+        if (b == null || b.stepUpToken() == null || b.stepUpToken().isBlank()) {
+            throw ProblemException.validation("stepUpToken", "is required");
+        }
+        Caller caller = Caller.current();
+        String customer = caller.requireCustomer();
+        Result<StepUpAccepted> r = idempotent.execute(caller.tenantId(), "stepUp:" + customer + ":" + paymentId, key,
+                // The token is part of the request, so another token under the same key is a mismatch; it is stored hashed only.
+                sha256(b.stepUpToken()), 202, StepUpAccepted.class, () -> {
+                    stepUps.submit(caller.tenantId(), customer, paymentId, b.stepUpToken(), "step-up:" + paymentId + ":" + key);
+                    return new StepUpAccepted(paymentId);
+                });
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
+                .header("Location", "/process/v1/payments/" + paymentId);
+        if (r.replay()) {
+            builder.header("Idempotency-Replayed", "true");
+        }
+        return builder.body(r.body());
+    }
+
+    /** SHA-256 of the token as hex: the request fingerprint never holds the token and two tokens do not collide. */
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @PostMapping
@@ -98,6 +138,18 @@ class PaymentController {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * The creditor of the caller's own payment, unmasked, for the BFF to build the step-up binding that payments rebuilds from
+     * the stored order. It is a service-to-service read (the customer comes from the verified header) and is never shown to the app.
+     */
+    @GetMapping("/{paymentId}/creditor")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.creditor.read')")
+    CreditorRefDto creditor(@PathVariable String paymentId) {
+        Caller caller = Caller.current();
+        var c = payments.get(caller.tenantId(), caller.requireCustomer(), paymentId);
+        return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode());
     }
 
     @GetMapping("/{paymentId}")

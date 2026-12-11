@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Customer step-up on a S$1,000.00 payment (#409, ADR-0010), entered at the edge like the app:
+#   1. confirmed: Satish pays Lim Mei Ling at DBS S$1,000.00. The pay-step-up rule set asks him to confirm, the payment waits in
+#                 PENDING_AUTH, he confirms with Face ID (the demo verifier takes the demo code), and the payment is signed and sent.
+#   2. expired:   the same payment, left unconfirmed. When the window passes the order expires and the payment ends REJECTED
+#                 with STEP_UP_EXPIRED; the daily limit is released.
+# Needs `make demo` running (edge 8080, Keycloak 8180), curl and jq. The window is 5 minutes (STEP_UP_TIMEOUT, default PT5M):
+# to see step 2 quickly start the stack with `STEP_UP_TIMEOUT=PT20S make demo`, then run this with STEP_UP_WAIT=60.
+set -euo pipefail
+edge="${EDGE_URL:-http://localhost:8080}"
+code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
+wait_s="${STEP_UP_WAIT:-330}"
+jar="$(mktemp)"; trap 'rm -f "$jar"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+api() { curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
+
+curl -sS -c "$jar" -o /dev/null -H 'Content-Type: application/json' \
+  -d "{\"username\":\"satish\",\"password\":\"${DEMO_USER_PASSWORD:-Satish-demo-1}\"}" "$edge/v1/sessions"
+from="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .accountId')"
+[[ -n "$from" ]] || fail "Satish's Everyday account not found"
+run="$(date +%s)"
+
+pay() { # key -> paymentId
+  api -H "Idempotency-Key: $1" -d "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"$from\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":100000},\
+\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},\"reference\":\"Step-up demo\"}" \
+    "$edge/v1/payments" | jq -r .paymentId
+}
+status() { api "$edge/v1/payments/$1"; }
+await() { # paymentId seconds -> final status
+  for _ in $(seq 1 "$2"); do
+    s="$(status "$1")"; [[ "$(echo "$s" | jq -r .status)" != PENDING ]] && { echo "$s"; return; }; sleep 1
+  done
+  fail "payment $1 still pending after $2 s"
+}
+
+# 1. Confirmed with Face ID.
+id="$(pay "su-$run-a")"; [[ "$id" == pmt_* ]] || fail "payment not accepted"
+challenge="$(api -H "Idempotency-Key: su-$run-c" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\"}}" \
+  "$edge/v1/payments/step-ups" | jq -r .challengeId)"
+[[ "$challenge" == sup_* ]] || fail "no step-up challenge"
+token="$(api -H "Idempotency-Key: su-$run-v" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$challenge/verify" | jq -r .stepUpToken)"
+[[ "$token" == sut_* ]] || fail "step-up not verified"
+# The payment reaches PENDING_AUTH a moment after it starts; until then the answer is 409 PAYMENT_NOT_PENDING.
+for _ in $(seq 1 30); do
+  http="$(api -o /dev/null -w '%{http_code}' -H "Idempotency-Key: su-$run-s" -d "{\"stepUpToken\":\"$token\"}" "$edge/v1/payments/$id/step-up")"
+  [[ "$http" == 202 ]] && break; sleep 1
+done
+[[ "$http" == 202 ]] || fail "the approval was not delivered ($http)"
+s="$(await "$id" 90)"
+[[ "$(echo "$s" | jq -r .status)" == COMPLETED ]] || fail "confirmed payment: $(echo "$s" | jq -c '{status,reasonCode}')"
+echo "OK: 1 confirmed  $id S\$1,000.00 signed with Face ID and sent, COMPLETED"
+
+# 2. Left too long.
+id="$(pay "su-$run-b")"; [[ "$id" == pmt_* ]] || fail "payment not accepted"
+s="$(await "$id" "$wait_s")"
+[[ "$(echo "$s" | jq -r '"\(.status) \(.reasonCode)"')" == "REJECTED STEP_UP_EXPIRED" ]] || fail "expired payment: $(echo "$s" | jq -c '{status,reasonCode}')"
+echo "OK: 2 expired    $id not confirmed in time, REJECTED STEP_UP_EXPIRED, nothing sent"

@@ -38,9 +38,18 @@ public interface OrdersV2Gateway {
         }
     }
 
-    /** What the process reads from an order. {@code submittedAt} is null until the hub was called. */
+    /**
+     * What the process reads from an order. {@code submittedAt} is null until the hub was called. {@code validUntil} is the
+     * order's own deadline (D-083) when payments states one, else null; the step-up wait never outlives it.
+     */
     record Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
-                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
+                 String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal, Instant validUntil) {
+
+        public Order(String paymentId, String status, boolean hubPending, String submissionState, Instant submittedAt,
+                     String reasonCode, String reasonMessage, String isoReasonCode, Money projectedDailyTotal) {
+            this(paymentId, status, hubPending, submissionState, submittedAt, reasonCode, reasonMessage, isoReasonCode,
+                    projectedDailyTotal, null);
+        }
 
         public boolean settled() {
             return "SETTLED".equals(status);
@@ -85,6 +94,19 @@ public interface OrdersV2Gateway {
     Order validate(String tenantId, String key, String paymentId);
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
+
+    /** VALIDATED to PENDING_AUTH ({@code requestPaymentOrderAuthorisationV2}); a state the order is not in comes back as {@link Refused}. */
+    Outcome requestAuthorisation(String tenantId, String key, String paymentId);
+
+    /**
+     * Signs the order with the customer's one-time step-up token ({@code signPaymentOrderV2}). {@code 422 STEP_UP_INVALID} and
+     * {@code 409} come back as {@link Refused}; {@code 503 STEP_UP_UNAVAILABLE} is {@link DownstreamUnavailableException}
+     * (nothing was signed, the same key may be repeated). This service never calls iam: payments spends the token.
+     */
+    Outcome sign(String tenantId, String key, String paymentId, String stepUpToken);
+
+    /** PENDING_AUTH to EXPIRED when the step-up window passed; a state the order is not in comes back as {@link Refused}. */
+    Outcome expire(String tenantId, String key, String paymentId);
 
     /** {@code 422 INSUFFICIENT_FUNDS} (pattern B) and {@code 409} come back as {@link Refused}. */
     Outcome authorise(String tenantId, String key, String paymentId, String limitReservationId);

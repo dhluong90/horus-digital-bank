@@ -69,6 +69,27 @@ class PaymentsController {
         return out.body(new PaymentAccepted(s.paymentId(), s.status().name()));
     }
 
+    record StepUpTokenRequest(String stepUpToken) {
+        /** The token is one-time and never printed. */
+        @Override
+        public String toString() {
+            return "StepUpTokenRequest[stepUpToken=****]";
+        }
+    }
+
+    /** The "Confirm it's you" approval reaches the payment: the token goes to the process, which has payments spend it. */
+    @PostMapping("/{paymentId}/step-up")
+    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    ResponseEntity<PaymentAccepted> stepUp(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
+                                           @RequestBody StepUpTokenRequest b) {
+        if (b == null || blank(b.stepUpToken())) {
+            throw ProblemException.validation("stepUpToken", "is required");
+        }
+        Caller caller = Caller.current();
+        payments.sendStepUp(caller.tenantId(), caller.requireCustomer(), key, paymentId, b.stepUpToken());
+        return ResponseEntity.accepted().header("Location", "/v1/payments/" + paymentId).body(new PaymentAccepted(paymentId, "PENDING"));
+    }
+
     private static boolean blank(String v) {
         return v == null || v.isBlank();
     }

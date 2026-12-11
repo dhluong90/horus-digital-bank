@@ -1,0 +1,20 @@
+name: send_step_up_token_invalid
+description: A value that is not a step-up token answers 422 STEP_UP_INVALID before the process is told
+request:
+  method: POST
+  url: /process/v1/payments/pmt_01JD00000000000000000000C3/step-up
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-step-up-junk
+  body:
+    stepUpToken: not-a-step-up-token
+response:
+  status: 422
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: STEP_UP_INVALID
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

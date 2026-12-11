@@ -11,9 +11,11 @@ import java.util.Optional;
 public class PaymentsService implements PaymentsUseCase {
 
     private final PaymentProcess process;
+    private final StepUpRateLimiter stepUpLimit;
 
-    public PaymentsService(PaymentProcess process) {
+    public PaymentsService(PaymentProcess process, StepUpRateLimiter stepUpLimit) {
         this.process = process;
+        this.stepUpLimit = stepUpLimit;
     }
 
     @Override
@@ -24,5 +26,15 @@ public class PaymentsService implements PaymentsUseCase {
     @Override
     public Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId) {
         return process.find(tenantId, customerId, paymentId);
+    }
+
+    @Override
+    public void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+        long wait = stepUpLimit.retryAfterSeconds(tenantId, customerId);
+        if (wait > 0) {
+            throw new PaymentProcess.Refused(429, "STEP_UP_RATE_LIMITED", "Too many confirmations. Wait a moment and try again.", (int) wait);
+        }
+        process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken);
+        stepUpLimit.record(tenantId, customerId);
     }
 }

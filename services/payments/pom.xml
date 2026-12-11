@@ -110,6 +110,11 @@
       <artifactId>spring-cloud-starter-contract-stub-runner</artifactId>
       <scope>test</scope>
     </dependency>
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-contract-verifier</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!-- iam's contracts for consumeStepUp (#381); built by the iam module in the same reactor. -->
     <dependency>
       <groupId>com.horus.bap</groupId>
@@ -129,6 +134,18 @@
   <build>
     <finalName>payments</finalName>
     <plugins>
+      <plugin>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-contract-maven-plugin</artifactId>
+        <version>${spring-cloud-contract.version}</version>
+        <extensions>true</extensions>
+        <configuration>
+          <testFramework>JUNIT5</testFramework>
+          <testMode>MOCKMVC</testMode>
+          <basePackageForTests>com.horus.bap.payments.contracts</basePackageForTests>
+          <baseClassForTests>com.horus.bap.payments.contracts.ContractBase</baseClassForTests>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>

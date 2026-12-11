@@ -40,6 +40,25 @@ final class Dtos {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    /** The customer's one-time step-up token. It is never logged. */
+    record StepUpCommand(String stepUpToken) {
+        @Override
+        public String toString() {
+            return "StepUpCommand[stepUpToken=****]";
+        }
+    }
+
+    /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
+    record CreditorRefDto(String accountNumber, String bankCode) {
+        @Override
+        public String toString() {
+            return "CreditorRefDto[bankCode=" + bankCode + "]";
+        }
+    }
+
+    record StepUpAccepted(String paymentId) {
+    }
+
     record Accepted(String paymentId, String status, String uetr) {
         static Accepted of(PaymentCase c) {
             return new Accepted(c.paymentId(), c.status().name(), c.uetr());

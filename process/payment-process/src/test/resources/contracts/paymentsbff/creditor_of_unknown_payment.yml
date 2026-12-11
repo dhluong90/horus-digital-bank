@@ -1,0 +1,15 @@
+name: creditor_of_unknown_payment
+description: A payment that is not the caller's answers 404
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD0000000000000000000099/creditor
+response:
+  status: 404
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: PAYMENT_NOT_FOUND
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

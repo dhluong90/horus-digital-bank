@@ -256,6 +256,8 @@ services:
       PAYMENTS_URL: http://payments:8082
       CUSTOMER_URL: http://customer:8086
       SPRING_PROFILES_ACTIVE: dev
+      # How long the customer has to confirm with step-up before the order expires (#409); shorten it to demo the expiry.
+      STEP_UP_TIMEOUT: ${STEP_UP_TIMEOUT:-PT5M}
       # The laptop demo is plain http; the cockpit session cookie must not be Secure there.
       SESSION_COOKIE_SECURE: "false"
       HORUS_DEMO_PASSWORD: ${HORUS_DEMO_PASSWORD:-ops-demo-1}

@@ -1,0 +1,18 @@
+package com.horus.bap.paymentprocess.application.port.in;
+
+/** The customer's step-up token for a payment waiting in PENDING_AUTH (#409). */
+public interface StepUpTokens {
+
+    /** The message the waiting {@code payment-order} instance catches, correlated on the payment id. */
+    String MESSAGE = "payment.step-up.token";
+
+    /**
+     * Hands the token to the waiting process. The token is not checked here: the process passes it to {@code payments}, which
+     * spends it at iam. A refused or unusable token is not reported back to this call; the order stays in PENDING_AUTH.
+     *
+     * @throws com.horus.bap.paymentprocess.application.service.CaseNotFound            no such payment for this customer
+     * @throws com.horus.bap.paymentprocess.application.service.StepUpRefusal 409 PAYMENT_NOT_PENDING, 422 STEP_UP_INVALID
+     *                                                                         (not a token), 503 STEP_UP_UNAVAILABLE
+     */
+    void submit(String tenantId, String customerId, String paymentId, String stepUpToken, String idempotencyKey);
+}

@@ -1,0 +1,20 @@
+name: sign_step_up_unavailable
+description: When iam cannot be reached nothing is signed and payments answers 503 STEP_UP_UNAVAILABLE
+request:
+  method: POST
+  url: /api/v2/payment-orders/pmt_01JD0000000000000000000CS3:sign
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-sign-iam-down
+  body:
+    stepUpToken: sut_contractsigniamdowncontractsigniamdowncon
+response:
+  status: 503
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: STEP_UP_UNAVAILABLE
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"
