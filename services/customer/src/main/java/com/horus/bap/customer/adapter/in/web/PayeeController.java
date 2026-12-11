@@ -93,7 +93,7 @@ class PayeeController {
 
     /** payments records that a payment to this payee was signed with step-up; no step-up is spent here, payments spent it. */
     @PostMapping("/{payeeId}/first-payment")
-    @PreAuthorize("hasAuthority('SCOPE_svc:customer.write')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:customer.payee.first-payment')")
     ResponseEntity<PayeeDto> firstPayment(@PathVariable String partyId, @PathVariable String payeeId,
                                           @RequestHeader("Idempotency-Key") String key) {
         Caller caller = actingFor(partyId);

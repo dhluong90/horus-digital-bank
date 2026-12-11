@@ -12,7 +12,7 @@ import org.springframework.web.client.RestClientResponseException;
 
 /**
  * The customer service over HTTP: {@code GET /api/v1/payees/{id}/facts} and {@code POST /api/v1/parties/{party}/payees/{id}/first-payment}
- * (scopes svc:customer.read and svc:customer.write). Anything but a clear answer is {@link Unavailable}; the caller then treats the
+ * (scopes svc:customer.read and svc:customer.payee.first-payment). Anything but a clear answer is {@link Unavailable}; the caller then treats the
  * payment as a first payment.
  */
 public class RestPayeeRegistry implements PayeeRegistry {

@@ -350,10 +350,10 @@ paths:
       summary: Record that the first payment to a payee was signed
       description: >-
         Called by `payments` after it spent the customer's step-up for a payment to this payee. Clears `newPayee`; the first time wins and a repeat
-        changes nothing. No step-up is spent here.
+        changes nothing. No step-up is spent here. Caller: `payments-svc` only, with the dedicated scope; the BFF does not hold it.
       security:
       - oidc:
-        - svc:customer.write
+        - svc:customer.payee.first-payment
       parameters:
       - name: partyId
         in: path
@@ -482,6 +482,7 @@ components:
           scopes:
             svc:customer.read: Read party, mandate and payee facts
             svc:customer.write: Manage payees, alerts and dispute reports
+            svc:customer.payee.first-payment: Mark a payee as paid (payments-svc only)
   parameters:
     IdempotencyKey:
       name: Idempotency-Key

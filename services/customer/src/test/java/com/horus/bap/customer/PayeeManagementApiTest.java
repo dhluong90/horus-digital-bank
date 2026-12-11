@@ -128,6 +128,16 @@ class PayeeManagementApiTest {
                 """).update();
     }
 
+    /** payments-svc's token: read plus the one first-payment scope, no customer.write. */
+    static RequestPostProcessor paymentsFor(String tenant, String customer) {
+        RequestPostProcessor token = jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:customer.payee.first-payment"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+        return request -> {
+            request.addHeader("X-Customer-Id", customer);
+            return token.postProcessRequest(request);
+        };
+    }
+
     /** The BFF's service token acting for {@code customer} (X-Customer-Id, svc:on-behalf). */
     static RequestPostProcessor bffFor(String tenant, String customer) {
         RequestPostProcessor token = jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(
@@ -280,12 +290,18 @@ class PayeeManagementApiTest {
     }
 
     @Test
+    void theBffCannotRecordAFirstPayment() throws Exception {
+        mvc.perform(post(P + "/" + SEEDED + "/first-payment").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-fp-bff"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void theFirstSignedPaymentClearsTheNewFlagOnceAndIsAudited() throws Exception {
         var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:customer.read"));
         mvc.perform(get("/api/v1/payees/" + SEEDED + "/facts").with(reader)).andExpect(jsonPath("$.newPayee").value(true));
-        mvc.perform(post(P + "/" + SEEDED + "/first-payment").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-fp-1"))
+        mvc.perform(post(P + "/" + SEEDED + "/first-payment").with(paymentsFor("bank-a", "C-1001")).header("Idempotency-Key", "k-fp-1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.newPayee").value(false));
-        mvc.perform(post(P + "/" + SEEDED + "/first-payment").with(bffFor("bank-a", "C-1001")).header("Idempotency-Key", "k-fp-2"))
+        mvc.perform(post(P + "/" + SEEDED + "/first-payment").with(paymentsFor("bank-a", "C-1001")).header("Idempotency-Key", "k-fp-2"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.newPayee").value(false));
         assertThat(jdbc.sql("SELECT count(*) FROM cus_payee_audit WHERE action = 'FIRST_PAYMENT_RECORDED'").query(Long.class).single()).isEqualTo(1);
         mvc.perform(get("/api/v1/payees/" + SEEDED + "/facts").with(reader)).andExpect(jsonPath("$.newPayee").value(false));

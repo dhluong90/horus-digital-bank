@@ -111,7 +111,7 @@ payments:
       connect-timeout: ${IAM_CONNECT_TIMEOUT:PT2S}
       read-timeout: ${IAM_READ_TIMEOUT:PT3S}
     # customer, for reading a saved payee and recording its first signed payment (#294). Called with the payments-svc token
-    # (svc:customer.read, svc:customer.write, svc:on-behalf). Unreachable or slow: the payment counts as a first payment.
+    # (svc:customer.read, svc:customer.payee.first-payment, svc:on-behalf). Unreachable or slow: the payment counts as a first payment.
     customer:
       url: ${CUSTOMER_URL:http://localhost:8086}
       connect-timeout: ${CUSTOMER_CONNECT_TIMEOUT:PT2S}

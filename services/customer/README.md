@@ -16,6 +16,7 @@ The customer service owns the saved payees. A customer changes them only with a 
 - Needs `svc:customer.write` and `svc:on-behalf`; `partyId` must be the customer the calling service acts for (`403 CUSTOMER_MISMATCH` otherwise). Another customer's payee and an unknown id both answer `404 PAYEE_NOT_FOUND`.
 - The step-up token goes in `X-Step-Up-Token` for that call only; it is never stored, logged, audited or put in an event. Missing: `422 STEP_UP_REQUIRED`. Not accepted by iam: one generic `422 STEP_UP_INVALID`. iam down or slow: `503 STEP_UP_UNAVAILABLE`, nothing changes.
 - Every call needs an `Idempotency-Key`; a replay answers the first result (`Idempotency-Replayed: true`) and iam spends the token once.
+- `POST .../payees/{payeeId}/first-payment` is called by `payments-svc` only and needs `svc:customer.payee.first-payment` (plus `svc:on-behalf`); the BFF holds `svc:customer.write` and gets 403 there.
 - Every change writes an append-only `cus_payee_audit` row (who, what, which step-up reference and method; no token, no account number) and an outbox event `customer.payee.added.v1`, `.renamed.v1`, `.deleted.v1` keyed by the payee id.
 - `newPayee` is true until the first payment to the payee was signed with step-up. It is keyed by the payee, not the account number.
 

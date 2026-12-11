@@ -363,6 +363,27 @@
       ]
     },
     {
+      "name": "svc:customer.payee.first-payment",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#294). Held by payments-svc only: it alone may mark a payee as paid; the audience limits it to customer.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-customer-payee-first-payment",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "customer",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:iam.read",
       "protocol": "openid-connect",
       "description": "Service token scope (#101). Held by service clients only; the audience limits it to iam.",
@@ -769,7 +790,7 @@
         "svc:core-acl.read",
         "svc:core-acl.write",
         "svc:customer.read",
-        "svc:customer.write",
+        "svc:customer.payee.first-payment",
         "svc:iam.step-up.consume",
         "svc:on-behalf"
       ],
