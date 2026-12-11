@@ -118,6 +118,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Optional<FastParticipant> fastParticipant(String tenantId, String bankCode) {
         calls.add("fastParticipant");
+        if ("HORUSSGSG".equals(bankCode)) {
+            // The own bank's participant record as payments V12 seeds it: the core's account ids (100-300001-5) are valid.
+            return Optional.of(new FastParticipant("HORUSSGSG", "Horus Digital Bank", "HORUSSGSG",
+                    "^(acc_[0-9A-Z]{26}|[0-9]{10,14}|[0-9]{3}-[0-9]{6}-[0-9])$", 10, 30, true));
+        }
         if ("DBSSSGSG".equals(bankCode)) {
             return Optional.of(new FastParticipant("DBSSSGSG", "DBS Bank Ltd", "DBSSSGSG", "^[0-9]{10}$", 10, 10, true));
         }
