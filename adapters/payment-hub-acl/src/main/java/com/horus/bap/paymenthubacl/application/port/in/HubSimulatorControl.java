@@ -30,6 +30,13 @@ public interface HubSimulatorControl {
      */
     void mode(String tenantId, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold);
 
+    /**
+     * Makes every proxy lookup of the tenant fail the same way until changed: {@code TIMEOUT} (the hub does not answer in time),
+     * {@code UNAVAILABLE} (the hub cannot be reached) or {@code RATE_LIMITED} (the hub's own lookup limit); {@code NONE}
+     * restores normal answers. Submissions are not affected. {@link #reset} also clears it.
+     */
+    void lookupFault(String tenantId, String fault);
+
     /** The hub's current capabilities and window, for the demo script. */
     String describe(String tenantId);
 

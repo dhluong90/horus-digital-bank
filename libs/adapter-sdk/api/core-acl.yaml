@@ -330,6 +330,11 @@ components:
           maxLength: 32
           description: The core product of the account, for example EVERYDAY or SAVINGS. Payment rules allow or refuse a product per payment type.
           example: EVERYDAY
+        holderName:
+          type: string
+          maxLength: 140
+          description: The name the core holds for the account holder. Personal data; shown to a customer who is about to pay this account, never logged or put in an event. Absent when the core does not say.
+          example: Satish Kumar
         currency:
           type: string
           pattern: ^[A-Z]{3}$

@@ -596,6 +596,23 @@ class PaymentHubAclTest {
     }
 
     @Test
+    void theLookupFaultScenesAnswerTimeoutUnavailableAndRateLimitThenClear() throws Exception {
+        String[][] scenes = {{"TIMEOUT", "504", "HUB_TIMEOUT"}, {"UNAVAILABLE", "503", "HUB_UNAVAILABLE"},
+                {"RATE_LIMITED", "429", "PROXY_LOOKUP_RATE_LIMITED"}};
+        for (String[] scene : scenes) {
+            mvc.perform(put("/hub/v1/simulator/lookup-fault").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"fault\":\"%s\"}".formatted(scene[0]))).andExpect(status().isNoContent());
+            lookup("MOBILE", "+6591112222").andExpect(status().is(Integer.parseInt(scene[1]))).andExpect(contract())
+                    .andExpect(jsonPath("$.code").value(scene[2]));
+        }
+        mvc.perform(put("/hub/v1/simulator/lookup-fault").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fault\":\"NONE\"}")).andExpect(status().isNoContent());
+        lookup("MOBILE", "+6591112222").andExpect(status().isOk());
+        mvc.perform(put("/hub/v1/simulator/lookup-fault").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fault\":\"SLOW\"}")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void theDirectoryControlNeedsTheSimulateScopeAndRegistrationNeedsTheWriteScope() throws Exception {
         mvc.perform(put("/hub/v1/simulator/proxies").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\",\"maskedName\":\"X\"}"))

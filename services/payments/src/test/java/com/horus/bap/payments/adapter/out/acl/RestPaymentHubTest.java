@@ -1,6 +1,7 @@
 package com.horus.bap.payments.adapter.out.acl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -9,6 +10,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.payments.application.port.out.PaymentHub.HubDown;
+import com.horus.bap.payments.application.port.out.PaymentHub.HubTimeout;
 import com.horus.bap.payments.application.port.out.PaymentHub.Instruction;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyAnswer;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyFound;
@@ -115,5 +118,29 @@ class RestPaymentHubTest {
         assertThat(lookupAnswering(HttpStatus.TOO_MANY_REQUESTS, "{}", "30")).isEqualTo(new ProxyThrottled(30L));
         assertThat(lookupAnswering(HttpStatus.TOO_MANY_REQUESTS, "{}", "Wed, 09 Dec 2026 02:00:00 GMT"))
                 .isEqualTo(new ProxyThrottled(null));
+    }
+
+    @Test
+    void aHubThatAnswers504IsATimeoutAndOneThatAnswers503OrNothingIsUnavailable() {
+        assertThatThrownBy(() -> lookupAnswering(HttpStatus.GATEWAY_TIMEOUT, "{\"code\":\"HUB_TIMEOUT\"}", null))
+                .isExactlyInstanceOf(HubTimeout.class);
+        server.reset();
+        assertThatThrownBy(() -> lookupAnswering(HttpStatus.SERVICE_UNAVAILABLE, "{\"code\":\"HUB_UNAVAILABLE\"}", null))
+                .isExactlyInstanceOf(HubDown.class);
+    }
+
+    @Test
+    void aReadTimeoutIsATimeoutButARefusedOrTimedOutConnectIsUnavailable() {
+        server.expect(requestTo("http://payment-hub-acl/hub/v1/proxy-lookups"))
+                .andRespond(request -> { throw new java.net.SocketTimeoutException("Read timed out"); });
+        assertThatThrownBy(() -> hub.lookupProxy("bank-a", "MOBILE", "+6591234567")).isExactlyInstanceOf(HubTimeout.class);
+        server.reset();
+        server.expect(requestTo("http://payment-hub-acl/hub/v1/proxy-lookups"))
+                .andRespond(request -> { throw new java.net.SocketTimeoutException("Connect timed out"); });
+        assertThatThrownBy(() -> hub.lookupProxy("bank-a", "MOBILE", "+6591234567")).isExactlyInstanceOf(HubDown.class);
+        server.reset();
+        server.expect(requestTo("http://payment-hub-acl/hub/v1/proxy-lookups"))
+                .andRespond(request -> { throw new java.net.ConnectException("Connection refused"); });
+        assertThatThrownBy(() -> hub.lookupProxy("bank-a", "MOBILE", "+6591234567")).isExactlyInstanceOf(HubDown.class);
     }
 }

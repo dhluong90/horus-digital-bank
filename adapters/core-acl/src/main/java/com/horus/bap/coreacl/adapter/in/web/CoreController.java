@@ -43,11 +43,12 @@ class CoreController {
     }
 
     record CoreAccountDto(String accountId, String customerId, String productCode, String currency, String status,
-                          List<String> restrictions, MoneyDto balance, MoneyDto availableBalance, LocalDate businessDate) {
+                          List<String> restrictions, MoneyDto balance, MoneyDto availableBalance, LocalDate businessDate,
+                          String holderName) {
         static CoreAccountDto of(CoreAccount a) {
             return new CoreAccountDto(a.accountId(), a.customerId(), a.productCode(), a.currency(), a.status(), a.restrictions(),
                     MoneyDto.of(a.balance()),
-                    MoneyDto.of(a.availableBalance()), a.businessDate());
+                    MoneyDto.of(a.availableBalance()), a.businessDate(), a.holderName());
         }
     }
 

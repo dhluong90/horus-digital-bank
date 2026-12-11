@@ -32,6 +32,8 @@ class SimulatorController {
 
     private static final Set<String> PROXY_TYPES = Set.of("MOBILE", "NRIC", "UEN", "VPA", "FOREIGN_MOBILE");
 
+    private static final Set<String> LOOKUP_FAULTS = Set.of("NONE", "TIMEOUT", "UNAVAILABLE", "RATE_LIMITED");
+
     private final HubSimulatorControl control;
 
     SimulatorController(HubSimulatorControl control) {
@@ -46,6 +48,9 @@ class SimulatorController {
     }
 
     record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode) {
+    }
+
+    record LookupFaultDto(String fault) {
     }
 
     record ModeDto(Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold) {
@@ -80,6 +85,17 @@ class SimulatorController {
         String tenant = Caller.current().tenantId();
         control.mode(tenant, body.statusPush(), body.honoursValidUntil(), body.consumesHold());
         return Map.of("hub", control.describe(tenant));
+    }
+
+    @PutMapping("/hub/v1/simulator/lookup-fault")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Void> lookupFault(@RequestBody LookupFaultDto body) {
+        if (body == null || body.fault() == null || !LOOKUP_FAULTS.contains(body.fault())) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.",
+                    List.of(new ProblemBody.Violation("fault", "INVALID", "must be NONE, TIMEOUT, UNAVAILABLE or RATE_LIMITED")));
+        }
+        control.lookupFault(Caller.current().tenantId(), body.fault());
+        return ResponseEntity.noContent().build();
     }
 
     @PutMapping("/hub/v1/simulator/proxies")

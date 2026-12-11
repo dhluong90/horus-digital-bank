@@ -141,6 +141,50 @@ class CustomerRoutesApiTest {
     }
 
     @Test
+    void aSlowOrDownNetworkOnTheNameCheckHasItsOwnCodesAndTheAppIsToldNothingWasSent() throws Exception {
+        org.mockito.Mockito.doThrow(new Refused(504, "NAME_CHECK_TIMEOUT", "We could not check the name in time. Nothing was sent. Try again in a moment.", null))
+                .when(payments).createLookup(any(), any(), any(), any(), any(), any());
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k8").contentType(MediaType.APPLICATION_JSON)
+                        .content(LOOKUP))
+                .andExpect(status().isGatewayTimeout()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("NAME_CHECK_TIMEOUT"))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("Nothing was sent")));
+        org.mockito.Mockito.doThrow(new Refused(503, "NAME_CHECK_UNAVAILABLE", "We could not check the name right now. Nothing was sent. Try again in a moment.", 5))
+                .when(payments).createLookup(any(), any(), any(), any(), any(), any());
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k9").contentType(MediaType.APPLICATION_JSON)
+                        .content(LOOKUP))
+                .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC)).andExpect(header().string("Retry-After", "5"))
+                .andExpect(jsonPath("$.code").value("NAME_CHECK_UNAVAILABLE"));
+    }
+
+    @Test
+    void aHarbourBankAccountShowsItsHoldersNameForTheSignedInCustomerAndIsNotCached() throws Exception {
+        when(payments.ownBankName("bank-a", "C-1001", "100-300001-5"))
+                .thenReturn(new com.horus.bap.paymentsbff.domain.model.OwnBankName("100-300001-5", "Rohan Nair"));
+        mvc.perform(get("/v1/payments/own-bank-accounts/100-300001-5/holder-name").with(satish()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$.holderName").value("Rohan Nair")).andExpect(jsonPath("$.accountNumber").value("100-300001-5"));
+    }
+
+    @Test
+    void anAccountWithoutAShowableNameAndATooBusyNameCheckAreRefusedPlainly() throws Exception {
+        when(payments.ownBankName(any(), any(), eq("100-300009-0")))
+                .thenThrow(new Refused(422, "ACCOUNT_NAME_UNAVAILABLE", "We cannot show a name for this account. Check the number."));
+        mvc.perform(get("/v1/payments/own-bank-accounts/100-300009-0/holder-name").with(satish()))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("ACCOUNT_NAME_UNAVAILABLE"));
+        when(payments.ownBankName(any(), any(), eq("100-300001-5"))).thenThrow(new Refused(429, "RATE_LIMITED", "Wait.", 40));
+        mvc.perform(get("/v1/payments/own-bank-accounts/100-300001-5/holder-name").with(satish()))
+                .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC)).andExpect(header().string("Retry-After", "40"));
+    }
+
+    @Test
+    void theHolderNameReadNeedsALoggedInCustomer() throws Exception {
+        mvc.perform(get("/v1/payments/own-bank-accounts/100-300001-5/holder-name")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(payments);
+    }
+
+    @Test
     void aNameCheckWhilePaymentsIsDownIs503() throws Exception {
         when(payments.createLookup(any(), any(), any(), any(), any(), any())).thenThrow(new Unavailable("down", null));
         mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k6").contentType(MediaType.APPLICATION_JSON)

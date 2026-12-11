@@ -70,6 +70,10 @@ payments:
       SGQR: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN }
     # This bank's codes at the hub: a proxy resolved to one of them is on-us.
     on-us-bank-codes: ${PAYMENTS_ON_US_BANK_CODES:HORUSSGSG}
+  # Own-bank name check (#370): an account at this bank shows its holder's name only when it can be paid.
+  own-bank-name:
+    payable-statuses: ${PAYMENTS_OWN_BANK_NAME_PAYABLE_STATUSES:ACTIVE}
+    blocking-restrictions: ${PAYMENTS_OWN_BANK_NAME_BLOCKING_RESTRICTIONS:CREDIT_BLOCKED}
   v2:
     # Payment types of the bank profile (profiles/bank-a/profile.yaml paymentTypes) and the hub service level each is
     # submitted with. The hub has no on-us level: own and internal transfers go as INSTANT and the hub books them on-us.

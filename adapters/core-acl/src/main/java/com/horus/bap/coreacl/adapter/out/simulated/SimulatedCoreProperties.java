@@ -35,13 +35,14 @@ public record SimulatedCoreProperties(boolean controlEnabled, Boolean nativeIdem
      * @param customerId   the owner as the core knows it (CIF), for example C-1001; required, because payments takes
      *                     account ownership from it (#355) and a seeded account without an owner could never be paid from
      * @param productCode  the core product, for example EVERYDAY or SAVINGS
+     * @param holderName   the name the core holds for the account holder, for example Satish Kumar; null when the core does not say
      * @param currency     ISO 4217 code
      * @param balanceMinor ledger balance in minor units
      * @param status       ACTIVE, DORMANT, RESTRICTED or CLOSED
      * @param restrictions DEBIT_BLOCKED, CREDIT_BLOCKED, DIGITAL_DEBIT_BLOCKED, LIEN_PRESENT
      */
-    public record Account(@NotBlank String id, @NotBlank String customerId, String productCode, @NotBlank String currency, @NotNull @PositiveOrZero Long balanceMinor,
-                          String status, List<String> restrictions) {
+    public record Account(@NotBlank String id, @NotBlank String customerId, String productCode, String holderName, @NotBlank String currency,
+                          @NotNull @PositiveOrZero Long balanceMinor, String status, List<String> restrictions) {
 
         public Account {
             status = status == null ? "ACTIVE" : status;

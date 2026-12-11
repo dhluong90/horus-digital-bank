@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.adapter.in.web;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.OwnBankName;
 import com.horus.bap.paymentsbff.domain.model.Payee;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
@@ -44,6 +45,18 @@ final class Dtos {
                     l.qr().amount() == null ? null : MoneyDto.of(l.qr().amount()), l.qr().reference(), false);
             return new LookupDto(l.lookupId(), l.method(), l.proxyType(), l.proxyValueMasked(), l.payeeNameMasked(), l.onUs(), l.status(), qr,
                     l.expiresAt(), l.createdAt(), l.confirmedAt());
+        }
+    }
+
+    /** The holder's name; personal data, so {@code toString} omits it. */
+    record OwnBankNameDto(String accountNumber, String holderName) {
+        static OwnBankNameDto of(OwnBankName n) {
+            return new OwnBankNameDto(n.accountNumber(), n.holderName());
+        }
+
+        @Override
+        public String toString() {
+            return "OwnBankNameDto[accountNumber=" + accountNumber + "]";
         }
     }
 

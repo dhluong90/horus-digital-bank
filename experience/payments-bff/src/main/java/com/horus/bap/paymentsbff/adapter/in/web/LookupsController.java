@@ -4,9 +4,11 @@ import com.horus.bap.commons.web.Caller;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.LookupDto;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.LookupRequest;
+import com.horus.bap.paymentsbff.adapter.in.web.Dtos.OwnBankNameDto;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.ParticipantDto;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.ParticipantList;
 import com.horus.bap.paymentsbff.application.port.in.LookupsUseCase;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -44,6 +46,14 @@ class LookupsController {
     ResponseEntity<LookupDto> confirm(@RequestHeader("Idempotency-Key") String key, @PathVariable String lookupId) {
         Caller caller = Caller.current();
         return ResponseEntity.ok(LookupDto.of(lookups.confirm(caller.tenantId(), caller.requireCustomer(), key, lookupId)));
+    }
+
+    @GetMapping("/own-bank-accounts/{accountId}/holder-name")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<OwnBankNameDto> ownBankName(@PathVariable String accountId) {
+        Caller caller = Caller.current();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(OwnBankNameDto.of(lookups.ownBankName(caller.tenantId(), caller.requireCustomer(), accountId)));
     }
 
     @GetMapping("/fast-participants")

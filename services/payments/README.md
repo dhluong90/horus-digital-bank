@@ -28,6 +28,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_VALID_UNTIL_INSTANT`, `PAYMENTS_CLOCK_SKEW_GRACE` | PT15M, PT60S | `validUntil` of an instant submission and the grace before a "not found" is final |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
 | `PAYMENTS_PROXY_LOOKUP_MAX`, `PAYMENTS_PROXY_LOOKUP_WINDOW` | 10, PT1M | lookup budget of one party per tenant; the next lookup in the window answers `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After` |
+| `PAYMENTS_OWN_BANK_NAME_PAYABLE_STATUSES`, `PAYMENTS_OWN_BANK_NAME_BLOCKING_RESTRICTIONS` | ACTIVE, CREDIT_BLOCKED | `GET /api/v1/accounts/{accountId}/holder-name` (#370) shows the holder's name only for an account in a payable status with no blocking restriction; any other account, and an unknown one, gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. It spends the same lookup budget as a proxy lookup. A hub that is slow answers `504 HUB_TIMEOUT` and one that is down `503 HUB_UNAVAILABLE` on `createProxyLookup` (#371); neither stores a lookup, creates a payment or holds money. |
 | `PAYMENTS_ON_US_BANK_CODES` | HORUSSGSG | this bank's codes at the hub, comma-separated; a proxy the hub resolves to one of them is on-us |
 
 A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
