@@ -824,7 +824,6 @@
         "profile",
         "roles",
         "svc:iam.step-up.consume",
-        "svc:customer.read",
         "svc:on-behalf"
       ],
       "optionalClientScopes": []
