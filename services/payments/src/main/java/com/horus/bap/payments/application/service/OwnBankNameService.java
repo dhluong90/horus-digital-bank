@@ -4,12 +4,13 @@ import com.horus.bap.payments.application.port.in.OwnBankNameUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.domain.model.AccountHolder;
+import com.horus.bap.payments.domain.model.HolderNameMask;
 import java.util.Optional;
 
 /**
  * Shows the holder of a payable account at this bank. It shares the party's lookup budget with the proxy lookup, so a
  * customer cannot walk through account numbers faster than through proxies. An unknown account and an account that cannot be
- * paid take the same path and give the same refusal; the name is never logged.
+ * paid take the same path and give the same refusal; the name is masked here (first word in full, later words as first letter and ***) and never logged.
  */
 public class OwnBankNameService implements OwnBankNameUseCase {
 
@@ -34,6 +35,6 @@ public class OwnBankNameService implements OwnBankNameUseCase {
             throw new OwnBankNameUnavailable();
         }
         AccountHolder h = holder.get();
-        return new HolderName(h.accountId(), h.holderName());
+        return new HolderName(h.accountId(), HolderNameMask.mask(h.holderName()));
     }
 }
