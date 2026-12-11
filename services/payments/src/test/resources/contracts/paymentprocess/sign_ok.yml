@@ -16,8 +16,9 @@ response:
   body:
     paymentId: pmt_01JD0000000000000000000CS1
     status: VALIDATED
-    authorisationRef: sup_01JZ00000000000000000000C9
-    authMethod: PASSKEY
+    authorisation:
+      authorisationRef: sup_01JZ00000000000000000000C9
+      authMethod: PASSKEY
   matchers:
     headers:
       - key: Content-Type

@@ -34,7 +34,8 @@ import org.junit.jupiter.api.Test;
 class OrderV2TenantFromTokenTest {
 
     /** Steps that read no tenant at all. */
-    private static final Set<String> TENANT_FREE = Set.of("hubWaitStart", "echo", "buildReservations", "resolvePayeeName", "skipped", "checkDebitHardRules");
+    private static final Set<String> TENANT_FREE = Set.of("hubWaitStart", "echo", "buildReservations", "resolvePayeeName", "skipped", "checkDebitHardRules",
+            "stepUpRefused");
     private static final Instant DEADLINE = Instant.parse("2026-12-11T12:00:00Z");
 
     private static Map<String, Object> inputs(String variableTenant) {

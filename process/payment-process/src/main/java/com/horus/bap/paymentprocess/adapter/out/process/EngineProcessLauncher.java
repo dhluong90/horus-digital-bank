@@ -78,7 +78,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("rail", Map.of());
         vars.put("posting", Map.of());
         vars.put("notify", Map.of());
-        // pay-step-up inputs (#409). Payee newness and the scam hint come from an anti-scam stage that is not built yet, so
+        // pay-step-up inputs (#409). Payee newness and the scam hint come from an anti-scam stage that is not built yet (source: issue #415), so
         // they stay at their neutral value; payments' own signature floor (signature-required-from) still refuses an unsigned
         // order at or above the amount threshold at :authorise.
         vars.put("amount", io.github.dhluong90.bpm.expr.api.Money.ofMinor(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()));
