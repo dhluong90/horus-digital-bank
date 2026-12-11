@@ -1,0 +1,2 @@
+# One-time exception for #369 (customer routes add the SG_FAST_ACCOUNT payment type). Delete this file with #411.
+GET /v1/payments/{paymentId} response-property-enum-value-added added the new `SG_FAST_ACCOUNT` enum value to the `type` response property for the response status `200`
