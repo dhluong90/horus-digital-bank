@@ -17,6 +17,12 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
 
     private static final String BASE = "/api/v2/payment-orders";
 
+    /** The 422 codes of payments that refuse a proxy or QR order; the order does not exist then. */
+    static final java.util.Set<String> PROXY_REFUSALS = java.util.Set.of("QR_AMOUNT_MISMATCH", "QR_REFERENCE_MISMATCH", "QR_EXPIRED",
+            "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
+            "PROXY_LOOKUP_NOT_FOUND");
+    static final String REFUSED = "REFUSED";
+
     private final RestClient client;
     private final ServiceTokenProvider tokens;
 
@@ -58,21 +64,47 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         body.put("debtorAccount", debtor);
         body.put("amount", MoneyDto.of(o.amount()));
         Map<String, Object> creditor = new LinkedHashMap<>();
-        creditor.put("kind", "ACCOUNT");
-        creditor.put("accountNumber", o.creditorAccountNumber());
-        if (o.creditorBankCode() != null && !o.creditorBankCode().isBlank()) {
-            creditor.put("bankCode", o.creditorBankCode()); // absent means an account at this bank
-        }
-        if (o.creditorName() != null && !o.creditorName().isBlank()) {
-            creditor.put("name", o.creditorName());
+        if (o.proxyLookupId() != null) {
+            // A PayNow proxy or SGQR (#437): payments routes by the confirmed lookup; the method comes from the lookup, so none is sent.
+            creditor.put("kind", "PROXY");
+            creditor.put("proxyLookupId", o.proxyLookupId());
+            if (o.qrPayload() != null) {
+                creditor.put("qrPayload", o.qrPayload());
+            }
+        } else {
+            creditor.put("kind", "ACCOUNT");
+            creditor.put("accountNumber", o.creditorAccountNumber());
+            if (o.creditorBankCode() != null && !o.creditorBankCode().isBlank()) {
+                creditor.put("bankCode", o.creditorBankCode()); // absent means an account at this bank
+            }
+            if (o.creditorName() != null && !o.creditorName().isBlank()) {
+                creditor.put("name", o.creditorName());
+            }
         }
         body.put("creditor", creditor);
         if (o.remittance() != null) {
-            body.put("remittance", Map.of("unstructured", o.remittance()));
+            Map<String, Object> remittance = new LinkedHashMap<>();
+            remittance.put("unstructured", o.remittance());
+            if (o.proxyLookupId() != null) {
+                remittance.put("creditorReference", o.remittance()); // the reference a QR fixes is compared with this one
+            }
+            body.put("remittance", remittance);
         }
         body.put("uetr", o.uetr());
         body.put("endToEndId", o.endToEndId());
-        return post(BASE, tenantId, key, body);
+        if (o.proxyLookupId() == null) {
+            return post(BASE, tenantId, key, body);
+        }
+        try {
+            return post(BASE, tenantId, key, body);
+        } catch (RestClientResponseException e) {
+            Problem p = problem(e);
+            if (e.getStatusCode().value() == 422 && p != null && p.code() != null && PROXY_REFUSALS.contains(p.code())) {
+                // A refusal of the order itself (the QR or its name check); nothing exists in payments, so the process ends the case REJECTED.
+                return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), p.code(), null, null);
+            }
+            throw e;
+        }
     }
 
     @Override

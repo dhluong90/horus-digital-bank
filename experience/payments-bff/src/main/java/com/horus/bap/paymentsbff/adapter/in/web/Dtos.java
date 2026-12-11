@@ -26,7 +26,12 @@ final class Dtos {
     }
 
     record PaymentRequest(String type, String fromAccountId, String toAccountId, CreditorAccountDto creditorAccount, MoneyDto amount,
-                          String reference, String payeeId) {
+                          String reference, String payeeId, String lookupId, String qrPayload) {
+        /** The scanned QR payload is personal data; it is never printed. */
+        @Override
+        public String toString() {
+            return "PaymentRequest[type=" + type + ", lookupId=" + lookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+        }
     }
 
     record LookupRequest(String method, String value, String qrPayload) {
@@ -97,7 +102,7 @@ final class Dtos {
                   Instant completedAt) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
-                    s.reference(), s.reasonCode(), s.reasonMessage(), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt());
+                    s.reference(), s.reasonCode(), com.horus.bap.paymentsbff.domain.model.RefusalWording.of(s.reasonCode()).orElse(s.reasonMessage()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt());
         }
     }
 }

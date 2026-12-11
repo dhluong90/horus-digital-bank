@@ -5,6 +5,7 @@ import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
+import com.horus.bap.paymentprocess.application.port.out.QrPayloadVault;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.domain.model.StepKey;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
@@ -60,22 +61,74 @@ public final class OrderV2ProcessSteps {
         }
     }
 
+    /** The step for orders that carry no scanned QR (it refuses a case whose reference it cannot resolve). */
     public static ServiceAdapter create(OrderV2Steps steps) {
+        return create(steps, new QrPayloadVault() {
+            @Override
+            public String put(String tenantId, String paymentId, String payload, Instant expiresAt) {
+                throw new UnsupportedOperationException("no QR vault");
+            }
+
+            @Override
+            public java.util.Optional<String> find(String tenantId, String qrRef) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public void discard(String tenantId, String qrRef) {
+                // nothing is held
+            }
+        });
+    }
+
+    public static ServiceAdapter create(OrderV2Steps steps, QrPayloadVault qrVault) {
         return new Remote("payments.createOrderV2", call -> {
             Map<String, Object> in = call.inputs();
             String paymentId = text(in, "paymentId");
-            Order o = steps.create(tenantId(call), key(call, "create", paymentId), new NewOrder(paymentId, text(in, "paymentType"),
-                    text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
-                    text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
-                    text(in, "uetr"), text(in, "payeeId")));
+            String tenant = tenantId(call);
+            // A QR payment holds only a reference; the payload is read here, sent once, and deleted whatever payments answered. Only a
+            // retryable outage keeps it (the engine repeats this step) until its expiry removes it.
+            String qrRef = text(in, "qrRef");
+            String qrPayload = null;
+            if (qrRef != null && !qrRef.isBlank()) {
+                qrPayload = qrVault.find(tenant, qrRef).orElse(null);
+                if (qrPayload == null) {
+                    return new AdapterResult.Failed("QR_PAYLOAD_EXPIRED", "the scanned QR is no longer held; scan it again", false);
+                }
+            }
+            Order o;
+            try {
+                o = steps.create(tenant, key(call, "create", paymentId), new NewOrder(paymentId, text(in, "paymentType"),
+                        text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
+                        text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
+                        text(in, "uetr"), text(in, "payeeId"), text(in, "proxyLookupId"), qrPayload));
+            } catch (DownstreamUnavailableException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                discard(qrVault, tenant, qrRef);
+                throw e;
+            }
+            discard(qrVault, tenant, qrRef);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());
+            if (o.projectedDailyTotal() == null) {
+                // payments refused the order (a QR or name check refusal): nothing exists there, the process ends the case rejected.
+                out.put("reasonCode", o.reasonCode());
+                out.put("reasonMessage", o.reasonMessage());
+                return AdapterResult.completed(out);
+            }
             // The rule set reads money as the engine's own money value, in minor units.
             out.put("projectedDailyTotal", io.github.dhluong90.bpm.expr.api.Money.ofMinor(
                     o.projectedDailyTotal().currency().getCurrencyCode(), o.projectedDailyTotal().minorUnits()));
             return AdapterResult.completed(out);
         });
+    }
+
+    private static void discard(QrPayloadVault vault, String tenant, String qrRef) {
+        if (qrRef != null && !qrRef.isBlank()) {
+            vault.discard(tenant, qrRef);
+        }
     }
 
     public static ServiceAdapter validate(OrderV2Steps steps) {

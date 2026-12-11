@@ -1,6 +1,7 @@
 package com.horus.bap.paymentsbff.adapter.out;
 
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
+import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable;
 import java.util.Map;
 import org.springframework.web.client.ResourceAccessException;
@@ -21,9 +22,6 @@ public final class UpstreamErrors {
             Map.entry("PAYMENT_METHOD_UNKNOWN", new Known(422, "PAYMENT_METHOD_UNKNOWN", "This way of paying is not available.")),
             Map.entry("QR_PAYLOAD_INVALID", new Known(422, "QR_PAYLOAD_INVALID", "This QR cannot be read.")),
             Map.entry("QR_PROXY_TYPE_UNSUPPORTED", new Known(422, "QR_PROXY_TYPE_UNSUPPORTED", "This QR type is not supported. Pay another way.")),
-            Map.entry("QR_EXPIRED", new Known(422, "QR_EXPIRED", "This QR has expired. Ask for a new one.")),
-            Map.entry("QR_AMOUNT_MISMATCH", new Known(422, "QR_AMOUNT_MISMATCH", "This QR fixes the amount. Pay the amount shown.")),
-            Map.entry("QR_REFERENCE_MISMATCH", new Known(422, "QR_REFERENCE_MISMATCH", "This QR fixes the reference. Use the reference shown.")),
             Map.entry("PROXY_NOT_FOUND", new Known(422, "PROXY_NOT_FOUND", "This is not registered with PayNow. Check the number.")),
             Map.entry("PROXY_LOOKUP_RATE_LIMITED", new Known(429, "RATE_LIMITED", "Too many name checks. Wait a few minutes, then try again.")),
             Map.entry("HUB_TIMEOUT", new Known(504, "NAME_CHECK_TIMEOUT", "We could not check the name in time. Nothing was sent. Try again in a moment.")),
@@ -33,6 +31,10 @@ public final class UpstreamErrors {
             Map.entry("PROXY_LOOKUP_ALREADY_CONFIRMED", new Known(409, "PROXY_LOOKUP_ALREADY_CONFIRMED", "This name check was already used. Check the name again.")),
             Map.entry("PROXY_LOOKUP_EXPIRED", new Known(409, "PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again.")),
             Map.entry("PROXY_LOOKUP_MISMATCH", new Known(422, "PROXY_LOOKUP_MISMATCH", "The name no longer matches. Nothing was sent. Check the name again.")),
+            Map.entry("QR_AMOUNT_MISMATCH", new Known(422, "QR_AMOUNT_MISMATCH", RefusalWording.of("QR_AMOUNT_MISMATCH").orElseThrow())),
+            Map.entry("QR_REFERENCE_MISMATCH", new Known(422, "QR_REFERENCE_MISMATCH", RefusalWording.of("QR_REFERENCE_MISMATCH").orElseThrow())),
+            Map.entry("QR_EXPIRED", new Known(422, "QR_EXPIRED", RefusalWording.of("QR_EXPIRED").orElseThrow())),
+            Map.entry("NAME_CHECK_REQUIRED", new Known(422, "NAME_CHECK_REQUIRED", RefusalWording.of("NAME_CHECK_REQUIRED").orElseThrow())),
             Map.entry("PAYEE_NOT_FOUND", new Known(404, "PAYEE_NOT_FOUND", "There is no such payee in your list.")),
             Map.entry("PROXY_REGISTRATION_NOT_FOUND", new Known(404, "PROXY_REGISTRATION_NOT_FOUND", "There is no PayNow proxy like this for you.")),
             Map.entry("ACCOUNT_NOT_FOUND", new Known(404, "ACCOUNT_NOT_FOUND", "There is no such account for you.")),

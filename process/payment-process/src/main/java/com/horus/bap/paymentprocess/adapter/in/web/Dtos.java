@@ -36,7 +36,12 @@ final class Dtos {
     }
 
     record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
-                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId) {
+                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId, String proxyLookupId, String qrPayload) {
+        /** The scanned QR payload is personal data and never printed. */
+        @Override
+        public String toString() {
+            return "PaymentCommand[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+        }
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -49,7 +54,7 @@ final class Dtos {
     }
 
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
-    record CreditorRefDto(String accountNumber, String bankCode) {
+    record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId) {
         @Override
         public String toString() {
             return "CreditorRefDto[bankCode=" + bankCode + "]";

@@ -70,7 +70,8 @@ public class StepUpService implements StepUps {
         }
         StoredCreditor c = process.findCreditor(tenantId, customerId, order.paymentId())
                 .orElseThrow(() -> new Refused(404, "PAYMENT_NOT_FOUND", "No payment " + order.paymentId() + " for you."));
-        return CreditorRef.of(c.accountNumber(), c.bankCode());
+        // A PayNow or QR payment is bound to its name check: payments rebuilds the same reference from the stored order.
+        return c.proxyLookupId() != null ? c.proxyLookupId() : CreditorRef.of(c.accountNumber(), c.bankCode());
     }
 
     private PaymentStatus order(String tenantId, String customerId, String paymentId) {

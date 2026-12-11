@@ -32,11 +32,21 @@
         <horus:input name="creditorBankCode" value="${instance.bankCode}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
         <horus:input name="payeeId" value="${instance.payeeId}"/>
+        <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
+        <horus:input name="qrRef" value="${instance.qrRef}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="remittance" value="${instance.remittance}"/>
         <horus:input name="endToEndId" value="${instance.endToEndId}"/>
         <horus:input name="uetr" value="${instance.uetr}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:exclusiveGateway id="create-gw" name="Order created?" default="create-ok"/>
+    <bpmn:serviceTask id="reject-create" name="Reject (order refused)" horus:handler="case.refuseCreate" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="reasonCode" value="${instance.order.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.order.reasonMessage}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -69,6 +79,7 @@
         <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
         <horus:input name="bankCode" value="${instance.bankCode}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
+        <horus:input name="lookupId" value="${instance.lookupId}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="methodKind" value="${instance.methodKind}"/>
         <horus:input name="nameConfirmed" value="${instance.nameConfirmed}"/>
@@ -333,7 +344,12 @@
     <bpmn:endEvent id="end-repair" name="Parked in repair"/>
 
     <bpmn:sequenceFlow id="f-start-create" sourceRef="start" targetRef="create-order"/>
-    <bpmn:sequenceFlow id="f-create-elig" sourceRef="create-order" targetRef="call-eligibility"/>
+    <bpmn:sequenceFlow id="f-create-gw" sourceRef="create-order" targetRef="create-gw"/>
+    <bpmn:sequenceFlow id="create-ok" sourceRef="create-gw" targetRef="call-eligibility"/>
+    <bpmn:sequenceFlow id="create-refused" sourceRef="create-gw" targetRef="reject-create">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">order.status == 'REFUSED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-rej-create" sourceRef="reject-create" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-elig-gw" sourceRef="call-eligibility" targetRef="elig-gw"/>
     <bpmn:sequenceFlow id="elig-ok" sourceRef="elig-gw" targetRef="call-account-validation">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">eligibility.outcome in ['ELIGIBLE', 'SKIPPED']</bpmn:conditionExpression>

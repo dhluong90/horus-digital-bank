@@ -185,7 +185,7 @@ paths:
         and `amountEditable`. A QR that has passed its expiry date answers `422 QR_EXPIRED`; one that cannot be read `422 QR_PAYLOAD_INVALID`.
         The payload is never logged or echoed.
 
-        TODO: paying with the `lookupId` (type `PAYNOW_PROXY` and the QR types) arrives with #292 and #293.
+        Pay with the `lookupId`: type `PAYNOW_PROXY` or `SGQR` of `POST /v1/payments`.
 
         '
       security:
@@ -1230,8 +1230,11 @@ components:
       enum:
       - OWN_TRANSFER
       - SG_FAST_ACCOUNT
+      - PAYNOW_PROXY
+      - SGQR
       description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
-        PayNow and QR types are not built yet (TODO #292, #293).'
+        `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR
+        (`lookupId` and `qrPayload`). A payment read back shows `PAYNOW_PROXY` for both.'
     PaymentState:
       type: string
       enum:
@@ -1241,7 +1244,7 @@ components:
       description: PENDING until the process ends. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
     PaymentRequest:
       type: object
-      description: Send `toAccountId` for `OWN_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination answers `422 VALIDATION_FAILED`.
+      description: Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; any other combination answers `422 VALIDATION_FAILED`.
       required:
       - type
       - fromAccountId
@@ -1269,6 +1272,20 @@ components:
           description: >-
             Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the
             first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`.
+        lookupId:
+          type: string
+          maxLength: 64
+          description: >-
+            The `lookupId` of the name check the customer confirmed (`POST /v1/payments/proxy-lookups`). Required for `PAYNOW_PROXY` and `SGQR`.
+            No account number or bank code is sent. A used or expired name check is refused.
+        qrPayload:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: >-
+            The scanned SGQR payload, the same one the name check was made from. Required for `SGQR`, refused for any other type. Personal data:
+            forwarded to payments, never logged and never echoed. A QR that fixes the amount or the reference cannot be edited: another value
+            ends the payment REJECTED with `QR_AMOUNT_MISMATCH` or `QR_REFERENCE_MISMATCH` and fixed wording; an expired QR with `QR_EXPIRED`.
     CreditorAccount:
       type: object
       description: An account at another bank, as the customer typed it.

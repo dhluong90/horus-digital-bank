@@ -359,11 +359,13 @@ components:
   schemas:
     CreditorRef:
       type: object
-      required:
-      - accountNumber
+      description: The stored creditor. An account (`accountNumber`, with `bankCode` at another bank) or, for a PayNow proxy or QR, the `proxyLookupId` only.
       properties:
         accountNumber:
           type: string
+        proxyLookupId:
+          type: string
+          description: Set for a PayNow proxy or QR payment (`SG_P2P`) only.
         bankCode:
           type: string
           description: Set for an account at another bank only.
@@ -390,9 +392,10 @@ components:
       x-extensible-enum:
       - INTERNAL_TRANSFER
       - SG_FAST_ACCOUNT
+      - SG_P2P
       description: 'Payment type code of the bank profile (ADR-0009). `INTERNAL_TRANSFER`: to another account of the customer here.
         `SG_FAST_ACCOUNT`: to an account at another bank in Singapore. The service accepts only the types it is configured for
-        (`payment-process.payment-types`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
+        (`payment-process.payment-types`). `SG_P2P`: to a PayNow proxy or a scanned SGQR (`proxyLookupId`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
         unknown value as other (AP-05).'
     PaymentState:
       type: string
@@ -485,6 +488,15 @@ components:
           type: string
           maxLength: 64
           description: The customer's saved payee this payment goes to (`SG_FAST_ACCOUNT` only). Passed on to payments, which applies the first-payment step-up.
+        proxyLookupId:
+          type: string
+          maxLength: 64
+          description: The confirmed name check of a PayNow proxy or QR (`SG_P2P` only, required there). No account is sent.
+        qrPayload:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          description: The scanned SGQR payload (`SG_P2P` only). Personal data; never logged and never returned. It must be the payload the lookup was made from.
     PaymentCaseAccepted:
       type: object
       required:

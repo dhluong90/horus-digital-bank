@@ -19,21 +19,36 @@ public interface PaymentProcess {
     void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
 
     /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
-    record StoredCreditor(String accountNumber, String bankCode) {
+    record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId) {
+        public StoredCreditor(String accountNumber, String bankCode) {
+            this(accountNumber, bankCode, null);
+        }
+
         @Override
         public String toString() {
-            return "StoredCreditor[bankCode=" + bankCode + "]";
+            return "StoredCreditor[bankCode=" + bankCode + ", proxyLookupId=" + proxyLookupId + "]";
         }
     }
 
     /** Empty when the payment does not exist or belongs to someone else. */
     Optional<StoredCreditor> findCreditor(String tenantId, String customerId, String paymentId);
 
-    /** An account at another bank, as the customer typed it. Set for SG_FAST_ACCOUNT only; toAccountId is then null. */
+    /** An account at another bank, as the customer typed it. Set for SG_FAST_ACCOUNT only; toAccountId is then null. A PayNow proxy or QR payment has neither: it carries proxyLookupId. */
     record Creditor(String accountNumber, String bankCode, String name) {
     }
 
-    record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId) {
+    record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId,
+                 String proxyLookupId, String qrPayload) {
+        public Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId) {
+            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, null, null);
+        }
+
+        /** The scanned QR payload is personal data; it is never printed. */
+        @Override
+        public String toString() {
+            return "Start[type=" + type + ", fromAccountId=" + fromAccountId + ", amount=" + amount + ", proxyLookupId=" + proxyLookupId
+                    + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+        }
     }
 
     record Started(String paymentId, PaymentStatus.State status, boolean replay) {

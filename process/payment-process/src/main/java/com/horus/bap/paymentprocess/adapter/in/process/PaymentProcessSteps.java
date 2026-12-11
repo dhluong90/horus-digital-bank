@@ -42,6 +42,16 @@ public final class PaymentProcessSteps {
         });
     }
 
+    /** The reason payments refused the order, as the rejected case's reason (the order does not exist there, so nothing is rejected in payments). */
+    public static ServiceTaskHandler refuseCreate() {
+        return new Local("case.refuseCreate", call -> {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("reasonCode", text(call.inputs(), "reasonCode"));
+            out.put("reasonMessage", text(call.inputs(), "reasonMessage"));
+            return HandlerResult.completed(out);
+        });
+    }
+
     private static String serviceTenantId(ServiceCall call) {
         return TenantGuard.of(call);
     }

@@ -20,7 +20,11 @@ import tools.jackson.databind.ObjectMapper;
 public class RestPaymentProcess implements PaymentProcess {
 
     private static final String OWN = "OWN_TRANSFER";
+    static final String PAYNOW_PROXY = "PAYNOW_PROXY";
+    static final String SGQR = "SGQR";
     private static final String OTHER_BANK = "SG_FAST_ACCOUNT";
+    /** The payments type of a PayNow proxy or SGQR payment; the channel types PAYNOW_PROXY and SGQR both map to it. */
+    private static final String PROXY = "SG_P2P";
 
     private final RestClient client;
     private final ObjectMapper json;
@@ -43,7 +47,13 @@ public class RestPaymentProcess implements PaymentProcess {
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
-                   MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId) {
+                   MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
+                   String proxyLookupId, String qrPayload) {
+        /** The scanned QR payload is personal data; it is never printed. */
+        @Override
+        public String toString() {
+            return "Command[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -51,7 +61,7 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Case(String paymentId, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
+    record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt) {
     }
 
@@ -69,13 +79,15 @@ public class RestPaymentProcess implements PaymentProcess {
     @Override
     public Started start(String tenantId, String customerId, String idempotencyKey, Start c) {
         boolean own = OWN.equals(c.type());
-        if (!own && !OTHER_BANK.equals(c.type())) {
+        boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type());
+        if (!own && !proxy && !OTHER_BANK.equals(c.type())) {
             throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported.");
         }
-        CreditorDto other = own ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
-        Command body = new Command(own ? "INTERNAL_TRANSFER" : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
+        CreditorDto other = own || proxy ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
+        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
-                c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId());
+                c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
+                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null);
         try {
             var response = client.post().uri("/process/v1/payments").headers(h -> tokens.apply(h, tenantId, customerId))
                     .header("Idempotency-Key", idempotencyKey).body(body).retrieve().toEntity(Accepted.class);
@@ -94,7 +106,7 @@ public class RestPaymentProcess implements PaymentProcess {
         try {
             Case c = client.get().uri("/process/v1/payments/{id}", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
                     .retrieve().body(Case.class);
-            return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), c.creditorAccount() == null ? OWN : OTHER_BANK, c.debtorAccountId(), c.creditorAccountId(),
+            return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), typeOf(c), c.debtorAccountId(), c.creditorAccountId(),
                     Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
                     c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt()));
@@ -108,8 +120,16 @@ public class RestPaymentProcess implements PaymentProcess {
         }
     }
 
+    /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY. */
+    private static String typeOf(Case c) {
+        if (PROXY.equals(c.paymentType())) {
+            return PAYNOW_PROXY;
+        }
+        return c.creditorAccount() == null ? OWN : OTHER_BANK;
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record StoredCreditorDto(String accountNumber, String bankCode) {
+    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId) {
     }
 
     @Override
@@ -117,7 +137,7 @@ public class RestPaymentProcess implements PaymentProcess {
         try {
             StoredCreditorDto c = client.get().uri("/process/v1/payments/{id}/creditor", paymentId)
                     .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(StoredCreditorDto.class);
-            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode()));
+            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode(), c.proxyLookupId()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

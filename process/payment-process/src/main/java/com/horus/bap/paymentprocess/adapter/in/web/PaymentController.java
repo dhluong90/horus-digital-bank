@@ -94,7 +94,7 @@ class PaymentController {
                 fingerprint(b, remittance, creditorAccount), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId()))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -122,7 +122,10 @@ class PaymentController {
      */
     private static String fingerprint(PaymentCommand b, String remittance, ExternalCreditor to) {
         String base = fingerprintBase(b, remittance, to);
-        return b.payeeId() == null ? base : base + "#payee=" + b.payeeId();
+        String withPayee = b.payeeId() == null ? base : base + "#payee=" + b.payeeId();
+        // The QR payload only enters the fingerprint as a hash, so the stored key row never holds it.
+        return b.proxyLookupId() == null && b.qrPayload() == null ? withPayee
+                : withPayee + "#proxy=" + b.proxyLookupId() + "#qr=" + (b.qrPayload() == null ? "-" : sha256(b.qrPayload()));
     }
 
     private static String fingerprintBase(PaymentCommand b, String remittance, ExternalCreditor to) {
@@ -154,7 +157,7 @@ class PaymentController {
     CreditorRefDto creditor(@PathVariable String paymentId) {
         Caller caller = Caller.current();
         var c = payments.get(caller.tenantId(), caller.requireCustomer(), paymentId);
-        return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode());
+        return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode(), c.proxyLookupId());
     }
 
     @GetMapping("/{paymentId}")

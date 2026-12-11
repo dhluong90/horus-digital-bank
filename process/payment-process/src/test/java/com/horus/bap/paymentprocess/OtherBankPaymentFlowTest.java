@@ -49,6 +49,23 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 class OtherBankPaymentFlowTest {
 
+    @Autowired
+    org.springframework.jdbc.core.simple.JdbcClient jdbc;
+
+    /** Every table of the process schema, as text, that mentions the marker. */
+    private java.util.List<String> tablesHolding(String marker) {
+        java.util.List<String> hits = new java.util.ArrayList<>();
+        for (String t : jdbc.sql("select table_name from information_schema.tables where table_schema = 'payment_process' "
+                + "and table_type = 'BASE TABLE'").query(String.class).list()) {
+            long n = jdbc.sql("select count(*) from payment_process.\"" + t + "\" x where x::text like :m").param("m", "%" + marker + "%")
+                    .query(Long.class).single();
+            if (n > 0) {
+                hits.add(t);
+            }
+        }
+        return hits;
+    }
+
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
     static final String SPEC = "api/openapi.yaml";
 
@@ -66,10 +83,16 @@ class OtherBankPaymentFlowTest {
     /** The fake payments service, also keeping the order each payment asked for. */
     static final class RecordingDownstreams extends FakeDownstreams {
         final Map<String, OrdersV2Gateway.NewOrder> created = new ConcurrentHashMap<>();
+        /** When set, payments refuses a proxy or QR order with this code, as the real gateway answers a 422 (the order does not exist). */
+        volatile String refuseCreateWith;
 
         @Override
         public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
             created.putIfAbsent(o.paymentId(), o);
+            if (refuseCreateWith != null && o.proxyLookupId() != null) {
+                calls.add("createOrderRefused");
+                return new OrdersV2Gateway.Order(o.paymentId(), "REFUSED", false, null, null, refuseCreateWith, refuseCreateWith, null, null);
+            }
             return super.create(tenantId, key, o);
         }
     }
@@ -102,6 +125,7 @@ class OtherBankPaymentFlowTest {
     void reset() {
         downstream.reset();
         downstream.created.clear();
+        downstream.refuseCreateWith = null;
         processes = new PaymentProcessDrain(cases, engine, json);
     }
 
@@ -179,6 +203,52 @@ class OtherBankPaymentFlowTest {
         assertThat(downstream.created.get(plain).payeeId()).isNull();
     }
 
+    private static String toProxy(long minor, String qrPayload) {
+        return "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\","
+                + (qrPayload == null ? "" : "\"qrPayload\":\"" + qrPayload + "\",")
+                + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":" + minor + "},\"remittanceInformation\":{\"unstructured\":\"Lunch\"}}";
+    }
+
+    /** #437: Satish pays a PayNow mobile number he checked, and a scanned SGQR. Payments gets the lookup (and the payload), never an account. */
+    @Test
+    void satishPaysAPayNowProxyAndAScannedQrByTheirLookups() throws Exception {
+        String qr = "00020101021226370009SG.PAYNOW0101021320191234K5802SG5909ROHAN SHOP6304ABCD";
+        String proxyId = paymentId(start("k-proxy", toProxy(2_500, null)));
+        JsonNode proxyDone = awaitFinished(proxyId);
+        assertThat(proxyDone.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(proxyDone.get("paymentType").asString()).isEqualTo("SG_P2P");
+        OrdersV2Gateway.NewOrder proxyOrder = downstream.created.get(proxyId);
+        assertThat(proxyOrder.proxyLookupId()).isEqualTo("pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB");
+        assertThat(proxyOrder.qrPayload()).isNull();
+        assertThat(proxyOrder.creditorAccountNumber()).isNull();
+
+        String qrId = paymentId(start("k-qr", toProxy(1_250, qr)));
+        JsonNode qrDone = awaitFinished(qrId);
+        assertThat(qrDone.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.created.get(qrId).qrPayload()).isEqualTo(qr);
+        assertThat(qrDone.toString()).doesNotContain("ROHAN SHOP", qr);
+        assertThat(downstream.created.get(qrId).toString()).doesNotContain("ROHAN SHOP");
+        // An (#440): the payload is in no table of the schema (case, engine variables, jobs, history, vault) once payments has answered.
+        assertThat(tablesHolding("ROHAN SHOP")).isEmpty();
+        assertThat(tablesHolding("SG.PAYNOW0101021320191234")).isEmpty();
+        assertThat(downstream.calls).contains("confirmProxyLookup");
+        // The same key replays the same payment.
+        MvcResult replay = start("k-qr", toProxy(1_250, qr));
+        assertThat(json.readTree(replay.getResponse().getContentAsString()).get("paymentId").asString()).isEqualTo(qrId);
+        assertThat(replay.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
+    }
+
+    @Test
+    void aQrOrderPaymentsRefusesEndsRejectedWithItsCodeAndNothingIsHeld() throws Exception {
+        downstream.refuseCreateWith = "QR_AMOUNT_MISMATCH";
+        String id = paymentId(start("k-qr-mismatch", toProxy(900, "00020101021226370009SG.PAYNOW5909ROHAN SHOP6304ABCD")));
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("QR_AMOUNT_MISMATCH");
+        assertThat(downstream.calls).contains("createOrderRefused").doesNotContain("reserveLimit", "rejectOrder", "submitToHub");
+        assertThat(tablesHolding("ROHAN SHOP")).isEmpty();
+    }
+
     @Test
     void aRejectAtTheOtherBankEndsRejectedWithTheHubReasonAndReleasesTheLimit() throws Exception {
         downstream.hub = FakeDownstreams.Hub.REJECT_AC04;
@@ -238,12 +308,12 @@ class OtherBankPaymentFlowTest {
 
     @Test
     void aTypeThatIsNotConfiguredIsInactive() throws Exception {
-        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_P2P");
+        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_BILL");
         MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-p2p")
                         .contentType(MediaType.APPLICATION_JSON).content(p2p))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE")).andReturn();
         // The refusal does not echo what the caller sent as the type.
-        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_P2P");
+        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_BILL");
     }
 
     private static String toDbs(String accountNumber, String bankCode, String name, String remittance, String endToEndId) {

@@ -89,6 +89,8 @@ payment-process:
   payment-types:
     INTERNAL_TRANSFER: { method-kind: ON_US_ACCOUNT, creditor: OWN_ACCOUNT }
     SG_FAST_ACCOUNT: { method-kind: FAST_ACCOUNT, creditor: OTHER_BANK_ACCOUNT }
+    # PayNow proxy and SGQR (#437): paid by a confirmed name check; the method kind only routes the validation to the proxy check.
+    SG_P2P: { method-kind: PAYNOW_MOBILE, creditor: PROXY }
   stages:
     eligibility-enabled: ${STAGE_ELIGIBILITY_ENABLED:true}
     validation-enabled: ${STAGE_VALIDATION_ENABLED:true}
