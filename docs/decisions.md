@@ -88,7 +88,7 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 t
 | D-018 | Process service packaging | One process service per business area; for the MVP a single `payment-process` holds all payment families |
 | D-019 | Edge gateway | Spring Cloud Gateway as the HORUS product `platform/edge-gateway`, routes as Helm values |
 | D-020 | Sync and async between layers | Event-driven first: every state-changing command is asynchronous (`202` plus a status resource, outcome by events and push); synchronous only for queries and short interactive steps. Inverts the earlier rule, now T-07; T-08 retries stays |
-| D-021 | Token propagation | RFC 8693 token exchange at the BFF, cached per user and audience |
+| D-021 | Token propagation | RFC 8693 token exchange at the BFF, cached per user and audience. **Amended by D-100 (12 Dec 2026):** during M1 the exchange is used on the payment submission path only; reads keep the on-behalf headers until the follow-up (#456) moves them ([ADR-0011](adr/0011-token-exchange-on-payment-submit.md)) |
 | D-022 | System-to-System and upward calls | Downward calls only; sideways through events or the Process layer; System never calls up |
 | D-023 | Shared starter or templates | Templates plus small libraries plus `common-archrules` |
 | D-024 | Scaffold script by kind | A scaffold script takes a kind argument: `domain`, `process`, `bff`, `edge`, `adapter` |
@@ -286,6 +286,14 @@ Decided by the product owner on 12 Dec 2026.
 | Id | Topic | Decision |
 |---|---|---|
 | D-099 | Mask own-bank holder name on payee check (#370) | The own-bank name check endpoint returns a masked holder name, not the full name. Masking rule: retain the first word in full; every subsequent word becomes its first letter plus "***" (example: "Tan Wei Ming" → "Tan W*** M***"). Masking is performed server-side in the owning service (`payments` or `payment-hub-acl`), and the full name is never transmitted to the BFF or the app. Context: An (security) temporarily accepted the full name, tracked in #420 and the threat model; implementation is in progress under #420 |
+
+## Token exchange on payment submit (12 Dec 2026)
+
+Decided by the product owner on 12 Dec 2026 on #402 (option C of the decision brief).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-100 | Token exchange on payment submit only in M1 (#402) | Amends D-021. The payments BFF exchanges the logged-in customer's token (RFC 8693) for a short-lived token bound to the `payment-process` audience on the payment **submission** path only, and `payment-process` takes the customer and tenant from that verified token, not from `X-Customer-Id` or `X-Tenant-Id`. Async downstream work keeps the process's own service token. Reads (balances, payment status, payees) keep the on-behalf headers until after M1; moving them is a named follow-up (#456) that must be finished **before any bank pilot or customer demo outside HORUS**. Estimate about 1 AI-day on top of M1. Implementation issue: #455. See [ADR-0011](adr/0011-token-exchange-on-payment-submit.md) |
 
 ## Parked
 
