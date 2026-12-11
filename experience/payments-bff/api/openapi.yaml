@@ -74,7 +74,7 @@ paths:
                 summary: Satish pays SGD 120.00 to an account at DBS
                 value:
                   type: SG_FAST_ACCOUNT
-                  fromAccountId: acc_01JZ0000000000000000000001
+                  fromAccountId: 100-200001-1
                   creditorAccount:
                     accountNumber: '0123456789'
                     bankCode: DBSSSGSG
@@ -515,7 +515,7 @@ paths:
                   binding:
                     proxyType: MOBILE
                     proxyValue: '+6591234567'
-                    accountId: acc_01JZ0000000000000000000002
+                    accountId: 100-200001-1
               satishSignsRent:
                 summary: Satish signs his SGD 100 rent payment to DBS
                 value:
