@@ -279,13 +279,21 @@ Taken by Kiến (program architect) inside existing product owner decisions; no 
 |---|---|---|
 | D-098 | Customer balances without the ledger (#403) | `payments` exposes a read-only `POST /api/v1/accounts/balances:query` (payments contract 0.5.0, additive): at most 50 core account ids and a `customerId`, tenant from the token, scope `svc:payments.balances.read` held by `customer-bff-svc` only. It reads each account from the core through `core-acl` on every call, answers only the accounts the core says the customer owns, and stores no balance, so D-080 stands. A down core is `503 CORE_UNAVAILABLE`, never a stale balance. `customer-bff` takes the account list from the `customer` relationships (`GET /api/v1/parties/{partyId}/account-relationships`, customer contract 0.2.0, additive) and drops `LEDGER_URL`; the compose demo runs without `ledger`. Amends the `customer-bff` row of the [service catalogue](architecture/service-catalogue.md) and the T-01 note in [api-design-principles.md](architecture/api-design-principles.md): `payments` serves the balance reads a BFF needs, and `core-acl` keeps one caller. Option 2 (a second `core-acl` caller) is rejected |
 
+## Own-bank name check masking (12 Dec 2026)
+
+Decided by the product owner on 12 Dec 2026.
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-099 | Mask own-bank holder name on payee check (#370) | The own-bank name check endpoint returns a masked holder name, not the full name. Masking rule: retain the first word in full; every subsequent word becomes its first letter plus "***" (example: "Tan Wei Ming" → "Tan W*** M***"). Masking is performed server-side in the owning service (`payments` or `payment-hub-acl`), and the full name is never transmitted to the BFF or the app. Context: An (security) temporarily accepted the full name, tracked in #420 and the threat model; implementation is in progress under #420 |
+
 ## Token exchange on payment submit (12 Dec 2026)
 
 Decided by the product owner on 12 Dec 2026 on #402 (option C of the decision brief).
 
 | Id | Topic | Decision |
 |---|---|---|
-| D-100 | Token exchange on payment submit only in M1 (#402) | Amends D-021. The payments BFF exchanges the logged-in customer's token (RFC 8693) for a short-lived token bound to the `payment-process` audience on the payment **submission** path only, and `payment-process` takes the customer and tenant from that verified token, not from `X-Customer-Id` or `X-Tenant-Id`. Async downstream work keeps the process's own service token. Reads (balances, payment status, payees) keep the on-behalf headers until after M1; moving them is a named follow-up (#456) that must be finished **before any bank pilot or customer demo outside HORUS**. Estimate about 1 AI-day on top of M1. See [ADR-0011](adr/0011-token-exchange-on-payment-submit.md) |
+| D-100 | Token exchange on payment submit only in M1 (#402) | Amends D-021. The payments BFF exchanges the logged-in customer's token (RFC 8693) for a short-lived token bound to the `payment-process` audience on the payment **submission** path only, and `payment-process` takes the customer and tenant from that verified token, not from `X-Customer-Id` or `X-Tenant-Id`. Async downstream work keeps the process's own service token. Reads (balances, payment status, payees) keep the on-behalf headers until after M1; moving them is a named follow-up (#456) that must be finished **before any bank pilot or customer demo outside HORUS**. Estimate about 1 AI-day on top of M1. Implementation issue: #455. See [ADR-0011](adr/0011-token-exchange-on-payment-submit.md) |
 
 ## Parked
 
