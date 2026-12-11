@@ -54,7 +54,7 @@ export interface paths {
         };
         /**
          * Home screen data
-         * @description The display name and every account with its balance, in one call. Balances are read from the bank core through the ledger on every call, so they match the core.
+         * @description The display name and every account with its balance, in one call. Balances are read from the bank core through payments on every call, so they match the core.
          */
         get: operations["getHome"];
         put?: never;
@@ -74,7 +74,7 @@ export interface paths {
         };
         /**
          * List the customer's accounts with balances
-         * @description Accounts of the signed-in customer. `balance` is the ledger balance at the core; `availableBalance` is the balance less holds.
+         * @description Accounts of the signed-in customer. `balance` is the booked balance at the core; `availableBalance` is the balance less holds.
          */
         get: operations["listAccounts"];
         put?: never;
@@ -94,7 +94,7 @@ export interface components {
             password: string;
         };
         Session: {
-            /** @example Alice Tan */
+            /** @example Satish */
             displayName: string;
         };
         Account: {
