@@ -24,6 +24,18 @@ const BANKS = [
   { bankCode: 'OCBCSGSG', bankName: 'OCBC Bank', bic: 'OCBCSGSG', accountFormatRegex: '^[0-9]{10,12}$', minLength: 10, maxLength: 12, active: true },
   { bankCode: 'HORUSSGSG', bankName: 'Horus Digital Bank', bic: 'HORUSSGSG', accountFormatRegex: '^(acc_[0-9A-Z]{26}|[0-9]{10,14}|[0-9]{3}-[0-9]{6}-[0-9])$', minLength: 10, maxLength: 30, active: true },
 ];
+// PayNow and QR (#297 part 2). The stand-in answers like payments-bff: masked names, opaque lookup ids, no account data.
+const PROXIES = {
+  PAYNOW_MOBILE: { '+6587654321': ['LIM S** H**', '+65 ****4321'], '+6591111111': ['TAN A** B**', '+65 ****1111'] },
+  PAYNOW_NRIC: { S1234567D: ['BEN L*M', 'S****567D'] },
+  PAYNOW_UEN: { '201912345K': ['MERLION CAFE PTE LTD', '2019****5K'] },
+};
+const QRS = {
+  'QR-SHOP': { merchantName: 'Kopi Corner', amount: sgd(450), reference: 'INV-1001', amountEditable: false },
+  'QR-OPEN': { merchantName: 'Ben Lim', amountEditable: true },
+};
+const lookups = new Map();
+let registrations = [];
 const HOLDERS = { 1003000015: 'Rohan Nair' };
 let payees = [];
 const challenges = new Map();
@@ -42,8 +54,11 @@ function reset() {
   usedToday = 0;
   payees = [
     { payeeId: 'pye_01', name: 'Landlord', accountId: '0123456789', bankCode: 'DBSSSGSG', thirdParty: true, addedAt: '2026-12-01T09:00:00Z', newPayee: false },
+    { payeeId: 'pye_03', name: 'Ben Lim', proxyType: 'MOBILE', proxyValue: '+6587654321', thirdParty: true, addedAt: '2026-12-02T09:00:00Z', newPayee: false },
     { payeeId: 'pye_02', name: 'Siti Rahman', accountId: '1234567890', bankCode: 'OCBCSGSG', thirdParty: true, addedAt: '2026-12-10T09:00:00Z', newPayee: true },
   ];
+  lookups.clear();
+  registrations = [];
   challenges.clear();
   tokens.clear();
   stepUpPaid.clear();
@@ -73,7 +88,9 @@ function push(p) {
 }
 
 function finishFast(p) {
+  if (p.alreadyConfirmed) { Object.assign(p, { status: 'REJECTED', reasonCode: 'PROXY_LOOKUP_ALREADY_CONFIRMED', reasonMessage: 'Lookup already confirmed.' }); return push(p); }
   const from = accounts.find((a) => a.accountId === p.fromAccountId);
+  if (p.lookup?.mismatch) { Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' }); return push(p); }
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
@@ -124,7 +141,10 @@ createServer(async (req, res) => {
     if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' });
     const paymentId = `pmt_${ulid()}`;
     keys.set(key, paymentId);
-    const fast = b.type === 'SG_FAST_ACCOUNT';
+    const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR';
+    const lk = proxied ? lookups.get(b.lookupId) : null;
+    if (proxied && !lk) { keys.delete(key); return problem(res, 409, 'PROXY_LOOKUP_EXPIRED', 'Lookup expired'); }
+    const fast = b.type === 'SG_FAST_ACCOUNT' || proxied;
     const p = { paymentId, status: 'PENDING', type: b.type ?? 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString() };
     payments.set(paymentId, p);
     if (fast) {
@@ -132,6 +152,9 @@ createServer(async (req, res) => {
       const payee = payees.find((x) => x.payeeId === b.payeeId);
       const needs = payee ? payee.newPayee : b.amount.amountMinor >= 100000;
       p.creditor = b.creditorAccount;
+      p.lookup = lk;
+      // Like payment-process: the pay confirms the lookup; a lookup that is already confirmed ends the payment REJECTED.
+      if (lk) { p.alreadyConfirmed = lk.confirmed === true; lk.confirmed = true; lk.status = 'CONFIRMED'; }
       p.payeeId = b.payeeId;
       setTimeout(() => {
         if (needs) { p.status = 'PENDING_AUTH'; push(p); return; }
@@ -172,6 +195,46 @@ createServer(async (req, res) => {
     const name = HOLDERS[n];
     return name ? json(res, 200, { accountNumber: n, holderName: name }, { 'Cache-Control': 'no-store' }) : problem(res, 422, 'ACCOUNT_NAME_UNAVAILABLE', 'Unavailable');
   }
+  if (req.method === 'POST' && path === '/v1/payments/proxy-lookups') {
+    const b = await body(req);
+    const v = b.value;
+    if (b.method === 'SGQR') {
+      const code = String(b.qrPayload ?? '');
+      if (code === 'QR-TYPE') return problem(res, 422, 'QR_PROXY_TYPE_UNSUPPORTED', 'Unsupported');
+      if (code === 'QR-OLD') return problem(res, 422, 'QR_EXPIRED', 'Expired');
+      const qr = QRS[code];
+      if (!qr) return problem(res, 422, 'QR_PAYLOAD_INVALID', 'Invalid');
+      const l = { lookupId: `pxl_${ulid()}`, method: 'SGQR', proxyType: 'UEN', proxyValueMasked: '2019****5K', payeeNameMasked: qr.merchantName, onUs: false, status: 'PENDING', qr: { resolvedMethod: 'PAYNOW_UEN', ...qr }, expiresAt: new Date(Date.now() + 900000).toISOString(), createdAt: new Date().toISOString() };
+      lookups.set(l.lookupId, l);
+      return json(res, 200, l);
+    }
+    if (v === '+6590000001') return problem(res, 504, 'NAME_CHECK_TIMEOUT', 'Timeout');
+    if (v === '+6590000002') return problem(res, 429, 'RATE_LIMITED', 'Too many', { 'Retry-After': '30' });
+    const hit = PROXIES[b.method]?.[v];
+    if (!hit) return problem(res, 422, 'PROXY_NOT_FOUND', 'Not found');
+    const l = { lookupId: `pxl_${ulid()}`, method: b.method, proxyType: b.method.replace('PAYNOW_', ''), proxyValueMasked: hit[1], payeeNameMasked: hit[0], onUs: false, status: 'PENDING', mismatch: v === '+6591111111', expiresAt: new Date(Date.now() + 900000).toISOString(), createdAt: new Date().toISOString() };
+    lookups.set(l.lookupId, l);
+    return json(res, 200, l);
+  }
+  if (path === '/v1/payments/proxy-registrations' && req.method === 'GET') return json(res, 200, { registrations });
+  if (path === '/v1/payments/proxy-registrations' && req.method === 'POST') {
+    const b = await body(req);
+    if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+    tokens.delete(b.stepUpToken);
+    if (b.proxyValue === '+6590000009') return problem(res, 409, 'PROXY_REGISTERED_AT_OTHER_BANK', 'Elsewhere');
+    if (registrations.some((r) => r.proxyValue === b.proxyValue)) return problem(res, 409, 'PROXY_ALREADY_REGISTERED', 'Registered');
+    const reg = { registrationId: `ppr_${ulid()}`, proxyType: b.proxyType, proxyValue: b.proxyValue, maskedProxy: `****${b.proxyValue.slice(-4)}`, accountId: b.accountId, maskedName: 'S***** K****', registeredAt: new Date().toISOString() };
+    registrations.push(reg);
+    const { proxyValue: _v, ...shown } = reg;
+    return json(res, 200, shown);
+  }
+  const rm = path.match(/^\/v1\/payments\/proxy-registrations\/(ppr_\w+)$/);
+  if (rm && req.method === 'DELETE') {
+    if (!registrations.some((r) => r.registrationId === rm[1])) return problem(res, 404, 'PROXY_REGISTRATION_NOT_FOUND', 'Not found');
+    registrations = registrations.filter((r) => r.registrationId !== rm[1]);
+    res.writeHead(204);
+    return res.end();
+  }
   if (path === '/v1/payments/payees' && req.method === 'GET') return json(res, 200, { data: payees });
   const guard = () => {
     const tok = req.headers['x-step-up-token'];
@@ -183,8 +246,8 @@ createServer(async (req, res) => {
   if (path === '/v1/payments/payees' && req.method === 'POST') {
     const b = await body(req);
     if (!guard()) return;
-    if (payees.some((x) => x.accountId === b.accountNumber && x.bankCode === b.bankCode)) return problem(res, 409, 'PAYEE_EXISTS', 'Exists');
-    const payee = { payeeId: `pye_${ulid()}`, name: b.name, accountId: b.accountNumber, bankCode: b.bankCode, thirdParty: true, addedAt: new Date().toISOString(), newPayee: true };
+    if (payees.some((x) => (b.proxyValue ? x.proxyValue === b.proxyValue : x.accountId === b.accountNumber && x.bankCode === b.bankCode))) return problem(res, 409, 'PAYEE_EXISTS', 'Exists');
+    const payee = { payeeId: `pye_${ulid()}`, name: b.name, accountId: b.accountNumber, bankCode: b.bankCode, proxyType: b.proxyType, proxyValue: b.proxyValue, thirdParty: true, addedAt: new Date().toISOString(), newPayee: true };
     payees.push(payee);
     return json(res, 201, payee);
   }

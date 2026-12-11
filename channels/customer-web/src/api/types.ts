@@ -43,3 +43,7 @@ export type Payee = P['schemas']['Payee'];
 export type Participant = P['schemas']['Participant'];
 export type StepUpChallenge = P['schemas']['StepUpChallenge'];
 export type StepUpVerified = P['schemas']['StepUpVerified'];
+export type ProxyLookup = P['schemas']['ProxyLookup'];
+export type ProxyRegistration = P['schemas']['ProxyRegistration'];
+export type ProxyRegistrationRequest = P['schemas']['ProxyRegistrationRequest'];
+export type AddPayeeRequest = P['schemas']['AddPayeeRequest'];

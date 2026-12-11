@@ -52,7 +52,9 @@ test('journey: sign in, home, Pay hub', async ({ page }) => {
   await page.getByRole('navigation', { name: 'Main' }).waitFor();
   await snap(page, 'journey-02-home');
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
-  await expect(page.getByText('PayNow')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^PayNow/ })).toBeEnabled();
+  await expect(page.getByText('Coming soon')).toBeVisible();
+  await expect(page.locator('.chip')).toHaveCount(0);
   await snap(page, 'pay-00-hub');
 });
 
@@ -73,12 +75,17 @@ test('pay an account at another bank: the name is typed, the result is pushed', 
   await page.getByLabel('Name on the account').fill('Lim Mei Ling');
   await page.getByRole('button', { name: 'Continue' }).click();
   await type(page, '1250.5');
+  await expect(page.getByRole('status', { name: 'Amount 1250.5' })).toContainText('1,250.50');
   await snap(page, 'acct-03-amount');
   await page.getByRole('button', { name: 'Review' }).click();
   await expect(page.getByText('S$1,250.50').first()).toBeVisible();
   await expect(page.getByText('••• 7890')).toBeVisible();
   await expect(page.getByText('1234567890')).toHaveCount(0);
   await snap(page, 'acct-04-review');
+  await page.getByRole('button', { name: /Pay from: Everyday/ }).click();
+  await snap(page, 'acct-04b-source-picker');
+  await page.getByRole('button', { name: /Savings/ }).click();
+  await expect(page.getByRole('button', { name: /Pay from: Savings/ })).toBeVisible();
   // S$1,250.50 is large: the stand-in asks for confirmation, as a server rule would.
   await page.getByRole('button', { name: 'Send S$1,250.50' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
@@ -86,7 +93,14 @@ test('pay an account at another bank: the name is typed, the result is pushed', 
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Lim Mei Ling').first()).toBeVisible();
+  await expect(page.getByText(/^Sent at /)).toBeVisible();
   await snap(page, 'acct-05-sent');
+  await page.getByRole('button', { name: 'Save Lim Mei Ling as a payee' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.getByText('Saved to payees')).toBeVisible();
+  await snap(page, 'acct-05b-payee-saved');
 });
 
 test('pay an account at another bank without step-up', async ({ page }) => {
@@ -121,6 +135,7 @@ test('the other bank says the name does not match', async ({ page }) => {
   await payDbs(page, '8888888888', '40');
   await expect(page.getByRole('heading', { name: 'The name does not match' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Nothing left your account. Check with the person you are paying.')).toBeVisible();
+  await expect(page.getByText('You entered Lim Mei Ling.')).toBeVisible();
   await snap(page, 'acct-09-name-mismatch');
   await page.getByRole('button', { name: 'Start again' }).click();
   await expect(page.getByLabel('Account number')).toBeVisible();
@@ -160,7 +175,7 @@ test('name check states: not found, timed out, unavailable, too many', async ({ 
   await check('1003999999');
   await expect(page.getByRole('heading', { name: 'We could not find that account' })).toBeVisible();
   await snap(page, 'acct-07-name-not-found');
-  await page.getByRole('button', { name: 'Account number' }).click();
+  await page.getByRole('button', { name: 'Change the number' }).click();
   await check('1003000024');
   await expect(page.getByRole('heading', { name: 'We could not check the name' })).toBeVisible();
   await expect(page.getByText('Nothing was sent. Try again in a moment.')).toBeVisible();
@@ -188,6 +203,7 @@ test('Confirm it’s you: wrong code, too many tries, then the right code', asyn
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Confirm to continue with your payment of S$2,000.00 to Lim Mei Ling.')).toBeVisible();
   await snap(page, 'stepup-01-confirm');
+  await expect(page.getByText('Enter the code we sent to your phone.')).toBeVisible();
   await page.getByLabel('Code').fill('111111');
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByText('That did not match')).toBeVisible();

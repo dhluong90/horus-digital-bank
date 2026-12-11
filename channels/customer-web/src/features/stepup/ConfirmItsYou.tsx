@@ -150,8 +150,11 @@ export function ConfirmItsYou({ action, binding, what, onToken, onCancel }: Prop
                 {t('stepup.code')}
               </label>
               <div className="field">
-                <input id="stepup-code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+                <input id="stepup-code" inputMode="numeric" autoComplete="one-time-code" aria-describedby="stepup-code-hint" value={code} onChange={(e) => setCode(e.target.value)} />
               </div>
+              <p id="stepup-code-hint" className="hint">
+                {t('stepup.codeHint')}
+              </p>
               <button type="submit" className="btn primary codebtn" disabled={busy || blocked || code.trim() === ''}>
                 {phase === 'working' ? t('stepup.working') : t('stepup.codeSend')}
               </button>

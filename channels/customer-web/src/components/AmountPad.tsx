@@ -12,6 +12,12 @@ export function groupTyped(text: string): string {
   return frac === undefined ? grouped : `${grouped}.${frac}`;
 }
 
+/** Zeros that complete the cents while typing ("1,250.5" reads "1,250.50"); shown muted, never part of the typed text. */
+export function decimalPadding(text: string, currency: string): string {
+  const frac = text.split('.')[1];
+  return frac === undefined ? '' : '0'.repeat(Math.max(0, exponentOf(currency) - frac.length));
+}
+
 /** The typed amount and the keypad. The text is digits only; the parent turns it into minor units. */
 export function AmountPad({ text, currency, onChange }: { text: string; currency: string; onChange: (next: string) => void }) {
   const decimals = exponentOf(currency) > 0;
@@ -28,7 +34,14 @@ export function AmountPad({ text, currency, onChange }: { text: string; currency
     <>
       <div className="amount disp" role="status" aria-label={`${t('transfer.amount')} ${text || '0'}`}>
         <small>{symbol}</small>
-        {text ? <span>{groupTyped(text)}</span> : <span className="zero">0</span>}
+        {text ? (
+          <span>
+            {groupTyped(text)}
+            <span className="padzero">{decimalPadding(text, currency)}</span>
+          </span>
+        ) : (
+          <span className="zero">0</span>
+        )}
         <span className="caret" aria-hidden="true" />
       </div>
       <div className="keypad" role="group" aria-label={t('transfer.amount')}>

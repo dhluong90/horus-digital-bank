@@ -4,6 +4,8 @@ import { Icon, type IconName } from './Icon';
 interface Props {
   title: string;
   body: string;
+  /** One more plain line under the explanation, for example the name the customer entered. */
+  detail?: string | undefined;
   /** Grey for waits and outages, red when something must change. */
   tone: 'wait' | 'error';
   primary: { label: string; onClick: () => void; disabled?: boolean };
@@ -13,7 +15,7 @@ interface Props {
 }
 
 /** An end state: what happened to the money first, then one next step. */
-export function NoticeView({ title, body, tone, primary, secondary, onBack, icon }: Props) {
+export function NoticeView({ title, body, detail, tone, primary, secondary, onBack, icon }: Props) {
   return (
     <div className="view">
       {onBack ? <AppBar title="" onBack={onBack} /> : null}
@@ -24,6 +26,7 @@ export function NoticeView({ title, body, tone, primary, secondary, onBack, icon
           </div>
           <h2>{title}</h2>
           <p>{body}</p>
+          {detail ? <p className="detail">{detail}</p> : null}
         </div>
       </div>
       <Dock>

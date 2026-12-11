@@ -161,11 +161,9 @@ function Detail(props: { payee: Payee; subtitle: string; onBack: () => void; onP
         </div>
       </div>
       <Dock>
-        {payee.proxyType ? null : (
-          <button type="button" className="btn primary" onClick={props.onPay}>
-            {t('payees.pay')}
-          </button>
-        )}
+        <button type="button" className="btn primary" onClick={props.onPay}>
+          {t('payees.pay')}
+        </button>
         <button type="button" className="btn outline" onClick={props.onRename}>
           {t('payees.rename')}
         </button>
