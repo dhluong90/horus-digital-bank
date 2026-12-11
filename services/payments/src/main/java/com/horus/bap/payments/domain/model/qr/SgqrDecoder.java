@@ -3,6 +3,9 @@ package com.horus.bap.payments.domain.model.qr;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.domain.model.qr.QrPayloadInvalid.Reason;
 import java.math.BigDecimal;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.nio.charset.StandardCharsets;
 import java.util.Currency;
 import java.util.LinkedHashMap;
@@ -52,6 +55,7 @@ public final class SgqrDecoder {
         String proxyType = DecodedQr.UNSUPPORTED;
         String proxyValue = null;
         boolean editable = true;
+        LocalDate expiry = null;
         for (int tag = 26; tag <= 51; tag++) {
             String template = top.get(String.format("%02d", tag));
             if (template == null) {
@@ -66,6 +70,7 @@ public final class SgqrDecoder {
                     proxyValue = value;
                 }
                 editable = !"0".equals(account.get("03"));
+                expiry = expiry(account.get("04"));
                 break;
             }
         }
@@ -78,7 +83,22 @@ public final class SgqrDecoder {
             Map<String, String> extra = parse(top.get("62"));
             reference = extra.getOrDefault("01", extra.get("05"));
         }
-        return new DecodedQr(proxyType, proxyValue, top.get("59"), amount, reference, amount == null || editable);
+        return new DecodedQr(proxyType, proxyValue, top.get("59"), amount, reference, amount == null || editable, expiry);
+    }
+
+    /** The PayNow expiry date: exactly eight digits, a real calendar date. */
+    private static LocalDate expiry(String text) {
+        if (text == null) {
+            return null;
+        }
+        if (text.length() != 8 || !digits(text)) {
+            throw new QrPayloadInvalid(Reason.FORMAT);
+        }
+        try {
+            return LocalDate.parse(text, DateTimeFormatter.BASIC_ISO_DATE);
+        } catch (DateTimeException e) {
+            throw new QrPayloadInvalid(Reason.FORMAT);
+        }
     }
 
     private static void checkCrc(String payload) {

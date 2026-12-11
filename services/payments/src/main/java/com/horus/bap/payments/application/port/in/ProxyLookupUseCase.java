@@ -1,6 +1,7 @@
 package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.payments.domain.model.ProxyLookup;
+import com.horus.bap.payments.domain.model.QrFacts;
 import java.time.Instant;
 
 /** Store and confirm PayNow proxy lookups (W12). */
@@ -18,8 +19,15 @@ public interface ProxyLookupUseCase {
         String payeeNameMasked,
         boolean onUs,
         Instant expiresAt,
-        String hubLookupId
+        String hubLookupId,
+        QrFacts qr
     ) {
+        public Create(String tenantId, String lookupId, String partyId, String method, String proxyType, String proxyValue,
+                      String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, Instant expiresAt,
+                      String hubLookupId) {
+            this(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs,
+                expiresAt, hubLookupId, null);
+        }
     }
 
     /** The destination the hub resolved for a resolve-mode lookup; kept in {@code payments}, never returned as such (#292). */
@@ -63,4 +71,29 @@ public interface ProxyLookupUseCase {
      * @throws com.horus.bap.payments.application.service.ProxyLookupRateLimited the hub's own limit was reached
      */
     Resolution resolve(String tenantId, String method, String value);
+
+    /** A resolved SGQR: the proxy lookup of its payload and what the QR fixed (#293). */
+    record QrResolution(Resolution resolution, QrFacts qr, String proxyValue) {
+    }
+
+    /**
+     * Decodes an SGQR payload and resolves the proxy in it through the method that the QR method's {@code resolveWith} map names for
+     * the proxy type found (#293). Spend the budget first. The merchant name, amount and reference of the QR are kept as facts, never
+     * as a name check: the registered name comes from the hub.
+     *
+     * @throws com.horus.bap.payments.domain.model.qr.QrPayloadInvalid                            the payload does not decode
+     * @throws com.horus.bap.payments.application.service.PaymentMethodUnknown                   the method is not a QR method
+     * @throws com.horus.bap.payments.application.service.QrProxyTypeUnsupported                 the proxy type has no entry in {@code resolveWith}
+     * @throws com.horus.bap.payments.application.service.QrExpired                              the QR's expiry date has passed
+     * @throws com.horus.bap.payments.application.service.ProxyNotFound                          as for {@link #resolve}
+     */
+    QrResolution resolveQr(String tenantId, String method, String payload);
+
+    /**
+     * Whether an order's {@code qrPayload} is the one the lookup was made from: it decodes to the same proxy, merchant name, amount
+     * and reference the lookup kept (#293). A lookup that did not come from a QR never matches.
+     *
+     * @throws com.horus.bap.payments.domain.model.qr.QrPayloadInvalid the payload does not decode
+     */
+    boolean qrMatches(ProxyLookup lookup, String payload);
 }

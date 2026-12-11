@@ -381,6 +381,7 @@ paths:
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
+      - QR_EXPIRED
       - QR_AMOUNT_MISMATCH
       - QR_REFERENCE_MISMATCH
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
@@ -1611,7 +1612,8 @@ paths:
         more than 86400 seconds). Record mode stores a lookup the caller already resolved and also needs the scope `payments:proxy-record`
         (`403` without it). An unknown method answers `422 PAYMENT_METHOD_UNKNOWN`, a payload that does not decode
         `422 QR_PAYLOAD_INVALID`, a payload that decodes but carries a proxy type the method's `resolveWith` map has no entry for
-        `422 QR_PROXY_TYPE_UNSUPPORTED`, a proxy the directory does not know, or knows but cannot name-check, `422 PROXY_NOT_FOUND` (the two
+        `422 QR_PROXY_TYPE_UNSUPPORTED`, a QR whose expiry date (PayNow template tag 04, a calendar date in the bank's time zone) has passed
+        `422 QR_EXPIRED` (checked before any directory lookup), a proxy the directory does not know, or knows but cannot name-check, `422 PROXY_NOT_FOUND` (the two
         are indistinguishable to the caller). Lookups are rate-limited per `partyId` against enumeration: `429 PROXY_LOOKUP_RATE_LIMITED` with
         `Retry-After`. Problem `detail` and `violations`, logs and events never echo `value`, `qrPayload`, a decoded merchant name or a payee
         name; `QR_PAYLOAD_INVALID` gives only one of the reasons `FORMAT`, `CRC` or `LENGTH`, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the
@@ -1664,6 +1666,7 @@ paths:
       - PAYMENT_METHOD_UNKNOWN
       - QR_PAYLOAD_INVALID
       - QR_PROXY_TYPE_UNSUPPORTED
+      - QR_EXPIRED
       - PROXY_NOT_FOUND
       - PROXY_LOOKUP_RATE_LIMITED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
@@ -2864,6 +2867,7 @@ components:
       required:
       - resolvedMethod
       - amountEditable
+      - amountFixed
       properties:
         resolvedMethod:
           $ref: '#/components/schemas/PaymentMethodCode'
@@ -2880,7 +2884,10 @@ components:
         amountEditable:
           type: boolean
           const: false
-          description: Always false when `amount` is present; the client shows the amount read-only.
+          description: Always false; kept for compatibility. Whether the QR fixes an amount is `amountFixed`.
+        amountFixed:
+          type: boolean
+          description: True when `amount` is present (the client shows it read-only and the order must carry it); false when the QR leaves the amount to the customer.
     AccountFacts:
       type: object
       required:

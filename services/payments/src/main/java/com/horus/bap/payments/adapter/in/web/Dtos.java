@@ -164,13 +164,23 @@ final class Dtos {
      */
     record ProxyLookupDto(String lookupId, String partyId, String method, String proxyType, String proxyValue,
                           String bankCode, String accountNumber, String payeeNameMasked,
-                          boolean onUs, String status, Instant expiresAt, Instant createdAt, Instant confirmedAt) {
+                          boolean onUs, String status, Instant expiresAt, Instant createdAt, Instant confirmedAt,
+                          QrDetailsDto qr) {
         static ProxyLookupDto of(ProxyLookup l) {
             boolean resolved = !l.isRecordMode();
             return new ProxyLookupDto(
                 l.lookupId(), l.partyId(), l.method(), l.proxyType(), resolved ? l.maskedProxyValue() : l.proxyValue(),
                 resolved ? null : l.bankCode(), resolved ? null : l.accountNumber(), l.payeeNameMasked(),
-                l.onUs(), l.status().name(), l.expiresAt(), l.createdAt(), l.confirmedAt());
+                l.onUs(), l.status().name(), l.expiresAt(), l.createdAt(), l.confirmedAt(), QrDetailsDto.of(l.qr()));
+        }
+    }
+
+    /** What a scanned QR fixed (#293); the merchant name is a display fact, never a name check. */
+    record QrDetailsDto(String resolvedMethod, String merchantName, MoneyDto amount, String reference, boolean amountEditable,
+                        boolean amountFixed) {
+        static QrDetailsDto of(com.horus.bap.payments.domain.model.QrFacts q) {
+            return q == null ? null : new QrDetailsDto(q.resolvedMethod(), q.merchantName(),
+                q.amount() == null ? null : MoneyDto.of(q.amount()), q.reference(), false, q.amount() != null);
         }
     }
 

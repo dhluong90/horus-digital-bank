@@ -24,8 +24,17 @@ public record ProxyLookup(
     Instant expiresAt,
     Instant createdAt,
     Instant confirmedAt,
-    String hubLookupId
+    String hubLookupId,
+    QrFacts qr
 ) {
+
+    /** A lookup that did not come from a QR payload. */
+    public ProxyLookup(String tenantId, String lookupId, String partyId, String method, String proxyType, String proxyValue,
+                       String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, ProxyLookupStatus status,
+                       Instant expiresAt, Instant createdAt, Instant confirmedAt, String hubLookupId) {
+        this(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs, status,
+            expiresAt, createdAt, confirmedAt, hubLookupId, null);
+    }
 
     public ProxyLookup {
         if (tenantId == null || tenantId.isBlank()) {
@@ -69,6 +78,26 @@ public record ProxyLookup(
         Instant now,
         String hubLookupId
     ) {
+        return create(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs,
+            expiresAt, now, hubLookupId, null);
+    }
+
+    public static ProxyLookup create(
+        String tenantId,
+        String lookupId,
+        String partyId,
+        String method,
+        String proxyType,
+        String proxyValue,
+        String bankCode,
+        String accountNumber,
+        String payeeNameMasked,
+        boolean onUs,
+        Instant expiresAt,
+        Instant now,
+        String hubLookupId,
+        QrFacts qr
+    ) {
         if (!expiresAt.isAfter(now)) {
             throw new IllegalArgumentException("expiresAt must be in the future");
         }
@@ -87,7 +116,8 @@ public record ProxyLookup(
             expiresAt,
             now,
             null,
-            blankToNull(hubLookupId)
+            blankToNull(hubLookupId),
+            qr
         );
     }
 
@@ -144,7 +174,7 @@ public record ProxyLookup(
             ? this
             : new ProxyLookup(
                 tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber,
-                payeeNameMasked, onUs, effective, expiresAt, createdAt, confirmedAt, hubLookupId
+                payeeNameMasked, onUs, effective, expiresAt, createdAt, confirmedAt, hubLookupId, qr
             );
     }
 
@@ -157,7 +187,7 @@ public record ProxyLookup(
         }
         return new ProxyLookup(
             tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber,
-            payeeNameMasked, onUs, ProxyLookupStatus.CONFIRMED, expiresAt, createdAt, now, hubLookupId
+            payeeNameMasked, onUs, ProxyLookupStatus.CONFIRMED, expiresAt, createdAt, now, hubLookupId, qr
         );
     }
 
