@@ -86,7 +86,7 @@ class OrderEventCorrelatorTest {
     void theV2FailedEventKeepsTheCanonicalNameMismatchNotTheIsoCode() {
         List<String> calls = new ArrayList<>();
         ProcessMessageCorrelator port = (tenantId, messageName, key, vars, idem) -> {
-            calls.add(vars.get("status") + "|" + vars.get("reasonCode"));
+            calls.add(vars.get("status") + "|" + vars.get("reasonCode") + "|" + vars.get("isoReasonCode"));
             return CorrelationOutcome.DELIVERED;
         };
         OrderEventCorrelator correlator = new OrderEventCorrelator(
@@ -98,7 +98,7 @@ class OrderEventCorrelatorTest {
                 "data":{"paymentId":"pmt_10","status":"FAILED","reasonCode":"NAME_MISMATCH","isoReasonCode":"BE01"}}
                 """.formatted(OrderEventCorrelator.FAILED_V2_EVENT_TYPE));
 
-        assertThat(calls).containsExactly("FAILED|NAME_MISMATCH");
+        assertThat(calls).containsExactly("FAILED|NAME_MISMATCH|BE01");
     }
 
     @Test
