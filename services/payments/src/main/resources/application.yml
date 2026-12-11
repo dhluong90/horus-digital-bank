@@ -64,7 +64,8 @@ payments:
     # submitted with. The hub has no on-us level: own and internal transfers go as INSTANT and the hub books them on-us.
     # signature-required-from (#381 S2): from this amount :authorise refuses an order without the customer's signed step-up.
     # It mirrors the amount thresholds of the pay-step-up rule set (process/payment-process rules/pay-step-up.yaml); below
-    # it, that rule set decides. Keep each value at or below the rule set's threshold for the type.
+    # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
+    # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
     payment-types:
       OWN_TRANSFER: { service-level: INSTANT }
       INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD" }

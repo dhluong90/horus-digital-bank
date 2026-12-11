@@ -49,19 +49,43 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      * @param serviceLevel          the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
      * @param active                false switches the type off (422 PAYMENT_TYPE_INACTIVE)
      * @param signatureRequiredFrom amount and currency, such as {@code 1000.00 SGD}, from which {@code :authorise} refuses an
-     *                              order without the customer's signed step-up (409 CONTROL_OUTCOME_MISSING); empty leaves the
+     *                              order without the customer's signed step-up (409 CONTROL_OUTCOME_MISSING); omitted leaves the
      *                              decision to the orchestrator's {@code pay-step-up} rule set. Keep it at or below the rule
      *                              set's amount threshold for the type.
      */
     public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
-                              @Pattern(regexp = "^$|^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") @DefaultValue("") String signatureRequiredFrom) {
+                              @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String signatureRequiredFrom) {
+
+        /**
+         * Startup guard: an omitted floor means none; a floor that is set must be a positive amount in a known currency, so a
+         * bad override stops the service instead of loosening the control.
+         */
+        public PaymentType {
+            if (signatureRequiredFrom != null) {
+                String[] parts = signatureRequiredFrom.trim().split(" ");
+                if (parts.length != 2) {
+                    throw new IllegalArgumentException("signature-required-from must be '<amount> <CCY>' or omitted, was '"
+                            + signatureRequiredFrom + "'");
+                }
+                Money floor;
+                try {
+                    floor = Money.of(parts[1], parts[0]);
+                } catch (RuntimeException e) {
+                    throw new IllegalArgumentException("signature-required-from '" + signatureRequiredFrom
+                            + "' has an unknown currency or amount", e);
+                }
+                if (floor.isNegative() || floor.isZero()) {
+                    throw new IllegalArgumentException("signature-required-from must be positive, was '" + signatureRequiredFrom + "'");
+                }
+            }
+        }
 
         /** The floor as money, or null when the type has none. */
         public Money signatureFloor() {
-            if (signatureRequiredFrom.isEmpty()) {
+            if (signatureRequiredFrom == null) {
                 return null;
             }
-            String[] parts = signatureRequiredFrom.split(" ");
+            String[] parts = signatureRequiredFrom.trim().split(" ");
             return Money.of(parts[1], parts[0]);
         }
     }
