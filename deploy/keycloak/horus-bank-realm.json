@@ -767,6 +767,7 @@
         "svc:core-acl.read",
         "svc:core-acl.write",
         "svc:iam.step-up.consume",
+        "svc:customer.read",
         "svc:on-behalf"
       ],
       "optionalClientScopes": []

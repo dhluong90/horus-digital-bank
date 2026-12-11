@@ -110,9 +110,17 @@ payments:
       url: ${IAM_URL:http://localhost:8087}
       connect-timeout: ${IAM_CONNECT_TIMEOUT:PT2S}
       read-timeout: ${IAM_READ_TIMEOUT:PT3S}
+    # customer, for checking that a PayNow mobile number or NRIC is the customer's own (#295). Called with the payments-svc
+    # token (svc:customer.read, svc:on-behalf). Unreachable or slow: nothing is registered (fail closed).
+    customer:
+      url: ${CUSTOMER_URL:http://localhost:8084}
+      connect-timeout: ${CUSTOMER_CONNECT_TIMEOUT:PT2S}
+      read-timeout: ${CUSTOMER_READ_TIMEOUT:PT3S}
     step-up:
       # The iam action an order signature consumes; iam's binding for it is rebuilt from the stored order.
       order-sign-action: ${PAYMENTS_ORDER_SIGN_ACTION:PAYMENT_ORDER_SIGN}
+      # The iam action a PayNow registration consumes; its binding (proxyType, proxyValue, accountId) is rebuilt from the request.
+      proxy-register-action: ${PAYMENTS_PROXY_REGISTER_ACTION:PAYNOW_PROXY_REGISTER}
     service-auth:
       token-uri: ${SERVICE_TOKEN_URI:}
       client-id: ${PAYMENTS_SVC_CLIENT_ID:payments-svc}
