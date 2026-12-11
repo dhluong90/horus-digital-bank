@@ -11,6 +11,7 @@ Satish Kumar moves S$200 from Everyday to Savings, watches the status, sees both
 | Ready when | `docker compose -f deploy/compose.yml ps` shows every container `healthy` and the last lines of `make demo` start with `OK:` |
 | PWA | http://localhost:8080 (one origin: PWA and API, through the edge; published on 127.0.0.1 only, so only this laptop can reach it) |
 | Sign-in | user `satish`, password `Satish-demo-1` (demo only; override with `DEMO_USER_PASSWORD` in a git-ignored `.env`) |
+| Second customer | user `rohan`, password `Rohan-demo-1` (demo only; override with `DEMO_USER2_PASSWORD`), Rohan Nair (C-1002), for cross-customer checks |
 | Keycloak admin | http://localhost:8180, user `admin`, password `admin-demo` (`KEYCLOAK_ADMIN_PASSWORD`) |
 | Engine cockpit | http://127.0.0.1:8081/bpm/cockpit/ , operator `ops` (read-only), or `maker` and `checker` to change a rule, password `ops-demo-1` for all three (`HORUS_DEMO_PASSWORD`, dev profile only). Published on the laptop loopback only; the edge never routes it |
 | Seed | Satish Kumar (C-1001): Everyday ...0001 S$5,000.00, Savings ...0002 S$10,000.00 |
