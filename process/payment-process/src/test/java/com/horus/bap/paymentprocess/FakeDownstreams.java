@@ -105,8 +105,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized ProxyConfirmResult confirmProxyLookup(String tenantId, String key, String lookupId, String paymentId) {
         calls.add("confirmProxyLookup");
-        return new ProxyConfirmResult.Confirmed(new ProxyLookup(
-                lookupId, "C-1001", "MOBILE", "+6591234567", "HORUSSGSG", SAVINGS, "S***", true, "CONFIRMED"));
+        return new ProxyConfirmResult.Confirmed(new ProxyLookup(lookupId, "C-1001", "S***", "CONFIRMED"));
     }
 
     @Override

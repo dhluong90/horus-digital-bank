@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.time.Duration;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -42,8 +43,14 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
     /**
      * @param serviceLevel the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
      * @param active       false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     * @param nameCheck    profile {@code nameCheck}: REQUIRED means a PROXY creditor needs a resolve-mode lookup of the order's
+     *                     party (422 NAME_CHECK_REQUIRED otherwise); OPTIONAL accepts any lookup of that party
      */
-    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active) {
+    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
+                              @NotNull @Pattern(regexp = "REQUIRED|OPTIONAL") @DefaultValue("OPTIONAL") String nameCheck) {
+        public boolean nameCheckRequired() {
+            return "REQUIRED".equals(nameCheck);
+        }
     }
 
     /**

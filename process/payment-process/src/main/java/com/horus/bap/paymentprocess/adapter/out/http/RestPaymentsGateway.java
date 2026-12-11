@@ -20,10 +20,10 @@ public class RestPaymentsGateway implements PaymentsGateway {
         this.tokens = tokens;
     }
 
-    record ProxyLookupReply(String lookupId, String partyId, String proxyType, String proxyValue,
-                            String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, String status) {
+    /** The fields of the {@code :confirm} reply this service reads; the destination is never read from it (#292). */
+    record ProxyLookupReply(String lookupId, String partyId, String payeeNameMasked, String status) {
         ProxyLookup toProxyLookup() {
-            return new ProxyLookup(lookupId, partyId, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs, status);
+            return new ProxyLookup(lookupId, partyId, payeeNameMasked, status);
         }
     }
 

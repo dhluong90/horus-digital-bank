@@ -4,6 +4,7 @@ import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.service.NameCheckRequired;
+import com.horus.bap.payments.application.service.PaymentMethodUnknown;
 import com.horus.bap.payments.application.service.ProxyLookupMismatch;
 import com.horus.bap.payments.application.service.ProxyLookupRateLimited;
 import com.horus.bap.payments.application.service.ProxyNotFound;
@@ -29,6 +30,7 @@ class ProxyLookupErrors {
     static final String RATE_LIMITED_DETAIL = "Too many lookups. Try again shortly.";
     static final String MISMATCH_DETAIL = "The proxy lookup does not belong to this payment.";
     static final String NAME_CHECK_DETAIL = "This payment needs a confirmed name check.";
+    static final String METHOD_UNKNOWN_DETAIL = "This payment method cannot resolve a proxy.";
 
     private final ProblemAdvice problems;
 
@@ -52,6 +54,12 @@ class ProxyLookupErrors {
     ResponseEntity<ProblemBody> qrUnsupported(QrProxyTypeUnsupported e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("QR_PROXY_TYPE_UNSUPPORTED", "QR type not supported",
             QR_UNSUPPORTED_DETAIL), r);
+    }
+
+    @ExceptionHandler(PaymentMethodUnknown.class)
+    ResponseEntity<ProblemBody> methodUnknown(PaymentMethodUnknown e, HttpServletRequest r) {
+        return problems.problem(ProblemException.unprocessable("PAYMENT_METHOD_UNKNOWN", "Payment method unknown",
+            METHOD_UNKNOWN_DETAIL), r);
     }
 
     @ExceptionHandler(ProxyLookupMismatch.class)

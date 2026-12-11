@@ -156,10 +156,8 @@
         <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
         <horus:input name="proxyPassed" value="${instance.proxyResult.passed}"/>
         <horus:input name="proxyReasonCode" value="${instance.proxyResult.reasonCode}"/>
-        <horus:input name="proxyAccountNumber" value="${instance.proxyResult.accountNumber}"/>
-        <horus:input name="proxyBankCode" value="${instance.proxyResult.bankCode}"/>
+        <horus:input name="proxyLookupId" value="${instance.proxyResult.lookupId}"/>
         <horus:input name="proxyPayeeNameMasked" value="${instance.proxyResult.payeeNameMasked}"/>
-        <horus:input name="proxyOnUs" value="${instance.proxyResult.onUs}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
