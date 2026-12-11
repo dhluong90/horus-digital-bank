@@ -88,7 +88,7 @@ Decisions D-001 to D-048 were taken by the product owner on 26 Nov 2026, D-049 t
 | D-018 | Process service packaging | One process service per business area; for the MVP a single `payment-process` holds all payment families |
 | D-019 | Edge gateway | Spring Cloud Gateway as the HORUS product `platform/edge-gateway`, routes as Helm values |
 | D-020 | Sync and async between layers | Event-driven first: every state-changing command is asynchronous (`202` plus a status resource, outcome by events and push); synchronous only for queries and short interactive steps. Inverts the earlier rule, now T-07; T-08 retries stays |
-| D-021 | Token propagation | RFC 8693 token exchange at the BFF, cached per user and audience |
+| D-021 | Token propagation | RFC 8693 token exchange at the BFF, cached per user and audience. **Amended by D-100 (12 Dec 2026):** during M1 the exchange is used on the payment submission path only; reads keep the on-behalf headers until the follow-up (#456) moves them ([ADR-0011](adr/0011-token-exchange-on-payment-submit.md)) |
 | D-022 | System-to-System and upward calls | Downward calls only; sideways through events or the Process layer; System never calls up |
 | D-023 | Shared starter or templates | Templates plus small libraries plus `common-archrules` |
 | D-024 | Scaffold script by kind | A scaffold script takes a kind argument: `domain`, `process`, `bff`, `edge`, `adapter` |
@@ -278,6 +278,14 @@ Taken by Kiến (program architect) inside existing product owner decisions; no 
 | Id | Topic | Decision |
 |---|---|---|
 | D-098 | Customer balances without the ledger (#403) | `payments` exposes a read-only `POST /api/v1/accounts/balances:query` (payments contract 0.5.0, additive): at most 50 core account ids and a `customerId`, tenant from the token, scope `svc:payments.balances.read` held by `customer-bff-svc` only. It reads each account from the core through `core-acl` on every call, answers only the accounts the core says the customer owns, and stores no balance, so D-080 stands. A down core is `503 CORE_UNAVAILABLE`, never a stale balance. `customer-bff` takes the account list from the `customer` relationships (`GET /api/v1/parties/{partyId}/account-relationships`, customer contract 0.2.0, additive) and drops `LEDGER_URL`; the compose demo runs without `ledger`. Amends the `customer-bff` row of the [service catalogue](architecture/service-catalogue.md) and the T-01 note in [api-design-principles.md](architecture/api-design-principles.md): `payments` serves the balance reads a BFF needs, and `core-acl` keeps one caller. Option 2 (a second `core-acl` caller) is rejected |
+
+## Token exchange on payment submit (12 Dec 2026)
+
+Decided by the product owner on 12 Dec 2026 on #402 (option C of the decision brief).
+
+| Id | Topic | Decision |
+|---|---|---|
+| D-100 | Token exchange on payment submit only in M1 (#402) | Amends D-021. The payments BFF exchanges the logged-in customer's token (RFC 8693) for a short-lived token bound to the `payment-process` audience on the payment **submission** path only, and `payment-process` takes the customer and tenant from that verified token, not from `X-Customer-Id` or `X-Tenant-Id`. Async downstream work keeps the process's own service token. Reads (balances, payment status, payees) keep the on-behalf headers until after M1; moving them is a named follow-up (#456) that must be finished **before any bank pilot or customer demo outside HORUS**. Estimate about 1 AI-day on top of M1. See [ADR-0011](adr/0011-token-exchange-on-payment-submit.md) |
 
 ## Parked
 
