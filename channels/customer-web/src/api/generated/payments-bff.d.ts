@@ -15,12 +15,207 @@ export interface paths {
         put?: never;
         /**
          * Send a payment
-         * @description Starts a payment. For the POC the only type is `OWN_TRANSFER`: a move between two accounts of the signed-in customer.
+         * @description Starts a payment. Two types exist today. `OWN_TRANSFER`: a move between two accounts of the signed-in customer (`toAccountId`). `SG_FAST_ACCOUNT`: a payment to an account at another bank (`creditorAccount`: the number, the bank code from the FAST bank list and the name the customer typed). The name is not checked with the other bank yet. Pay by PayNow and by QR arrive with their own types.
          *     The command is recorded durably and answered with `202`; the outcome (COMPLETED or REJECTED) follows on the stream and the status resource.
          *     A transfer that takes the day's total over the limit is not refused here: it is accepted, then ends REJECTED with reason `LIMIT_EXCEEDED` and no money held.
          *     Repeat the call with the same `Idempotency-Key` and body to get the same `202` and no second payment.
          */
         post: operations["createPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/fast-participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the banks the customer can pay
+         * @description The Singapore FAST banks with the account format the app may check while the customer types. Screens 04 and 05.
+         *     TODO: the payment method list (`GET /v1/payments/methods`, #191) is not built; the app shows the four ways to pay itself until it is.
+         */
+        get: operations["listFastParticipants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/proxy-lookups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the name behind a PayNow proxy or a QR
+         * @description Screens 10 to 18. Send the profile `method` and exactly one of `value` (the mobile number, NRIC/FIN or UEN) or `qrPayload`. The answer is the masked name, an opaque `lookupId` and, for a QR, the amount and reference it fixes. It never carries an account number or bank code. Who is asking is the signed-in customer; the body cannot name a party or a tenant. Nothing the customer typed is echoed in an error. Repeat with the same `Idempotency-Key` to get the original answer.
+         *     When the payment network is slow the answer is `504 NAME_CHECK_TIMEOUT`; when it cannot be reached it is `503 NAME_CHECK_UNAVAILABLE`. Both mean the name could not be checked and nothing was sent or held: screen 12 offers a retry. When the network limit is reached the answer is the same `429 RATE_LIMITED` with `Retry-After` (screen 13).
+         *     TODO: paying with the `lookupId` (type `PAYNOW_PROXY` and the QR types) arrives with #292 and #293.
+         */
+        post: operations["createProxyLookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/proxy-lookups/{lookupId}:confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the name before paying
+         * @description Screen 21. Confirms a name check once. A lookup that is not the signed-in customer's answers `404 PROXY_LOOKUP_NOT_FOUND`, the same as an unknown one. A used or timed-out lookup answers `409`; the app asks the customer to check the name again.
+         */
+        post: operations["confirmProxyLookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/proxy-registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the PayNow proxies I have linked
+         * @description The signed-in customer's own, masked, oldest first. Not paged.
+         */
+        get: operations["listProxyRegistrations"];
+        put?: never;
+        /**
+         * Link my mobile number or NRIC to my account for PayNow
+         * @description Needs the customer's step-up: start one with `POST /v1/payments/step-ups` (action `PROXY_REGISTER`, binding proxyType, proxyValue and accountId), verify it, and send the one-time `stepUpToken` here. The account and the number or NRIC must be the signed-in customer's own (`404 ACCOUNT_NOT_FOUND`, `422 PROXY_NOT_OWNED`); the body cannot name a customer or a tenant. A proxy already linked at this bank answers `409 PROXY_ALREADY_REGISTERED`; one linked at another bank answers `409 PROXY_REGISTERED_AT_OTHER_BANK`. After it, another customer's name check of this proxy shows this customer's masked name. Only the masked proxy is returned. Repeat with the same `Idempotency-Key` to get the original answer. Token submissions share the per-customer limit of payment signing (`429 STEP_UP_RATE_LIMITED`).
+         */
+        post: operations["registerProxy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/proxy-registrations/{registrationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one of my PayNow proxies
+         * @description A registration that is not the signed-in customer's, one already removed, and an unknown id all answer `404 PROXY_REGISTRATION_NOT_FOUND`. If PayNow cannot be reached the proxy stays linked; repeat with the same key.
+         */
+        delete: operations["removeProxyRegistration"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/own-bank-accounts/{accountId}/holder-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show the holder's name of a Harbour Bank account
+         * @description Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned only when the account can be paid; an unknown, closed or credit-blocked account gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. Who is asking is the signed-in customer. The read counts against the same name-check limit as `createProxyLookup` (`429 RATE_LIMITED` with `Retry-After`). The name is personal data: never logged, never cached (`Cache-Control: no-store`).
+         */
+        get: operations["getOwnBankAccountHolderName"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/payees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in customer's saved payees
+         * @description Screens 03 and 34 to 36. `newPayee` is true until the first payment to the payee was signed; the next payment then asks "Confirm it's you".
+         */
+        get: operations["listPayees"];
+        put?: never;
+        /**
+         * Save a new payee
+         * @description Needs a step-up for the action `PAYEE_ADD` with `payeeType` (`ACCOUNT` or `PROXY`) and `payeeRef` (`bankCode:accountNumber`, or `proxyType:proxyValue`). For a PayNow proxy the name is checked on the value being saved before anything is stored. The same destination twice is `409 PAYEE_EXISTS`. A replay with the same `Idempotency-Key` answers the first result and spends nothing again. At most a configured number of attempts per minute per customer; more is `429 RATE_LIMITED`.
+         */
+        post: operations["addPayee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/payees/{payeeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one saved payee
+         * @description Screen 37. A payee of another customer answers `404 PAYEE_NOT_FOUND`, the same as an unknown one.
+         */
+        get: operations["getPayee"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a saved payee
+         * @description Needs a step-up for the action `PAYEE_DELETE` with `payeeId`. Answers the removed payee. Saving the same destination again makes a new payee, and the first payment to it asks for step-up again. A payee of another customer answers `404 PAYEE_NOT_FOUND`.
+         */
+        delete: operations["deletePayee"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/payees/{payeeId}:rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename a saved payee
+         * @description Needs a step-up for the action `PAYEE_RENAME` with `payeeId` and `name` (the new name, without edge blanks). A payee of another customer answers `404 PAYEE_NOT_FOUND`, the same as an unknown one.
+         */
+        post: operations["renamePayee"];
         delete?: never;
         options?: never;
         head?: never;
@@ -71,27 +266,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{paymentId}/step-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the approval for a payment that waits for it
+         * @description After "Confirm it's you" (`verifyStepUp`) the app sends the one-time `stepUpToken` for a payment in `PENDING_AUTH` that asked for step-up. The payment process hands it to `payments`, which spends it at iam; the BFF never spends it. The answer `202` means the approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window ends (5 minutes by default), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value is not a step-up token at all. The token is never logged and never echoed.
+         */
+        post: operations["sendStepUpToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/step-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start "Confirm it's you" for one action
+         * @description Starts a step-up in iam for the signed-in customer, bound to `action` and to the facts in `binding` that the customer approves (screens 22, 43 and 48). Call it only when the server asked for step-up (for example a payment in `PENDING_AUTH` with a `stepUpHint`, or a payee or PayNow write that answered that step-up is needed); the app never applies a rule of its own. For `PAYMENT_ORDER_SIGN` send only `paymentId`: the BFF reads the stored order and binds its debtor account, creditor, currency and amount, and the step-up method shows the amount and the masked payee (dynamic linking); any other fact the app sends is ignored. For the other actions send the facts the screen shows: `PAYEE_ADD` payeeType, payeeRef; `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue). The acting service checks the binding again from its own data, so a step-up approved for one amount or payee cannot be used for another. A replay with the same key and body returns the same challenge. After too many locked step-ups the customer may start none for a while (`423 STEP_UP_CUSTOMER_LOCKED`).
+         */
+        post: operations["createStepUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/step-ups/{challengeId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the Face ID result or the SMS code
+         * @description Verifies the proof. On success the answer carries a one-time `stepUpToken`: send it with the guarded request before `tokenExpiresAt` and do not store it. It works once, for this customer, this action and these facts only. A wrong proof answers `STEP_UP_PROOF_INVALID` with the attempts left in `detail`; the last allowed attempt answers `STEP_UP_LOCKED`. After `STEP_UP_LOCKED` or `STEP_UP_EXPIRED`, start a new step-up.
+         */
+        post: operations["verifyStepUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        OwnBankName: {
+            /** @example 100-300001-5 */
+            accountNumber: string;
+            /**
+             * @description The name Harbour Bank holds for the account. Personal data.
+             * @example Rohan Nair
+             */
+            holderName: string;
+        };
         /**
-         * @description The POC supports transfers between the customer's own accounts only.
+         * @description `OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore. PayNow and QR types are not built yet (TODO #292, #293).
          * @enum {string}
          */
-        PaymentType: "OWN_TRANSFER";
+        PaymentType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT";
         /**
          * @description PENDING until the process ends. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
          * @enum {string}
          */
         PaymentState: "PENDING" | "COMPLETED" | "REJECTED";
+        /** @description Send `toAccountId` for `OWN_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination answers `422 VALIDATION_FAILED`. */
         PaymentRequest: {
             type: components["schemas"]["PaymentType"];
             fromAccountId: string;
-            toAccountId: string;
+            toAccountId?: string;
+            creditorAccount?: components["schemas"]["CreditorAccount"];
             amount: components["schemas"]["Money"];
             /** @description Optional note shown on the receipt */
             reference?: string;
+            /** @description Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`. */
+            payeeId?: string;
+        };
+        /** @description An account at another bank, as the customer typed it. */
+        CreditorAccount: {
+            accountNumber: string;
+            /** @description From `GET /v1/payments/fast-participants`. */
+            bankCode: string;
+            /** @description The name the customer typed; it is not checked with the other bank yet. */
+            name: string;
+        };
+        StepUpTokenRequest: {
+            /** @description The one-time token from `verifyStepUp`. */
+            stepUpToken: string;
         };
         PaymentAccepted: {
             paymentId: string;
@@ -112,10 +392,104 @@ export interface components {
             reasonCode?: string;
             /** @description Customer-readable reason */
             reasonMessage?: string;
+            limit?: components["schemas"]["LimitDetail"];
             /** Format: date-time */
             createdAt?: string;
             /** Format: date-time */
             completedAt?: string;
+        };
+        /**
+         * @description How the daily limit stood when this payment was declined. Present only when status is REJECTED and reasonCode is
+         *     LIMIT_EXCEEDED, and only on the read of the payment (`GET /v1/payments/{paymentId}`); the pushed update carries the
+         *     status and reason, so read the payment once to get this. Amounts are exact (D-053).
+         */
+        LimitDetail: {
+            daily: components["schemas"]["Money"];
+            /** @description What the customer had sent today before this payment */
+            usedToday: components["schemas"]["Money"];
+            /** @description The daily limit less what was used today, never below zero */
+            remaining: components["schemas"]["Money"];
+            /**
+             * Format: date-time
+             * @description The next midnight in Asia/Singapore, when the day's total starts again
+             * @example 2026-11-27T16:00:00Z
+             */
+            resetsAt: string;
+        };
+        /** @description Exactly one of `value` and `qrPayload`. The party is the signed-in customer; it is not part of the body. */
+        LookupRequest: {
+            /** @description A payment method code of the bank profile, for example PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN or SGQR. */
+            method: string;
+            /** @description The proxy. Personal data; never sent in a URL. */
+            value?: string;
+            /** @description The raw SGQR payload. */
+            qrPayload?: string;
+        };
+        QrDetails: {
+            resolvedMethod: string;
+            merchantName?: string;
+            amount?: components["schemas"]["Money"];
+            reference?: string;
+            /** @description Always false, because a QR amount and reference cannot be changed. */
+            amountEditable: boolean;
+        };
+        /** @description The masked name and an opaque id. No account number or bank code is ever returned. */
+        ProxyLookup: {
+            lookupId: string;
+            method?: string;
+            proxyType: string;
+            proxyValueMasked: string;
+            payeeNameMasked?: string;
+            onUs: boolean;
+            /** @enum {string} */
+            status: "PENDING" | "CONFIRMED" | "EXPIRED";
+            qr?: components["schemas"]["QrDetails"];
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+        };
+        Participant: {
+            bankCode: string;
+            bankName: string;
+            bic: string;
+            accountFormatRegex: string;
+            /** Format: int32 */
+            minLength: number;
+            /** Format: int32 */
+            maxLength: number;
+            active: boolean;
+        };
+        ParticipantList: {
+            data: components["schemas"]["Participant"][];
+        };
+        Payee: {
+            payeeId: string;
+            name: string;
+            accountId?: string;
+            bankCode?: string;
+            proxyType?: string;
+            proxyValue?: string;
+            thirdParty: boolean;
+            /** Format: date-time */
+            addedAt: string;
+            /** @description True until the first payment to this payee was signed; the next payment then asks "Confirm it's you". */
+            newPayee?: boolean;
+        };
+        AddPayeeRequest: {
+            name: string;
+            accountNumber?: string;
+            bankCode?: string;
+            proxyType?: string;
+            proxyValue?: string;
+        };
+        RenamePayeeRequest: {
+            name: string;
+        };
+        PayeeList: {
+            data: components["schemas"]["Payee"][];
         };
         Money: {
             /**
@@ -129,6 +503,88 @@ export interface components {
              * @example 20000
              */
             amountMinor: number;
+        };
+        StepUpRequest: {
+            /** @example PAYMENT_ORDER_SIGN */
+            action: string;
+            /** @description PASSKEY (Face ID) or SMS_OTP. Defaults to the first method the bank offers. */
+            method?: string;
+            /** @description The facts the customer approves. For PAYMENT_ORDER_SIGN only paymentId is read; the rest comes from the stored order. */
+            binding: {
+                [key: string]: string;
+            };
+        };
+        StepUpChallenge: {
+            challengeId: string;
+            action: string;
+            method: string;
+            /** @enum {string} */
+            status: "PENDING";
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: int32 */
+            attemptsRemaining: number;
+            /** @description Method-specific data the app needs to answer, for example a passkey nonce. Absent or empty for a code. */
+            methodData?: {
+                [key: string]: string;
+            };
+        };
+        StepUpVerifyRequest: {
+            /** @description The passkey assertion or the SMS code. */
+            proof: string;
+        };
+        StepUpVerified: {
+            challengeId: string;
+            /** @enum {string} */
+            status: "VERIFIED";
+            /** @description One-time proof. Send it with the guarded request; do not store it. */
+            stepUpToken: string;
+            authMethod: string;
+            /** Format: date-time */
+            tokenExpiresAt: string;
+        };
+        /**
+         * @example {
+         *       "proxyType": "MOBILE",
+         *       "proxyValue": "+6591234567",
+         *       "accountId": "100-200001-1",
+         *       "stepUpToken": "sut_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+         *     }
+         */
+        ProxyRegistrationRequest: {
+            /** @enum {string} */
+            proxyType: "MOBILE" | "NRIC";
+            /** @description MOBILE in E.164 (+6591234567) or NRIC as nine characters (S1234567D). Never echoed back or stored in full. */
+            proxyValue: string;
+            /** @description The customer's own account that receives PayNow credits to the proxy. */
+            accountId: string;
+            /** @description The one-time token from a verified `PROXY_REGISTER` step-up. */
+            stepUpToken: string;
+        };
+        /**
+         * @example {
+         *       "registrationId": "ppr_01JZ9K3Q7M8T3V5R4N6P2B1CFA",
+         *       "proxyType": "MOBILE",
+         *       "maskedProxy": "****4567",
+         *       "accountId": "100-200001-1",
+         *       "maskedName": "S***** K****",
+         *       "registeredAt": "2026-12-11T09:12:45Z"
+         *     }
+         */
+        ProxyRegistration: {
+            registrationId: string;
+            /** @enum {string} */
+            proxyType: "MOBILE" | "NRIC";
+            /** @description The last digits only, for example ****4567. */
+            maskedProxy: string;
+            accountId: string;
+            /** @description What another customer sees when they check this proxy. */
+            maskedName: string;
+            /** Format: date-time */
+            registeredAt: string;
+        };
+        ProxyRegistrationList: {
+            registrations: components["schemas"]["ProxyRegistration"][];
         };
         Problem: {
             /** Format: uri */
@@ -203,6 +659,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The customer may start no step-up for now, after too many locked step-ups (STEP_UP_CUSTOMER_LOCKED). */
+        Problem423: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Rate limit reached. */
         Problem429: {
             headers: {
@@ -213,9 +678,19 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description A downstream service is not available. */
+        /** @description The payment network did not answer the name check in time (NAME_CHECK_TIMEOUT). Nothing was sent or held; try again. */
+        Problem504: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held). */
         Problem503: {
             headers: {
+                "Retry-After"?: string;
                 [name: string]: unknown;
             };
             content: {
@@ -277,6 +752,420 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    listFastParticipants: {
+        parameters: {
+            query?: {
+                /** @description Only banks that are active (true) or not (false); omit for all. */
+                active?: boolean;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The banks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParticipantList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    createProxyLookup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupRequest"];
+            };
+        };
+        responses: {
+            /** @description The name check. Also the replay of an earlier request with the same key. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyLookup"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    confirmProxyLookup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `lookupId` of a name check. */
+                lookupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The confirmed name check. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyLookup"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listProxyRegistrations: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registrations; empty when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyRegistrationList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    registerProxy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxyRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description The first answer, repeated for a replay of the same key. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyRegistration"];
+                };
+            };
+            /** @description The proxy is linked. */
+            201: {
+                headers: {
+                    /** @description The registration, /v1/payments/proxy-registrations/{registrationId}. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxyRegistration"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    removeProxyRegistration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `registrationId` from the registration. */
+                registrationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getOwnBankAccountHolderName: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /**
+                 * @description The Harbour Bank account number the customer typed.
+                 * @example 100-300001-5
+                 */
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The holder's name. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "accountNumber": "100-300001-5",
+                     *       "holderName": "Rohan Nair"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OwnBankName"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listPayees: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved payees; empty when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayeeList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    addPayee: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_ADD`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here. */
+                "X-Step-Up-Token"?: string;
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddPayeeRequest"];
+            };
+        };
+        responses: {
+            /** @description The payee was saved; `newPayee` is true. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payee"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPayee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                payeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payee. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payee"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    deletePayee: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_DELETE`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here. */
+                "X-Step-Up-Token"?: string;
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                payeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The removed payee. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payee"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    renamePayee: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_RENAME`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here. */
+                "X-Step-Up-Token"?: string;
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                payeeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenamePayeeRequest"];
+            };
+        };
+        responses: {
+            /** @description The renamed payee. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payee"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     streamPaymentStatus: {
         parameters: {
             query?: never;
@@ -333,6 +1222,136 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             429: components["responses"]["Problem429"];
+        };
+    };
+    sendStepUpToken: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The approval reached the payment. */
+            202: {
+                headers: {
+                    /** @description URL of the payment status resource, `GET /v1/payments/{paymentId}` */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAccepted"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    createStepUp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpRequest"];
+            };
+        };
+        responses: {
+            /** @description Replay of an earlier request with the same key. */
+            200: {
+                headers: {
+                    /** @description `true` when this is the stored result of an earlier request with the same key */
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpChallenge"];
+                };
+            };
+            /** @description Step-up started. Show the sheet until `expiresAt`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpChallenge"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            423: components["responses"]["Problem423"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    verifyStepUp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Step-up challenge id, type-prefixed ULID. */
+                challengeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Verified. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepUpVerified"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
 }
