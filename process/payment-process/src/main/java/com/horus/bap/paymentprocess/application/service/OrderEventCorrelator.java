@@ -146,7 +146,7 @@ public class OrderEventCorrelator {
         vars.put("paymentId", paymentId);
         vars.put("status", SETTLED_V2_EVENT_TYPE.equals(eventType) ? "SETTLED" : "FAILED");
         String iso = data.path("isoReasonCode").asString("");
-        vars.put("reasonCode", !iso.isBlank() ? iso : data.path("reasonCode").asString(""));
+        vars.put("reasonCode", HubRefusalReason.of(data.path("reasonCode").asString(""), iso));
         vars.put("isoReasonCode", iso);
         return vars;
     }
