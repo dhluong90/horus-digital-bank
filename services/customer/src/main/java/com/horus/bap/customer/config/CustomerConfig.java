@@ -15,6 +15,11 @@ import com.horus.bap.customer.adapter.out.notify.NotificationRestAdapter;
 import com.horus.bap.customer.adapter.out.notify.NotifyProperties;
 import com.horus.bap.customer.adapter.out.outbox.OutboxEventPublisher;
 import com.horus.bap.customer.adapter.out.persistence.JdbcCustomerStore;
+import com.horus.bap.customer.adapter.out.persistence.JdbcPartyIdentifiers;
+import com.horus.bap.customer.application.port.in.ProxyOwnershipUseCase;
+import com.horus.bap.customer.application.port.out.PartyIdentifiers;
+import com.horus.bap.customer.application.service.NricFingerprint;
+import com.horus.bap.customer.application.service.ProxyOwnershipService;
 import com.horus.bap.customer.application.port.out.CustomerStore;
 import com.horus.bap.customer.application.port.out.EventPublisher;
 import com.horus.bap.customer.application.port.out.NotificationPort;
@@ -32,12 +37,22 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({NotifyProperties.class, PayeeProperties.class, IamProperties.class})
+@EnableConfigurationProperties({NotifyProperties.class, NricProperties.class, PayeeProperties.class, IamProperties.class})
 class CustomerConfig {
 
     @Bean
     CustomerStore customerStore(JdbcClient jdbc) {
         return new JdbcCustomerStore(jdbc);
+    }
+
+    @Bean
+    PartyIdentifiers partyIdentifiers(JdbcClient jdbc) {
+        return new JdbcPartyIdentifiers(jdbc);
+    }
+
+    @Bean
+    ProxyOwnershipUseCase proxyOwnershipUseCase(PartyIdentifiers identifiers, NricProperties nric) {
+        return new ProxyOwnershipService(identifiers, new NricFingerprint(nric.keys()));
     }
 
     @Bean

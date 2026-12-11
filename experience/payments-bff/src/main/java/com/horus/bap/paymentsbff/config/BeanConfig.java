@@ -5,6 +5,10 @@ import com.horus.bap.paymentsbff.adapter.out.iam.RestIamStepUp;
 import com.horus.bap.paymentsbff.adapter.out.paymentprocess.RestPaymentProcess;
 import com.horus.bap.paymentsbff.adapter.out.customer.RestPayeeDirectory;
 import com.horus.bap.paymentsbff.adapter.out.payments.RestPaymentsGateway;
+import com.horus.bap.paymentsbff.adapter.out.payments.RestProxyRegistrationsGateway;
+import com.horus.bap.paymentsbff.application.port.in.ProxyRegistrationsUseCase;
+import com.horus.bap.paymentsbff.application.port.out.ProxyRegistrationsGateway;
+import com.horus.bap.paymentsbff.application.service.ProxyRegistrationsService;
 import com.horus.bap.paymentsbff.application.port.in.LookupsUseCase;
 import com.horus.bap.paymentsbff.application.port.in.PayeesUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PayeeDirectory;
@@ -98,6 +102,17 @@ class BeanConfig {
     @Bean
     PaymentsUseCase paymentsUseCase(PaymentProcess process, com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
         return new PaymentsService(process, limiter);
+    }
+
+    @Bean
+    ProxyRegistrationsGateway proxyRegistrationsGateway(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
+        return new RestProxyRegistrationsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    ProxyRegistrationsUseCase proxyRegistrationsUseCase(ProxyRegistrationsGateway gateway,
+                                                        com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
+        return new ProxyRegistrationsService(gateway, limiter);
     }
 
     @Bean

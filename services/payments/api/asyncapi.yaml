@@ -33,6 +33,8 @@ channels:
         $ref: '#/components/messages/ControlChanged'
       LimitChanged:
         $ref: '#/components/messages/LimitChanged'
+      ProxyRegistrationChanged:
+        $ref: '#/components/messages/ProxyRegistrationChanged'
       OrderValidated:
         $ref: '#/components/messages/OrderValidated'
       OrderSigned:
@@ -180,6 +182,13 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeLimitChanged'
+    ProxyRegistrationChanged:
+      name: payments.proxy-registration.changed.v1
+      title: A customer linked or removed a PayNow proxy
+      summary: Published when a customer's PayNow proxy is registered or removed (payments.proxy-registration.registered.v1, payments.proxy-registration.removed.v1); the audit record of the change, with the iam authorisation reference and no full proxy value
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeProxyRegistrationChanged'
     OrderValidated:
       name: payments.order.validated.v1
       title: Eligibility and validation passed
@@ -1224,6 +1233,80 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/LimitEvent'
+    ProxyRegistrationEvent:
+      type: object
+      required:
+      - registrationId
+      - partyId
+      - proxyType
+      - maskedProxy
+      - accountId
+      - authorisationRef
+      - status
+      properties:
+        registrationId:
+          type: string
+        partyId:
+          type: string
+        proxyType:
+          type: string
+          enum:
+          - MOBILE
+          - NRIC
+        maskedProxy:
+          type: string
+        accountId:
+          type: string
+        authorisationRef:
+          type: string
+          description: The iam challenge id of the customer's step-up that approved the registration.
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - REMOVED
+    EnvelopeProxyRegistrationChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.proxy-registration.registered.v1
+          - payments.proxy-registration.removed.v1
+        subject:
+          type: string
+          description: The registrationId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/ProxyRegistrationEvent'
     PaymentEventEnvelope:
       type: object
       description: CloudEvents 1.0 structured mode with the HORUS extensions (AP-20); the type is fixed per message.

@@ -6,7 +6,18 @@ import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.adapter.in.scheduler.HoldReleaseJob;
 import com.horus.bap.payments.adapter.out.acl.RestCoreAccounts;
 import com.horus.bap.payments.adapter.out.acl.RestCoreHolds;
+import com.horus.bap.payments.adapter.out.acl.RestCustomerDirectory;
 import com.horus.bap.payments.adapter.out.acl.RestPaymentHub;
+import com.horus.bap.payments.adapter.out.acl.RestProxyRegistry;
+import com.horus.bap.payments.adapter.out.outbox.OutboxProxyRegistrationEvents;
+import com.horus.bap.payments.adapter.out.persistence.JdbcProxyRegistrationStore;
+import com.horus.bap.payments.application.port.in.ProxyRegistrationUseCase;
+import com.horus.bap.payments.application.port.out.CustomerDirectory;
+import com.horus.bap.payments.application.port.out.ProxyRegistrationEvents;
+import com.horus.bap.payments.application.port.out.ProxyRegistrationStore;
+import com.horus.bap.payments.application.port.out.ProxyRegistry;
+import com.horus.bap.payments.application.service.ProxyRegistrationService;
+import com.horus.bap.commons.events.Outbox;
 import com.horus.bap.payments.adapter.out.iam.RestCustomerStepUp;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
@@ -128,6 +139,38 @@ class PaymentsV2Config {
     CustomerStepUp customerStepUp(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
         return new RestCustomerStepUp(RestClient.builder(), p.iam().url(), p.iam().connectTimeout(), p.iam().readTimeout(),
                 aclTokenProvider, json);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    ProxyRegistry proxyRegistry(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
+        return new RestProxyRegistry(RestClient.builder(), p.hub().url(), p.hub().connectTimeout(), p.hub().readTimeout(),
+                aclTokenProvider, json);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    CustomerDirectory customerDirectory(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+        return new RestCustomerDirectory(RestClient.builder(), p.customer().url(), p.customer().connectTimeout(),
+                p.customer().readTimeout(), aclTokenProvider);
+    }
+
+    @Bean
+    ProxyRegistrationStore proxyRegistrationStore(JdbcClient jdbc) {
+        return new JdbcProxyRegistrationStore(jdbc);
+    }
+
+    @Bean
+    ProxyRegistrationEvents proxyRegistrationEvents(Outbox outbox) {
+        return new OutboxProxyRegistrationEvents(outbox);
+    }
+
+    @Bean
+    ProxyRegistrationUseCase proxyRegistrationUseCase(ProxyRegistrationStore store, ProxyRegistry registry, CustomerDirectory customers,
+                                                      CoreAccounts accounts, CustomerStepUp stepUp, ProxyRegistrationEvents events,
+                                                      Transactions tx, Clock clock, PaymentsV2Properties p) {
+        return new ProxyRegistrationService(store, registry, customers, accounts, stepUp, events, tx, clock,
+                p.stepUp().proxyRegisterAction());
     }
 
     @Bean

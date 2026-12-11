@@ -119,7 +119,8 @@ payments:
       connect-timeout: ${IAM_CONNECT_TIMEOUT:PT2S}
       read-timeout: ${IAM_READ_TIMEOUT:PT3S}
     # customer, for reading a saved payee and recording its first signed payment (#294). Called with the payments-svc token
-    # (svc:customer.read, svc:customer.payee.first-payment, svc:on-behalf). Unreachable or slow: the payment counts as a first payment.
+    # (svc:customer.read, svc:customer.payee.first-payment, svc:on-behalf). Reads check a PayNow proxy is the customer's own (#295) and a saved payee (#294).
+    # Unreachable or slow: the payment counts as a first payment and nothing is registered.
     customer:
       url: ${CUSTOMER_URL:http://localhost:8086}
       connect-timeout: ${CUSTOMER_CONNECT_TIMEOUT:PT2S}
@@ -127,6 +128,8 @@ payments:
     step-up:
       # The iam action an order signature consumes; iam's binding for it is rebuilt from the stored order.
       order-sign-action: ${PAYMENTS_ORDER_SIGN_ACTION:PAYMENT_ORDER_SIGN}
+      # The iam action a PayNow registration consumes; its binding (proxyType, proxyValue, accountId) is rebuilt from the request.
+      proxy-register-action: ${PAYMENTS_PROXY_REGISTER_ACTION:PROXY_REGISTER}
     service-auth:
       token-uri: ${SERVICE_TOKEN_URI:}
       client-id: ${PAYMENTS_SVC_CLIENT_ID:payments-svc}

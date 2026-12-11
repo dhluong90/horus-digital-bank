@@ -62,7 +62,7 @@ paths:
         them from its own record of the action (for a payment order, the stored order), not from what the app typed. iam keeps
         only a keyed HMAC-SHA256 of the challenge id and the canonical binding: the action, then each entry in key order as
         `key=<length>:<value>`, one per line. Recommended keys: `PAYMENT_ORDER_SIGN` paymentId, debtorAccountId, creditorRef, currency, amountMinor;
-        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` proxyType, proxyValue.
+        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
         `display` (amount and masked payee) is handed to the step-up method so an out-of-band code or prompt can show what is
         approved (dynamic linking); it is not stored. A replay with the same key and body returns the same challenge and starts
         nothing new. Within a window a customer may start a configured number of challenges (`429 STEP_UP_RATE_LIMITED`);
