@@ -13,8 +13,11 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.ObjectMapper;
 
-/** Reads payees from the customer service. Writes (add, rename, delete) arrive with #294. */
+/** Reads and changes payees in the customer service, with this service's token and the customer in a verified header (#48). */
 public class RestPayeeDirectory implements PayeeDirectory {
+
+    /** The one-time step-up token for this call only; the customer service spends it. */
+    static final String STEP_UP_HEADER = "X-Step-Up-Token";
 
     private final RestClient client;
     private final ObjectMapper json;
@@ -28,9 +31,10 @@ public class RestPayeeDirectory implements PayeeDirectory {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record PayeeDto(String payeeId, String partyId, String name, String accountId, String bankCode, String proxyType, String proxyValue,
-                    boolean thirdParty, Instant addedAt) {
+                    boolean thirdParty, Instant addedAt, Boolean newPayee) {
         Payee toDomain() {
-            return new Payee(payeeId, partyId, name, accountId, bankCode, proxyType, proxyValue, thirdParty, addedAt);
+            // A record without the flag is read as new: only an explicit false lowers the step-up.
+            return new Payee(payeeId, partyId, name, accountId, bankCode, proxyType, proxyValue, thirdParty, addedAt, !Boolean.FALSE.equals(newPayee));
         }
     }
 
@@ -59,6 +63,47 @@ public class RestPayeeDirectory implements PayeeDirectory {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();
             }
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public Payee add(String tenantId, String partyId, String idempotencyKey, String stepUpToken, NewPayee p) {
+        try {
+            return client.post().uri("/api/v1/parties/{partyId}/payees", partyId).headers(h -> tokens.apply(h, tenantId, partyId))
+                    .header("Idempotency-Key", idempotencyKey).header(STEP_UP_HEADER, stepUpToken)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON).body(p)
+                    .retrieve().body(PayeeDto.class).toDomain();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public Payee rename(String tenantId, String partyId, String idempotencyKey, String stepUpToken, String payeeId, String name) {
+        try {
+            return client.patch().uri("/api/v1/parties/{partyId}/payees/{id}", partyId, payeeId).headers(h -> tokens.apply(h, tenantId, partyId))
+                    .header("Idempotency-Key", idempotencyKey).header(STEP_UP_HEADER, stepUpToken)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON).body(java.util.Map.of("name", name))
+                    .retrieve().body(PayeeDto.class).toDomain();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public Payee delete(String tenantId, String partyId, String idempotencyKey, String stepUpToken, String payeeId) {
+        try {
+            return client.delete().uri("/api/v1/parties/{partyId}/payees/{id}", partyId, payeeId).headers(h -> tokens.apply(h, tenantId, partyId))
+                    .header("Idempotency-Key", idempotencyKey).header(STEP_UP_HEADER, stepUpToken)
+                    .retrieve().body(PayeeDto.class).toDomain();
+        } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);
         } catch (ResourceAccessException e) {
             throw UpstreamErrors.unreachable(e);

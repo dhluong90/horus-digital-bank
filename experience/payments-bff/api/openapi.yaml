@@ -298,7 +298,7 @@ paths:
       tags:
       - payees
       summary: List the signed-in customer's saved payees
-      description: 'Screens 03 and 34 to 36. TODO: add, rename and delete arrive with #294.'
+      description: 'Screens 03 and 34 to 36. `newPayee` is true until the first payment to the payee was signed; the next payment then asks "Confirm it''s you".'
       security:
       - oidc:
         - payments:read
@@ -318,6 +318,73 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+    post:
+      operationId: addPayee
+      tags:
+      - payees
+      summary: Save a new payee
+      description: >-
+        Needs a step-up for the action `PAYEE_ADD` with `payeeType` (`ACCOUNT` or `PROXY`) and `payeeRef` (`bankCode:accountNumber`, or `proxyType:proxyValue`).
+        For a PayNow proxy the name is checked on the value being saved before anything is stored. The same destination twice is `409 PAYEE_EXISTS`.
+        A replay with the same `Idempotency-Key` answers the first result and spends nothing again. At most a configured number of attempts per minute
+        per customer; more is `429 RATE_LIMITED`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_ADD`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPayeeRequest'
+            examples:
+              dbsAccount:
+                summary: Satish saves Rohan's DBS account
+                value:
+                  name: Rohan at DBS
+                  accountNumber: '0123456789'
+                  bankCode: DBSSSGSG
+      responses:
+        '201':
+          description: The payee was saved; `newPayee` is true.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PROXY_NOT_FOUND
+      - PAYEE_EXISTS
+      - PAYEE_LIMIT_REACHED
+      - RATE_LIMITED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
   /v1/payments/payees/{payeeId}:
     get:
@@ -353,6 +420,117 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYEE_NOT_FOUND
+      - SERVICE_UNAVAILABLE
+    patch:
+      operationId: renamePayee
+      tags:
+      - payees
+      summary: Rename a saved payee
+      description: >-
+        Needs a step-up for the action `PAYEE_RENAME` with `payeeId` and `name` (the new name, without edge blanks). A payee of another customer
+        answers `404 PAYEE_NOT_FOUND`, the same as an unknown one.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_RENAME`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenamePayeeRequest'
+      responses:
+        '200':
+          description: The renamed payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PAYEE_NOT_FOUND
+      - RATE_LIMITED
+      - SERVICE_UNAVAILABLE
+    delete:
+      operationId: deletePayee
+      tags:
+      - payees
+      summary: Delete a saved payee
+      description: >-
+        Needs a step-up for the action `PAYEE_DELETE` with `payeeId`. Answers the removed payee. Saving the same destination again makes a
+        new payee, and the first payment to it asks for step-up again. A payee of another customer answers `404 PAYEE_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - name: payeeId
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - name: X-Step-Up-Token
+        in: header
+        required: false
+        description: The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_DELETE`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The removed payee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payee'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - PAYEE_NOT_FOUND
+      - RATE_LIMITED
       - SERVICE_UNAVAILABLE
   /v1/payments/stream:
     get:
@@ -1086,6 +1264,39 @@ components:
         addedAt:
           type: string
           format: date-time
+        newPayee:
+          type: boolean
+          description: True until the first payment to this payee was signed; the next payment then asks "Confirm it's you".
+    AddPayeeRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+        accountNumber:
+          type: string
+          maxLength: 64
+        bankCode:
+          type: string
+          maxLength: 32
+        proxyType:
+          type: string
+          maxLength: 32
+        proxyValue:
+          type: string
+          maxLength: 128
+    RenamePayeeRequest:
+      type: object
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
     PayeeList:
       type: object
       required:

@@ -58,9 +58,10 @@ final class Dtos {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record PayeeDto(String payeeId, String name, String accountId, String bankCode, String proxyType, String proxyValue, boolean thirdParty,
-                    Instant addedAt) {
+                    Instant addedAt, boolean newPayee) {
         static PayeeDto of(Payee p) {
-            return new PayeeDto(p.payeeId(), p.name(), p.accountId(), p.bankCode(), p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt());
+            return new PayeeDto(p.payeeId(), p.name(), p.accountId(), p.bankCode(), p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt(),
+                    p.newPayee());
         }
     }
 
