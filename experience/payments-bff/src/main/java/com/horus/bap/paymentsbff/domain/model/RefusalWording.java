@@ -17,7 +17,8 @@ public final class RefusalWording {
             "QR_PROXY_TYPE_UNSUPPORTED", "This QR type is not supported. Pay another way.",
             "PROXY_LOOKUP_MISMATCH", "The name no longer matches. Nothing was sent. Check the name again.",
             "PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again.",
-            "NAME_CHECK_REQUIRED", "Check the name before you pay.");
+            "NAME_CHECK_REQUIRED", "Check the name before you pay.",
+            "NAME_MISMATCH", "The name does not match the account. No money moved. Check the name and try again.");
 
     private RefusalWording() {
     }
