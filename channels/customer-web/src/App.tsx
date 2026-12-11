@@ -6,13 +6,16 @@ import { AppBar, TabBar, type Tab } from './components/Chrome';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
 import { PayHub } from './features/pay/PayHub';
+import { PayAccount } from './features/payacct/PayAccount';
+import { Payees } from './features/payees/Payees';
+import type { Payee } from './api/types';
 import { ComingSoon } from './features/placeholders/ComingSoon';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'paynow' | 'bills';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'bills';
 
 export function App() {
   const home = useHome();
@@ -41,16 +44,22 @@ function Signed() {
   const home = useHome();
   const [tab, setTab] = useState<Tab>('home');
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const [payTarget, setPayTarget] = useState<Payee | null>(null);
+  const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
 
   const accounts = home.data?.accounts ?? [];
   const close = () => {
     setOverlay(null);
+    setPayTarget(null);
     setTab('home');
   };
 
   if (overlay === 'transfer' && accounts.length >= 2) {
     return <TransferFlow accounts={accounts} onExit={close} />;
+  }
+  if (overlay === 'account' && accounts.length >= 1) {
+    return <PayAccount accounts={accounts} payee={payTarget} onExit={close} />;
   }
   if (overlay === 'paynow' || overlay === 'bills') {
     return (
@@ -73,7 +82,7 @@ function Signed() {
       {tab === 'pay' ? (
         <>
           <AppBar root title={t('pay.title')} />
-          <PayHub onTransfer={() => setOverlay('transfer')} />
+          <PayHub onTransfer={() => setOverlay('transfer')} onAccount={() => { setPayTarget(null); setOverlay('account'); }} onPayees={() => setTab('payees')} />
         </>
       ) : null}
       {tab === 'activity' ? (
@@ -83,10 +92,13 @@ function Signed() {
         </>
       ) : null}
       {tab === 'payees' ? (
-        <>
-          <AppBar root title={t('tab.payees')} />
-          <ComingSoon icon="people" line="soon.payees" />
-        </>
+        <Payees
+          onSubview={setSubview}
+          onPay={(p) => {
+            setPayTarget(p);
+            setOverlay('account');
+          }}
+        />
       ) : null}
       {tab === 'profile' ? (
         <>
@@ -98,7 +110,7 @@ function Signed() {
           </div>
         </>
       ) : null}
-      <TabBar current={tab} onSelect={setTab} />
+      {tab === 'payees' && subview ? null : <TabBar current={tab} onSelect={setTab} />}
     </div>
   );
 }

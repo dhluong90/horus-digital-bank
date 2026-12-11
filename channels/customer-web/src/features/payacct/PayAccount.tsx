@@ -1,0 +1,557 @@
+import { useEffect, useState } from 'react';
+import { useCooldown } from '../../components/useCooldown';
+import { fetchHolderName, useBanks } from '../../api/payeesApi';
+import { useCreatePayment, useRefreshBalances } from '../../api/queries';
+import { usePaymentOutcome } from '../../api/usePaymentOutcome';
+import type { Account, Participant, Payee } from '../../api/types';
+import { AmountPad } from '../../components/AmountPad';
+import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { Icon } from '../../components/Icon';
+import { MoneyDisplay } from '../../components/Money';
+import { NoticeView } from '../../components/NoticeView';
+import { OWN_BANK_CODE } from '../../config';
+import { t, type MessageKey } from '../../i18n';
+import { formatMoney, parseAmountInput } from '../../money';
+import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
+import { noticeFor, type Notice } from './problems';
+
+type Step = 'to' | 'banks' | 'name' | 'amount' | 'review' | 'stepup' | 'sending' | 'rejected';
+
+interface Props {
+  accounts: ReadonlyArray<Account>;
+  /** Paying a saved payee skips the bank, account and name steps. */
+  payee?: Payee | null;
+  onExit: () => void;
+}
+
+const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED'];
+
+export function PayAccount({ accounts, payee, onExit }: Props) {
+  const banks = useBanks();
+  const from = accounts[0];
+  const currency = from?.balance.currency ?? 'SGD';
+  const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
+  const [bank, setBank] = useState<Participant | null>(null);
+  const [number, setNumber] = useState('');
+  const [name, setName] = useState(payee?.name ?? '');
+  const [nameFromBank, setNameFromBank] = useState(false);
+  const [text, setText] = useState('');
+  const [intentKey, setIntentKey] = useState<string | null>(null);
+  const [paymentId, setPaymentId] = useState<string | null>(null);
+  const [rejection, setRejection] = useState<{ code: string | null; message: string | null } | null>(null);
+
+  const payeeBank = payee?.bankCode ? banks.data?.find((b) => b.bankCode === payee.bankCode) : undefined;
+  const bankName = payee ? (payeeBank?.bankName ?? payee.bankCode ?? '') : (bank?.bankName ?? '');
+  const accountNumber = payee ? (payee.accountId ?? '') : number.trim();
+  const minor = parseAmountInput(text, currency);
+  const amount = minor === null ? null : { currency, amountMinor: minor };
+
+  const restart = () => {
+    setText('');
+    setIntentKey(null);
+    setPaymentId(null);
+    setRejection(null);
+    setStep(payee ? 'amount' : 'to');
+  };
+
+  if (!from) return null;
+
+  switch (step) {
+    case 'to':
+      return (
+        <ToStep
+          bank={bank}
+          number={number}
+          onNumber={(v) => {
+            setNumber(v);
+            setIntentKey(null);
+          }}
+          onPickBank={() => setStep('banks')}
+          banksLoading={banks.isPending}
+          onBack={onExit}
+          onNext={(holder) => {
+            setName(holder ?? '');
+            setNameFromBank(holder !== null);
+            setStep('name');
+          }}
+        />
+      );
+    case 'banks':
+      return (
+        <BankList
+          banks={banks.data ?? []}
+          selected={bank?.bankCode ?? null}
+          loading={banks.isPending}
+          failed={banks.isError}
+          onRetry={() => void banks.refetch()}
+          onBack={() => setStep('to')}
+          onChoose={(b) => {
+            setBank(b);
+            setIntentKey(null);
+            setStep('to');
+          }}
+        />
+      );
+    case 'name':
+      return (
+        <NameStep
+          bankName={bankName}
+          number={number}
+          name={name}
+          fromBank={nameFromBank}
+          onName={(v) => {
+            setName(v);
+            setIntentKey(null);
+          }}
+          onBack={() => setStep('to')}
+          onNext={() => setStep('amount')}
+        />
+      );
+    case 'amount':
+      return (
+        <div className="view">
+          <AppBar title={t('acct.amount')} onBack={payee ? onExit : () => setStep('name')} />
+          <div className="content amountwrap">
+            <Who name={name} sub={`${bankName} ••• ${accountNumber.slice(-4)}`} />
+            <AmountPad
+              text={text}
+              currency={currency}
+              onChange={(v) => {
+                setText(v);
+                setIntentKey(null);
+              }}
+            />
+            <p className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</p>
+          </div>
+          <Dock>
+            <button type="button" className="btn primary" disabled={!amount} onClick={() => setStep('review')}>
+              {t('acct.review')}
+            </button>
+          </Dock>
+        </div>
+      );
+    case 'review':
+      return amount ? (
+        <ReviewStep
+          from={from}
+          name={name}
+          bankName={bankName}
+          accountNumber={accountNumber}
+          bankCode={payee?.bankCode ?? bank?.bankCode ?? ''}
+          payee={payee ?? null}
+          amount={amount}
+          intentKey={intentKey}
+          onKey={setIntentKey}
+          onBack={() => setStep('amount')}
+          onAccepted={(id, needsStepUp) => {
+            setPaymentId(id);
+            setStep(needsStepUp ? 'stepup' : 'sending');
+          }}
+        />
+      ) : null;
+    case 'stepup':
+      return paymentId && amount ? (
+        <ConfirmItsYou
+          action="PAYMENT_ORDER_SIGN"
+          binding={{ paymentId }}
+          what={t('stepup.payment', { amount: formatMoney(amount), name })}
+          onToken={async (token) => {
+            await deliverToPayment(paymentId, token);
+            setStep('sending');
+          }}
+          onCancel={onExit}
+        />
+      ) : null;
+    case 'sending':
+      return paymentId && amount ? (
+        <Sending
+          paymentId={paymentId}
+          amount={amount}
+          name={name}
+          from={from}
+          bankName={bankName}
+          accountNumber={accountNumber}
+          onReject={(code, message) => {
+            setRejection({ code, message });
+            setStep('rejected');
+          }}
+          onExit={onExit}
+        />
+      ) : null;
+    case 'rejected': {
+      const code = rejection?.code && REJECTIONS.includes(rejection.code) ? rejection.code : null;
+      const title = code ? t(`reject.${code}.title` as MessageKey) : t('reject.default.title');
+      const body = code ? t(`reject.${code}.body` as MessageKey) : t('reject.default.body');
+      return (
+        <NoticeView
+          title={title}
+          body={body}
+          tone={code === 'HUB_REJECTED' || code === 'NAME_MISMATCH' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
+          primary={{ label: t('reject.again'), onClick: restart }}
+          secondary={{ label: t('reject.close'), onClick: onExit }}
+        />
+      );
+    }
+  }
+}
+
+function Who({ name, sub }: { name: string; sub: string }) {
+  return (
+    <div className="who">
+      <div className="caps">{t('acct.rowTo')}</div>
+      <div className="n">{name}</div>
+      <div className="s">{sub}</div>
+    </div>
+  );
+}
+
+/** The length check runs first, so the server-supplied pattern only ever sees a short string. */
+function formatOk(bank: Participant, number: string): boolean {
+  const n = number.trim();
+  if (n.length < bank.minLength || n.length > bank.maxLength) return false;
+  try {
+    return new RegExp(bank.accountFormatRegex).test(n);
+  } catch {
+    return true;
+  }
+}
+
+/** Only the last four characters of an account number are shown on review and result screens. */
+const maskAccount = (n: string) => `••• ${n.slice(-4)}`;
+
+function ToStep(props: {
+  bank: Participant | null;
+  number: string;
+  banksLoading: boolean;
+  onNumber: (v: string) => void;
+  onPickBank: () => void;
+  onBack: () => void;
+  onNext: (holderName: string | null) => void;
+}) {
+  const { bank, number } = props;
+  const [checking, setChecking] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [touched, setTouched] = useState(false);
+  const own = bank?.bankCode === OWN_BANK_CODE;
+  const valid = !!bank && formatOk(bank, number);
+
+  const next = () => {
+    if (!bank || !valid) {
+      setTouched(true);
+      return;
+    }
+    if (!own) return props.onNext(null);
+    setChecking(true);
+    setNotice(null);
+    fetchHolderName(number.trim()).then(
+      (holder) => {
+        setChecking(false);
+        props.onNext(holder);
+      },
+      (e: unknown) => {
+        setChecking(false);
+        setNotice(noticeFor(e));
+      },
+    );
+  };
+
+  if (notice) {
+    return (
+      <NoticeView
+        title={notice.title}
+        body={notice.body}
+        tone={notice.tone}
+        primary={{ label: notice.tone === 'error' ? t('acct.number') : t('common.retry'), onClick: () => (notice.tone === 'error' ? setNotice(null) : next()) }}
+        secondary={{ label: t('common.back'), onClick: () => setNotice(null) }}
+      />
+    );
+  }
+
+  return (
+    <div className="view">
+      <AppBar title={t('acct.title')} onBack={props.onBack} />
+      <div className="content">
+        <div className="caps fieldlbl">{t('acct.bank')}</div>
+        <button type="button" className="acct bankbtn" onClick={props.onPickBank}>
+          <span>
+            <div className="n">{bank ? bank.bankName : t('acct.chooseBank')}</div>
+          </span>
+          <Icon name="chev" />
+        </button>
+        <label className="caps fieldlbl" htmlFor="acct-number">
+          {t('acct.number')}
+        </label>
+        <div className={touched && !valid && bank ? 'field error' : 'field'}>
+          <input
+            id="acct-number"
+            inputMode="numeric"
+            autoComplete="off"
+            value={number}
+            placeholder={bank ? t('acct.numberPh', { min: String(bank.minLength), max: String(bank.maxLength) }) : t('acct.numberPhNoBank')}
+            onChange={(e) => props.onNumber(e.target.value)}
+            onBlur={() => setTouched(true)}
+          />
+        </div>
+        {touched && bank && !valid ? <p className="hint error">{t('acct.numberBad', { min: String(bank.minLength), max: String(bank.maxLength) })}</p> : null}
+      </div>
+      <Dock>
+        <button type="button" className="btn primary" disabled={checking || !bank || number.trim() === ''} onClick={next}>
+          {checking ? t('acct.checking') : t('common.continue')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+function BankList(props: {
+  banks: Participant[];
+  selected: string | null;
+  loading: boolean;
+  failed: boolean;
+  onRetry: () => void;
+  onBack: () => void;
+  onChoose: (b: Participant) => void;
+}) {
+  return (
+    <div className="view">
+      <AppBar title={t('acct.chooseBank')} onBack={props.onBack} />
+      <div className="content listpad">
+        {props.failed ? (
+          <>
+            <ErrorBanner>{t('err.unavailable.body')}</ErrorBanner>
+            <button type="button" className="btn quiet" onClick={props.onRetry}>
+              {t('common.retry')}
+            </button>
+          </>
+        ) : props.loading ? (
+          <div className="skeleton skelrow" aria-label={t('common.loading')} />
+        ) : (
+          <ul className="panelcard" aria-label={t('acct.chooseBank')}>
+            {props.banks.map((b) => {
+              const on = b.bankCode === props.selected;
+              return (
+                <li key={b.bankCode}>
+                  <button type="button" className="lrow" aria-pressed={on} onClick={() => props.onChoose(b)}>
+                    <span className="tx">
+                      <b>{b.bankName}</b>
+                    </span>
+                    <span className={on ? 'radio on' : 'radio'}>{on ? <Icon name="check" /> : null}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NameStep(props: { bankName: string; number: string; name: string; fromBank: boolean; onName: (v: string) => void; onBack: () => void; onNext: () => void }) {
+  const { fromBank, name } = props;
+  return (
+    <div className="view">
+      <AppBar title={t('acct.title')} onBack={props.onBack} />
+      <div className="content">
+        <div className="caps accent fieldlbl">{fromBank ? t('acct.nameOwn', { bank: props.bankName }) : t('acct.nameTyped')}</div>
+        {fromBank ? (
+          <div className="who">
+            <div className="n" data-testid="holder-name">
+              {name}
+            </div>
+            <div className="s">
+              {props.bankName} ••• {props.number.trim().slice(-4)}
+            </div>
+          </div>
+        ) : (
+          <>
+            <label className="sr-only" htmlFor="acct-name">
+              {t('acct.nameTyped')}
+            </label>
+            <div className="field">
+              <input id="acct-name" autoComplete="off" maxLength={140} placeholder={t('acct.namePh')} value={name} onChange={(e) => props.onName(e.target.value)} />
+            </div>
+            <p className="hint">{t('acct.nameHint')}</p>
+          </>
+        )}
+      </div>
+      <Dock>
+        <button type="button" className="btn primary" disabled={name.trim() === ''} onClick={props.onNext}>
+          {fromBank ? t('acct.confirmName') : t('common.continue')}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+function ReviewStep(props: {
+  from: Account;
+  name: string;
+  bankName: string;
+  accountNumber: string;
+  bankCode: string;
+  payee: Payee | null;
+  amount: { currency: string; amountMinor: number };
+  intentKey: string | null;
+  onKey: (k: string) => void;
+  onBack: () => void;
+  onAccepted: (paymentId: string, needsStepUp: boolean) => void;
+}) {
+  const { from, payee, amount } = props;
+  const create = useCreatePayment();
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const cooldown = useCooldown();
+
+  const send = () => {
+    const key = props.intentKey ?? crypto.randomUUID();
+    props.onKey(key);
+    setNotice(null);
+    create.mutate(
+      {
+        idempotencyKey: key,
+        body: {
+          type: 'SG_FAST_ACCOUNT',
+          fromAccountId: from.accountId,
+          creditorAccount: { accountNumber: props.accountNumber, bankCode: props.bankCode, name: props.name.trim() },
+          amount,
+          ...(payee ? { payeeId: payee.payeeId } : {}),
+        },
+      },
+      {
+        onSuccess: (a) => props.onAccepted(a.paymentId, payee?.newPayee === true),
+        onError: (e) => {
+          const n = noticeFor(e);
+          setNotice(n);
+          if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
+        },
+      },
+    );
+  };
+
+  return (
+    <div className="view">
+      <AppBar title={t('acct.review')} onBack={props.onBack} />
+      <div className="content">
+        <div className="caps">{t('acct.paying')}</div>
+        <MoneyDisplay money={amount} className="big disp" />
+        <dl className="panelcard oc-body" style={{ padding: '4px 16px', marginTop: 20 }}>
+          <Row k={t('acct.rowTo')} v={props.name} />
+          <Row k={t('acct.rowBank')} v={props.bankName} />
+          <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
+          <Row k={t('acct.rowFrom')} v={`${from.name} ••• ${from.maskedNumber}`} />
+          <Row k={t('acct.arrives')} v={t('acct.instantly')} />
+        </dl>
+        {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
+        {notice ? <ErrorBanner>{notice.title}. {notice.body}</ErrorBanner> : null}
+      </div>
+      <Dock>
+        <button type="button" className="btn primary" disabled={create.isPending || cooldown.active} onClick={send}>
+          {create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
+        </button>
+      </Dock>
+    </div>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="kv">
+      <dt>{k}</dt>
+      <dd>{v}</dd>
+    </div>
+  );
+}
+
+function Sending(props: {
+  paymentId: string;
+  amount: { currency: string; amountMinor: number };
+  name: string;
+  from: Account;
+  bankName: string;
+  accountNumber: string;
+  onReject: (code: string | null, message: string | null) => void;
+  onExit: () => void;
+}) {
+  const { paymentId, amount, name } = props;
+  const { status, channel } = usePaymentOutcome(paymentId);
+  const refresh = useRefreshBalances();
+  const [confirmed, setConfirmed] = useState(false);
+  const state: string | undefined = status?.status;
+
+  useEffect(() => {
+    if (state === 'REJECTED') props.onReject(status?.reasonCode ?? null, status?.reasonMessage ?? null);
+    else if (state === 'COMPLETED') void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
+  // The server moves the payment to PENDING_AUTH when it needs the customer's confirmation.
+  if (state === 'PENDING_AUTH' && !confirmed) {
+    return (
+      <ConfirmItsYou
+        action="PAYMENT_ORDER_SIGN"
+        binding={{ paymentId }}
+        what={t('stepup.payment', { amount: formatMoney(amount), name })}
+        onToken={async (token) => {
+          await deliverToPayment(paymentId, token);
+          setConfirmed(true);
+        }}
+        onCancel={props.onExit}
+      />
+    );
+  }
+
+  if (state === 'COMPLETED') {
+    return (
+      <div className="view">
+        <div className="content">
+          <div className="oc">
+            <div className="terminus">
+              <Icon name="check" />
+            </div>
+            <div className="caps accent">{t('acct.sent')}</div>
+            <MoneyDisplay money={amount} className="amt disp" />
+            <div className="to">
+              {t('acct.sentTo')} <b>{name}</b>
+            </div>
+          </div>
+          <dl className="panelcard oc-body" style={{ padding: '4px 16px' }}>
+            <Row k={t('acct.rowBank')} v={props.bankName} />
+            <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
+            <Row k={t('acct.rowFrom')} v={`${props.from.name} ••• ${props.from.maskedNumber}`} />
+          </dl>
+        </div>
+        <Dock>
+          <button type="button" className="btn primary" onClick={props.onExit}>
+            {t('receipt.done')}
+          </button>
+        </Dock>
+      </div>
+    );
+  }
+
+  return (
+    <div className="view">
+      <div className="proc" role="status" aria-live="polite">
+        <div className="caps accent">{t('transfer.sendingKicker')}</div>
+        <h2>{t('transfer.sending', { amount: formatMoney(amount) })}</h2>
+        <p>{t('acct.sendingTo', { name })}</p>
+        <div className="route">
+          <div className="leg done">
+            <div className="stop" />
+            <div className="v">{t('transfer.step.checked')}</div>
+          </div>
+          <div className="leg here live">
+            <div className="stop" />
+            <div className="v">{t('transfer.step.sent')}</div>
+          </div>
+          <div className="leg end todo">
+            <div className="stop" />
+            <div className="v">{t('transfer.step.arrived')}</div>
+          </div>
+        </div>
+        <p className="small muted">{t(channel === 'push' ? 'transfer.status.live' : 'transfer.status.polling')}</p>
+      </div>
+    </div>
+  );
+}
+

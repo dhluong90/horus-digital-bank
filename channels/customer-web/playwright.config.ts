@@ -9,6 +9,8 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 45_000,
   retries: 0,
+  // One stand-in edge holds the state of every test, so the files run one after the other.
+  workers: 1,
   reporter: [['list']],
   use: { baseURL, trace: 'retain-on-failure' },
   projects: [{ name: 'phone', use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } } }],

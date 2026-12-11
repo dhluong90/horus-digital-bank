@@ -16,6 +16,19 @@ const EDGE = 'http://127.0.0.1';
 const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 
 let accounts;
+// Pay anyone (#297): FAST banks as seeded in payments V8, payees, step-up. Step-up proof accepted: STEP_UP_CODE.
+const STEP_UP_CODE = '246810';
+// HORUSSGSG regex follows services/payments migration V12 (accepts the core format NNN-NNNNNN-N).
+const BANKS = [
+  { bankCode: 'DBSSSGSG', bankName: 'DBS Bank Ltd', bic: 'DBSSSGSG', accountFormatRegex: '^[0-9][0-9-]{7,14}[0-9]$', minLength: 9, maxLength: 16, active: true },
+  { bankCode: 'OCBCSGSG', bankName: 'OCBC Bank', bic: 'OCBCSGSG', accountFormatRegex: '^[0-9]{10,12}$', minLength: 10, maxLength: 12, active: true },
+  { bankCode: 'HORUSSGSG', bankName: 'Horus Digital Bank', bic: 'HORUSSGSG', accountFormatRegex: '^(acc_[0-9A-Z]{26}|[0-9]{10,14}|[0-9]{3}-[0-9]{6}-[0-9])$', minLength: 10, maxLength: 30, active: true },
+];
+const HOLDERS = { 1003000015: 'Rohan Nair' };
+let payees = [];
+const challenges = new Map();
+const tokens = new Set();
+const stepUpPaid = new Set();
 let usedToday = 0;
 const payments = new Map();
 const keys = new Map();
@@ -27,6 +40,13 @@ function reset() {
     { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
   ];
   usedToday = 0;
+  payees = [
+    { payeeId: 'pye_01', name: 'Landlord', accountId: '0123456789', bankCode: 'DBSSSGSG', thirdParty: true, addedAt: '2026-12-01T09:00:00Z', newPayee: false },
+    { payeeId: 'pye_02', name: 'Siti Rahman', accountId: '1234567890', bankCode: 'OCBCSGSG', thirdParty: true, addedAt: '2026-12-10T09:00:00Z', newPayee: true },
+  ];
+  challenges.clear();
+  tokens.clear();
+  stepUpPaid.clear();
   payments.clear();
   keys.clear();
   sessions.clear();
@@ -47,7 +67,23 @@ const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? 
 function push(p) {
   // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
   const { limit: _limit, ...pushed } = p;
-  for (const s of streams) s.write(`event: payment.status\ndata: ${JSON.stringify(pushed)}\n\n`);
+  for (const s of streams) {
+    try { s.write(`event: payment.status\ndata: ${JSON.stringify(pushed)}\n\n`); } catch { streams.delete(s); }
+  }
+}
+
+function finishFast(p) {
+  const from = accounts.find((a) => a.accountId === p.fromAccountId);
+  if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
+  else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
+  else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
+  else {
+    from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor;
+    Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+    const payee = payees.find((x) => x.payeeId === p.payeeId);
+    if (payee) payee.newPayee = false;
+  }
+  push(p);
 }
 
 createServer(async (req, res) => {
@@ -76,6 +112,7 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write(': keep-alive\n\n');
     streams.add(res);
+    res.on('error', () => streams.delete(res));
     req.on('close', () => streams.delete(res));
     return;
   }
@@ -87,8 +124,21 @@ createServer(async (req, res) => {
     if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' });
     const paymentId = `pmt_${ulid()}`;
     keys.set(key, paymentId);
-    const p = { paymentId, status: 'PENDING', type: 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString() };
+    const fast = b.type === 'SG_FAST_ACCOUNT';
+    const p = { paymentId, status: 'PENDING', type: b.type ?? 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString() };
     payments.set(paymentId, p);
+    if (fast) {
+      // The payee's first payment (or a large one) waits for "Confirm it's you"; the mock stands in for the step-up rule set.
+      const payee = payees.find((x) => x.payeeId === b.payeeId);
+      const needs = payee ? payee.newPayee : b.amount.amountMinor >= 100000;
+      p.creditor = b.creditorAccount;
+      p.payeeId = b.payeeId;
+      setTimeout(() => {
+        if (needs) { p.status = 'PENDING_AUTH'; push(p); return; }
+        finishFast(p);
+      }, 400);
+      return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` });
+    }
     setTimeout(() => {
       const from = accounts.find((a) => a.accountId === b.fromAccountId);
       const to = accounts.find((a) => a.accountId === b.toAccountId);
@@ -111,6 +161,78 @@ createServer(async (req, res) => {
     const p = payments.get(m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     return json(res, 200, p, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
+  }
+  if (path === '/v1/payments/fast-participants') return json(res, 200, { data: BANKS });
+  const holder = path.match(/^\/v1\/payments\/own-bank-accounts\/([^/]+)\/holder-name$/);
+  if (holder) {
+    const n = holder[1];
+    if (n === '1003000024') return problem(res, 504, 'NAME_CHECK_TIMEOUT', 'Name check timed out');
+    if (n === '1003000033') return problem(res, 503, 'NAME_CHECK_UNAVAILABLE', 'Unavailable', { 'Retry-After': '5' });
+    if (n === '1003000042') return problem(res, 429, 'RATE_LIMITED', 'Too many', { 'Retry-After': '30' });
+    const name = HOLDERS[n];
+    return name ? json(res, 200, { accountNumber: n, holderName: name }, { 'Cache-Control': 'no-store' }) : problem(res, 422, 'ACCOUNT_NAME_UNAVAILABLE', 'Unavailable');
+  }
+  if (path === '/v1/payments/payees' && req.method === 'GET') return json(res, 200, { data: payees });
+  const guard = () => {
+    const tok = req.headers['x-step-up-token'];
+    if (!tok) return problem(res, 422, 'STEP_UP_REQUIRED', 'Step-up required'), false;
+        if (!tokens.has(tok)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid'), false;
+    tokens.delete(tok);
+    return true;
+  };
+  if (path === '/v1/payments/payees' && req.method === 'POST') {
+    const b = await body(req);
+    if (!guard()) return;
+    if (payees.some((x) => x.accountId === b.accountNumber && x.bankCode === b.bankCode)) return problem(res, 409, 'PAYEE_EXISTS', 'Exists');
+    const payee = { payeeId: `pye_${ulid()}`, name: b.name, accountId: b.accountNumber, bankCode: b.bankCode, thirdParty: true, addedAt: new Date().toISOString(), newPayee: true };
+    payees.push(payee);
+    return json(res, 201, payee);
+  }
+  const pm = path.match(/^\/v1\/payments\/payees\/([^/:]+)(:rename)?$/);
+  if (pm) {
+    const payee = payees.find((x) => x.payeeId === pm[1]);
+    if (!payee) return problem(res, 404, 'PAYEE_NOT_FOUND', 'Not found');
+    if (req.method === 'GET') return json(res, 200, payee);
+    if (pm[2] && req.method === 'POST') {
+      const b = await body(req);
+      if (!guard()) return;
+      payee.name = b.name;
+      return json(res, 200, payee);
+    }
+    if (req.method === 'DELETE') {
+      if (!guard()) return;
+      payees = payees.filter((x) => x !== payee);
+      return json(res, 200, payee);
+    }
+  }
+  if (req.method === 'POST' && path === '/v1/payments/step-ups') {
+    const b = await body(req);
+    const challengeId = `sup_${ulid()}`;
+    challenges.set(challengeId, { action: b.action, binding: b.binding, left: 3 });
+    return json(res, 201, { challengeId, action: b.action, method: 'SMS_OTP', status: 'PENDING', expiresAt: new Date(Date.now() + 300000).toISOString(), attemptsRemaining: 3 });
+  }
+  const vm = path.match(/^\/v1\/payments\/step-ups\/(sup_\w+)\/verify$/);
+  if (vm && req.method === 'POST') {
+    const b = await body(req);
+    const c = challenges.get(vm[1]);
+    if (!c) return problem(res, 404, 'STEP_UP_NOT_FOUND', 'Not found');
+    if (b.proof === '429429') return problem(res, 429, 'STEP_UP_RATE_LIMITED', 'Too many', { 'Retry-After': '8' });
+    if (b.proof !== STEP_UP_CODE) return problem(res, 422, 'STEP_UP_PROOF_INVALID', 'Wrong', {});
+    const stepUpToken = `sut_${ulid()}`;
+    tokens.add(stepUpToken);
+    return json(res, 200, { challengeId: vm[1], status: 'VERIFIED', stepUpToken, authMethod: 'SMS_OTP', tokenExpiresAt: new Date(Date.now() + 120000).toISOString() });
+  }
+  const sm = path.match(/^\/v1\/payments\/(pmt_\w+)\/step-up$/);
+  if (sm && req.method === 'POST') {
+    const b = await body(req);
+    const p = payments.get(sm[1]);
+    if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
+    if (p.status !== 'PENDING_AUTH') return problem(res, 409, 'PAYMENT_NOT_PENDING', 'Not pending');
+    if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+    tokens.delete(b.stepUpToken);
+    p.status = 'PENDING';
+    setTimeout(() => finishFast(p), 300);
+    return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` });
   }
   problem(res, 404, 'NOT_FOUND', 'Not found');
 }).listen(PORT, '127.0.0.1', () => console.log(`mock edge on :${PORT}`));
