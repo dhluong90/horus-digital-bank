@@ -80,6 +80,9 @@ class PaymentsController {
                             b.reference(), b.payeeId(), b.lookupId(), b.qrPayload()));
         } catch (Refused e) {
             // A refusal of a PayNow or QR payment is told in fixed words: nothing the process said, and nothing scanned, is echoed.
+            if (RefusalWording.isSensitive(e.code())) {
+                throw new Refused(e.status(), RefusalWording.DECLINED, RefusalWording.GENERIC, e.retryAfterSeconds());
+            }
             throw RefusalWording.of(e.code()).<RuntimeException>map(w -> new Refused(e.status(), e.code(), w, e.retryAfterSeconds())).orElse(e);
         }
         ResponseEntity.BodyBuilder out = ResponseEntity.accepted().header("Location", "/v1/payments/" + s.paymentId());
