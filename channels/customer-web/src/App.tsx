@@ -5,17 +5,20 @@ import { keys, useHome, useSignOut } from './api/queries';
 import { AppBar, TabBar, type Tab } from './components/Chrome';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
-import { PayHub } from './features/pay/PayHub';
+import { PayHub, type HubAction } from './features/pay/PayHub';
 import { PayAccount } from './features/payacct/PayAccount';
 import { Payees } from './features/payees/Payees';
 import type { Payee } from './api/types';
+import { PayProxy } from './features/paynow/PayProxy';
+import { Receive } from './features/paynow/Receive';
 import { ComingSoon } from './features/placeholders/ComingSoon';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'account' | 'paynow' | 'bills';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive';
 
 export function App() {
   const home = useHome();
@@ -61,18 +64,21 @@ function Signed() {
   if (overlay === 'account' && accounts.length >= 1) {
     return <PayAccount accounts={accounts} payee={payTarget} onExit={close} />;
   }
-  if (overlay === 'paynow' || overlay === 'bills') {
-    return (
-      <div className="view">
-        <AppBar title={t(overlay === 'paynow' ? 'pay.paynow' : 'pay.bills')} onBack={() => setOverlay(null)} />
-        <ComingSoon icon={overlay === 'paynow' ? 'plane' : 'bill'} line={overlay === 'paynow' ? 'soon.paynow' : 'soon.bills'} />
-      </div>
-    );
+  if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
+    return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} accounts={accounts} payee={payTarget} onExit={close} />;
+  }
+  if (overlay === 'receive' && accounts.length >= 1) {
+    return <Receive accounts={accounts} onExit={close} />;
   }
 
   const onAction = (a: QuickAction) => {
     if (a === 'transfer') setOverlay('transfer');
     else if (a === 'payees') setTab('payees');
+    else if (a === 'paynow') setOverlay('paynow');
+  };
+  const onHub = (a: HubAction) => {
+    setPayTarget(null);
+    if (a === 'payees') setTab('payees');
     else setOverlay(a);
   };
 
@@ -82,7 +88,7 @@ function Signed() {
       {tab === 'pay' ? (
         <>
           <AppBar root title={t('pay.title')} />
-          <PayHub onTransfer={() => setOverlay('transfer')} onAccount={() => { setPayTarget(null); setOverlay('account'); }} onPayees={() => setTab('payees')} />
+          <PayHub onAction={onHub} />
         </>
       ) : null}
       {tab === 'activity' ? (
@@ -96,7 +102,7 @@ function Signed() {
           onSubview={setSubview}
           onPay={(p) => {
             setPayTarget(p);
-            setOverlay('account');
+            setOverlay(p.proxyType ? 'paynow' : 'account');
           }}
         />
       ) : null}
@@ -104,6 +110,16 @@ function Signed() {
         <>
           <AppBar root title={t('profile.title')} />
           <div className="content">
+            <button type="button" className="vst" onClick={() => setOverlay('receive')} style={{ marginTop: 16 }}>
+              <span className="tile sand">
+                <Icon name="wallet" />
+              </span>
+              <span className="tx">
+                <b>{t('pay.receive')}</b>
+                <span>{t('pay.receive.sub')}</span>
+              </span>
+              <Icon name="chev" />
+            </button>
             <button type="button" className="btn primary" disabled={signOut.isPending} onClick={() => signOut.mutate()} style={{ marginTop: 16 }}>
               {signOut.isPending ? t('profile.signingOut') : t('profile.signout')}
             </button>

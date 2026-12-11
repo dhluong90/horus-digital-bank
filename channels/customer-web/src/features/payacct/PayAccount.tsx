@@ -9,13 +9,15 @@ import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
+import { SourcePicker, SourceRow } from '../../components/SourcePicker';
 import { OWN_BANK_CODE } from '../../config';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { noticeFor, type Notice } from './problems';
+import { Row, Sent, type Rows, type SavePayee } from './Sent';
 
-type Step = 'to' | 'banks' | 'name' | 'amount' | 'review' | 'stepup' | 'sending' | 'rejected';
+type Step = 'to' | 'banks' | 'source' | 'name' | 'amount' | 'review' | 'stepup' | 'sending' | 'rejected';
 
 interface Props {
   accounts: ReadonlyArray<Account>;
@@ -24,11 +26,12 @@ interface Props {
   onExit: () => void;
 }
 
-const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED'];
+export const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED'];
 
 export function PayAccount({ accounts, payee, onExit }: Props) {
   const banks = useBanks();
-  const from = accounts[0];
+  const [fromId, setFromId] = useState<string | null>(null);
+  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
   const [bank, setBank] = useState<Participant | null>(null);
@@ -130,9 +133,13 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
           </Dock>
         </div>
       );
+    case 'source':
+      return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFromId(a.accountId); setIntentKey(null); setStep('review'); }} />;
     case 'review':
       return amount ? (
         <ReviewStep
+          many={accounts.length > 1}
+          onPickSource={() => setStep('source')}
           from={from}
           name={name}
           bankName={bankName}
@@ -168,9 +175,12 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
           paymentId={paymentId}
           amount={amount}
           name={name}
-          from={from}
-          bankName={bankName}
-          accountNumber={accountNumber}
+          rows={[
+            [t('acct.rowBank'), bankName],
+            [t('acct.rowAccount'), maskAccount(accountNumber)],
+            [t('acct.rowFrom'), `${from.name} ••• ${from.maskedNumber}`],
+          ]}
+          savePayee={payee ? undefined : { label: name, input: { name: name.trim(), accountNumber: accountNumber, bankCode: bank?.bankCode ?? '' }, binding: { payeeType: 'ACCOUNT', payeeRef: `${bank?.bankCode ?? ''}:${accountNumber}` } }}
           onReject={(code, message) => {
             setRejection({ code, message });
             setStep('rejected');
@@ -186,6 +196,7 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
         <NoticeView
           title={title}
           body={body}
+          detail={code === 'NAME_MISMATCH' ? t('reject.NAME_MISMATCH.entered', { name }) : undefined}
           tone={code === 'HUB_REJECTED' || code === 'NAME_MISMATCH' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
           primary={{ label: t('reject.again'), onClick: restart }}
           secondary={{ label: t('reject.close'), onClick: onExit }}
@@ -195,7 +206,7 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
   }
 }
 
-function Who({ name, sub }: { name: string; sub: string }) {
+export function Who({ name, sub }: { name: string; sub: string }) {
   return (
     <div className="who">
       <div className="caps">{t('acct.rowTo')}</div>
@@ -217,7 +228,7 @@ function formatOk(bank: Participant, number: string): boolean {
 }
 
 /** Only the last four characters of an account number are shown on review and result screens. */
-const maskAccount = (n: string) => `••• ${n.slice(-4)}`;
+export const maskAccount = (n: string) => `••• ${n.slice(-4)}`;
 
 function ToStep(props: {
   bank: Participant | null;
@@ -261,7 +272,7 @@ function ToStep(props: {
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: notice.tone === 'error' ? t('acct.number') : t('common.retry'), onClick: () => (notice.tone === 'error' ? setNotice(null) : next()) }}
+        primary={{ label: notice.tone === 'error' ? t('acct.changeNumber') : t('common.retry'), onClick: () => (notice.tone === 'error' ? setNotice(null) : next()) }}
         secondary={{ label: t('common.back'), onClick: () => setNotice(null) }}
       />
     );
@@ -393,6 +404,8 @@ function ReviewStep(props: {
   payee: Payee | null;
   amount: { currency: string; amountMinor: number };
   intentKey: string | null;
+  many: boolean;
+  onPickSource: () => void;
   onKey: (k: string) => void;
   onBack: () => void;
   onAccepted: (paymentId: string, needsStepUp: boolean) => void;
@@ -438,7 +451,7 @@ function ReviewStep(props: {
           <Row k={t('acct.rowTo')} v={props.name} />
           <Row k={t('acct.rowBank')} v={props.bankName} />
           <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
-          <Row k={t('acct.rowFrom')} v={`${from.name} ••• ${from.maskedNumber}`} />
+          <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
           <Row k={t('acct.arrives')} v={t('acct.instantly')} />
         </dl>
         {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
@@ -453,22 +466,13 @@ function ReviewStep(props: {
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="kv">
-      <dt>{k}</dt>
-      <dd>{v}</dd>
-    </div>
-  );
-}
-
-function Sending(props: {
+export function Sending(props: {
   paymentId: string;
   amount: { currency: string; amountMinor: number };
   name: string;
-  from: Account;
-  bankName: string;
-  accountNumber: string;
+  /** What the result lists under the amount: where it went and where it came from. */
+  rows: Rows;
+  savePayee?: SavePayee | undefined;
   onReject: (code: string | null, message: string | null) => void;
   onExit: () => void;
 }) {
@@ -502,30 +506,14 @@ function Sending(props: {
 
   if (state === 'COMPLETED') {
     return (
-      <div className="view">
-        <div className="content">
-          <div className="oc">
-            <div className="terminus">
-              <Icon name="check" />
-            </div>
-            <div className="caps accent">{t('acct.sent')}</div>
-            <MoneyDisplay money={amount} className="amt disp" />
-            <div className="to">
-              {t('acct.sentTo')} <b>{name}</b>
-            </div>
-          </div>
-          <dl className="panelcard oc-body" style={{ padding: '4px 16px' }}>
-            <Row k={t('acct.rowBank')} v={props.bankName} />
-            <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
-            <Row k={t('acct.rowFrom')} v={`${props.from.name} ••• ${props.from.maskedNumber}`} />
-          </dl>
-        </div>
-        <Dock>
-          <button type="button" className="btn primary" onClick={props.onExit}>
-            {t('receipt.done')}
-          </button>
-        </Dock>
-      </div>
+      <Sent
+        amount={amount}
+        name={name}
+        completedAt={status?.completedAt}
+        save={props.savePayee}
+        rows={props.rows}
+        onDone={props.onExit}
+      />
     );
   }
 

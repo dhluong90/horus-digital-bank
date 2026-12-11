@@ -33,6 +33,28 @@ export function noticeFor(e: unknown): Notice {
       };
     case 'ACCOUNT_NAME_UNAVAILABLE':
       return make('err.noAccount.title', 'err.noAccount.body', 'error');
+    case 'PROXY_NOT_FOUND':
+      return make('err.proxyNotFound.title', 'err.proxyNotFound.body', 'error');
+    case 'QR_PAYLOAD_INVALID':
+      return make('err.qrBad.title', 'err.qrBad.body', 'error');
+    case 'QR_PROXY_TYPE_UNSUPPORTED':
+    case 'PAYMENT_METHOD_UNKNOWN':
+      return make('err.qrType.title', 'err.qrType.body', 'error');
+    case 'QR_EXPIRED':
+      return make('err.qrExpired.title', 'err.qrExpired.body', 'error');
+    case 'PROXY_LOOKUP_NOT_FOUND':
+    case 'PROXY_LOOKUP_ALREADY_CONFIRMED':
+    case 'PROXY_LOOKUP_EXPIRED':
+      return make('err.lookupGone.title', 'err.lookupGone.body', 'error');
+    case 'PROXY_ALREADY_REGISTERED':
+      return make('err.regHere.title', 'err.regHere.body', 'error');
+    case 'PROXY_REGISTERED_AT_OTHER_BANK':
+      return make('err.regElsewhere.title', 'err.regElsewhere.body', 'error');
+    case 'PROXY_NOT_OWNED':
+      return make('err.regNotOwned.title', 'err.regNotOwned.body', 'error');
+    case 'PROXY_REGISTRATION_REFUSED':
+    case 'PROXY_TYPE_NOT_SUPPORTED':
+      return make('err.regRefused.title', 'err.regRefused.body', 'error');
     case 'VALIDATION_FAILED':
       return make('err.validation.title', 'err.validation.body', 'error');
     case 'HUB_UNAVAILABLE':

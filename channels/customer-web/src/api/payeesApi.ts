@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, paymentsApi, toApiError } from './client';
-import type { Participant, Payee, StepUpChallenge, StepUpVerified } from './types';
+import type { AddPayeeRequest, Participant, Payee, StepUpChallenge, StepUpVerified } from './types';
 
 export const payKeys = {
   payees: ['payees'] as const,
@@ -40,11 +40,8 @@ export async function fetchHolderName(accountId: string): Promise<string> {
   return data.holderName;
 }
 
-export interface AddPayeeInput {
-  name: string;
-  accountNumber: string;
-  bankCode: string;
-}
+/** An account payee (`accountNumber` and `bankCode`) or a PayNow payee (`proxyType` and `proxyValue`). */
+export type AddPayeeInput = AddPayeeRequest;
 
 /** A guarded write: the first call carries no token; the server answers STEP_UP_REQUIRED when it wants one. */
 export interface Guarded<T> {

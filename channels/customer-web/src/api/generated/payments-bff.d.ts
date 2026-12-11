@@ -61,7 +61,8 @@ export interface paths {
          * Check the name behind a PayNow proxy or a QR
          * @description Screens 10 to 18. Send the profile `method` and exactly one of `value` (the mobile number, NRIC/FIN or UEN) or `qrPayload`. The answer is the masked name, an opaque `lookupId` and, for a QR, the amount and reference it fixes. It never carries an account number or bank code. Who is asking is the signed-in customer; the body cannot name a party or a tenant. Nothing the customer typed is echoed in an error. Repeat with the same `Idempotency-Key` to get the original answer.
          *     When the payment network is slow the answer is `504 NAME_CHECK_TIMEOUT`; when it cannot be reached it is `503 NAME_CHECK_UNAVAILABLE`. Both mean the name could not be checked and nothing was sent or held: screen 12 offers a retry. When the network limit is reached the answer is the same `429 RATE_LIMITED` with `Retry-After` (screen 13).
-         *     TODO: paying with the `lookupId` (type `PAYNOW_PROXY` and the QR types) arrives with #292 and #293.
+         *     A scanned QR (`method: SGQR` with `qrPayload`) answers the same shape with `qr` carrying the merchant name, the fixed amount and reference, and `amountEditable`. A QR that has passed its expiry date answers `422 QR_EXPIRED`; one that cannot be read `422 QR_PAYLOAD_INVALID`. The payload is never logged or echoed.
+         *     Pay with the `lookupId`: type `PAYNOW_PROXY` or `SGQR` of `POST /v1/payments`.
          */
         post: operations["createProxyLookup"];
         delete?: never;
@@ -340,16 +341,16 @@ export interface components {
             holderName: string;
         };
         /**
-         * @description `OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore. PayNow and QR types are not built yet (TODO #292, #293).
+         * @description `OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore. `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR (`lookupId` and `qrPayload`). A payment read back shows `PAYNOW_PROXY` for both.
          * @enum {string}
          */
-        PaymentType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT";
+        PaymentType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT" | "PAYNOW_PROXY" | "SGQR";
         /**
          * @description PENDING until the process ends. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
          * @enum {string}
          */
         PaymentState: "PENDING" | "COMPLETED" | "REJECTED";
-        /** @description Send `toAccountId` for `OWN_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination answers `422 VALIDATION_FAILED`. */
+        /** @description Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; any other combination answers `422 VALIDATION_FAILED`. */
         PaymentRequest: {
             type: components["schemas"]["PaymentType"];
             fromAccountId: string;
@@ -360,6 +361,10 @@ export interface components {
             reference?: string;
             /** @description Optional. The saved payee (`GET /v1/payments/payees`) this payment goes to, with `creditorAccount` as saved. Passed on so the first payment to a new payee asks for the customer's step-up. Only for `SG_FAST_ACCOUNT`. */
             payeeId?: string;
+            /** @description The `lookupId` of the name check the customer confirmed (`POST /v1/payments/proxy-lookups`). Required for `PAYNOW_PROXY` and `SGQR`. No account number or bank code is sent. A used or expired name check is refused. */
+            lookupId?: string;
+            /** @description The scanned SGQR payload, the same one the name check was made from. Required for `SGQR`, refused for any other type. Personal data: forwarded to payments, never logged and never echoed. A QR that fixes the amount or the reference cannot be edited: another value ends the payment REJECTED with `QR_AMOUNT_MISMATCH` or `QR_REFERENCE_MISMATCH` and fixed wording; an expired QR with `QR_EXPIRED`. */
+            qrPayload?: string;
         };
         /** @description An account at another bank, as the customer typed it. */
         CreditorAccount: {
@@ -430,7 +435,7 @@ export interface components {
             merchantName?: string;
             amount?: components["schemas"]["Money"];
             reference?: string;
-            /** @description Always false, because a QR amount and reference cannot be changed. */
+            /** @description As payments reports it. False when the QR fixes the amount or reference, which then cannot be changed. */
             amountEditable: boolean;
         };
         /** @description The masked name and an opaque id. No account number or bank code is ever returned. */
