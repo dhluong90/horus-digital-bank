@@ -112,6 +112,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/customer
       DB_USER: customer
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      # Demo-only key for the laptop demo; a bank supplies its own secret and re-derives the seed fingerprints.
+      CUSTOMER_NRIC_KEY_BANK_A: demo-nric-key-bank-a-NOT-A-SECRET
       NOTIFY_URL: http://notify-mock:9091
       KAFKA_BOOTSTRAP: kafka:9092
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed

@@ -708,7 +708,7 @@ paths:
         its own. For `PAYMENT_ORDER_SIGN` send only `paymentId`: the BFF reads the stored order and binds its debtor account,
         creditor, currency and amount, and the step-up method shows the amount and the masked payee (dynamic linking); any other
         fact the app sends is ignored. For the other actions send the facts the screen shows: `PAYEE_ADD` payeeType, payeeRef;
-        `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` proxyType, proxyValue. The acting service checks the
+        `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue). The acting service checks the
         binding again from its own data, so a step-up approved for one amount or payee cannot be used for another. A replay
         with the same key and body returns the same challenge. After too many locked step-ups the customer may start none for
         a while (`423 STEP_UP_CUSTOMER_LOCKED`).

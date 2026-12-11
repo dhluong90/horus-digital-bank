@@ -50,3 +50,7 @@ customer:
     url: ${NOTIFY_URL:http://localhost:9091}
     connect-timeout: 2s
     read-timeout: 5s
+  nric:
+    keys:
+      # Secret per tenant, never committed. Empty means NRIC ownership checks answer no for that tenant.
+      bank-a: ${CUSTOMER_NRIC_KEY_BANK_A:}
