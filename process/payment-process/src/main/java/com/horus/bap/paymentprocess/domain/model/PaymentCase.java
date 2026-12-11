@@ -16,7 +16,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                           String holdId, String journalId, Instant createdAt, Instant completedAt,
                           String stage, int profileVersion, Map<String, Integer> attempts, Map<String, String> reservations,
                           Map<String, Object> limit, Map<String, Object> reserve, Map<String, Object> screen,
-                          String creditorBankCode, String creditorName, String payeeId) {
+                          String creditorBankCode, String creditorName, String payeeId, String proxyLookupId, String qrPayload) {
 
     public PaymentCase {
         if (amount.isNegative() || amount.isZero()) {
@@ -42,7 +42,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                        String holdId, String journalId, Instant createdAt, Instant completedAt) {
         this(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount, remittanceInformation,
                 endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId, createdAt,
-                completedAt, "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null);
+                completedAt, "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, null, null);
     }
 
     /** A payment to an account of the payer at this bank. */
@@ -70,7 +70,19 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                                    String remittanceInformation, String endToEndId, String uetr, Instant now) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
-                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), creditorBankCode, creditorName, payeeId);
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), creditorBankCode, creditorName, payeeId, null, null);
+    }
+
+    /**
+     * A payment to a PayNow proxy or a scanned SGQR (#437). {@code proxyLookupId} is the customer's confirmed name check; {@code qrPayload}
+     * is the scanned payload of an SGQR payment and is never printed or logged.
+     */
+    public static PaymentCase openProxy(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                                        String proxyLookupId, String qrPayload, Money amount, String remittanceInformation,
+                                        String endToEndId, String uetr, Instant now) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
+                remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, proxyLookupId, qrPayload);
     }
 
     public boolean isFinished() {
@@ -94,7 +106,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.COMPLETED, null, null, limitDecision, instanceId, holdId,
                 journalId, createdAt, now, "COMPLETED", profileVersion, attempts, nextReservations, limit, nextReserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase rejected(String reasonCode, String reasonMessage, Instant now) {
@@ -102,7 +114,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.REJECTED, reasonCode, reasonMessage, limitDecision, instanceId,
                 null, null, createdAt, now, "REJECTED", profileVersion, attempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase withLimitDecision(LimitDecision decision) {
@@ -120,14 +132,14 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, decision, instanceId, holdId, journalId,
                 createdAt, completedAt, "LIMITS", profileVersion, nextAttempts, reservations, nextLimit, reserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase withStage(String nextStage) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, nextStage, profileVersion, attempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase bumpAttempt(String subprocess) {
@@ -136,7 +148,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, nextAttempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase withReservation(String key, String value) {
@@ -149,28 +161,28 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, nextReservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase withLimit(Map<String, Object> nextLimit) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, nextLimit, reserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase withReserve(Map<String, Object> nextReserve) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, nextReserve, screen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     public PaymentCase withScreen(Map<String, Object> nextScreen) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, nextScreen,
-                creditorBankCode, creditorName, payeeId);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrPayload);
     }
 
     /** The creditor account number and the typed name appear masked only, so a case never prints them in a log. */
@@ -180,7 +192,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return "PaymentCase[tenantId=" + tenantId + ", paymentId=" + paymentId + ", paymentType=" + paymentType + ", status=" + status
                 + ", stage=" + stage + ", debtorAccountId=" + debtorAccountId + ", creditorAccountId=" + creditor + ", creditorBankCode="
                 + creditorBankCode + ", creditorName=" + (creditorName == null ? null : ExternalCreditor.maskName(creditorName))
-                + ", amount=" + amount + ", reasonCode=" + reasonCode + "]";
+                + ", amount=" + amount + ", reasonCode=" + reasonCode + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
     }
 
     private void requirePending() {

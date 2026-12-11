@@ -67,10 +67,16 @@ public final class OrderV2ProcessSteps {
             Order o = steps.create(tenantId(call), key(call, "create", paymentId), new NewOrder(paymentId, text(in, "paymentType"),
                     text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
                     text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
-                    text(in, "uetr"), text(in, "payeeId")));
+                    text(in, "uetr"), text(in, "payeeId"), text(in, "proxyLookupId"), text(in, "qrPayload")));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("paymentId", o.paymentId());
             out.put("status", o.status());
+            if (o.projectedDailyTotal() == null) {
+                // payments refused the order (a QR or name check refusal): nothing exists there, the process ends the case rejected.
+                out.put("reasonCode", o.reasonCode());
+                out.put("reasonMessage", o.reasonMessage());
+                return AdapterResult.completed(out);
+            }
             // The rule set reads money as the engine's own money value, in minor units.
             out.put("projectedDailyTotal", io.github.dhluong90.bpm.expr.api.Money.ofMinor(
                     o.projectedDailyTotal().currency().getCurrencyCode(), o.projectedDailyTotal().minorUnits()));

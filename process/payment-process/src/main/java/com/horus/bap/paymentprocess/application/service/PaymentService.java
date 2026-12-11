@@ -54,6 +54,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         PaymentCase created = switch (type.creditor()) {
             case OWN_ACCOUNT -> toOwnAccount(c);
             case OTHER_BANK_ACCOUNT -> toOtherBank(c);
+            case PROXY -> toProxy(c);
         };
         if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
             throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
@@ -90,6 +91,19 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         }
         return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 to.accountNumber(), to.bankCode(), to.name(), c.payeeId(), c.amount(), c.remittanceInformation(),
+                c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
+    }
+
+    /**
+     * A PayNow proxy or a scanned QR is paid by the lookup the customer confirmed (#437): no account is typed. The lookup is checked
+     * against the order by payments (same party, same QR payload, amount and reference the QR fixes), and confirmed in the process.
+     */
+    private PaymentCase toProxy(StartPayment c) {
+        if (isBlank(c.proxyLookupId()) || c.creditorAccountId() != null || c.creditorAccount() != null) {
+            throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a PayNow proxy or QR: send proxyLookupId and no account.");
+        }
+        return PaymentCase.openProxy(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
+                c.proxyLookupId().trim(), isBlank(c.qrPayload()) ? null : c.qrPayload(), c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 

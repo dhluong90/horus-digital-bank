@@ -9,6 +9,8 @@ import com.horus.bap.paymentsbff.adapter.in.web.Dtos.PaymentRequest;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.Status;
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Creditor;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
+import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
@@ -50,7 +52,16 @@ class PaymentsController {
                 throw ProblemException.validation("creditorAccount", "send creditorAccount (accountNumber, bankCode, name) and no toAccountId");
             }
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
+        } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type())) {
+            boolean qr = "SGQR".equals(b.type());
+            if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
+                throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"
+                        : "send lookupId from the name check, and no account or qrPayload");
+            }
         } else {
+            if (b.lookupId() != null || b.qrPayload() != null) {
+                throw ProblemException.validation("lookupId", "a name check applies to a PayNow or QR payment only");
+            }
             if (b.payeeId() != null) {
                 throw ProblemException.validation("payeeId", "a saved payee applies to a payment to another bank only");
             }
@@ -62,9 +73,15 @@ class PaymentsController {
             }
         }
         Caller caller = Caller.current();
-        Started s = payments.send(caller.tenantId(), caller.requireCustomer(), key,
-                new Start(b.type(), b.fromAccountId(), b.toAccountId(), creditor, Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
-                        b.reference(), b.payeeId()));
+        Started s;
+        try {
+            s = payments.send(caller.tenantId(), caller.requireCustomer(), key,
+                    new Start(b.type(), b.fromAccountId(), b.toAccountId(), creditor, Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
+                            b.reference(), b.payeeId(), b.lookupId(), b.qrPayload()));
+        } catch (Refused e) {
+            // A refusal of a PayNow or QR payment is told in fixed words: nothing the process said, and nothing scanned, is echoed.
+            throw RefusalWording.of(e.code()).<RuntimeException>map(w -> new Refused(e.status(), e.code(), w, e.retryAfterSeconds())).orElse(e);
+        }
         ResponseEntity.BodyBuilder out = ResponseEntity.accepted().header("Location", "/v1/payments/" + s.paymentId());
         if (s.replay()) {
             out.header("Idempotency-Replayed", "true");

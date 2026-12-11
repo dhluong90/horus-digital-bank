@@ -5,5 +5,7 @@ public enum CreditorKind {
     /** Another account of the paying customer at this bank: {@code creditorAccountId} only. */
     OWN_ACCOUNT,
     /** An account at another bank: {@code creditorAccount} with the account number, bank code and the name the customer typed. */
-    OTHER_BANK_ACCOUNT
+    OTHER_BANK_ACCOUNT,
+    /** A PayNow proxy or a scanned SGQR: {@code proxyLookupId} from a name check, and {@code qrPayload} for a QR; no account. */
+    PROXY
 }

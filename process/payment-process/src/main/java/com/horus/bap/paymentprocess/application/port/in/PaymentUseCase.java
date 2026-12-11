@@ -12,7 +12,14 @@ public interface PaymentUseCase {
      */
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
-                        String endToEndId, String payeeId) {
+                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload) {
+
+        /** The scanned QR payload is personal data and never printed. */
+        @Override
+        public String toString() {
+            return "StartPayment[paymentType=" + paymentType + ", debtorAccountId=" + debtorAccountId + ", amount=" + amount
+                    + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+        }
     }
 
     /** Records the case and starts the process. The stages then run on their own; the result is read with {@link #get}. */

@@ -12,6 +12,9 @@ The types this process runs are configuration (`payment-process.payment-types` i
 |---|---|---|---|
 | `INTERNAL_TRANSFER` | Another account of the customer here | `creditorAccountId` | Ledger account facts (`ON_US_ACCOUNT`) |
 | `SG_FAST_ACCOUNT` | An account at another bank in Singapore | `creditorAccount`: `accountNumber`, `bankCode` and the `name` the customer typed | FAST participant and account format (`FAST_ACCOUNT`) |
+| `SG_P2P` | A PayNow proxy or a scanned SGQR (#437) | `proxyLookupId` of the confirmed name check, and `qrPayload` for a QR; no account | The proxy lookup is confirmed in payments (`PAYNOW_*`) |
+
+A proxy or QR order quotes the lookup to payments; if payments refuses it (`QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`, `QR_EXPIRED`, `PROXY_LOOKUP_MISMATCH` and so on) no order exists there and the case ends `REJECTED` with that code. The `qrPayload` is kept in the case row (`qr_payload`, V8) and the engine variables only to place the order; it is never logged or returned.
 
 An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub chooses FAST or MEPS+.
 

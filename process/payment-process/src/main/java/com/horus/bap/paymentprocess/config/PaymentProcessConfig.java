@@ -318,6 +318,11 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    ServiceTaskHandler refuseCreateStep() {
+        return PaymentProcessSteps.refuseCreate();
+    }
+
+    @Bean
     ServiceTaskHandler resolvePayeeNameStep() {
         return PaymentProcessSteps.resolvePayeeName();
     }
