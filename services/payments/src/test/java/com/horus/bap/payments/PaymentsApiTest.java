@@ -464,35 +464,25 @@ class PaymentsApiTest {
     void authorisePublishesOnceAcrossRepeatsAndRejectsTerminalOrders() throws Exception {
         create("auth-create-1", P1, 25000, 25000);
 
-        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":request-authorisation").with(service("bank-a"))
-                        .header("Idempotency-Key", "req-auth-1"))
-                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.status").value("PENDING_AUTH"));
-
-        String body = "{\"authorisationRef\":\"chg_01JD0000000000000000000001\",\"authMethod\":\"APP_BIOMETRIC\"}";
         mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
-                        .header("Idempotency-Key", "auth-1").contentType(MediaType.APPLICATION_JSON).content(body))
+                        .header("Idempotency-Key", "auth-1").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.status").value("PENDING_AUTH"))
                 .andExpect(jsonPath("$.authorisedAt").isNotEmpty())
-                .andExpect(jsonPath("$.authorisationRef").value("chg_01JD0000000000000000000001"))
-                .andExpect(jsonPath("$.authMethod").value("APP_BIOMETRIC"));
+                .andExpect(jsonPath("$.authorisationRef").doesNotExist());
 
         // Repeated call with same key replays, and a distinct key also publishes no second event
         mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
-                        .header("Idempotency-Key", "auth-1").contentType(MediaType.APPLICATION_JSON).content(body))
+                        .header("Idempotency-Key", "auth-1").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
                 .andExpect(openApi().isValid(SPEC));
 
         mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
-                        .header("Idempotency-Key", "auth-2").contentType(MediaType.APPLICATION_JSON).content(body))
+                        .header("Idempotency-Key", "auth-2").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.authorisedAt").isNotEmpty());
 
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.authorised.v1' AND event_key = ?")
                 .param("bank-a:" + P1).query(Integer.class).single()).isEqualTo(1);
-        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.authorisation-requested.v1'")
-                .query(Integer.class).single()).isEqualTo(1);
 
         // Wrong tenant gets 404; terminal REJECTED order gets 409 conflict
         mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-b"))
@@ -508,6 +498,29 @@ class PaymentsApiTest {
                         .header("Idempotency-Key", "auth-on-rejected").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("ORDER_STATE_CONFLICT"));
+    }
+
+    @Test
+    void v1AuthoriseRefusesACallerSuppliedReferenceAndAnOrderWaitingForStepUp() throws Exception {
+        // #381 S3: a holder of payments:write cannot authorise Satish's S$250 order with a made-up reference.
+        create("auth-create-3", P1, 25000, 25000);
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":request-authorisation").with(service("bank-a"))
+                        .header("Idempotency-Key", "req-auth-3"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-forged").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorisationRef\":\"chg_01JD0000000000000000000001\",\"authMethod\":\"APP_BIOMETRIC\"}"))
+                .andExpect(status().isUnprocessableContent()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("AUTHORISATION_REF_NOT_ACCEPTED"));
+
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + ":authorise").with(service("bank-a"))
+                        .header("Idempotency-Key", "auth-empty").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnprocessableContent()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("STEP_UP_REQUIRED"));
+
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.authorised.v1'")
+                .query(Integer.class).single()).isZero();
     }
 
     @Test

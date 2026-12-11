@@ -5,6 +5,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import com.horus.bap.commons.money.Money;
 import java.time.Duration;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -22,6 +24,8 @@ import org.springframework.validation.annotation.Validated;
  * @param holds         channel holds through core-acl (D-080)
  * @param hub           the payment-hub-acl endpoint
  * @param core          the core-acl endpoint
+ * @param iam           the iam endpoint, for spending the customer's step-up when an order is signed (#381)
+ * @param stepUp        how an order signature is checked against the customer's step-up (#381, ADR-0010)
  * @param serviceAuth   the client-credentials sign-in of payments to the ACLs (client {@code payments-svc})
  * @param hubEvents     the consumer of payment-hub-acl events
  * @param balances      the balances query for the customer app (D-098)
@@ -35,15 +39,55 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
                                    @Valid @NotNull @DefaultValue Holds holds,
                                    @Valid @NotNull @DefaultValue Endpoint hub,
                                    @Valid @NotNull @DefaultValue Endpoint core,
+                                   @Valid @NotNull @DefaultValue Endpoint iam,
+                                   @Valid @NotNull @DefaultValue StepUp stepUp,
                                    @Valid @NotNull @DefaultValue ServiceAuth serviceAuth,
                                    @Valid @NotNull @DefaultValue HubEvents hubEvents,
                                    @Valid @NotNull @DefaultValue Balances balances) {
 
     /**
-     * @param serviceLevel the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
-     * @param active       false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     * @param serviceLevel          the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
+     * @param active                false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     * @param signatureRequiredFrom amount and currency, such as {@code 1000.00 SGD}, from which {@code :authorise} refuses an
+     *                              order without the customer's signed step-up (409 CONTROL_OUTCOME_MISSING); omitted leaves the
+     *                              decision to the orchestrator's {@code pay-step-up} rule set. Keep it at or below the rule
+     *                              set's amount threshold for the type.
      */
-    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active) {
+    public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
+                              @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String signatureRequiredFrom) {
+
+        /**
+         * Startup guard: an omitted floor means none; a floor that is set must be a positive amount in a known currency, so a
+         * bad override stops the service instead of loosening the control.
+         */
+        public PaymentType {
+            if (signatureRequiredFrom != null) {
+                String[] parts = signatureRequiredFrom.trim().split(" ");
+                if (parts.length != 2) {
+                    throw new IllegalArgumentException("signature-required-from must be '<amount> <CCY>' or omitted, was '"
+                            + signatureRequiredFrom + "'");
+                }
+                Money floor;
+                try {
+                    floor = Money.of(parts[1], parts[0]);
+                } catch (RuntimeException e) {
+                    throw new IllegalArgumentException("signature-required-from '" + signatureRequiredFrom
+                            + "' has an unknown currency or amount", e);
+                }
+                if (floor.isNegative() || floor.isZero()) {
+                    throw new IllegalArgumentException("signature-required-from must be positive, was '" + signatureRequiredFrom + "'");
+                }
+            }
+        }
+
+        /** The floor as money, or null when the type has none. */
+        public Money signatureFloor() {
+            if (signatureRequiredFrom == null) {
+                return null;
+            }
+            String[] parts = signatureRequiredFrom.trim().split(" ");
+            return Money.of(parts[1], parts[0]);
+        }
     }
 
     /**
@@ -69,6 +113,12 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      */
     public record Endpoint(@DefaultValue("") String url, @NotNull @DefaultValue("PT2S") Duration connectTimeout,
                            @NotNull @DefaultValue("PT8S") Duration readTimeout) {
+    }
+
+    /**
+     * @param orderSignAction the iam step-up action an order signature consumes; must be in iam's action list
+     */
+    public record StepUp(@NotBlank @DefaultValue("PAYMENT_ORDER_SIGN") String orderSignAction) {
     }
 
     /**

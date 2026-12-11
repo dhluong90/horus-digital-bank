@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.5.0
+  version: 0.6.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -268,7 +268,11 @@ paths:
       tags:
       - payment-orders
       summary: Record payer authorisation for a payment order
-      description: Marks a payment order authorised and emits payments.order.authorised.v1 once; repeated calls publish nothing extra.
+      description: >-
+        Marks a payment order authorised and emits payments.order.authorised.v1 once; repeated calls publish nothing extra. The caller
+        cannot name the customer's authorisation: a body with `authorisationRef` or `authMethod` answers `422 AUTHORISATION_REF_NOT_ACCEPTED`
+        (#381). An order in PENDING_AUTH answers `422 STEP_UP_REQUIRED`, because v1 has no way to verify the customer's step-up; use
+        Payment Orders v2 and `:sign`.
       security:
       - oidc:
         - payments:write
@@ -308,6 +312,8 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - AUTHORISATION_REF_NOT_ACCEPTED
+      - STEP_UP_REQUIRED
   /api/v2/payment-orders:
     post:
       operationId: createPaymentOrderV2
@@ -701,10 +707,17 @@ paths:
       operationId: signPaymentOrderV2
       tags:
       - payment-orders-v2
-      summary: Record the customer's step-up signature
+      summary: Sign the order with the customer's step-up
       description: >-
-        PENDING_AUTH to VALIDATED, with the authentication evidence. Emits `payments.order.signed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
-        allow answers `409 PAYMENT_STATE_CONFLICT`.
+        PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010). The caller sends only the one-time `stepUpToken`.
+        `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends
+        the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records
+        the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once:
+        a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order,
+        expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers
+        5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key.
+        A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay
+        with the same key answers the first result and does not call iam again.
       security:
       - oidc:
         - payments:write
@@ -731,9 +744,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503StepUp'
       x-horus-error-codes:
+      - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v2/payment-orders/{paymentId}:expire:
@@ -784,6 +802,9 @@ paths:
         `payments` refuses the call with `409 CONTROL_OUTCOME_MISSING` unless every control stage enabled for the payment type (profile stages
         minus `disabledStages`) has a recorded outcome: screening cleared (or the stage disabled), step-up signed when the `pay-step-up`
         rule set required it, name check confirmed when the type requires it. The response lists the stages still missing.
+        For step-up, `payments` does not rely on the caller alone: from the payment type's `signature-required-from` amount (bank profile,
+        mirroring the `pay-step-up` amount thresholds) an order with no `authorisationRef` answers `409 CONTROL_OUTCOME_MISSING` with
+        the violation field `STEP_UP`, even when `:request-authorisation` was never called (#381).
       security:
       - oidc:
         - payments:write
@@ -2107,6 +2128,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    Problem503StepUp:
+      description: iam could not be reached or answered 5xx (STEP_UP_UNAVAILABLE); nothing was signed, the order is unchanged and the call may be repeated with the same key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Problem429:
       description: Too many requests for this party (PROXY_LOOKUP_RATE_LIMITED); retry after the number of seconds in Retry-After.
       headers:
@@ -2253,6 +2280,7 @@ components:
           type: string
     AuthoriseOrder:
       type: object
+      description: Kept for compatibility; both fields must be absent or empty (`422 AUTHORISATION_REF_NOT_ACCEPTED` otherwise, #381).
       properties:
         authorisationRef:
           type: string
@@ -3556,7 +3584,7 @@ components:
           maxLength: 4
           description: ISO 20022 code the hub reason was mapped from, when there is one.
         authorisation:
-          $ref: '#/components/schemas/SignOrderV2'
+          $ref: '#/components/schemas/OrderAuthorisationV2'
         createdAt:
           type: string
           format: date-time
@@ -3615,6 +3643,17 @@ components:
     SignOrderV2:
       type: object
       required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The customer's one-time token from iam `verifyStepUp`. `payments` spends it at iam; it is not stored.
+    OrderAuthorisationV2:
+      type: object
+      description: The customer step-up that signed the order, as iam answered `consumeStepUp`.
+      required:
       - authorisationRef
       - authMethod
       properties:
@@ -3622,7 +3661,7 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-          description: Reference of the step-up assertion in `iam`.
+          description: Reference of the step-up in `iam` (its challenge id). Signs one order once.
         authMethod:
           type: string
           minLength: 1
@@ -3631,6 +3670,7 @@ components:
         signedAt:
           type: string
           format: date-time
+          description: When the customer verified the step-up.
     AuthoriseOrderV2:
       type: object
       required:

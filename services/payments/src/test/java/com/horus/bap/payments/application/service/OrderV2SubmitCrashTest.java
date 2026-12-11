@@ -57,7 +57,9 @@ class OrderV2SubmitCrashTest {
             Map.of("INSTANT", Duration.ofSeconds(30)), Duration.ofMinutes(15), Duration.ofSeconds(60), false,
             Duration.ofHours(2), Duration.ofMinutes(1));
     final OrderV2Service service = new OrderV2Service(store, new NoEvents(), hub, new NoHolds(), limits, tx, policy,
-            Clock.fixed(T0, ZoneOffset.UTC), ZoneId.of("Asia/Singapore"));
+            Clock.fixed(T0, ZoneOffset.UTC), ZoneId.of("Asia/Singapore"), (t, c, k, token, a, b) -> {
+                throw new AssertionError("the submit path never spends a step-up");
+            }, "PAYMENT_ORDER_SIGN");
 
     /** Tan Wei Ming's SGD 250.00 own transfer, authorised against limit reservation LIM. */
     PaymentOrderV2 authorised() {
@@ -195,6 +197,11 @@ class OrderV2SubmitCrashTest {
 
         @Override
         public boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId) {
+            return true;
+        }
+
+        @Override
+        public boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt) {
             return true;
         }
     }

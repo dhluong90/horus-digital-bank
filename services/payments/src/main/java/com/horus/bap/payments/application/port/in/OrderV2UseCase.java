@@ -4,7 +4,6 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -24,13 +23,12 @@ public interface OrderV2UseCase {
     record Page(List<View> data, String nextCursor) {
     }
 
-    /** A channel transition without hub contact. */
-    enum Step { ACTIVATE, VALIDATE, HOLD_FOR_REVIEW, CLEAR_REVIEW, BLOCK, REQUEST_AUTHORISATION, SIGN, EXPIRE, REJECT }
+    /** A channel transition without contact to another system. Signing is not one: it spends the customer's step-up ({@link #sign}). */
+    enum Step { ACTIVATE, VALIDATE, HOLD_FOR_REVIEW, CLEAR_REVIEW, BLOCK, REQUEST_AUTHORISATION, EXPIRE, REJECT }
 
-    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName, String authorisationRef,
-                      String authMethod, Instant signedAt) {
+    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
         public static Transition of(Step step) {
-            return new Transition(step, null, null, null, null, null, null);
+            return new Transition(step, null, null, null);
         }
     }
 
@@ -44,6 +42,16 @@ public interface OrderV2UseCase {
     Page page(String tenantId, String partyId, List<OrderStateV2> states, String cursor, int limit);
 
     View transition(String tenantId, String paymentId, Transition transition, String correlationId);
+
+    /**
+     * PENDING_AUTH to VALIDATED with the customer's step-up (#381, ADR-0010). Spends {@code stepUpToken} at iam with the binding
+     * rebuilt from the stored order, outside any transaction, then records the signature and the single use of the returned
+     * {@code authorisationRef} in one. iam unreachable: 503 STEP_UP_UNAVAILABLE and the order is unchanged; token refused or
+     * reference already used: 422 STEP_UP_INVALID and the order is unchanged.
+     *
+     * @param key the caller's Idempotency-Key; the use at iam is keyed on it, so a retry after a lost answer gets the same reference
+     */
+    View sign(String tenantId, String paymentId, String stepUpToken, String key, String correlationId);
 
     /** VALIDATED to AUTHORISED; places the channel hold first when the tenant uses pattern B and none was given. */
     View authorise(String tenantId, String paymentId, String limitReservationId, String holdReference, String correlationId);
