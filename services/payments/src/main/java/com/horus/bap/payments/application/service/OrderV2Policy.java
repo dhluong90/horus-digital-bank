@@ -33,6 +33,14 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
         signatureRequiredFrom = Map.copyOf(signatureRequiredFrom);
     }
 
+    /** A policy with signature floors and no name-check types. */
+    public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
+                         Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
+                         Duration holdReleaseLease, Map<String, Money> signatureRequiredFrom) {
+        this(serviceLevels, inactiveTypes, validUntil, defaultValidUntil, clockSkewGrace, holdsAtChannel, holdTtl, holdReleaseLease,
+                Set.of(), signatureRequiredFrom);
+    }
+
     /** A policy with no signature floor, for tests that do not exercise step-up. */
     public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
                          Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
