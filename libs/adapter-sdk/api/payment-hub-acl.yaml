@@ -640,6 +640,7 @@ components:
         - DUPLICATE_PAYMENT
         - BANK_CODE_INVALID
         - CREDITOR_ADDRESS_MISSING
+        - NAME_MISMATCH
         - INVALID_DATE
         - INVALID_MESSAGE
         - REGULATORY_REASON

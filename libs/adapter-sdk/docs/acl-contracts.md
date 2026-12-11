@@ -24,6 +24,7 @@ Every backend maps its hub's or core's codes to one canonical HORUS code and pas
 | `DUPLICATE_PAYMENT` | `AM05`, `DUPL` | Duplication, DuplicatePayment | Submit `422`, `rejected`, recall reason | The hub saw this payment already |
 | `BANK_CODE_INVALID` | `RC01`, `RC04` | BankIdentifierIncorrect, InvalidCreditorBankIdentifier | Submit `422`, `rejected` | The recipient's bank is not recognised |
 | `CREDITOR_ADDRESS_MISSING` | `BE04` | MissingCreditorAddress | Submit `422` (SWIFT) | The recipient's address is needed |
+| `NAME_MISMATCH` | `BE01` | InconsistentWithEndCustomer | Submit `422`, `rejected` | The name does not match the recipient's account; no money moved (#442) |
 | `INVALID_DATE` | `DT01` | InvalidDate | Submit `422` | The payment date is not valid |
 | `INVALID_MESSAGE` | `FF01` | InvalidFileFormat | Submit `422`, `rejected` | A technical error; nothing was sent |
 | `REGULATORY_REASON` | `RR04` | RegulatoryReason | `rejected` | Generic `PAYMENT_BLOCKED` text only (no tipping-off) |

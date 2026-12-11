@@ -163,4 +163,17 @@ class ProxyQrPaymentApiTest {
                 .andExpect(jsonPath("$.reasonMessage").value("This QR fixes the amount. Pay the amount shown.")).andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain(QR);
     }
+
+    /** The hub refused Tan Wei Ming's SGD 10.00 because the name did not match (#442): fixed wording, no upstream text. */
+    @Test
+    void aHubNameRefusalEndsRejectedAsNameMismatchWithFixedWording() throws Exception {
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(new PaymentStatus(PMT, State.REJECTED, "PAYNOW_PROXY", EVERYDAY, null,
+                Money.ofMinor("SGD", 1000), "INV-8", "NAME_MISMATCH", "hub said: Rohan Nair", null, Instant.parse("2026-12-12T09:00:00Z"),
+                Instant.parse("2026-12-12T09:00:01Z"))));
+        String body = mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reasonCode").value("NAME_MISMATCH"))
+                .andExpect(jsonPath("$.reasonMessage").value("The name does not match the account. No money moved. Check the name and try again."))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("Rohan Nair");
+    }
 }

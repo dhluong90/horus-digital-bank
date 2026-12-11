@@ -103,6 +103,14 @@ class PaymentsBffApiTest {
     }
 
     @Test
+    void aPaymentWaitingForConfirmationReadsPendingAuthAndKeepsThePollerWaiting() throws Exception {
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING_AUTH, "SG_FAST_ACCOUNT", E, S,
+                Money.ofMinor("SGD", 100000), null, null, null, null, Instant.parse("2026-12-11T09:12:44Z"), null)));
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING_AUTH")).andExpect(header().string("Retry-After", "1"));
+    }
+
+    @Test
     void aPendingPaymentAsksThePollerToWaitAndARejectedOneCarriesItsReason() throws Exception {
         when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING, "OWN_TRANSFER", E, S,
                 Money.ofMinor("SGD", 20000), null, null, null, null, Instant.parse("2026-11-27T09:12:44Z"), null)));
@@ -151,6 +159,19 @@ class PaymentsBffApiTest {
         assertThat(satish.get(0).amount()).isEqualTo(Money.ofMinor("SGD", 350000));
         assertThat(bob).isEmpty();
         assertThat(otherTenant).isEmpty();
+    }
+
+    @Test
+    void aPaymentThatNowWaitsForConfirmationIsPushedToItsOwnerAsPendingAuth() {
+        List<PaymentStatus> satish = new ArrayList<>();
+        updates.subscribe("bank-a", "C-1001", satish::add);
+        listener.onEvent("{\"specversion\":\"1.0\",\"type\":\"payments.order.pending-auth.v2\",\"tenantid\":\"bank-a\","
+                + "\"time\":\"2026-12-11T09:14:02Z\",\"data\":{\"paymentId\":\"" + PMT + "\",\"status\":\"PENDING_AUTH\","
+                + "\"paymentType\":\"SG_FAST_ACCOUNT\",\"partyId\":\"C-1001\",\"debtorAccountId\":\"" + E
+                + "\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":100000}}}");
+        assertThat(satish).hasSize(1);
+        assertThat(satish.get(0).status()).isEqualTo(State.PENDING_AUTH);
+        assertThat(satish.get(0).amount()).isEqualTo(Money.ofMinor("SGD", 100000));
     }
 
     static String event(String status, String reason) {

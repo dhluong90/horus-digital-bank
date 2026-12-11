@@ -1,0 +1,22 @@
+name: status_pending_auth
+description: A payment whose order waits for the customer's step-up reads back as PENDING_AUTH
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD00000000000000000000C3
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C3
+    status: PENDING_AUTH
+    paymentType: INTERNAL_TRANSFER
+    debtorAccountId: 100-200001-1
+    creditorAccountId: 100-200002-9
+    instructedAmount:
+      currency: SGD
+      amountMinor: 100000
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

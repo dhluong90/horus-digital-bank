@@ -59,6 +59,14 @@ class PaymentProcessContractTest {
     }
 
     @Test
+    void aPaymentWaitingForTheCustomersStepUpReadsBackAsPendingAuth() {
+        var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C3").orElseThrow();
+        assertThat(s.status()).isEqualTo(State.PENDING_AUTH);
+        assertThat(s.terminal()).isFalse();
+        assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 100000));
+    }
+
+    @Test
     void aTransferOverTheDailyLimitReadsBackAsRejectedWithTheLimitReason() {
         var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C2").orElseThrow();
         assertThat(s.status()).isEqualTo(State.REJECTED);
