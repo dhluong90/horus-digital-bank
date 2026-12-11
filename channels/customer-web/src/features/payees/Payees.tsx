@@ -5,8 +5,9 @@ import type { Participant, Payee } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { NoticeView } from '../../components/NoticeView';
+import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
-import { noticeFor } from '../payacct/problems';
+import { noticeFor, retryAfterOf } from '../payacct/problems';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -184,6 +185,7 @@ function useGuarded<I, R>(
 ) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const cooldown = useCooldown();
   const run = async (input: I) => {
     setBusy(true);
     setError(null);
@@ -195,13 +197,15 @@ function useGuarded<I, R>(
           done(await mutate({ input, idempotencyKey: crypto.randomUUID(), stepUpToken: token }));
         });
       } else {
+        const wait = retryAfterOf(e);
+        if (wait) cooldown.start(wait);
         setError(failure(e));
       }
     } finally {
       setBusy(false);
     }
   };
-  return { run, error, busy };
+  return { run, error, busy: busy || cooldown.active, working: busy };
 }
 
 function failure(e: unknown): string {
@@ -276,7 +280,7 @@ function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: ()
           {t('payees.name')}
         </label>
         <div className="field">
-          <input id="payee-name" maxLength={140} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+          <input id="payee-name" placeholder={t('payees.namePh')} maxLength={140} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="caps fieldlbl">{t('acct.bank')}</div>
         <button type="button" className="acct bankbtn" onClick={() => setChoosing(true)}>
@@ -289,7 +293,7 @@ function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: ()
           {t('acct.number')}
         </label>
         <div className="field">
-          <input id="payee-number" inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} />
+          <input id="payee-number" placeholder={bank ? t('acct.numberPh', { min: String(bank.minLength), max: String(bank.maxLength) }) : t('acct.numberPhNoBank')} inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} />
         </div>
         {guarded.error ? <ErrorBanner>{guarded.error}</ErrorBanner> : null}
       </div>
@@ -300,7 +304,7 @@ function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: ()
           disabled={!ready || guarded.busy}
           onClick={() => bank && void guarded.run({ name: name.trim(), accountNumber: number.trim(), bankCode: bank.bankCode })}
         >
-          {guarded.busy ? t('payees.saving') : t('payees.save')}
+          {guarded.working ? t('payees.saving') : t('payees.save')}
         </button>
       </Dock>
     </div>
@@ -338,7 +342,7 @@ function Rename(props: { payee: Payee; onBack: () => void; onDone: (p: Payee) =>
       </div>
       <Dock>
         <button type="button" className="btn primary" disabled={!changed || guarded.busy} onClick={() => void guarded.run({ payeeId: props.payee.payeeId, name: name.trim() })}>
-          {guarded.busy ? t('payees.saving') : t('payees.renameSave')}
+          {guarded.working ? t('payees.saving') : t('payees.renameSave')}
         </button>
       </Dock>
     </div>
@@ -365,7 +369,7 @@ function Delete(props: { payee: Payee; onBack: () => void; onDone: () => void; o
         title={t('payees.fail')}
         body={guarded.error === t('payees.fail') ? t('err.server.body') : guarded.error}
         tone="wait"
-        primary={{ label: t('common.retry'), onClick: () => void guarded.run({ payeeId: props.payee.payeeId }) }}
+        primary={{ label: t('common.retry'), disabled: guarded.busy, onClick: () => void guarded.run({ payeeId: props.payee.payeeId }) }}
         secondary={{ label: t('payees.keep'), onClick: props.onBack }}
       />
     );
@@ -381,7 +385,7 @@ function Delete(props: { payee: Payee; onBack: () => void; onDone: () => void; o
       </div>
       <Dock>
         <button type="button" className="btn danger" disabled={guarded.busy} onClick={() => void guarded.run({ payeeId: props.payee.payeeId })}>
-          {guarded.busy ? t('payees.saving') : t('payees.deleteConfirm')}
+          {guarded.working ? t('payees.saving') : t('payees.deleteConfirm')}
         </button>
         <button type="button" className="btn quiet" onClick={props.onBack}>
           {t('payees.keep')}

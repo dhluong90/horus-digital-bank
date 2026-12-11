@@ -18,10 +18,11 @@ const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 let accounts;
 // Pay anyone (#297): FAST banks as seeded in payments V8, payees, step-up. Step-up proof accepted: STEP_UP_CODE.
 const STEP_UP_CODE = '246810';
+// HORUSSGSG regex follows services/payments migration V12 (accepts the core format NNN-NNNNNN-N).
 const BANKS = [
   { bankCode: 'DBSSSGSG', bankName: 'DBS Bank Ltd', bic: 'DBSSSGSG', accountFormatRegex: '^[0-9][0-9-]{7,14}[0-9]$', minLength: 9, maxLength: 16, active: true },
   { bankCode: 'OCBCSGSG', bankName: 'OCBC Bank', bic: 'OCBCSGSG', accountFormatRegex: '^[0-9]{10,12}$', minLength: 10, maxLength: 12, active: true },
-  { bankCode: 'HORUSSGSG', bankName: 'Horus Digital Bank', bic: 'HORUSSGSG', accountFormatRegex: '^(acc_[0-9A-Z]{26}|[0-9]{10,14})$', minLength: 10, maxLength: 30, active: true },
+  { bankCode: 'HORUSSGSG', bankName: 'Horus Digital Bank', bic: 'HORUSSGSG', accountFormatRegex: '^(acc_[0-9A-Z]{26}|[0-9]{10,14}|[0-9]{3}-[0-9]{6}-[0-9])$', minLength: 10, maxLength: 30, active: true },
 ];
 const HOLDERS = { 1003000015: 'Rohan Nair' };
 let payees = [];
@@ -73,7 +74,8 @@ function push(p) {
 
 function finishFast(p) {
   const from = accounts.find((a) => a.accountId === p.fromAccountId);
-  if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
+  if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
+  else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
   else {
     from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor;

@@ -20,7 +20,7 @@ export function NoticeView({ title, body, tone, primary, secondary, onBack, icon
       <div className="content">
         <div className={`notice ${tone}`} role="alert">
           <div className="mark">
-            <Icon name={icon ?? (tone === 'error' ? 'x' : 'pause')} />
+            <Icon name={icon ?? (tone === 'error' ? 'x' : 'clock')} />
           </div>
           <h2>{title}</h2>
           <p>{body}</p>

@@ -166,8 +166,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .vst[disabled]{cursor:default;opacity:.85}
 .skeleton{background:linear-gradient(90deg,var(--c-mint) 25%,var(--c-ground) 50%,var(--c-mint) 75%);background-size:200% 100%;animation:shimmer 1.4s infinite;border-radius:var(--r-hero)}
 @keyframes shimmer{to{background-position:-200% 0}}
-.banner{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:var(--r-card);background:var(--c-error-soft);color:var(--c-error);font-size:14px;font-weight:600;line-height:1.45;margin-top:var(--s-4)}
-.banner .ic{width:20px;height:20px;margin-top:1px}
+.banner{display:flex;gap:10px;align-items:flex-start;padding:12px 0;background:none;color:var(--c-error);font-size:14px;font-weight:600;line-height:1.45;margin-top:var(--s-4)}
+.banner .ic{width:20px;height:20px;margin-top:1px;flex:none}
+.banner span b{display:block;font-weight:700}
 
 /* ---------- Harbour hours: sign in ---------- */
 .signin{overflow-y:auto;background:var(--c-sand-ground)}

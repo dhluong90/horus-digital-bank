@@ -90,6 +90,11 @@ export function ConfirmItsYou({ action, binding, what, onToken, onCancel }: Prop
     return () => clearInterval(id);
   }, [waitUntil]);
 
+  // A locked field would keep showing the code that was refused.
+  useEffect(() => {
+    if (waitUntil > 0) setCode('');
+  }, [waitUntil]);
+
   const secondsLeft = Math.max(0, Math.ceil((waitUntil - Date.now()) / 1000));
 
   const confirm = async (getProof: () => Promise<string>) => {
@@ -127,7 +132,8 @@ export function ConfirmItsYou({ action, binding, what, onToken, onCancel }: Prop
           <div className="banner" role="alert">
             <Icon name="info" />
             <span>
-              <b>{problem.title}</b> {blocked ? t('stepup.err.RATE.body', { seconds: String(secondsLeft) }) : problem.body}
+              <b>{problem.title}</b>
+              {blocked ? t('stepup.err.RATE.body', { seconds: String(secondsLeft) }) : problem.body}
             </span>
           </div>
         ) : null}

@@ -60,6 +60,7 @@ function guardHeaders(g: { idempotencyKey: string; stepUpToken?: string }) {
 export function useAddPayee() {
   const qc = useQueryClient();
   return useMutation<Payee, ApiError, Guarded<AddPayeeInput>>({
+    gcTime: 0, // the one-time step-up token is a variable; do not keep it in the cache
     mutationFn: async (g) => {
       const { data, error, response } = await paymentsApi.POST('/v1/payments/payees', {
         body: g.input,
@@ -75,6 +76,7 @@ export function useAddPayee() {
 export function useRenamePayee() {
   const qc = useQueryClient();
   return useMutation<Payee, ApiError, Guarded<{ payeeId: string; name: string }>>({
+    gcTime: 0, // the one-time step-up token is a variable; do not keep it in the cache
     mutationFn: async (g) => {
       const { data, error, response } = await paymentsApi.POST('/v1/payments/payees/{payeeId}:rename', {
         params: { path: { payeeId: g.input.payeeId }, header: guardHeaders(g) },
@@ -90,6 +92,7 @@ export function useRenamePayee() {
 export function useDeletePayee() {
   const qc = useQueryClient();
   return useMutation<Payee, ApiError, Guarded<{ payeeId: string }>>({
+    gcTime: 0, // the one-time step-up token is a variable; do not keep it in the cache
     mutationFn: async (g) => {
       const { data, error, response } = await paymentsApi.DELETE('/v1/payments/payees/{payeeId}', {
         params: { path: { payeeId: g.input.payeeId }, header: guardHeaders(g) },

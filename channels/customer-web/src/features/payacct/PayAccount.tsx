@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useCooldown } from '../../components/useCooldown';
 import { fetchHolderName, useBanks } from '../../api/payeesApi';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
@@ -23,7 +24,7 @@ interface Props {
   onExit: () => void;
 }
 
-const REJECTIONS = ['HUB_REJECTED', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED'];
+const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED'];
 
 export function PayAccount({ accounts, payee, onExit }: Props) {
   const banks = useBanks();
@@ -86,6 +87,7 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
           onBack={() => setStep('to')}
           onChoose={(b) => {
             setBank(b);
+            setIntentKey(null);
             setStep('to');
           }}
         />
@@ -97,7 +99,10 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
           number={number}
           name={name}
           fromBank={nameFromBank}
-          onName={setName}
+          onName={(v) => {
+            setName(v);
+            setIntentKey(null);
+          }}
           onBack={() => setStep('to')}
           onNext={() => setStep('amount')}
         />
@@ -181,7 +186,7 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
         <NoticeView
           title={title}
           body={body}
-          tone={code === 'HUB_REJECTED' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
+          tone={code === 'HUB_REJECTED' || code === 'NAME_MISMATCH' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
           primary={{ label: t('reject.again'), onClick: restart }}
           secondary={{ label: t('reject.close'), onClick: onExit }}
         />
@@ -200,14 +205,19 @@ function Who({ name, sub }: { name: string; sub: string }) {
   );
 }
 
+/** The length check runs first, so the server-supplied pattern only ever sees a short string. */
 function formatOk(bank: Participant, number: string): boolean {
   const n = number.trim();
+  if (n.length < bank.minLength || n.length > bank.maxLength) return false;
   try {
-    return new RegExp(bank.accountFormatRegex).test(n) && n.length >= bank.minLength && n.length <= bank.maxLength;
+    return new RegExp(bank.accountFormatRegex).test(n);
   } catch {
-    return n.length >= bank.minLength && n.length <= bank.maxLength;
+    return true;
   }
 }
+
+/** Only the last four characters of an account number are shown on review and result screens. */
+const maskAccount = (n: string) => `••• ${n.slice(-4)}`;
 
 function ToStep(props: {
   bank: Participant | null;
@@ -277,6 +287,7 @@ function ToStep(props: {
             inputMode="numeric"
             autoComplete="off"
             value={number}
+            placeholder={bank ? t('acct.numberPh', { min: String(bank.minLength), max: String(bank.maxLength) }) : t('acct.numberPhNoBank')}
             onChange={(e) => props.onNumber(e.target.value)}
             onBlur={() => setTouched(true)}
           />
@@ -358,7 +369,7 @@ function NameStep(props: { bankName: string; number: string; name: string; fromB
               {t('acct.nameTyped')}
             </label>
             <div className="field">
-              <input id="acct-name" autoComplete="off" maxLength={140} value={name} onChange={(e) => props.onName(e.target.value)} />
+              <input id="acct-name" autoComplete="off" maxLength={140} placeholder={t('acct.namePh')} value={name} onChange={(e) => props.onName(e.target.value)} />
             </div>
             <p className="hint">{t('acct.nameHint')}</p>
           </>
@@ -389,6 +400,7 @@ function ReviewStep(props: {
   const { from, payee, amount } = props;
   const create = useCreatePayment();
   const [notice, setNotice] = useState<Notice | null>(null);
+  const cooldown = useCooldown();
 
   const send = () => {
     const key = props.intentKey ?? crypto.randomUUID();
@@ -407,7 +419,11 @@ function ReviewStep(props: {
       },
       {
         onSuccess: (a) => props.onAccepted(a.paymentId, payee?.newPayee === true),
-        onError: (e) => setNotice(noticeFor(e)),
+        onError: (e) => {
+          const n = noticeFor(e);
+          setNotice(n);
+          if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
+        },
       },
     );
   };
@@ -421,7 +437,7 @@ function ReviewStep(props: {
         <dl className="panelcard oc-body" style={{ padding: '4px 16px', marginTop: 20 }}>
           <Row k={t('acct.rowTo')} v={props.name} />
           <Row k={t('acct.rowBank')} v={props.bankName} />
-          <Row k={t('acct.rowAccount')} v={props.accountNumber} />
+          <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
           <Row k={t('acct.rowFrom')} v={`${from.name} ••• ${from.maskedNumber}`} />
           <Row k={t('acct.arrives')} v={t('acct.instantly')} />
         </dl>
@@ -429,7 +445,7 @@ function ReviewStep(props: {
         {notice ? <ErrorBanner>{notice.title}. {notice.body}</ErrorBanner> : null}
       </div>
       <Dock>
-        <button type="button" className="btn primary" disabled={create.isPending} onClick={send}>
+        <button type="button" className="btn primary" disabled={create.isPending || cooldown.active} onClick={send}>
           {create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
         </button>
       </Dock>
@@ -500,7 +516,7 @@ function Sending(props: {
           </div>
           <dl className="panelcard oc-body" style={{ padding: '4px 16px' }}>
             <Row k={t('acct.rowBank')} v={props.bankName} />
-            <Row k={t('acct.rowAccount')} v={props.accountNumber} />
+            <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
             <Row k={t('acct.rowFrom')} v={`${props.from.name} ••• ${props.from.maskedNumber}`} />
           </dl>
         </div>
