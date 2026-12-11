@@ -144,6 +144,50 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+  /api/v1/parties/{partyId}/proxy-ownership-checks:
+    post:
+      operationId: checkProxyOwnership
+      tags:
+      - parties
+      summary: Ask whether a mobile number or NRIC is this party's own
+      description: A read-only question sent as POST so the value (personal data) stays out of the URL. Answers only yes or no for the proxy the caller names; it never returns a stored mobile number or NRIC. The calling service has already checked that the party is the authenticated customer.
+      security:
+      - oidc:
+        - svc:customer.read
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProxyOwnershipRequest'
+      responses:
+        '200':
+          description: Whether the party holds this proxy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProxyOwnership'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PARTY_NOT_FOUND
   /api/v1/payees/{payeeId}/facts:
     get:
       operationId: getPayeeFacts
@@ -530,6 +574,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Payee'
+    ProxyOwnershipRequest:
+      type: object
+      required:
+      - proxyType
+      - proxyValue
+      properties:
+        proxyType:
+          type: string
+          enum:
+          - MOBILE
+          - NRIC
+        proxyValue:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: MOBILE in E.164, NRIC as nine characters.
+      example:
+        proxyType: MOBILE
+        proxyValue: '+6591234567'
+    ProxyOwnership:
+      type: object
+      required:
+      - owned
+      properties:
+        owned:
+          type: boolean
+      example:
+        owned: true
     Problem:
       type: object
       required:
