@@ -3,3 +3,7 @@ GET /v1/payments/{paymentId} response-property-enum-value-added added the new `S
 # One-time exception for #437 (pay a PayNow proxy or QR adds the PAYNOW_PROXY and SGQR payment types; a read back shows PAYNOW_PROXY). Delete this file with #411.
 GET /v1/payments/{paymentId} response-property-enum-value-added added the new `PAYNOW_PROXY` enum value to the `type` response property for the response status `200`
 GET /v1/payments/{paymentId} response-property-enum-value-added added the new `SGQR` enum value to the `type` response property for the response status `200`
+# One-time exception for #439 (a payment waiting for the customer's step-up reads PENDING_AUTH). Delete this file with #411.
+GET /v1/payments/{paymentId} response-property-enum-value-added added the new `PENDING_AUTH` enum value to the `status` response property for the response status `200`
+POST /v1/payments response-property-enum-value-added added the new `PENDING_AUTH` enum value to the `status` response property for the response status `202`
+POST /v1/payments/{paymentId}/step-up response-property-enum-value-added added the new `PENDING_AUTH` enum value to the `status` response property for the response status `202`

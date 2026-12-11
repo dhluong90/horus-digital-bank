@@ -176,11 +176,12 @@ public class RestPaymentProcess implements PaymentProcess {
         }
     }
 
-    /** The case status CREATED or PENDING shows as PENDING; the channel has three states only. */
+    /** The case status CREATED or PENDING shows as PENDING; PENDING_AUTH is kept so the app knows the customer must confirm. */
     static State state(String s) {
         return switch (s) {
             case "COMPLETED" -> State.COMPLETED;
             case "REJECTED" -> State.REJECTED;
+            case "PENDING_AUTH" -> State.PENDING_AUTH;
             default -> State.PENDING;
         };
     }

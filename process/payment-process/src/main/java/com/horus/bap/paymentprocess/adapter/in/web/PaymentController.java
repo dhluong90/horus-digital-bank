@@ -164,6 +164,9 @@ class PaymentController {
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.read')")
     CaseDto get(@PathVariable String paymentId) {
         Caller caller = Caller.current();
-        return CaseDto.of(payments.get(caller.tenantId(), caller.customerId(), paymentId));
+        var found = payments.get(caller.tenantId(), caller.customerId(), paymentId);
+        boolean awaiting = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
+                && stepUps.awaitingConfirmation(caller.tenantId(), paymentId);
+        return CaseDto.of(found, awaiting);
     }
 }

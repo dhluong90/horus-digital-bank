@@ -399,8 +399,11 @@ components:
         unknown value as other (AP-05).'
     PaymentState:
       type: string
+      description: PENDING until the process ends. PENDING_AUTH is a read-only state of a pending payment whose order waits for the
+        customer's step-up (the start call never answers it). COMPLETED means money moved. REJECTED means no money moved.
       enum:
       - PENDING
+      - PENDING_AUTH
       - COMPLETED
       - REJECTED
     CreditorAccount:

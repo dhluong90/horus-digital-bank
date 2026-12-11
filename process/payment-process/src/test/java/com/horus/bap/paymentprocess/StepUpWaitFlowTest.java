@@ -162,6 +162,20 @@ class StepUpWaitFlowTest {
     }
 
     @Test
+    void whileSatishIsAskedToConfirmTheCaseReadsPendingAuthAndAfterTheSignItEndsCompleted() throws Exception {
+        String id = startPayment("k-1000-state", 100_000);
+        await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
+                .until(() -> downstream.calls.contains("requestAuthorisation"));
+
+        JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+
+        assertThat(sendTokenWhenWaiting(id, "t-state", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
+    @Test
     void aPaymentBelowTheThresholdIsNeverAskedToStepUp() throws Exception {
         String id = startPayment("k-999", 99_900);
 
