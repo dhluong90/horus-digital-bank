@@ -43,7 +43,7 @@ horus:
     issuer: ${OIDC_ISSUER:}
     jwks-uri: ${OIDC_JWKS_URI:}
     audience: ${OIDC_AUDIENCE:payments}
-    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payment-process-svc,customer-bff-svc}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:payment-process-svc,customer-bff-svc,payments-bff-svc}
   events:
     topic: payments.events.v1
     source: payments

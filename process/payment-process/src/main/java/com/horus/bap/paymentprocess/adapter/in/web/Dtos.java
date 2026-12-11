@@ -91,12 +91,12 @@ final class Dtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
-                   LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt) {
+                   LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr) {
         static CaseDto of(PaymentCase c) {
             CreditorAccountView other = CreditorAccountView.of(c);
             return new CaseDto(c.paymentId(), c.status().name(), c.paymentType(), c.debtorAccountId(),
                     other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
-                    c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt());
+                    c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE);
         }
     }
 }

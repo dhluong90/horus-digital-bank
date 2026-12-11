@@ -602,6 +602,9 @@ components:
         completedAt:
           type: string
           format: date-time
+        scannedQr:
+          type: boolean
+          description: Present and true when the payment was made from a scanned SGQR (#441); the channel shows it as SGQR.
     Money:
       type: object
       required:

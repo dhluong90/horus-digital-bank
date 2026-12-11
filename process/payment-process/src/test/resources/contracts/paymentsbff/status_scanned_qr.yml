@@ -1,0 +1,31 @@
+name: status_scanned_qr
+description: A payment made from a scanned SGQR reads back with scannedQr true, so the channel shows SGQR
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD00000000000000000000C6
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C6
+    status: COMPLETED
+    paymentType: SG_P2P
+    debtorAccountId: 100-200001-1
+    instructedAmount:
+      currency: SGD
+      amountMinor: 1250
+    scannedQr: true
+    createdAt: "2026-12-12T09:00:00Z"
+    completedAt: "2026-12-12T09:00:01Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
+    body:
+      - path: $.createdAt
+        type: by_regex
+        value: "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*"
+      - path: $.completedAt
+        type: by_regex
+        value: "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*"

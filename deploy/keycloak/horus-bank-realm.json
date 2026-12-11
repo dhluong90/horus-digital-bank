@@ -714,6 +714,8 @@
         "svc:payment.creditor.read",
         "svc:customer.read",
         "svc:customer.write",
+        "svc:payments.read",
+        "svc:payments.write",
         "svc:on-behalf",
         "svc:iam.write"
       ],

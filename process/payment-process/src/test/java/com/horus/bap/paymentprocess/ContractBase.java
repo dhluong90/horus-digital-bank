@@ -95,7 +95,7 @@ public abstract class ContractBase {
 
         jdbc.sql("DELETE FROM prc_idempotency").update();
         jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('pmt_01JD00000000000000000000C1', 'pmt_01JD00000000000000000000C2', "
-                + "'" + WAITING + "', '" + SENT + "', 'pmt_01JD00000000000000000000C5')").update();
+                + "'" + WAITING + "', '" + SENT + "', 'pmt_01JD00000000000000000000C5', 'pmt_01JD00000000000000000000C6')").update();
         // status_completed: S$200.00 Everyday to Savings, done.
         finished("pmt_01JD00000000000000000000C1", 20000, "COMPLETED", null, null, "2026-11-26T09:00:00Z", "2026-11-26T09:00:01Z");
         // status_rejected_over_limit: S$3,500.00, stopped by the daily limit rule.
@@ -109,6 +109,11 @@ public abstract class ContractBase {
                 + "creditor_bank_code, creditor_name, amount_minor, currency, uetr, status, created_at) VALUES ('bank-a', "
                 + "'pmt_01JD00000000000000000000C5', 'C-1001', 'SG_FAST_ACCOUNT', ?, '0123456789', 'DBSSSGSG', 'Lim Mei Ling', 100000, "
                 + "'SGD', '0b2f6d0a-0000-4000-8000-000000000c05', 'PENDING', now())").param(FakeDownstreams.EVERYDAY).update();
+        // status_scanned_qr: S$12.50 paid from a scanned SGQR of Rohan's shop (a lookup and an opaque QR reference, no account).
+        jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, proxy_lookup_id, qr_ref, "
+                + "amount_minor, currency, uetr, status, created_at, completed_at) VALUES ('bank-a', 'pmt_01JD00000000000000000000C6', 'C-1001', "
+                + "'SG_P2P', ?, 'pxl_01JD00000000000000000000L1', 'qr_01JD00000000000000000000Q1', 1250, 'SGD', "
+                + "'0b2f6d0a-0000-4000-8000-000000000c06', 'COMPLETED', now(), now())").param(FakeDownstreams.EVERYDAY).update();
         // The limit stood at S$3,000 with S$1,200 used before the S$3,500 payment; the day resets at the next Singapore midnight.
         jdbc.sql("UPDATE prc_payment_case SET limit_rule_set = 'pay-limits', limit_rule_version = 1, limit_outcome = 'DECLINE', "
                 + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, "

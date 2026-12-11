@@ -140,16 +140,20 @@ class ScanToPayApiTest {
     }
 
     private ResultActions order(String key, String lookupId, String payload, long amountMinor, String reference) throws Exception {
+        return order(key, "C-1001", lookupId, payload, amountMinor, reference);
+    }
+
+    private ResultActions order(String key, String partyId, String lookupId, String payload, long amountMinor, String reference) throws Exception {
         String remittance = reference == null ? "{\"unstructured\":\"Lunch\"}"
                 : "{\"unstructured\":\"Lunch\",\"creditorReference\":\"" + reference + "\"}";
         String body = """
-                {"paymentId":"%s","paymentType":"SG_P2P","partyId":"C-1001",
+                {"paymentId":"%s","paymentType":"SG_P2P","partyId":"%s",
                  "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
                  "amount":{"currency":"SGD","amountMinor":%d},
                  "creditor":{"kind":"PROXY","method":"SGQR","qrPayload":"%s","proxyLookupId":"%s"},
                  "remittance":%s,
                  "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}"""
-                .formatted(P1, amountMinor, payload, lookupId, remittance, E2E);
+                .formatted(P1, partyId, amountMinor, payload, lookupId, remittance, E2E);
         return mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(openApi().isValid(SPEC));
     }
@@ -197,6 +201,18 @@ class ScanToPayApiTest {
 
         // The refused orders did not spend the lookup
         order("o4", id, payload, 1250, "INV-2026-0042").andExpect(status().isCreated());
+    }
+
+    @Test
+    void aCustomerCannotPayWithAnotherCustomersQrLookup() throws Exception {
+        // Satish (C-1001) scans Kopi Corner's QR; Lim Mei Ling (C-2002) quotes his lookupId with the same QR and amount: refused, nothing created.
+        hubKnowsKopiCorner();
+        String payload = qr("2", UEN, null, "12.50");
+        String id = lookupId(scan("s1", payload).andExpect(status().isCreated()));
+
+        order("o1", "C-2002", id, payload, 1250, "INV-2026-0042").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
+        order("o2", "C-1001", id, payload, 1250, "INV-2026-0042").andExpect(status().isCreated());
     }
 
     @Test

@@ -110,4 +110,11 @@ class PaymentProcessContractTest {
     void aPaymentThatIsNotTheCallersHasNoCreditor() {
         assertThat(adapter().findCreditor("bank-a", "C-1001", "pmt_01JD0000000000000000000099")).isEmpty();
     }
+
+    @Test
+    void aPaymentMadeFromAScannedQrReadsBackAsSgqr() {
+        var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C6").orElseThrow();
+        assertThat(s.type()).isEqualTo("SGQR");
+        assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 1250));
+    }
 }
