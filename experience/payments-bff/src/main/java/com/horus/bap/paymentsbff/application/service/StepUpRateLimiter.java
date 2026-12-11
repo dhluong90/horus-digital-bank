@@ -8,7 +8,7 @@ import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Sliding-window limit on step-up token submissions per tenant and customer. In memory, per service instance. */
+/** Sliding-window limit on step-up tokens delivered per tenant and customer. In memory, per service instance. */
 public final class StepUpRateLimiter {
 
     private final int max;
@@ -22,19 +22,32 @@ public final class StepUpRateLimiter {
         this.clock = clock;
     }
 
-    /** @return 0 when the request is allowed (and counted), else the seconds until the customer may try again */
-    public long tryAcquire(String tenantId, String customerId) {
+    /** @return 0 when the customer may send another token, else the seconds until they may */
+    public long retryAfterSeconds(String tenantId, String customerId) {
         Instant now = clock.instant();
         Deque<Instant> q = hits.computeIfAbsent(tenantId + ":" + customerId, k -> new ArrayDeque<>());
         synchronized (q) {
-            while (!q.isEmpty() && !q.peekFirst().plus(window).isAfter(now)) {
-                q.pollFirst();
-            }
+            expire(q, now);
             if (q.size() >= max) {
                 return Math.max(1, Duration.between(now, q.peekFirst().plus(window)).toSeconds() + 1);
             }
-            q.addLast(now);
             return 0;
+        }
+    }
+
+    /** Counts a token that was delivered to the process. Tokens refused before delivery (not pending yet) do not count. */
+    public void record(String tenantId, String customerId) {
+        Instant now = clock.instant();
+        Deque<Instant> q = hits.computeIfAbsent(tenantId + ":" + customerId, k -> new ArrayDeque<>());
+        synchronized (q) {
+            expire(q, now);
+            q.addLast(now);
+        }
+    }
+
+    private void expire(Deque<Instant> q, Instant now) {
+        while (!q.isEmpty() && !q.peekFirst().plus(window).isAfter(now)) {
+            q.pollFirst();
         }
     }
 }

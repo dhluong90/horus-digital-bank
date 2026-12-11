@@ -488,7 +488,7 @@ paths:
         approval was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. A token iam refuses
         (another amount, another payee, expired or used) leaves the payment waiting, and the customer may confirm again until the window
         ends (5 minutes by default), when the payment ends `REJECTED` with `STEP_UP_EXPIRED`. After three refused tokens the payment ends
-        `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value
+        `REJECTED` with `STEP_UP_ATTEMPTS_EXCEEDED`. One customer may send at most 5 delivered tokens a minute; more answers `429 STEP_UP_RATE_LIMITED` with `Retry-After`. `STEP_UP_INVALID` is answered here when the value
         is not a step-up token at all. The token is never logged and never echoed.
 
         '
