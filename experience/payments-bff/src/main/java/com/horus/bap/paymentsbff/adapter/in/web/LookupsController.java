@@ -48,12 +48,12 @@ class LookupsController {
         return ResponseEntity.ok(LookupDto.of(lookups.confirm(caller.tenantId(), caller.requireCustomer(), key, lookupId)));
     }
 
-    @GetMapping("/own-bank-accounts/{accountNumber}/holder-name")
+    @GetMapping("/own-bank-accounts/{accountId}/holder-name")
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
-    ResponseEntity<OwnBankNameDto> ownBankName(@PathVariable String accountNumber) {
+    ResponseEntity<OwnBankNameDto> ownBankName(@PathVariable String accountId) {
         Caller caller = Caller.current();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(OwnBankNameDto.of(lookups.ownBankName(caller.tenantId(), caller.requireCustomer(), accountNumber)));
+                .body(OwnBankNameDto.of(lookups.ownBankName(caller.tenantId(), caller.requireCustomer(), accountId)));
     }
 
     @GetMapping("/fast-participants")

@@ -300,7 +300,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
-  /v1/payments/own-bank-accounts/{accountNumber}/holder-name:
+  /v1/payments/own-bank-accounts/{accountId}/holder-name:
     get:
       operationId: getOwnBankAccountHolderName
       tags:
@@ -316,7 +316,7 @@ paths:
       - oidc:
         - payments:read
       parameters:
-      - name: accountNumber
+      - name: accountId
         in: path
         required: true
         description: The Harbour Bank account number the customer typed.
