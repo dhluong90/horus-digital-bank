@@ -22,6 +22,21 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 - The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).
 - The rule sets treat it exactly as `SG_FAST`, with the same values: the FAST limits of `pay-limits` (retail S$50,000.00 a day and S$20,000.00 a payment), and the scam, screening fail-closed, step-up, cooling-off, eligibility and SGD-account rules.
 
+## Step-up wait (#409, ADR-0010)
+
+After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whether the payment needs the customer's confirmation (for example S$1,000.00 or more to another bank). If not, it goes on to `:authorise`. If so:
+
+1. `payments` moves the order to `PENDING_AUTH` (`requestPaymentOrderAuthorisationV2`) and the process waits for the message `payment.step-up.token`, correlated on the payment id, or for the window to pass.
+2. The app's approval reaches `POST /process/v1/payments/{paymentId}/step-up` (through payments-bff). The call checks that the order is in `PENDING_AUTH` and that the value looks like a token, then delivers it: `202`, `409 PAYMENT_NOT_PENDING`, `422 STEP_UP_INVALID` (not a token), `503 STEP_UP_UNAVAILABLE`. It never reads the token's content.
+3. The process passes the token to payments `:sign`. **The process never calls iam consume**: payments spends the token with the binding of the stored order. A token iam refuses (`422 STEP_UP_INVALID`) leaves the order in `PENDING_AUTH` and the wait goes on until the window ends; `503 STEP_UP_UNAVAILABLE` is retried by the engine with the same key.
+4. When the window passes, the order is expired (`:expire`), the limit reservation is released and the customer is told it was rejected with `STEP_UP_EXPIRED`.
+
+Known limits: the payee-newness and scam-hint inputs of `pay-step-up` have no source yet (no anti-scam stage), so they are launched neutral (`payeeNew=false`, `scamHint=NONE`) and only the amount and type rules apply; payments' own `signature-required-from` floor refuses an unsigned order at or above the threshold at `:authorise`. The token is held in the process variable `stepUpToken` until the instance ends (it is one-time, bound to the order, and short-lived).
+
+`GET /process/v1/payments/{paymentId}/creditor` gives the payments-bff the stored creditor unmasked, so it can build the `creditorRef` of the step-up binding for an account at another bank. It is never passed to the app.
+
+Demo: `tools/demo-step-up.sh` (S$1,000.00 confirmed with Face ID is sent; left too long it expires).
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
@@ -39,6 +54,7 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payment-process`, `payments-bff-svc` | the audience and calling clients (`azp`) this service accepts; a customer token has neither, so `/process/**` and `/api/bpm/**` refuse it |
+| `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |
 | `HORUS_DEMO_PASSWORD` | empty | password of the demo cockpit operator (dev only) |
