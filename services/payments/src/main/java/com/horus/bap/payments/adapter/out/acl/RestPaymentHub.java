@@ -45,6 +45,43 @@ public class RestPaymentHub implements PaymentHub {
     record Ack(String paymentId, String hubReference, String ackStatus, Instant acknowledgedAt, Boolean holdConsumedByHub) {
     }
 
+    record ProxyReply(String lookupId, String maskedName, String bankCode, Instant expiresAt) {
+    }
+
+    @Override
+    public ProxyAnswer lookupProxy(String tenantId, String proxyType, String proxyValue) {
+        try {
+            ProxyReply r = client.post().uri("/hub/v1/proxy-lookups")
+                    .headers(h -> AclClients.headers(h, tokens, tenantId, null))
+                    .contentType(MediaType.APPLICATION_JSON).body(Map.of("proxyType", proxyType, "proxyValue", proxyValue))
+                    .retrieve().body(ProxyReply.class);
+            if (r == null || r.lookupId() == null || r.maskedName() == null || r.expiresAt() == null) {
+                throw new HubDown("payment-hub-acl answered a proxy lookup without a lookup", null);
+            }
+            return new ProxyFound(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt());
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            // 404 is "not registered"; a 422 from the hub is "registered but not name-checkable". One answer for both.
+            if (status == 404 || status == 422) {
+                return new ProxyMissing();
+            }
+            if (status == 429) {
+                return new ProxyThrottled(retryAfter(e.getResponseHeaders() == null ? null
+                        : e.getResponseHeaders().getFirst("Retry-After")));
+            }
+            throw new HubDown("payment-hub-acl answered a proxy lookup with " + status, null);
+        } catch (ResourceAccessException e) {
+            throw new HubDown("payment-hub-acl did not answer a proxy lookup", e);
+        }
+    }
+
+    private static Long retryAfter(String header) {
+        if (header == null || header.isBlank() || header.length() > 6 || !header.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        return Long.parseLong(header);
+    }
+
     @Override
     public SubmitOutcome submit(String tenantId, Instruction i) {
         try {

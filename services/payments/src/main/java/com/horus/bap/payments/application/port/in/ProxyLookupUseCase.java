@@ -17,8 +17,14 @@ public interface ProxyLookupUseCase {
         String accountNumber,
         String payeeNameMasked,
         boolean onUs,
-        Instant expiresAt
+        Instant expiresAt,
+        String hubLookupId
     ) {
+    }
+
+    /** The destination the hub resolved for a resolve-mode lookup; kept in {@code payments}, never returned as such (#292). */
+    record Resolution(String method, String proxyType, String hubLookupId, String maskedName, String bankCode, boolean onUs,
+                      Instant expiresAt) {
     }
 
     ProxyLookup create(Create command);
@@ -44,4 +50,17 @@ public interface ProxyLookupUseCase {
      * @throws com.horus.bap.payments.application.service.NameCheckRequired         the lookup does not count as a name check
      */
     ProxyLookup requireUsable(String tenantId, String lookupId, String orderPartyId, boolean nameCheckRequired);
+
+    /** As above, with the confirmation checked separately: at order creation the lookup may still be pending (#292). */
+    ProxyLookup requireUsable(String tenantId, String lookupId, String orderPartyId, boolean nameCheckRequired,
+                              boolean confirmedRequired);
+
+    /**
+     * Resolves a proxy through the method's directory, outside any transaction (#292). Spend the budget first.
+     *
+     * @throws com.horus.bap.payments.application.service.PaymentMethodUnknown   the method is not a proxy directory method
+     * @throws com.horus.bap.payments.application.service.ProxyNotFound          unknown, or known but not name-checkable
+     * @throws com.horus.bap.payments.application.service.ProxyLookupRateLimited the hub's own limit was reached
+     */
+    Resolution resolve(String tenantId, String method, String value);
 }

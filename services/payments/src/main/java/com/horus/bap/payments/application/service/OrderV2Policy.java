@@ -17,18 +17,28 @@ import java.util.Set;
  * @param holdsAtChannel      true for pattern B: the channel places a hold through core-acl at authorisation (D-080)
  * @param holdTtl             how long a channel hold lives in the core before it expires by itself
  * @param holdReleaseLease    how long one replica owns a hold it is releasing before another may claim it again
+ * @param nameCheckTypes      payment types whose profile says {@code nameCheck: REQUIRED} (#292)
  * @param signatureRequiredFrom payment type to the amount from which payments itself refuses {@code :authorise} without the
  *                            customer's signed step-up (#381 S2); a type not listed leaves the decision to the orchestrator
  */
 public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
                             Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
-                            Duration holdReleaseLease, Map<String, Money> signatureRequiredFrom) {
+                            Duration holdReleaseLease, Set<String> nameCheckTypes, Map<String, Money> signatureRequiredFrom) {
 
     public OrderV2Policy {
+        nameCheckTypes = Set.copyOf(nameCheckTypes);
         serviceLevels = Map.copyOf(serviceLevels);
         inactiveTypes = Set.copyOf(inactiveTypes);
         validUntil = Map.copyOf(validUntil);
         signatureRequiredFrom = Map.copyOf(signatureRequiredFrom);
+    }
+
+    /** A policy with signature floors and no name-check types. */
+    public OrderV2Policy(Map<String, String> serviceLevels, Set<String> inactiveTypes, Map<String, Duration> validUntil,
+                         Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
+                         Duration holdReleaseLease, Map<String, Money> signatureRequiredFrom) {
+        this(serviceLevels, inactiveTypes, validUntil, defaultValidUntil, clockSkewGrace, holdsAtChannel, holdTtl, holdReleaseLease,
+                Set.of(), signatureRequiredFrom);
     }
 
     /** A policy with no signature floor, for tests that do not exercise step-up. */
@@ -36,7 +46,7 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
                          Duration defaultValidUntil, Duration clockSkewGrace, boolean holdsAtChannel, Duration holdTtl,
                          Duration holdReleaseLease) {
         this(serviceLevels, inactiveTypes, validUntil, defaultValidUntil, clockSkewGrace, holdsAtChannel, holdTtl, holdReleaseLease,
-                Map.of());
+                Set.of(), Map.of());
     }
 
     /**
@@ -54,6 +64,10 @@ public record OrderV2Policy(Map<String, String> serviceLevels, Set<String> inact
 
     public Optional<String> serviceLevel(String paymentType) {
         return Optional.ofNullable(serviceLevels.get(paymentType));
+    }
+
+    public boolean nameCheckRequired(String paymentType) {
+        return nameCheckTypes.contains(paymentType);
     }
 
     public Duration validUntilFor(String serviceLevel) {

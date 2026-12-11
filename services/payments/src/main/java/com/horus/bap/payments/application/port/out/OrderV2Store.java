@@ -15,6 +15,9 @@ public interface OrderV2Store {
 
     Optional<PaymentOrderV2> find(String tenantId, String paymentId);
 
+    /** True when an order of the tenant already routes by this proxy lookup (#292: one lookup backs one order). */
+    boolean proxyLookupUsed(String tenantId, String proxyLookupId);
+
     /** Locks the row so two transitions of one order run one after the other. */
     Optional<PaymentOrderV2> findForUpdate(String tenantId, String paymentId);
 

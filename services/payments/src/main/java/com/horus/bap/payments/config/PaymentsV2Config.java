@@ -12,6 +12,7 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcOrderV2Store;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
 import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
@@ -68,12 +69,14 @@ class PaymentsV2Config {
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().serviceLevel()));
         var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());
+        var nameCheck = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().nameCheckRequired()).map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
         Map<String, Money> floors = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().signatureFloor() != null)
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().signatureFloor()));
         LoggerFactory.getLogger(PaymentsV2Config.class).info("payments.v2 effective signature-required-from floors: {}",
                 new java.util.TreeMap<>(floors));
         return new OrderV2Policy(levels, inactive, p.validUntil(), p.defaultValidUntil(), p.clockSkewGrace(),
-                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), floors);
+                p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
     }
 
     /** The token of client payments-svc, for the two ACLs and for spending a customer's step-up at iam. */
@@ -141,9 +144,9 @@ class PaymentsV2Config {
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
-                                  PaymentsV2Properties v2) {
+                                  PaymentsV2Properties v2, ProxyLookupUseCase lookups) {
         return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction());
+                v2.stepUp().orderSignAction(), lookups);
     }
 
     @Bean

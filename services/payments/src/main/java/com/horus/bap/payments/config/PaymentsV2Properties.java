@@ -48,12 +48,15 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
     /**
      * @param serviceLevel          the hub service level the type is submitted with (INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT)
      * @param active                false switches the type off (422 PAYMENT_TYPE_INACTIVE)
+     * @param nameCheck             profile {@code nameCheck}: REQUIRED means a PROXY creditor needs a resolve-mode lookup of the order's
+     *                              party (422 NAME_CHECK_REQUIRED otherwise); OPTIONAL accepts any lookup of that party
      * @param signatureRequiredFrom amount and currency, such as {@code 1000.00 SGD}, from which {@code :authorise} refuses an
      *                              order without the customer's signed step-up (409 CONTROL_OUTCOME_MISSING); omitted leaves the
      *                              decision to the orchestrator's {@code pay-step-up} rule set. Keep it at or below the rule
      *                              set's amount threshold for the type.
      */
     public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
+                              @NotNull @Pattern(regexp = "REQUIRED|OPTIONAL") @DefaultValue("OPTIONAL") String nameCheck,
                               @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String signatureRequiredFrom) {
 
         /**
@@ -78,6 +81,10 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
                     throw new IllegalArgumentException("signature-required-from must be positive, was '" + signatureRequiredFrom + "'");
                 }
             }
+        }
+
+        public boolean nameCheckRequired() {
+            return "REQUIRED".equals(nameCheck);
         }
 
         /** The floor as money, or null when the type has none. */

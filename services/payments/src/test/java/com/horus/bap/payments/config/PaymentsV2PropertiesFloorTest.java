@@ -11,32 +11,32 @@ class PaymentsV2PropertiesFloorTest {
 
     @Test
     void omittedFloorMeansNone() {
-        assertThat(new PaymentsV2Properties.PaymentType("INSTANT", true, null).signatureFloor()).isNull();
+        assertThat(new PaymentsV2Properties.PaymentType("INSTANT", true, "OPTIONAL", null).signatureFloor()).isNull();
     }
 
     @Test
     void validFloorIsParsed() {
-        assertThat(new PaymentsV2Properties.PaymentType("INSTANT", true, "1000.00 SGD").signatureFloor())
+        assertThat(new PaymentsV2Properties.PaymentType("INSTANT", true, "OPTIONAL", "1000.00 SGD").signatureFloor())
                 .isEqualTo(Money.of("SGD", "1000.00"));
     }
 
     @Test
     void blankFloorIsRefused() {
-        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "  "))
+        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "OPTIONAL", "  "))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, ""))
+        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "OPTIONAL", ""))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void nonPositiveFloorIsRefused() {
-        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "0.00 SGD"))
+        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "OPTIONAL", "0.00 SGD"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("positive");
     }
 
     @Test
     void unknownCurrencyIsRefused() {
-        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "1000.00 ZZZ"))
+        assertThatThrownBy(() -> new PaymentsV2Properties.PaymentType("INSTANT", true, "OPTIONAL", "1000.00 ZZZ"))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unknown currency");
     }
 }

@@ -6,7 +6,8 @@ import java.util.Objects;
 /**
  * Resolved PayNow proxy lookup record that must be confirmed once before payment execution (W12).
  * {@code method} is the profile method of a resolve-mode lookup; it is null for a record-mode lookup, whose payee fields the caller
- * asserted, so such a lookup never counts as a name check (#364).
+ * asserted, so such a lookup never counts as a name check (#364). {@code hubLookupId} is the hub's own reference for the resolved
+ * destination; it never leaves {@code payments} except in the submission to the hub (#292).
  */
 public record ProxyLookup(
     String tenantId,
@@ -22,7 +23,8 @@ public record ProxyLookup(
     ProxyLookupStatus status,
     Instant expiresAt,
     Instant createdAt,
-    Instant confirmedAt
+    Instant confirmedAt,
+    String hubLookupId
 ) {
 
     public ProxyLookup {
@@ -64,7 +66,8 @@ public record ProxyLookup(
         String payeeNameMasked,
         boolean onUs,
         Instant expiresAt,
-        Instant now
+        Instant now,
+        String hubLookupId
     ) {
         if (!expiresAt.isAfter(now)) {
             throw new IllegalArgumentException("expiresAt must be in the future");
@@ -83,7 +86,8 @@ public record ProxyLookup(
             ProxyLookupStatus.PENDING,
             expiresAt,
             now,
-            null
+            null,
+            blankToNull(hubLookupId)
         );
     }
 
@@ -97,13 +101,30 @@ public record ProxyLookup(
      * expired lookup does not count where the payment type requires a name check.
      */
     public Usability usableFor(String orderPartyId, boolean nameCheckRequired, Instant now) {
+        return usableFor(orderPartyId, nameCheckRequired, nameCheckRequired, now);
+    }
+
+    /**
+     * As {@link #usableFor(String, boolean, Instant)}, with the confirmation checked separately: an order is created before the
+     * Process layer confirms the lookup, and must hold a confirmed one only when it is handed to the hub (#292).
+     */
+    public Usability usableFor(String orderPartyId, boolean nameCheckRequired, boolean confirmedRequired, Instant now) {
         if (partyId == null || orderPartyId == null || !partyId.equals(orderPartyId.trim())) {
             return Usability.OTHER_PARTY;
         }
-        if (nameCheckRequired && (isRecordMode() || status != ProxyLookupStatus.CONFIRMED || !now.isBefore(expiresAt))) {
+        if (nameCheckRequired && (isRecordMode() || !now.isBefore(expiresAt))) {
+            return Usability.NOT_A_NAME_CHECK;
+        }
+        if (confirmedRequired && status != ProxyLookupStatus.CONFIRMED) {
             return Usability.NOT_A_NAME_CHECK;
         }
         return Usability.USABLE;
+    }
+
+    /** The proxy value with all but its last four characters hidden, for a resolve-mode response. */
+    public String maskedProxyValue() {
+        int keep = Math.min(4, proxyValue.length() / 2);
+        return "*".repeat(proxyValue.length() - keep) + proxyValue.substring(proxyValue.length() - keep);
     }
 
     public boolean isExpiredAt(Instant now) {
@@ -123,7 +144,7 @@ public record ProxyLookup(
             ? this
             : new ProxyLookup(
                 tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber,
-                payeeNameMasked, onUs, effective, expiresAt, createdAt, confirmedAt
+                payeeNameMasked, onUs, effective, expiresAt, createdAt, confirmedAt, hubLookupId
             );
     }
 
@@ -136,7 +157,7 @@ public record ProxyLookup(
         }
         return new ProxyLookup(
             tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber,
-            payeeNameMasked, onUs, ProxyLookupStatus.CONFIRMED, expiresAt, createdAt, now
+            payeeNameMasked, onUs, ProxyLookupStatus.CONFIRMED, expiresAt, createdAt, now, hubLookupId
         );
     }
 

@@ -198,7 +198,7 @@ class OrderV2ApiTest {
         call(":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
         new HubEventConsumer(orders, json).handle(hubEvent("evt-9", "RJCT", 9));
         assertThat(events("payments.order.compensated.v2")).isEqualTo(1);
-        List<String> order = jdbc.sql("SELECT event_type FROM pay_outbox WHERE event_type LIKE 'payments.order.%.v2' ORDER BY created_at, id")
+        List<String> order = jdbc.sql("SELECT event_type FROM pay_outbox WHERE event_type LIKE 'payments.order.%.v2' ORDER BY seq")
                 .query(String.class).list();
         assertThat(order).endsWith("payments.order.failed.v2", "payments.order.compensated.v2");
         String data = jdbc.sql("SELECT payload->'data' FROM pay_outbox WHERE event_type = 'payments.order.compensated.v2'")

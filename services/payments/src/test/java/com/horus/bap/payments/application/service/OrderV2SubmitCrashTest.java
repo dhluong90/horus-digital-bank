@@ -125,6 +125,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public ProxyAnswer lookupProxy(String tenantId, String proxyType, String proxyValue) {
+            throw new AssertionError("an account order never looks up a proxy");
+        }
+
+        @Override
         public StatusAnswer status(String tenantId, String endToEndId) {
             queries++;
             return new StatusAnswer(status, true, true);
@@ -163,6 +168,12 @@ class OrderV2SubmitCrashTest {
         @Override
         public Optional<PaymentOrderV2> find(String tenantId, String paymentId) {
             return Optional.ofNullable(rows.get(tenantId + "/" + paymentId));
+        }
+
+        @Override
+        public boolean proxyLookupUsed(String tenantId, String proxyLookupId) {
+            return rows.values().stream().anyMatch(o -> o.tenantId().equals(tenantId) && "PROXY".equals(o.creditorKind())
+                    && proxyLookupId.equals(o.creditorField("proxyLookupId")));
         }
 
         @Override

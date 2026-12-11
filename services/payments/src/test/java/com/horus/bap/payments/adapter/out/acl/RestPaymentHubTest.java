@@ -1,13 +1,19 @@
 package com.horus.bap.payments.adapter.out.acl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.application.port.out.PaymentHub.Instruction;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyAnswer;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyFound;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyMissing;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyThrottled;
 import com.horus.bap.payments.application.port.out.PaymentHub.SubmitOutcome;
 import com.horus.bap.payments.application.port.out.PaymentHub.Unavailable;
 import com.horus.bap.payments.application.port.out.PaymentHub.Unconfirmed;
@@ -70,5 +76,44 @@ class RestPaymentHubTest {
                 {"type":"about:blank","title":"Overloaded","status":503,"code":"UPSTREAM_OVERLOADED"}""");
 
         assertThat(outcome).isInstanceOf(Unconfirmed.class);
+    }
+
+    // ---- proxy lookups (#292) ----------------------------------------------------------------------------------------
+
+    ProxyAnswer lookupAnswering(HttpStatus status, String body, String retryAfter) {
+        var response = status == HttpStatus.OK
+                ? withSuccess(body, MediaType.APPLICATION_JSON)
+                : withStatus(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(body);
+        if (retryAfter != null) {
+            response = response.header("Retry-After", retryAfter);
+        }
+        server.expect(requestTo("http://payment-hub-acl/hub/v1/proxy-lookups"))
+                .andExpect(content().json("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591234567\"}"))
+                .andRespond(response);
+        ProxyAnswer answer = hub.lookupProxy("bank-a", "MOBILE", "+6591234567");
+        server.verify();
+        server.reset();
+        return answer;
+    }
+
+    @Test
+    void tanWeiMingsMobileResolvesToTheHubsLookupAndMaskedName() {
+        assertThat(lookupAnswering(HttpStatus.OK, """
+                {"lookupId":"HUB-PXL-1","maskedName":"TAN W** M***","bankCode":"DBSSSGSG","expiresAt":"2026-12-09T02:10:00Z"}""", null))
+                .isEqualTo(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG", Instant.parse("2026-12-09T02:10:00Z")));
+    }
+
+    @Test
+    void unknownAndNotNameCheckableGiveTheSameAnswer() {
+        assertThat(lookupAnswering(HttpStatus.NOT_FOUND, "{\"code\":\"PROXY_NOT_FOUND\"}", null)).isEqualTo(new ProxyMissing());
+        assertThat(lookupAnswering(HttpStatus.UNPROCESSABLE_ENTITY, "{\"code\":\"PROXY_NOT_NAME_CHECKABLE\"}", null))
+                .isEqualTo(new ProxyMissing());
+    }
+
+    @Test
+    void theHubsOwnLimitCarriesItsRetryAfterAndIgnoresAnUnreadableOne() {
+        assertThat(lookupAnswering(HttpStatus.TOO_MANY_REQUESTS, "{}", "30")).isEqualTo(new ProxyThrottled(30L));
+        assertThat(lookupAnswering(HttpStatus.TOO_MANY_REQUESTS, "{}", "Wed, 09 Dec 2026 02:00:00 GMT"))
+                .isEqualTo(new ProxyThrottled(null));
     }
 }

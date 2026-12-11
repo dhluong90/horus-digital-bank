@@ -50,21 +50,18 @@ public interface AccountValidationSteps {
     }
 
     /** Result of confirming a PayNow proxy lookup in {@code payments}. */
-    record ProxyValidationView(boolean passed, String reasonCode, String accountNumber, String bankCode,
-                               String payeeNameMasked, boolean onUs) {
+    record ProxyValidationView(boolean passed, String reasonCode, String lookupId, String payeeNameMasked) {
 
         public static ProxyValidationView refused(String reasonCode) {
-            return new ProxyValidationView(false, reasonCode == null ? "" : reasonCode, "", "", "", false);
+            return new ProxyValidationView(false, reasonCode == null ? "" : reasonCode, "", "");
         }
 
         public Map<String, Object> toMap() {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("passed", passed);
             out.put("reasonCode", reasonCode);
-            out.put("accountNumber", accountNumber);
-            out.put("bankCode", bankCode);
+            out.put("lookupId", lookupId);
             out.put("payeeNameMasked", payeeNameMasked);
-            out.put("onUs", onUs);
             return Map.copyOf(out);
         }
     }
@@ -131,8 +128,8 @@ public interface AccountValidationSteps {
                                  String creditCurrency, String creditorAccountId, String creditorName);
 
     SubprocessResult buildProxyResult(String tenantId, RuleOutcomes rules, String debitCurrency,
-                                      boolean proxyPassed, String proxyReasonCode, String accountNumber,
-                                      String bankCode, String payeeNameMasked, boolean onUs);
+                                      boolean proxyPassed, String proxyReasonCode, String proxyLookupId,
+                                      String payeeNameMasked);
 
     SubprocessResult buildFastResult(String tenantId, RuleOutcomes rules, String debitCurrency,
                                      boolean fastPassed, String fastReasonCode, String bankCode, boolean onUs,

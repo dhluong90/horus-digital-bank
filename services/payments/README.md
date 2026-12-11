@@ -28,6 +28,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_VALID_UNTIL_INSTANT`, `PAYMENTS_CLOCK_SKEW_GRACE` | PT15M, PT60S | `validUntil` of an instant submission and the grace before a "not found" is final |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
 | `PAYMENTS_PROXY_LOOKUP_MAX`, `PAYMENTS_PROXY_LOOKUP_WINDOW` | 10, PT1M | lookup budget of one party per tenant; the next lookup in the window answers `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After` |
+| `PAYMENTS_ON_US_BANK_CODES` | HORUSSGSG | this bank's codes at the hub, comma-separated; a proxy the hub resolves to one of them is on-us |
 
 A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
 never gives back the amount of a payment in flight. It becomes `CONSUMED` when the order settles (and stays consumed on a
@@ -81,4 +82,16 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
 - **No echo.** Problem `detail` and violations of every lookup error are fixed texts. They never contain the proxy value, the QR payload, a merchant name or a payee name, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the supported proxy types. `QR_PAYLOAD_INVALID` names only `FORMAT`, `CRC` or `LENGTH`, in the violation code.
 - **Closed QR decoder** (`SgqrDecoder`). Length bound (1024), CRC-16/CCITT-FALSE of tag 63 before any tag is read, every TLV length inside its value, two levels at most, no I/O.
 - **Party binding.** An order may use only a lookup of its own `partyId` (`422 PROXY_LOOKUP_MISMATCH`). A record-mode, unconfirmed or expired lookup never counts where the payment type has `nameCheck: REQUIRED` (`422 NAME_CHECK_REQUIRED`).
+
+## Paying a PayNow proxy
+
+Resolve mode of `POST /api/v1/proxy-lookups` takes `partyId`, a profile `method` and the proxy `value`. The method maps to the proxy type sent to the hub through `payments.proxy-lookup.methods` (default `PAYNOW_MOBILE: MOBILE`, `PAYNOW_NRIC: NRIC`, `PAYNOW_UEN: UEN`); any other method answers `422 PAYMENT_METHOD_UNKNOWN` before the hub is asked. The budget is spent first, then `payment-hub-acl` `POST /hub/v1/proxy-lookups` is called outside any transaction. The lookup stores the hub's own reference and bank code; the response carries the masked proxy and name only, never `bankCode` or `accountNumber`. It expires at the earlier of the hub's expiry and `payments.proxy-lookup.validity`. A replay with the same key answers the stored lookup without asking the hub again. SGQR payloads in resolve mode come with #293.
+
+A `PROXY` creditor on `POST /api/v2/payment-orders` quotes `proxyLookupId`. Where the payment type has `payments.v2.payment-types.<type>.name-check: REQUIRED` (`SG_P2P` by default), the lookup must be a resolve-mode lookup of the order's party. The order stores the method, the masked proxy, the lookup id and the masked name; an account or bank code in the request is dropped. At `:submit-to-hub` the lookup must be confirmed and unexpired (`409 PAYMENT_STATE_CONFLICT` otherwise, nothing sent), and the hub receives its own lookup reference as `creditor.proxyLookupId`.
+
+```bash
+curl -s -X POST localhost:8082/api/v1/proxy-lookups -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: r1' \
+  -H 'Content-Type: application/json' -d '{"partyId":"C-1001","method":"PAYNOW_MOBILE","value":"+6591234567"}'
+# 201 {"lookupId":"pxl_01J...","method":"PAYNOW_MOBILE","proxyValue":"*******4567","payeeNameMasked":"TAN W** M***","onUs":false,...}
+```
 
