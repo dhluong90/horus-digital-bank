@@ -197,12 +197,16 @@ class StepUpBffApiTest {
                 .andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED")).andExpect(header().exists("Retry-After"));
         org.mockito.Mockito.verify(process, org.mockito.Mockito.times(5)).sendStepUpToken(eq("bank-a"), eq("C-1002"), any(), eq(PMT), eq(TOKEN));
         // Another customer is not affected by Rohan's limit.
-        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", "k-r7")
+        mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(customer("C-1009")).header("Idempotency-Key", "k-r7")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isAccepted());
     }
 
     static RequestPostProcessor rohan() {
-        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1002"))
+        return customer("C-1002");
+    }
+
+    static RequestPostProcessor customer(String id) {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", id))
                 .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
     }
 }

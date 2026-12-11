@@ -45,7 +45,7 @@ Known limits: the payee-newness and scam-hint inputs of `pay-step-up` have no so
 
 `GET /process/v1/payments/{paymentId}/creditor` (scope `svc:payment.creditor.read`, held by `payments-bff-svc` only) gives the payments-bff the stored creditor unmasked, so it can build the `creditorRef` of the step-up binding for an account at another bank. It is never passed to the app.
 
-Demo: `tools/demo-step-up.sh` (S$1,000.00 confirmed with Face ID is sent; left too long it expires).
+Demo: `STEP_UP_TIMEOUT=PT20S make demo`, then `STEP_UP_WAIT=60 tools/demo-step-up.sh` (S$1,000.00 confirmed with Face ID is sent; left unconfirmed for 20 s it expires). With the default five-minute window the script waits up to 330 s (`STEP_UP_WAIT`).
 
 ## Run locally
 
