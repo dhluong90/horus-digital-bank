@@ -4,8 +4,10 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.adapter.out.UpstreamErrors;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable;
 import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.OwnBankName;
 import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
 import java.time.Instant;
 import java.util.List;
@@ -91,6 +93,26 @@ public class RestPaymentsGateway implements PaymentsGateway {
         try {
             return client.post().uri("/api/v1/proxy-lookups/{id}:confirm", lookupId).headers(h -> tokens.apply(h, tenantId, partyId))
                     .header("Idempotency-Key", idempotencyKey).retrieve().body(LookupDto.class).toDomain();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record HolderNameDto(String accountId, String holderName) {
+    }
+
+    @Override
+    public OwnBankName ownBankName(String tenantId, String partyId, String accountNumber) {
+        try {
+            HolderNameDto d = client.get().uri("/api/v1/accounts/{id}/holder-name", accountNumber)
+                    .headers(h -> tokens.apply(h, tenantId, partyId)).retrieve().body(HolderNameDto.class);
+            if (d == null || d.holderName() == null || d.holderName().isBlank()) {
+                throw new Unavailable("payments answered no name", null);
+            }
+            return new OwnBankName(d.accountId(), d.holderName());
         } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);
         } catch (ResourceAccessException e) {

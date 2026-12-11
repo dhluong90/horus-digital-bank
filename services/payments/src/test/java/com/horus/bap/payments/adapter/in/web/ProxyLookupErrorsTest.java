@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.horus.bap.commons.web.ProblemAdvice;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.payments.application.service.NameCheckRequired;
+import com.horus.bap.payments.application.service.OwnBankNameUnavailable;
+import com.horus.bap.payments.application.service.ProxyLookupHubTimeout;
+import com.horus.bap.payments.application.service.ProxyLookupHubUnavailable;
 import com.horus.bap.payments.application.service.ProxyLookupMismatch;
 import com.horus.bap.payments.application.service.ProxyLookupRateLimited;
 import com.horus.bap.payments.application.service.ProxyNotFound;
@@ -64,6 +67,29 @@ class ProxyLookupErrorsTest {
         assertThat(answer.getHeaders().getContentType()).hasToString("application/problem+json");
         assertThat(answer.getBody().code()).isEqualTo("PROXY_LOOKUP_RATE_LIMITED");
         assertNoEcho(answer);
+    }
+
+    @Test
+    void aSlowHubAnswers504HubTimeoutAndADownHubAnswers503HubUnavailableBothWithRetryGuidance() {
+        ResponseEntity<ProblemBody> slow = errors.hubTimeout(new ProxyLookupHubTimeout(new RuntimeException("+6591234567")), request);
+        ResponseEntity<ProblemBody> down = errors.hubUnavailable(new ProxyLookupHubUnavailable(null), request);
+        assertThat(slow.getStatusCode().value()).isEqualTo(504);
+        assertThat(slow.getBody().code()).isEqualTo("HUB_TIMEOUT");
+        assertThat(slow.getBody().detail()).contains("Nothing was sent").contains("Try again");
+        assertThat(down.getStatusCode().value()).isEqualTo(503);
+        assertThat(down.getBody().code()).isEqualTo("HUB_UNAVAILABLE");
+        assertThat(down.getBody().detail()).contains("Nothing was sent").contains("Try again");
+        assertNoEcho(slow);
+        assertNoEcho(down);
+    }
+
+    @Test
+    void everyOwnBankAccountThatCannotShowANameGetsTheSameAnswer() {
+        ResponseEntity<ProblemBody> a = errors.ownNameUnavailable(new OwnBankNameUnavailable(), request);
+        ResponseEntity<ProblemBody> b = errors.ownNameUnavailable(new OwnBankNameUnavailable(), request);
+        assertThat(a.getStatusCode().value()).isEqualTo(422);
+        assertThat(a.getBody().code()).isEqualTo("ACCOUNT_NAME_UNAVAILABLE");
+        assertThat(a.getBody()).usingRecursiveComparison().ignoringFields("correlationId").isEqualTo(b.getBody());
     }
 
     @Test

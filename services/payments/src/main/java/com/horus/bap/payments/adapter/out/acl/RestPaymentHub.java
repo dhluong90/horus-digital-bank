@@ -69,8 +69,14 @@ public class RestPaymentHub implements PaymentHub {
                 return new ProxyThrottled(retryAfter(e.getResponseHeaders() == null ? null
                         : e.getResponseHeaders().getFirst("Retry-After")));
             }
+            if (status == 504) {
+                throw new HubTimeout("payment-hub-acl timed out on a proxy lookup", null);
+            }
             throw new HubDown("payment-hub-acl answered a proxy lookup with " + status, null);
         } catch (ResourceAccessException e) {
+            if (isReadTimeout(e)) {
+                throw new HubTimeout("payment-hub-acl did not answer a proxy lookup in time", e);
+            }
             throw new HubDown("payment-hub-acl did not answer a proxy lookup", e);
         }
     }
@@ -188,5 +194,18 @@ public class RestPaymentHub implements PaymentHub {
     private static String text(JsonNode node, String field, String fallback) {
         JsonNode v = node == null ? null : node.get(field);
         return v == null || v.isNull() || v.asString().isBlank() ? fallback : v.asString();
+    }
+
+    /** A read timeout (connected, no answer in time); a refused or timed-out connect is "unavailable". */
+    private static boolean isReadTimeout(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.net.http.HttpConnectTimeoutException) {
+                return false;
+            }
+            if (t instanceof java.net.SocketTimeoutException || t instanceof java.net.http.HttpTimeoutException) {
+                return t.getMessage() == null || !t.getMessage().toLowerCase(java.util.Locale.ROOT).startsWith("connect");
+            }
+        }
+        return false;
     }
 }

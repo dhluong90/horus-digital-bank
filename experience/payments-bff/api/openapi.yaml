@@ -175,6 +175,10 @@ paths:
         Who is asking is the signed-in customer; the body cannot name a party or a tenant.
         Nothing the customer typed is echoed in an error. Repeat with the same `Idempotency-Key` to get the original answer.
 
+        When the payment network is slow the answer is `504 NAME_CHECK_TIMEOUT`; when it cannot be reached it is `503 NAME_CHECK_UNAVAILABLE`.
+        Both mean the name could not be checked and nothing was sent or held: screen 12 offers a retry. When the network limit is reached
+        the answer is the same `429 RATE_LIMITED` with `Retry-After` (screen 13).
+
         TODO: paying with the `lookupId` (type `PAYNOW_PROXY` and the QR types) arrives with #292 and #293.
 
         '
@@ -233,6 +237,8 @@ paths:
           $ref: '#/components/responses/Problem429'
         '503':
           $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_METHOD_UNKNOWN
@@ -242,6 +248,8 @@ paths:
       - RATE_LIMITED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - NAME_CHECK_TIMEOUT
+      - NAME_CHECK_UNAVAILABLE
       - SERVICE_UNAVAILABLE
   /v1/payments/proxy-lookups/{lookupId}:confirm:
     post:
@@ -291,6 +299,60 @@ paths:
       - PROXY_LOOKUP_EXPIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/own-bank-accounts/{accountNumber}/holder-name:
+    get:
+      operationId: getOwnBankAccountHolderName
+      tags:
+      - lookups
+      summary: Show the holder's name of a Harbour Bank account
+      description: 'Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned only
+        when the account can be paid; an unknown, closed or credit-blocked account gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`.
+        Who is asking is the signed-in customer. The read counts against the same name-check limit as `createProxyLookup` (`429 RATE_LIMITED`
+        with `Retry-After`). The name is personal data: never logged, never cached (`Cache-Control: no-store`).
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: accountNumber
+        in: path
+        required: true
+        description: The Harbour Bank account number the customer typed.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 34
+        example: 100-300001-5
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The holder's name.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnBankName'
+              example:
+                accountNumber: 100-300001-5
+                holderName: Rohan Nair
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ACCOUNT_NAME_UNAVAILABLE
+      - RATE_LIMITED
       - SERVICE_UNAVAILABLE
   /v1/payments/payees:
     get:
@@ -796,13 +858,37 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    Problem504:
+      description: The payment network did not answer the name check in time (NAME_CHECK_TIMEOUT). Nothing was sent or held; try again.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Problem503:
-      description: A downstream service is not available.
+      description: A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held).
+      headers:
+        Retry-After:
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    OwnBankName:
+      type: object
+      required:
+      - accountNumber
+      - holderName
+      properties:
+        accountNumber:
+          type: string
+          example: 100-300001-5
+        holderName:
+          type: string
+          maxLength: 140
+          description: The name Harbour Bank holds for the account. Personal data.
+          example: Rohan Nair
     PaymentType:
       type: string
       enum:

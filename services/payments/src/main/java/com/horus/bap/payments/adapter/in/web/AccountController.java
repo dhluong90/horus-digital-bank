@@ -5,12 +5,15 @@ import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.AccountBalancesUseCase;
 import com.horus.bap.payments.application.port.in.AccountFactsUseCase;
+import com.horus.bap.payments.application.port.in.OwnBankNameUseCase;
 import com.horus.bap.payments.domain.model.AccountBalance;
 import com.horus.bap.payments.domain.model.AccountFacts;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,10 +32,12 @@ class AccountController {
 
     private final AccountFactsUseCase accounts;
     private final AccountBalancesUseCase balances;
+    private final OwnBankNameUseCase names;
 
-    AccountController(AccountFactsUseCase accounts, AccountBalancesUseCase balances) {
+    AccountController(AccountFactsUseCase accounts, AccountBalancesUseCase balances, OwnBankNameUseCase names) {
         this.accounts = accounts;
         this.balances = balances;
+        this.names = names;
     }
 
     record AccountFactsDto(String accountId, String partyId, String productCode, String currency, String status,
@@ -64,6 +69,28 @@ class AccountController {
     @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
     AccountFactsDto facts(@PathVariable String accountId) {
         return AccountFactsDto.of(accounts.facts(Caller.current().tenantId(), accountId));
+    }
+
+    record HolderNameDto(String accountId, String holderName) {
+        @Override
+        public String toString() {
+            return "HolderNameDto[accountId=" + accountId + "]";
+        }
+    }
+
+    /**
+     * The holder's name of a payable account at this bank (#370). The party is the customer the calling service acts for, never a
+     * value from the request. The name is personal data: it is not logged, not cached and not put in an event.
+     */
+    @GetMapping("/{accountId}/holder-name")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    ResponseEntity<HolderNameDto> holderName(@PathVariable String accountId) {
+        if (accountId.isBlank() || accountId.length() > MAX_ACCOUNT_ID) {
+            throw new com.horus.bap.payments.application.service.OwnBankNameUnavailable();
+        }
+        Caller caller = Caller.current();
+        OwnBankNameUseCase.HolderName name = names.holderName(caller.tenantId(), caller.requireCustomer(), accountId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new HolderNameDto(name.accountId(), name.holderName()));
     }
 
     @PostMapping("/balances:query")

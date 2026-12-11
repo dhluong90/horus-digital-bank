@@ -39,8 +39,15 @@ public interface PaymentHub {
     }
 
     /** The hub is down or did not answer; nothing changed. */
-    final class HubDown extends RuntimeException {
+    class HubDown extends RuntimeException {
         public HubDown(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** The hub was reachable but did not answer in time ({@code 504} or a read timeout); nothing changed. */
+    final class HubTimeout extends HubDown {
+        public HubTimeout(String message, Throwable cause) {
             super(message, cause);
         }
     }
@@ -64,7 +71,8 @@ public interface PaymentHub {
     /**
      * Resolves one proxy. The value is personal data: implementations never log it.
      *
-     * @throws HubDown when the hub or the ACL is unavailable or does not answer in time
+     * @throws HubTimeout when the hub or the ACL answered too late
+     * @throws HubDown    when the hub or the ACL is unavailable
      */
     ProxyAnswer lookupProxy(String tenantId, String proxyType, String proxyValue);
 

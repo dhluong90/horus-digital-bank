@@ -1613,7 +1613,11 @@ paths:
         `422 QR_PAYLOAD_INVALID`, a payload that decodes but carries a proxy type the method's `resolveWith` map has no entry for
         `422 QR_PROXY_TYPE_UNSUPPORTED`, a proxy the directory does not know, or knows but cannot name-check, `422 PROXY_NOT_FOUND` (the two
         are indistinguishable to the caller). Lookups are rate-limited per `partyId` against enumeration: `429 PROXY_LOOKUP_RATE_LIMITED` with
-        `Retry-After`. Problem `detail` and `violations`, logs and events never echo `value`, `qrPayload`, a decoded merchant name or a payee
+        `Retry-After`.
+        A hub that does not answer in time gives `504 HUB_TIMEOUT`; a hub that cannot be reached gives `503 HUB_UNAVAILABLE`. In both cases no
+        lookup is stored, no payment is created and no amount is held, so the caller may repeat the same request with the same
+        `Idempotency-Key`; wait a few seconds first. The hub's own lookup limit is passed on as the same `429 PROXY_LOOKUP_RATE_LIMITED`
+        with the hub's `Retry-After`. Problem `detail` and `violations`, logs and events never echo `value`, `qrPayload`, a decoded merchant name or a payee
         name; `QR_PAYLOAD_INVALID` gives only one of the reasons `FORMAT`, `CRC` or `LENGTH`, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the
         proxy types the bank supports. See `CreateProxyLookupRequest`.
       security:
@@ -1659,6 +1663,10 @@ paths:
           $ref: '#/components/responses/Problem422'
         '429':
           $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_METHOD_UNKNOWN
@@ -1666,6 +1674,8 @@ paths:
       - QR_PROXY_TYPE_UNSUPPORTED
       - PROXY_NOT_FOUND
       - PROXY_LOOKUP_RATE_LIMITED
+      - HUB_TIMEOUT
+      - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/proxy-lookups/{lookupId}:
@@ -1831,6 +1841,53 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+  /api/v1/accounts/{accountId}/holder-name:
+    get:
+      operationId: getAccountHolderName
+      tags:
+      - accounts
+      summary: Read the holder's name of a payable account at this bank
+      description: >-
+        Lets a customer confirm who gets the money before paying another account at this bank. The name comes from the bank's core
+        through core-acl and is returned only when the account can be paid. An account that is unknown, closed, blocked for credit or
+        without a name gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`; the answer does not say which. The party that is asking is the
+        customer the calling service acts for (`X-Customer-Id`), never a value from the request. The read spends one unit of that party's
+        lookup budget, shared with `createProxyLookup`: when it is used, `429 PROXY_LOOKUP_RATE_LIMITED` with `Retry-After`. The name is
+        personal data: it is never logged, never put in an event and never cached (`Cache-Control: no-store`).
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CoreAccountId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The holder's name of a payable account.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountHolderName'
+              example:
+                accountId: 100-300001-5
+                holderName: Rohan Nair
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ACCOUNT_NAME_UNAVAILABLE
+      - PROXY_LOOKUP_RATE_LIMITED
       - CORE_UNAVAILABLE
   /api/v1/accounts/balances:query:
     post:
@@ -2124,6 +2181,12 @@ components:
         Retry-After:
           schema:
             type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem504:
+      description: The payment hub did not answer in time (HUB_TIMEOUT). Nothing was stored, sent or held; the call may be repeated with the same key.
       content:
         application/problem+json:
           schema:
@@ -2881,6 +2944,20 @@ components:
           type: boolean
           const: false
           description: Always false when `amount` is present; the client shows the amount read-only.
+    AccountHolderName:
+      type: object
+      required:
+      - accountId
+      - holderName
+      properties:
+        accountId:
+          type: string
+          example: 100-300001-5
+        holderName:
+          type: string
+          maxLength: 140
+          description: The name the core holds for the account holder. Personal data.
+          example: Rohan Nair
     AccountFacts:
       type: object
       required:
