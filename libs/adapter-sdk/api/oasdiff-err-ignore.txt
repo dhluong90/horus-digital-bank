@@ -1,0 +1,8 @@
+# One-time exception for #442 (see #411): NAME_MISMATCH added to the ReasonCode enum; consumers (payments, payments-bff) treat reasonCode as an open string. Delete this file with #411.
+POST /hub/v1/payment-orders response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`
+GET /hub/v1/payment-orders/{endToEndId} response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `200`
+GET /hub/v1/payment-orders/{endToEndId}/recalls/{recallId} response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `200`
+POST /hub/v1/payment-orders/{endToEndId}:recall response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `202`
+POST /hub/v1/payment-orders/{endToEndId}:recall response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`
+POST /hub/v1/proxy-registrations response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`
+DELETE /hub/v1/proxy-registrations/{registrationId} response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`

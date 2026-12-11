@@ -191,6 +191,14 @@ class PaymentHubAclTest {
                 .query(String.class).single()).isEqualTo("/horus/dbk/payment-hub-acl");
     }
 
+    /** Rohan Nair's account answers a name check with BE01; the customer sees NAME_MISMATCH, not UNMAPPED (#442). */
+    @Test
+    void aNameCheckRefusalBe01MapsToNameMismatch() throws Exception {
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"REJECT_AT_SUBMIT\",\"isoReasonCode\":\"BE01\"}".formatted(e2e));
+        submit().andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.isoReasonCode").value("BE01")).andExpect(jsonPath("$.reasonCode").value("NAME_MISMATCH"));
+    }
+
     @Test
     void aRejectAtSubmissionIsAFinal422WithTheIsoCodeAndNoEvent() throws Exception {
         script("{\"endToEndId\":\"%s\",\"scenario\":\"REJECT_AT_SUBMIT\",\"isoReasonCode\":\"AM04\"}".formatted(e2e));

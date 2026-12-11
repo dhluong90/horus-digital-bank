@@ -19,7 +19,7 @@ public final class ReasonCodes {
             Map.entry("AM02", "AMOUNT_NOT_ALLOWED"), Map.entry("AM14", "LIMIT_EXCEEDED"),
             Map.entry("AM05", "DUPLICATE_PAYMENT"), Map.entry("DUPL", "DUPLICATE_PAYMENT"),
             Map.entry("RC01", "BANK_CODE_INVALID"), Map.entry("RC04", "BANK_CODE_INVALID"),
-            Map.entry("BE04", "CREDITOR_ADDRESS_MISSING"), Map.entry("DT01", "INVALID_DATE"),
+            Map.entry("BE04", "CREDITOR_ADDRESS_MISSING"), Map.entry("BE01", "NAME_MISMATCH"), Map.entry("DT01", "INVALID_DATE"),
             Map.entry("FF01", "INVALID_MESSAGE"), Map.entry("RR04", "REGULATORY_REASON"),
             Map.entry("AB01", "CREDITOR_AGENT_TIMEOUT"), Map.entry("AB05", "CREDITOR_AGENT_TIMEOUT"),
             Map.entry("AB06", "CREDITOR_AGENT_TIMEOUT"), Map.entry("AB08", "CREDITOR_AGENT_OFFLINE"),
