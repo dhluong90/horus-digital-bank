@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Pay a PayNow proxy and a scanned SGQR through the gateway (#437), entered at the edge like the app:
-#   1. proxy: Satish checks Tan Wei Ming's PayNow mobile number (+6591112222), confirms the name, pays S$25.00.
-#   2. QR:    Satish checks a scanned SGQR (DEMO_QR_PAYLOAD, a payload the hub simulator can resolve), confirms the name and pays
-#             the amount the QR fixes; a different amount ends REJECTED with QR_AMOUNT_MISMATCH.
+#   1. proxy: Satish checks Tan Wei Ming's PayNow mobile number (+6591112222) and pays S$25.00.
+#   2. QR:    Satish checks a scanned SGQR, pays the amount the QR fixes, and the status read shows type SGQR;
+#             a different amount ends REJECTED with QR_AMOUNT_MISMATCH. The built-in QR is Kopi Corner Pte Ltd (UEN 201912345K, seeded
+#             in the hub simulator), S$12.50 fixed, no reference. Set DEMO_QR_PAYLOAD and DEMO_QR_AMOUNT_MINOR to use another.
 # Needs `make demo` running (edge 8080, Keycloak 8180), curl and jq. A payment that needs step-up is signed as in tools/demo-step-up.sh.
 set -euo pipefail
 edge="${EDGE_URL:-http://localhost:8080}"
@@ -21,10 +22,9 @@ await() { # paymentId seconds -> final status
   done
   fail "payment $1 still pending after $2 s"
 }
-check() { # key lookupJsonBody -> lookupId (name check, then the customer confirms the name)
+check() { # key lookupJsonBody -> lookupId (the name check; the payment process confirms it when the payment is made)
   local id; id="$(api -H "Idempotency-Key: pq-$run-$1" -d "$2" "$edge/v1/payments/proxy-lookups" | jq -r .lookupId)"
   [[ "$id" == pxl_* ]] || fail "name check failed"
-  api -o /dev/null -H "Idempotency-Key: pq-$run-$1c" -X POST "$edge/v1/payments/proxy-lookups/$id:confirm"
   echo "$id"
 }
 
@@ -38,8 +38,7 @@ s="$(await "$id" 60)"
 echo "OK: 1 proxy  $id S\$25.00 to the PayNow mobile number, COMPLETED"
 
 # 2. A scanned SGQR.
-qr="${DEMO_QR_PAYLOAD:-}"
-[[ -n "$qr" ]] || { echo "SKIP: 2 QR  set DEMO_QR_PAYLOAD to a scanned SGQR payload"; exit 0; }
+qr="${DEMO_QR_PAYLOAD:-00020101021226370009SG.PAYNOW010120210201912345K03010520400005303702540512.505802SG5919KOPI CORNER PTE LTD6009Singapore63044A40}"
 amount="${DEMO_QR_AMOUNT_MINOR:-1250}"
 lookup="$(check b "{\"method\":\"SGQR\",\"qrPayload\":\"$qr\"}")"
 pay() { # key amountMinor -> paymentId
@@ -49,7 +48,8 @@ pay() { # key amountMinor -> paymentId
 id="$(pay q "$lookup" "$amount")"; [[ "$id" == pmt_* ]] || fail "QR payment not accepted"
 s="$(await "$id" 60)"
 [[ "$(echo "$s" | jq -r .status)" == COMPLETED ]] || fail "QR payment: $(echo "$s" | jq -c '{status,reasonCode}')"
-echo "OK: 2 QR     $id paid the amount the QR fixes, COMPLETED"
+[[ "$(echo "$s" | jq -r .type)" == SGQR ]] || fail "QR payment reads back as $(echo "$s" | jq -r .type), not SGQR"
+echo "OK: 2 QR     $id paid the amount the QR fixes, COMPLETED, status shows SGQR"
 lookup="$(check c "{\"method\":\"SGQR\",\"qrPayload\":\"$qr\"}")"
 id="$(pay m "$lookup" "$((amount + 100))")"; [[ "$id" == pmt_* ]] || fail "QR payment not accepted"
 s="$(await "$id" 60)"
