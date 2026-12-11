@@ -11,6 +11,13 @@ public interface PaymentProcess {
 
     Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId);
 
+    /**
+     * Hands the customer's one-time step-up token to the payment waiting in PENDING_AUTH. The process passes it to payments, which
+     * spends it at iam; this service never calls iam consume. Refusals: 404 PAYMENT_NOT_FOUND, 409 PAYMENT_NOT_PENDING,
+     * 422 STEP_UP_INVALID (not a token), 503 STEP_UP_UNAVAILABLE.
+     */
+    void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
+
     /** An account at another bank, as the customer typed it. Set for SG_FAST_ACCOUNT only; toAccountId is then null. */
     record Creditor(String accountNumber, String bankCode, String name) {
     }

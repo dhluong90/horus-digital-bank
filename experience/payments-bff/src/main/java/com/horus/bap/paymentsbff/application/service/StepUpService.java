@@ -2,6 +2,9 @@ package com.horus.bap.paymentsbff.application.service;
 
 import com.horus.bap.paymentsbff.application.port.in.StepUps;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway.OrderCreditor;
+import com.horus.bap.paymentsbff.domain.model.CreditorRef;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Display;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway.Issued;
@@ -20,6 +23,7 @@ public class StepUpService implements StepUps {
 
     private final StepUpGateway iam;
     private final PaymentProcess process;
+    private final PaymentsGateway payments;
     private final String orderSignAction;
     private final List<String> payeeKeys;
 
@@ -27,9 +31,11 @@ public class StepUpService implements StepUps {
      * @param orderSignAction the action whose binding is derived from the stored payment order
      * @param payeeKeys       binding keys, in order of preference, whose value is shown masked as the payee
      */
-    public StepUpService(StepUpGateway iam, PaymentProcess process, String orderSignAction, List<String> payeeKeys) {
+    public StepUpService(StepUpGateway iam, PaymentProcess process, PaymentsGateway payments, String orderSignAction,
+                         List<String> payeeKeys) {
         this.iam = iam;
         this.process = process;
+        this.payments = payments;
         this.orderSignAction = orderSignAction;
         this.payeeKeys = List.copyOf(payeeKeys);
     }
@@ -41,10 +47,11 @@ public class StepUpService implements StepUps {
             Map<String, String> facts = new LinkedHashMap<>();
             facts.put("paymentId", order.paymentId());
             facts.put("debtorAccountId", order.fromAccountId());
-            facts.put("creditorRef", order.toAccountId());
+            String creditorRef = creditorRef(tenantId, customerId, order);
+            facts.put("creditorRef", creditorRef);
             facts.put("currency", order.amount().currency().getCurrencyCode());
             facts.put("amountMinor", Long.toString(order.amount().minorUnits()));
-            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(order.toAccountId()));
+            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(creditorRef));
             return iam.challenge(tenantId, customerId, idempotencyKey, action, method, facts, display);
         }
         String payee = payeeKeys.stream().map(binding::get).filter(v -> v != null && !v.isBlank()).findFirst().map(StepUpService::mask).orElse(null);
@@ -54,6 +61,19 @@ public class StepUpService implements StepUps {
     @Override
     public Verified verify(String tenantId, String customerId, String idempotencyKey, String challengeId, String proof) {
         return iam.verify(tenantId, customerId, idempotencyKey, challengeId, proof);
+    }
+
+    /**
+     * The reference payments rebuilds from its stored order. For an account at this bank it is the account id; for another
+     * bank {@code bankCode:accountNumber}, read from the order itself because the case read shows the number masked only.
+     */
+    private String creditorRef(String tenantId, String customerId, PaymentStatus order) {
+        if (order.toAccountId() != null) {
+            return order.toAccountId();
+        }
+        OrderCreditor c = payments.findOrderCreditor(tenantId, customerId, order.paymentId())
+                .orElseThrow(() -> new Refused(404, "PAYMENT_NOT_FOUND", "No payment " + order.paymentId() + " for you."));
+        return CreditorRef.of(c.accountNumber(), c.bankCode());
     }
 
     private PaymentStatus order(String tenantId, String customerId, String paymentId) {

@@ -107,6 +107,34 @@ public class RestPaymentProcess implements PaymentProcess {
         }
     }
 
+    record StepUpBody(String stepUpToken) {
+    }
+
+    @Override
+    public void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+        try {
+            client.post().uri("/process/v1/payments/{id}/step-up", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
+                    .header("Idempotency-Key", idempotencyKey).body(new StepUpBody(stepUpToken)).retrieve().toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            // 503 STEP_UP_UNAVAILABLE keeps its code (nothing was handed over, the same key may be repeated); other 5xx is plain unavailable.
+            if (e.getStatusCode().value() == 503 && "STEP_UP_UNAVAILABLE".equals(problemCode(e))) {
+                throw new Refused(503, "STEP_UP_UNAVAILABLE", "We cannot confirm it's you right now. Nothing was sent; try again shortly.", 5);
+            }
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
+    }
+
+    private String problemCode(RestClientResponseException e) {
+        try {
+            Object code = json.readValue(e.getResponseBodyAsByteArray(), Map.class).get("code");
+            return code == null ? null : String.valueOf(code);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     /** The case status CREATED or PENDING shows as PENDING; the channel has three states only. */
     static State state(String s) {
         return switch (s) {

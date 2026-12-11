@@ -61,6 +61,25 @@ public abstract class ContractBase {
         }
     }
 
+    /**
+     * Stands in for the engine's message delivery on the step-up contracts: the HTTP edge is what these contracts pin; the
+     * delivery itself is covered end to end by {@code StepUpWaitFlowTest}. Only the waiting payment's id is delivered.
+     */
+    @TestConfiguration
+    static class Delivery {
+        @Bean
+        @Primary
+        com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator contractCorrelator() {
+            return (tenantId, messageName, correlationKey, variables, idempotencyKey) ->
+                    WAITING.equals(correlationKey) && "payment.step-up.token".equals(messageName)
+                            ? com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator.CorrelationOutcome.DELIVERED
+                            : com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator.CorrelationOutcome.NOT_CORRELATED;
+        }
+    }
+
+    static final String WAITING = "pmt_01JD00000000000000000000C3";
+    static final String SENT = "pmt_01JD00000000000000000000C4";
+
     @Autowired WebApplicationContext context;
     @Autowired FakeDownstreams downstream;
     @Autowired JdbcClient jdbc;
@@ -75,17 +94,32 @@ public abstract class ContractBase {
                 .defaultRequest(post("/").with(satish)).build());
 
         jdbc.sql("DELETE FROM prc_idempotency").update();
-        jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('pmt_01JD00000000000000000000C1', 'pmt_01JD00000000000000000000C2')").update();
+        jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('pmt_01JD00000000000000000000C1', 'pmt_01JD00000000000000000000C2', "
+                + "'" + WAITING + "', '" + SENT + "')").update();
         // status_completed: S$200.00 Everyday to Savings, done.
         finished("pmt_01JD00000000000000000000C1", 20000, "COMPLETED", null, null, "2026-11-26T09:00:00Z", "2026-11-26T09:00:01Z");
         // status_rejected_over_limit: S$3,500.00, stopped by the daily limit rule.
         finished("pmt_01JD00000000000000000000C2", 350000, "REJECTED", "LIMIT_EXCEEDED",
                 "This payment would take your transfers for the day above the daily limit.", "2026-11-26T09:05:00Z", "2026-11-26T09:05:01Z");
+        // send_step_up_token*: S$1,000.00 to DBS waits in PENDING_AUTH for Satish's Face ID; the other was already signed and sent.
+        pending(WAITING, "PENDING_AUTH");
+        pending(SENT, "ROUTED");
         // The limit stood at S$3,000 with S$1,200 used before the S$3,500 payment; the day resets at the next Singapore midnight.
         jdbc.sql("UPDATE prc_payment_case SET limit_rule_set = 'pay-limits', limit_rule_version = 1, limit_outcome = 'DECLINE', "
                 + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, "
                 + "limit_resets_at = ? WHERE payment_id = 'pmt_01JD00000000000000000000C2'")
                 .param(java.sql.Timestamp.from(Instant.parse("2026-11-26T16:00:00Z"))).update();
+    }
+
+    private void pending(String id, String orderStatus) {
+        jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, creditor_account_id, "
+                        + "amount_minor, currency, uetr, status, created_at) VALUES ('bank-a', ?, 'C-1001', 'INTERNAL_TRANSFER', ?, ?, 100000, 'SGD', ?, "
+                        + "'PENDING', now())")
+                .params(id, FakeDownstreams.EVERYDAY, FakeDownstreams.SAVINGS, "0b2f6d0a-0000-4000-8000-" + id.substring(id.length() - 12).toLowerCase())
+                .update();
+        FakeDownstreams.V2 order = new FakeDownstreams.V2();
+        order.status = orderStatus;
+        downstream.v2.put(id, order);
     }
 
     private void finished(String id, long minor, String status, String code, String message, String created, String completed) {

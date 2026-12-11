@@ -25,4 +25,9 @@ public class PaymentsService implements PaymentsUseCase {
     public Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId) {
         return process.find(tenantId, customerId, paymentId);
     }
+
+    @Override
+    public void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken) {
+        process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken);
+    }
 }

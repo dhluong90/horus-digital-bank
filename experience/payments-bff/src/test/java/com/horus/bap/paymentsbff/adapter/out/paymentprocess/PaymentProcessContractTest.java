@@ -74,4 +74,28 @@ class PaymentProcessContractTest {
     void anUnknownPaymentIsNotFound() {
         assertThat(adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000X9")).isEmpty();
     }
+
+    @Test
+    void theStepUpTokenOfAPendingAuthPaymentIsDelivered() {
+        adapter().sendStepUpToken("bank-a", "C-1001", "contract-step-up-ok", "pmt_01JD00000000000000000000C3",
+                "sut_contractbffprocesscontractbffprocesscontract");
+    }
+
+    @Test
+    void aTokenForAPaymentThatIsNoLongerPendingAuthIsRefusedWithItsCode() {
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class,
+                () -> adapter().sendStepUpToken("bank-a", "C-1001", "contract-step-up-late", "pmt_01JD00000000000000000000C4",
+                        "sut_contractbffprocesscontractbffprocesscontract"));
+        assertThat(e.status()).isEqualTo(409);
+        assertThat(e.code()).isEqualTo("PAYMENT_NOT_PENDING");
+    }
+
+    @Test
+    void aValueThatIsNotAStepUpTokenIsRefusedWithStepUpInvalid() {
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class,
+                () -> adapter().sendStepUpToken("bank-a", "C-1001", "contract-step-up-junk", "pmt_01JD00000000000000000000C3",
+                        "not-a-step-up-token"));
+        assertThat(e.status()).isEqualTo(422);
+        assertThat(e.code()).isEqualTo("STEP_UP_INVALID");
+    }
 }

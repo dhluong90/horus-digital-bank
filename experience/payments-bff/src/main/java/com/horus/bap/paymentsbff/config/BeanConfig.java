@@ -85,8 +85,8 @@ class BeanConfig {
     }
 
     @Bean
-    StepUps stepUps(StepUpGateway iam, PaymentProcess process, IamProperties props) {
-        return new StepUpService(iam, process, props.orderSignAction(), props.payeeKeys());
+    StepUps stepUps(StepUpGateway iam, PaymentProcess process, PaymentsGateway payments, IamProperties props) {
+        return new StepUpService(iam, process, payments, props.orderSignAction(), props.payeeKeys());
     }
 
     @Bean

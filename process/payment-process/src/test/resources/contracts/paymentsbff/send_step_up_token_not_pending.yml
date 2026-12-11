@@ -1,0 +1,20 @@
+name: send_step_up_token_not_pending
+description: A payment that is no longer in PENDING_AUTH answers 409 PAYMENT_NOT_PENDING and the token is not delivered
+request:
+  method: POST
+  url: /process/v1/payments/pmt_01JD00000000000000000000C4/step-up
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-step-up-late
+  body:
+    stepUpToken: sut_contractbffprocesscontractbffprocesscontract
+response:
+  status: 409
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: PAYMENT_NOT_PENDING
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

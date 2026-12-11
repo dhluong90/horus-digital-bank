@@ -1,0 +1,20 @@
+name: sign_step_up_invalid
+description: A token iam refuses answers 422 STEP_UP_INVALID and the order stays in PENDING_AUTH
+request:
+  method: POST
+  url: /api/v2/payment-orders/pmt_01JD0000000000000000000CS2:sign
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-sign-refused
+  body:
+    stepUpToken: sut_contractsignrefusedcontractsignrefusedcont
+response:
+  status: 422
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: STEP_UP_INVALID
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"
