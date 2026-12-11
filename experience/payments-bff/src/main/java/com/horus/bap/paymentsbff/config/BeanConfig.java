@@ -3,6 +3,14 @@ package com.horus.bap.paymentsbff.config;
 import com.horus.bap.paymentsbff.adapter.in.kafka.PaymentEventListener;
 import com.horus.bap.paymentsbff.adapter.out.iam.RestIamStepUp;
 import com.horus.bap.paymentsbff.adapter.out.paymentprocess.RestPaymentProcess;
+import com.horus.bap.paymentsbff.adapter.out.customer.RestPayeeDirectory;
+import com.horus.bap.paymentsbff.adapter.out.payments.RestPaymentsGateway;
+import com.horus.bap.paymentsbff.application.port.in.LookupsUseCase;
+import com.horus.bap.paymentsbff.application.port.in.PayeesUseCase;
+import com.horus.bap.paymentsbff.application.port.out.PayeeDirectory;
+import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentsbff.application.service.LookupsService;
+import com.horus.bap.paymentsbff.application.service.PayeesService;
 import com.horus.bap.paymentsbff.application.port.in.StepUps;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
 import com.horus.bap.paymentsbff.application.service.StepUpService;
@@ -35,13 +43,37 @@ class BeanConfig {
         return java.time.Clock.systemUTC();
     }
 
-    @Bean
-    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
+    private static RestClient client(String baseUrl, ProcessProperties props) {
         // HTTP/1.1 only: the JDK client otherwise offers an h2c upgrade on POST bodies, which some servers answer with RST_STREAM.
         var factory = new JdkClientHttpRequestFactory(
                 java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1).build());
         factory.setReadTimeout(props.readTimeout());
-        return new RestPaymentProcess(RestClient.builder().baseUrl(props.url()).requestFactory(factory).build(), json, tokens);
+        return RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    }
+
+    @Bean
+    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
+        return new RestPaymentProcess(client(props.url(), props), json, tokens);
+    }
+
+    @Bean
+    PaymentsGateway paymentsGateway(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
+        return new RestPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    PayeeDirectory payeeDirectory(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
+        return new RestPayeeDirectory(client(props.customerUrl(), props), json, tokens);
+    }
+
+    @Bean
+    LookupsUseCase lookupsUseCase(PaymentsGateway payments) {
+        return new LookupsService(payments);
+    }
+
+    @Bean
+    PayeesUseCase payeesUseCase(PayeeDirectory directory) {
+        return new PayeesService(directory);
     }
 
     @Bean

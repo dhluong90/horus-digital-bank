@@ -11,7 +11,11 @@ public interface PaymentProcess {
 
     Optional<PaymentStatus> find(String tenantId, String customerId, String paymentId);
 
-    record Start(String type, String fromAccountId, String toAccountId, Money amount, String reference) {
+    /** An account at another bank, as the customer typed it. Set for SG_FAST_ACCOUNT only; toAccountId is then null. */
+    record Creditor(String accountNumber, String bankCode, String name) {
+    }
+
+    record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference) {
     }
 
     record Started(String paymentId, PaymentStatus.State status, boolean replay) {
@@ -21,11 +25,21 @@ public interface PaymentProcess {
     class Refused extends RuntimeException {
         private final int status;
         private final String code;
+        private final Integer retryAfterSeconds;
 
         public Refused(int status, String code, String detail) {
+            this(status, code, detail, null);
+        }
+
+        public Refused(int status, String code, String detail, Integer retryAfterSeconds) {
             super(detail);
             this.status = status;
             this.code = code;
+            this.retryAfterSeconds = retryAfterSeconds;
+        }
+
+        public Integer retryAfterSeconds() {
+            return retryAfterSeconds;
         }
 
         public int status() {

@@ -19,8 +19,8 @@ import tools.jackson.databind.ObjectMapper;
 /** Calls payment-process with this service's token and the customer in a verified header. Its codes are mapped to the channel's codes; no retry (T-08). */
 public class RestPaymentProcess implements PaymentProcess {
 
-    private static final String PROCESS_TYPE = "INTERNAL_TRANSFER";
-    private static final String CHANNEL_TYPE = "OWN_TRANSFER";
+    private static final String OWN = "OWN_TRANSFER";
+    private static final String OTHER_BANK = "SG_FAST_ACCOUNT";
 
     private final RestClient client;
     private final ObjectMapper json;
@@ -38,8 +38,11 @@ public class RestPaymentProcess implements PaymentProcess {
     record Remittance(String unstructured) {
     }
 
-    record Command(String paymentType, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
-                   Remittance remittanceInformation, String endToEndId) {
+    record CreditorDto(String accountNumber, String bankCode, String name) {
+    }
+
+    record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
+                   MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -47,8 +50,8 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Case(String paymentId, String status, String debtorAccountId, String creditorAccountId, MoneyDto instructedAmount,
-                Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt) {
+    record Case(String paymentId, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
+                MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -64,10 +67,12 @@ public class RestPaymentProcess implements PaymentProcess {
 
     @Override
     public Started start(String tenantId, String customerId, String idempotencyKey, Start c) {
-        if (!CHANNEL_TYPE.equals(c.type())) {
-            throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "Payment type " + c.type() + " is not supported.");
+        boolean own = OWN.equals(c.type());
+        if (!own && !OTHER_BANK.equals(c.type())) {
+            throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported.");
         }
-        Command body = new Command(PROCESS_TYPE, c.fromAccountId(), c.toAccountId(),
+        CreditorDto other = own ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
+        Command body = new Command(own ? "INTERNAL_TRANSFER" : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null);
         try {
@@ -88,7 +93,7 @@ public class RestPaymentProcess implements PaymentProcess {
         try {
             Case c = client.get().uri("/process/v1/payments/{id}", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
                     .retrieve().body(Case.class);
-            return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), CHANNEL_TYPE, c.debtorAccountId(), c.creditorAccountId(),
+            return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), c.creditorAccount() == null ? OWN : OTHER_BANK, c.debtorAccountId(), c.creditorAccountId(),
                     Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
                     c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt()));

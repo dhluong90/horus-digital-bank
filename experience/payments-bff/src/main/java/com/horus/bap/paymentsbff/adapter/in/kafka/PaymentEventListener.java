@@ -46,7 +46,8 @@ public class PaymentEventListener {
             }
             JsonNode amount = data.path("instructedAmount");
             Instant time = event.hasNonNull("time") ? Instant.parse(event.get("time").asString()) : Instant.now();
-            PaymentStatus status = new PaymentStatus(data.path("paymentId").asString(), state, "OWN_TRANSFER",
+            PaymentStatus status = new PaymentStatus(data.path("paymentId").asString(), state,
+                    "SG_FAST_ACCOUNT".equals(data.path("paymentType").asString("")) ? "SG_FAST_ACCOUNT" : "OWN_TRANSFER",
                     data.path("debtorAccountId").asString(null), data.path("creditorAccountId").asString(null),
                     Money.ofMinor(amount.path("currency").asString(), amount.path("amountMinor").asLong()), null,
                     data.path("reasonCode").asString(null), data.path("reasonMessage").asString(null), null, null, time);

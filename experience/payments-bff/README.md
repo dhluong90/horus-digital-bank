@@ -5,6 +5,12 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 - `POST /v1/payments` answers 202, also on an idempotent replay (with `Idempotency-Replayed: true`).
 - `GET /v1/payments/{id}` polls; `Retry-After` while PENDING.
 - `GET /v1/payments/stream` is server-sent events (`payment.status`), fed by the topic `payments.events.v1`. Each instance reads with its own consumer group from the latest offset and sends only the caller's finished payments.
+- `POST /v1/payments` also takes `type: SG_FAST_ACCOUNT` with `creditorAccount` (number, bank code, typed name) to pay an account at another bank (payment-process contract of #291).
+- `GET /v1/payments/fast-participants`: the FAST bank list (screens 04, 05).
+- `POST /v1/payments/proxy-lookups` and `POST /v1/payments/proxy-lookups/{lookupId}:confirm`: the name check (masked name and opaque id only; the party comes from the token; confirm answers 404 for a lookup that is not the caller's). Idempotent on `Idempotency-Key`.
+- `GET /v1/payments/payees` and `GET /v1/payments/payees/{payeeId}`: the caller's saved payees.
+- Upstream failures are mapped to a short list of BFF codes with fixed wording (`UpstreamErrors`); any other upstream refusal or outage is `503 SERVICE_UNAVAILABLE`. The hub rate limit is `429 RATE_LIMITED` with `Retry-After`.
+- Not built yet (TODO, backend not merged): payment methods `GET /v1/payments/methods` (#191), pay by PayNow and QR (#292, #293), payee add, rename and delete (#294), proxy registration list, register and remove (#295, #346), step-up verify (#370, #372).
 - `POST /v1/payments/step-ups` and `POST /v1/payments/step-ups/{challengeId}/verify` back the "Confirm it's you" sheet. They forward to iam with the same service token; iam's codes pass through and an iam outage answers 503 `SERVICE_UNAVAILABLE`. For `PAYMENT_ORDER_SIGN` the app sends only `paymentId`; the BFF reads the stored order and binds its accounts, currency and amount, and passes the amount and masked payee to iam for dynamic linking (unknown order: 404 `PAYMENT_NOT_FOUND`). The BFF cannot consume a step-up: it holds `svc:iam.write`, not `svc:iam.step-up.consume`. The server decides when step-up is needed; the app only shows it.
 - The session cookie is read from Redis (`sess:*`, written by customer-bff) and turned into the stored access token; the tenant comes from the token.
 
@@ -14,6 +20,7 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 |---|---|---|
 | `PORT` | 8085 | HTTP port |
 | `PAYMENT_PROCESS_URL` | http://localhost:8081 | payment-process |
+| `PAYMENTS_URL`, `CUSTOMER_URL` | http://localhost:8082, http://localhost:8086 | payments (name checks, bank list) and customer (payees) |
 | `IAM_URL` | http://localhost:8087 | iam, for customer step-up; `payments-bff-svc` needs `svc:iam.write` |
 | `payments-bff.iam.order-sign-action` | `PAYMENT_ORDER_SIGN` | step-up action whose binding is derived from the stored order |
 | `payments-bff.iam.payee-keys` | `payeeRef,proxyValue` | binding keys shown masked as the payee for other actions |

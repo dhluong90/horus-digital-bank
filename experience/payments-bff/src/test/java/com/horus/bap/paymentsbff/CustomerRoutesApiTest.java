@@ -1,0 +1,241 @@
+package com.horus.bap.paymentsbff;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.session.SessionStore;
+import com.horus.bap.paymentsbff.application.port.out.PayeeDirectory;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable;
+import com.horus.bap.paymentsbff.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.Payee;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
+import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+/** The customer routes (name checks, bank list, payees, pay by account) against the OpenAPI contract. Upstream services are faked. */
+@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false"})
+@AutoConfigureMockMvc
+class CustomerRoutesApiTest {
+
+    static final String SPEC = "api/openapi.yaml";
+    static final String PXL = "pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
+    static final String PMT = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
+    static final String E = "100-200001-1";
+    static final String LOOKUP = "{\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6587654321\"}";
+    static final String OTHER_BANK = "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"" + E
+            + "\",\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},"
+            + "\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12000},\"reference\":\"Dinner\"}";
+
+    @Autowired MockMvc mvc;
+    @MockitoBean PaymentsGateway payments;
+    @MockitoBean PayeeDirectory directory;
+    @MockitoBean PaymentProcess process;
+    @MockitoBean SessionStore store;
+    @MockitoBean JwtDecoder decoder;
+
+    static RequestPostProcessor satish() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+    }
+
+    static ProxyLookup lookup(String party, String status) {
+        return new ProxyLookup(PXL, "PAYNOW_MOBILE", "MOBILE", "+65 ****4321", "BEN L*M", false, status, null,
+                Instant.parse("2026-12-10T09:15:00Z"), Instant.parse("2026-12-10T09:12:00Z"), null, party);
+    }
+
+    @Test
+    void aNameCheckTakesTheTenantAndPartyFromTheTokenAndReturnsOnlyTheMaskedName() throws Exception {
+        when(payments.createLookup(eq("bank-a"), eq("C-1001"), eq("k1"), eq("PAYNOW_MOBILE"), eq("+6587654321"), isNull()))
+                .thenReturn(lookup("C-1001", "PENDING"));
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k1").contentType(MediaType.APPLICATION_JSON)
+                        .content(LOOKUP))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.lookupId").value(PXL))
+                .andExpect(jsonPath("$.payeeNameMasked").value("BEN L*M")).andExpect(jsonPath("$.accountNumber").doesNotExist())
+                .andExpect(jsonPath("$.bankCode").doesNotExist());
+    }
+
+    @Test
+    void aPartyOrTenantInTheBodyIsIgnored() throws Exception {
+        when(payments.createLookup(eq("bank-a"), eq("C-1001"), eq("k1b"), eq("PAYNOW_MOBILE"), eq("+6587654321"), isNull()))
+                .thenReturn(lookup("C-1001", "PENDING"));
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k1b").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"PAYNOW_MOBILE\",\"value\":\"+6587654321\",\"partyId\":\"C-9999\",\"tenantId\":\"bank-z\"}"))
+                .andExpect(status().isOk());
+        verify(payments).createLookup("bank-a", "C-1001", "k1b", "PAYNOW_MOBILE", "+6587654321", null);
+    }
+
+    @Test
+    void aQrNameCheckCarriesTheFixedAmount() throws Exception {
+        ProxyLookup qr = new ProxyLookup(PXL, "SGQR", "UEN", "2019****5K", "KOPI CORNER", false, "PENDING",
+                new ProxyLookup.Qr("PAYNOW_UEN", "Kopi Corner", Money.ofMinor("SGD", 450), "T-12"), Instant.parse("2026-12-10T09:15:00Z"),
+                Instant.parse("2026-12-10T09:12:00Z"), null, "C-1001");
+        when(payments.createLookup(any(), any(), any(), eq("SGQR"), isNull(), eq("000201..."))).thenReturn(qr);
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k2").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"method\":\"SGQR\",\"qrPayload\":\"000201...\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.qr.amount.amountMinor").value(450))
+                .andExpect(jsonPath("$.qr.amountEditable").value(false));
+    }
+
+    @Test
+    void aNameCheckNeedsExactlyOneOfValueAndQrPayload() throws Exception {
+        for (String body : List.of("{\"method\":\"PAYNOW_MOBILE\"}", "{\"method\":\"SGQR\",\"value\":\"a\",\"qrPayload\":\"b\"}", "{\"value\":\"a\"}")) {
+            mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k3").contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void everyNameCheckErrorHasItsOwnCodeAndNothingTheCustomerTypedIsEchoed() throws Exception {
+        String[][] cases = {{"422", "PROXY_NOT_FOUND"}, {"422", "QR_PAYLOAD_INVALID"}, {"422", "QR_PROXY_TYPE_UNSUPPORTED"},
+                {"422", "PAYMENT_METHOD_UNKNOWN"}, {"422", "IDEMPOTENCY_KEY_REUSE_MISMATCH"}, {"409", "IDEMPOTENCY_IN_FLIGHT"}};
+        for (String[] c : cases) {
+            org.mockito.Mockito.doThrow(new Refused(Integer.parseInt(c[0]), c[1], "Plain message.", "IDEMPOTENCY_IN_FLIGHT".equals(c[1]) ? 1 : null))
+                    .when(payments).createLookup(any(), any(), any(), any(), any(), any());
+            mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k4").contentType(MediaType.APPLICATION_JSON)
+                            .content(LOOKUP))
+                    .andExpect(status().is(Integer.parseInt(c[0]))).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value(c[1]))
+                    .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("8765"))));
+        }
+    }
+
+    @Test
+    void tooManyNameChecksIsRateLimitedWithRetryAfter() throws Exception {
+        when(payments.createLookup(any(), any(), any(), any(), any(), any())).thenThrow(new Refused(429, "RATE_LIMITED", "Wait.", 120));
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k5").contentType(MediaType.APPLICATION_JSON)
+                        .content(LOOKUP))
+                .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC)).andExpect(header().string("Retry-After", "120"))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+    }
+
+    @Test
+    void aNameCheckWhilePaymentsIsDownIs503() throws Exception {
+        when(payments.createLookup(any(), any(), any(), any(), any(), any())).thenThrow(new Unavailable("down", null));
+        mvc.perform(post("/v1/payments/proxy-lookups").with(satish()).header("Idempotency-Key", "k6").contentType(MediaType.APPLICATION_JSON)
+                        .content(LOOKUP))
+                .andExpect(status().isServiceUnavailable()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+    }
+
+    @Test
+    void confirmingOwnLookupWorksAndReplaysThroughTheCallersKey() throws Exception {
+        when(payments.findLookup("bank-a", "C-1001", PXL)).thenReturn(Optional.of(lookup("C-1001", "PENDING")));
+        when(payments.confirmLookup("bank-a", "C-1001", "k7", PXL)).thenReturn(lookup("C-1001", "CONFIRMED"));
+        mvc.perform(post("/v1/payments/proxy-lookups/" + PXL + ":confirm").with(satish()).header("Idempotency-Key", "k7"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("CONFIRMED"));
+    }
+
+    @Test
+    void confirmingSomeoneElsesOrAnUnknownLookupIs404AndNothingIsConfirmed() throws Exception {
+        when(payments.findLookup("bank-a", "C-1001", PXL)).thenReturn(Optional.of(lookup("C-2002", "PENDING")));
+        mvc.perform(post("/v1/payments/proxy-lookups/" + PXL + ":confirm").with(satish()).header("Idempotency-Key", "k8"))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("PROXY_LOOKUP_NOT_FOUND"));
+        when(payments.findLookup("bank-a", "C-1001", PXL)).thenReturn(Optional.empty());
+        mvc.perform(post("/v1/payments/proxy-lookups/" + PXL + ":confirm").with(satish()).header("Idempotency-Key", "k8"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PROXY_LOOKUP_NOT_FOUND"));
+        verify(payments, org.mockito.Mockito.never()).confirmLookup(any(), any(), any(), any());
+    }
+
+    @Test
+    void aUsedOrTimedOutLookupIs409() throws Exception {
+        when(payments.findLookup(any(), any(), any())).thenReturn(Optional.of(lookup("C-1001", "PENDING")));
+        for (String code : List.of("PROXY_LOOKUP_ALREADY_CONFIRMED", "PROXY_LOOKUP_EXPIRED")) {
+            org.mockito.Mockito.doThrow(new Refused(409, code, "Check the name again.")).when(payments).confirmLookup(any(), any(), any(), any());
+            mvc.perform(post("/v1/payments/proxy-lookups/" + PXL + ":confirm").with(satish()).header("Idempotency-Key", "k9"))
+                    .andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value(code));
+        }
+    }
+
+    @Test
+    void theBankListIsReturned() throws Exception {
+        when(payments.listParticipants("bank-a", "C-1001", true)).thenReturn(List.of(
+                new FastParticipant("DBSSSGSG", "DBS Bank", "DBSSSGSG", "^[0-9]{10}$", 10, 10, true)));
+        mvc.perform(get("/v1/payments/fast-participants").param("active", "true").with(satish()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].bankName").value("DBS Bank"));
+    }
+
+    @Test
+    void payeesAreListedForTheCallerOnly() throws Exception {
+        Instant t = Instant.parse("2026-12-01T00:00:00Z");
+        when(directory.list("bank-a", "C-1001")).thenReturn(List.of(
+                new Payee("pye_1", "C-1001", "Ben Lim", null, null, "MOBILE", "+6587654321", false, t),
+                new Payee("pye_2", "C-2002", "Not mine", "acc_x", "DBSSSGSG", null, null, true, t)));
+        mvc.perform(get("/v1/payments/payees").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].name").value("Ben Lim"))
+                .andExpect(jsonPath("$.data[0].partyId").doesNotExist());
+    }
+
+    @Test
+    void aPayeeIsReadAndAnotherPartysPayeeIs404() throws Exception {
+        Instant t = Instant.parse("2026-12-01T00:00:00Z");
+        when(directory.find("bank-a", "C-1001", "pye_1")).thenReturn(Optional.of(new Payee("pye_1", "C-1001", "Ben Lim", null, null, "MOBILE", "+6587654321", false, t)));
+        when(directory.find("bank-a", "C-1001", "pye_2")).thenReturn(Optional.of(new Payee("pye_2", "C-2002", "Not mine", null, null, null, null, true, t)));
+        when(directory.find("bank-a", "C-1001", "pye_3")).thenReturn(Optional.empty());
+        mvc.perform(get("/v1/payments/payees/pye_1").with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        for (String id : List.of("pye_2", "pye_3")) {
+            mvc.perform(get("/v1/payments/payees/" + id).with(satish())).andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC))
+                    .andExpect(jsonPath("$.code").value("PAYEE_NOT_FOUND"));
+        }
+    }
+
+    @Test
+    void payingAnAccountAtAnotherBankSendsTheCreditorAndNoOwnAccount() throws Exception {
+        when(process.start(any(), any(), eq("k10"), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "k10").contentType(MediaType.APPLICATION_JSON).content(OTHER_BANK))
+                .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+        ArgumentCaptor<Start> start = ArgumentCaptor.forClass(Start.class);
+        verify(process).start(eq("bank-a"), eq("C-1001"), eq("k10"), start.capture());
+        org.assertj.core.api.Assertions.assertThat(start.getValue().creditor().bankCode()).isEqualTo("DBSSSGSG");
+        org.assertj.core.api.Assertions.assertThat(start.getValue().toAccountId()).isNull();
+    }
+
+    @Test
+    void anAccountPaymentWithoutACreditorOrWithBothFormsIsRefusedBeforeAnyCall() throws Exception {
+        String none = OTHER_BANK.replaceAll("\"creditorAccount\":\\{[^}]*\\},", "");
+        String both = OTHER_BANK.replace("\"creditorAccount\"", "\"toAccountId\":\"100-200002-9\",\"creditorAccount\"");
+        for (String body : List.of(none, both)) {
+            mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "k11").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        verifyNoInteractions(process);
+    }
+
+    @Test
+    void noTokenIs401OnEveryNewRoute() throws Exception {
+        mvc.perform(get("/v1/payments/payees")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/payments/fast-participants")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/v1/payments/proxy-lookups").header("Idempotency-Key", "k").contentType(MediaType.APPLICATION_JSON).content(LOOKUP))
+                .andExpect(status().isUnauthorized());
+    }
+}

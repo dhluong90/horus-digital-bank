@@ -2,8 +2,12 @@ package com.horus.bap.paymentsbff.adapter.in.web;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.Payee;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
+import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
 import java.time.Instant;
+import java.util.List;
 
 /** Wire shapes of the payments-bff API (api/openapi.yaml). Money is {currency, amountMinor}. */
 final class Dtos {
@@ -17,7 +21,50 @@ final class Dtos {
         }
     }
 
-    record PaymentRequest(String type, String fromAccountId, String toAccountId, MoneyDto amount, String reference) {
+    record CreditorAccountDto(String accountNumber, String bankCode, String name) {
+    }
+
+    record PaymentRequest(String type, String fromAccountId, String toAccountId, CreditorAccountDto creditorAccount, MoneyDto amount,
+                          String reference) {
+    }
+
+    record LookupRequest(String method, String value, String qrPayload) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record QrDto(String resolvedMethod, String merchantName, MoneyDto amount, String reference, boolean amountEditable) {
+    }
+
+    /** The masked name and the opaque id; no account number and no bank code, ever. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record LookupDto(String lookupId, String method, String proxyType, String proxyValueMasked, String payeeNameMasked, boolean onUs,
+                     String status, QrDto qr, Instant expiresAt, Instant createdAt, Instant confirmedAt) {
+        static LookupDto of(ProxyLookup l) {
+            QrDto qr = l.qr() == null ? null : new QrDto(l.qr().resolvedMethod(), l.qr().merchantName(),
+                    l.qr().amount() == null ? null : MoneyDto.of(l.qr().amount()), l.qr().reference(), false);
+            return new LookupDto(l.lookupId(), l.method(), l.proxyType(), l.proxyValueMasked(), l.payeeNameMasked(), l.onUs(), l.status(), qr,
+                    l.expiresAt(), l.createdAt(), l.confirmedAt());
+        }
+    }
+
+    record ParticipantDto(String bankCode, String bankName, String bic, String accountFormatRegex, int minLength, int maxLength, boolean active) {
+        static ParticipantDto of(FastParticipant p) {
+            return new ParticipantDto(p.bankCode(), p.bankName(), p.bic(), p.accountFormatRegex(), p.minLength(), p.maxLength(), p.active());
+        }
+    }
+
+    record ParticipantList(List<ParticipantDto> data) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record PayeeDto(String payeeId, String name, String accountId, String bankCode, String proxyType, String proxyValue, boolean thirdParty,
+                    Instant addedAt) {
+        static PayeeDto of(Payee p) {
+            return new PayeeDto(p.payeeId(), p.name(), p.accountId(), p.bankCode(), p.proxyType(), p.proxyValue(), p.thirdParty(), p.addedAt());
+        }
+    }
+
+    record PayeeList(List<PayeeDto> data) {
     }
 
     record PaymentAccepted(String paymentId, String status) {

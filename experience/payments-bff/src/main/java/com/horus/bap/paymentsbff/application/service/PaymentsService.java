@@ -1,6 +1,5 @@
 package com.horus.bap.paymentsbff.application.service;
 
-import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
@@ -18,9 +17,8 @@ public class PaymentsService implements PaymentsUseCase {
     }
 
     @Override
-    public Started send(String tenantId, String customerId, String idempotencyKey, String type, String fromAccountId, String toAccountId, Money amount,
-                        String reference) {
-        return process.start(tenantId, customerId, idempotencyKey, new Start(type, fromAccountId, toAccountId, amount, reference));
+    public Started send(String tenantId, String customerId, String idempotencyKey, Start command) {
+        return process.start(tenantId, customerId, idempotencyKey, command);
     }
 
     @Override
