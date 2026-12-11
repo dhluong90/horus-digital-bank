@@ -1,6 +1,7 @@
 package com.horus.bap.paymentsbff.application.port.out;
 
 import com.horus.bap.paymentsbff.domain.model.FastParticipant;
+import com.horus.bap.paymentsbff.domain.model.OwnBankName;
 import com.horus.bap.paymentsbff.domain.model.ProxyLookup;
 import java.util.List;
 import java.util.Optional;
@@ -14,6 +15,9 @@ public interface PaymentsGateway {
     Optional<ProxyLookup> findLookup(String tenantId, String partyId, String lookupId);
 
     ProxyLookup confirmLookup(String tenantId, String partyId, String idempotencyKey, String lookupId);
+
+    /** The holder's name of a payable account at this bank. Refused with code ACCOUNT_NAME_UNAVAILABLE when none can be shown. */
+    OwnBankName ownBankName(String tenantId, String partyId, String accountNumber);
 
     List<FastParticipant> listParticipants(String tenantId, String partyId, Boolean active);
 }

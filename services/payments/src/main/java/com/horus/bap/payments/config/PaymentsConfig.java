@@ -46,7 +46,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class})
+@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class})
 class PaymentsConfig {
 
     @Bean

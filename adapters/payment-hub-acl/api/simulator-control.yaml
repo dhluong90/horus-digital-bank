@@ -101,6 +101,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Description'
+  /hub/v1/simulator/lookup-fault:
+    put:
+      operationId: setHubLookupFault
+      tags: [simulator]
+      summary: Make every proxy lookup fail in one way
+      description: |
+        Scenes for the name check: `TIMEOUT` makes `lookupProxy` answer `504 HUB_TIMEOUT`, `UNAVAILABLE` answers
+        `503 HUB_UNAVAILABLE` and `RATE_LIMITED` answers `429 PROXY_LOOKUP_RATE_LIMITED`, until `NONE` restores normal
+        answers. Submissions are not affected. `:reset` clears it.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fault]
+              properties:
+                fault:
+                  type: string
+                  enum: [NONE, TIMEOUT, UNAVAILABLE, RATE_LIMITED]
+      responses:
+        '204':
+          description: The fault is set.
+        '400':
+          description: Unknown fault.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /hub/v1/simulator/proxies:
     put:
       operationId: setHubProxy

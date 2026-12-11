@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.service;
 
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyAnswer;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyFound;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyMissing;
 import com.horus.bap.payments.application.port.out.PaymentHub.ProxyThrottled;
@@ -39,7 +40,7 @@ public class ProxyLookupService implements ProxyLookupUseCase {
     @Override
     public Resolution resolve(String tenantId, String method, String value) {
         String proxyType = policy.proxyType(method).orElseThrow(PaymentMethodUnknown::new);
-        return switch (hub.lookupProxy(tenantId, proxyType, value.trim())) {
+        return switch (askHub(tenantId, proxyType, value.trim())) {
             case ProxyFound f -> {
                 Instant ours = defaultExpiry();
                 Instant expiresAt = f.expiresAt().isBefore(ours) ? f.expiresAt() : ours;
@@ -50,6 +51,17 @@ public class ProxyLookupService implements ProxyLookupUseCase {
             case ProxyThrottled t -> throw new ProxyLookupRateLimited(
                 t.retryAfterSeconds() != null && t.retryAfterSeconds() > 0 ? t.retryAfterSeconds() : policy.window().toSeconds());
         };
+    }
+
+    /** The hub's answer; a hub that is slow or down becomes a named failure, and nothing has been stored by then. */
+    private ProxyAnswer askHub(String tenantId, String proxyType, String value) {
+        try {
+            return hub.lookupProxy(tenantId, proxyType, value);
+        } catch (PaymentHub.HubTimeout e) {
+            throw new ProxyLookupHubTimeout(e);
+        } catch (PaymentHub.HubDown e) {
+            throw new ProxyLookupHubUnavailable(e);
+        }
     }
 
     @Override

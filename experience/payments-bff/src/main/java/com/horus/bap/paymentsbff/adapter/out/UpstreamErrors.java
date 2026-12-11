@@ -23,6 +23,9 @@ public final class UpstreamErrors {
             Map.entry("QR_PROXY_TYPE_UNSUPPORTED", new Known(422, "QR_PROXY_TYPE_UNSUPPORTED", "This QR type is not supported. Pay another way.")),
             Map.entry("PROXY_NOT_FOUND", new Known(422, "PROXY_NOT_FOUND", "This is not registered with PayNow. Check the number.")),
             Map.entry("PROXY_LOOKUP_RATE_LIMITED", new Known(429, "RATE_LIMITED", "Too many name checks. Wait a few minutes, then try again.")),
+            Map.entry("HUB_TIMEOUT", new Known(504, "NAME_CHECK_TIMEOUT", "We could not check the name in time. Nothing was sent. Try again in a moment.")),
+            Map.entry("HUB_UNAVAILABLE", new Known(503, "NAME_CHECK_UNAVAILABLE", "We could not check the name right now. Nothing was sent. Try again in a moment.")),
+            Map.entry("ACCOUNT_NAME_UNAVAILABLE", new Known(422, "ACCOUNT_NAME_UNAVAILABLE", "We cannot show a name for this account. Check the number.")),
             Map.entry("PROXY_LOOKUP_NOT_FOUND", new Known(404, "PROXY_LOOKUP_NOT_FOUND", "There is no name check like this. Check the name again.")),
             Map.entry("PROXY_LOOKUP_ALREADY_CONFIRMED", new Known(409, "PROXY_LOOKUP_ALREADY_CONFIRMED", "This name check was already used. Check the name again.")),
             Map.entry("PROXY_LOOKUP_EXPIRED", new Known(409, "PROXY_LOOKUP_EXPIRED", "The name check timed out. Nothing was sent. Check the name again.")),
@@ -37,9 +40,6 @@ public final class UpstreamErrors {
     }
 
     public static RuntimeException of(RestClientResponseException e, ObjectMapper json) {
-        if (e.getStatusCode().is5xxServerError()) {
-            return new Unavailable("upstream answered " + e.getStatusCode().value(), e);
-        }
         String code = null;
         try {
             Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
@@ -48,11 +48,18 @@ public final class UpstreamErrors {
             // an unreadable body is treated as an unknown code
         }
         Known k = code == null ? null : KNOWN.get(code);
+        // A 5xx is "payments are not available" unless it is a named, safe-to-show failure of the name check.
+        if (e.getStatusCode().is5xxServerError() && (k == null || k.status() != e.getStatusCode().value())) {
+            return new Unavailable("upstream answered " + e.getStatusCode().value(), e);
+        }
         if (k == null) {
             return new Unavailable("upstream refused with " + e.getStatusCode().value(), e);
         }
         Integer retryAfter = null;
-        if (k.status() == 429 || "IDEMPOTENCY_IN_FLIGHT".equals(code)) {
+        if (k.status() == 503 || k.status() == 504) {
+            String header = e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst("Retry-After");
+            retryAfter = header == null ? null : parse(header, 1);
+        } else if (k.status() == 429 || "IDEMPOTENCY_IN_FLIGHT".equals(code)) {
             retryAfter = parse(e.getResponseHeaders() == null ? null : e.getResponseHeaders().getFirst("Retry-After"), "IDEMPOTENCY_IN_FLIGHT".equals(code) ? 1 : DEFAULT_RETRY_AFTER_SECONDS);
         }
         return new Refused(k.status(), k.bffCode(), k.message(), retryAfter);
