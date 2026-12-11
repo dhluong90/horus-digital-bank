@@ -151,7 +151,7 @@ class ScanToPayApiTest {
                  "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}"""
                 .formatted(P1, amountMinor, payload, lookupId, remittance, E2E);
         return mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", key)
-                .contentType(MediaType.APPLICATION_JSON).content(body));
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(openApi().isValid(SPEC));
     }
 
     @Test
@@ -163,7 +163,7 @@ class ScanToPayApiTest {
                 .andExpect(jsonPath("$.payeeNameMasked").value("KOPI C***** P** L**"))
                 .andExpect(jsonPath("$.qr.resolvedMethod").value("PAYNOW_UEN"))
                 .andExpect(jsonPath("$.qr.merchantName").value("KOPI CORNER PTE LTD"))
-                .andExpect(jsonPath("$.qr.amountFixed").value(false))
+                .andExpect(jsonPath("$.qr.amountEditable").value(true))
                 .andExpect(jsonPath("$.qr.amount").doesNotExist())
                 .andExpect(jsonPath("$.bankCode").doesNotExist());
         assertThat(r.andReturn().getResponse().getContentAsString()).doesNotContain(UEN, payload, "DBSSSGSG", "HUB-PXL-7");
@@ -184,7 +184,7 @@ class ScanToPayApiTest {
                 .andExpect(jsonPath("$.qr.amount.amountMinor").value(1250))
                 .andExpect(jsonPath("$.qr.amount.currency").value("SGD"))
                 .andExpect(jsonPath("$.qr.reference").value("INV-2026-0042"))
-                .andExpect(jsonPath("$.qr.amountFixed").value(true));
+                .andExpect(jsonPath("$.qr.amountEditable").value(false));
         String id = lookupId(r);
 
         order("o1", id, payload, 5000, "INV-2026-0042").andExpect(status().isUnprocessableEntity())
@@ -251,6 +251,7 @@ class ScanToPayApiTest {
                  "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"%s"}""".formatted(P1, UEN, id, E2E);
         mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "o1")
                         .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(openApi().isValid(SPEC))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
     }
 }

@@ -176,11 +176,10 @@ final class Dtos {
     }
 
     /** What a scanned QR fixed (#293); the merchant name is a display fact, never a name check. */
-    record QrDetailsDto(String resolvedMethod, String merchantName, MoneyDto amount, String reference, boolean amountEditable,
-                        boolean amountFixed) {
+    record QrDetailsDto(String resolvedMethod, String merchantName, MoneyDto amount, String reference, boolean amountEditable) {
         static QrDetailsDto of(com.horus.bap.payments.domain.model.QrFacts q) {
             return q == null ? null : new QrDetailsDto(q.resolvedMethod(), q.merchantName(),
-                q.amount() == null ? null : MoneyDto.of(q.amount()), q.reference(), false, q.amount() != null);
+                q.amount() == null ? null : MoneyDto.of(q.amount()), q.reference(), q.amountEditable());
         }
     }
 

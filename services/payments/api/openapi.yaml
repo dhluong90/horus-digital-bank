@@ -2867,7 +2867,6 @@ components:
       required:
       - resolvedMethod
       - amountEditable
-      - amountFixed
       properties:
         resolvedMethod:
           $ref: '#/components/schemas/PaymentMethodCode'
@@ -2883,11 +2882,7 @@ components:
           description: Reference fixed by the QR (tag 62), when present.
         amountEditable:
           type: boolean
-          const: false
-          description: Always false; kept for compatibility. Whether the QR fixes an amount is `amountFixed`.
-        amountFixed:
-          type: boolean
-          description: True when `amount` is present (the client shows it read-only and the order must carry it); false when the QR leaves the amount to the customer.
+          description: True when the QR fixes no amount and the customer chooses it; false when `amount` is present, which the client shows read-only and the order must carry.
     AccountFacts:
       type: object
       required:
@@ -3196,6 +3191,10 @@ components:
           const: PROXY
         method:
           $ref: '#/components/schemas/PaymentMethodCode'
+        name:
+          type: string
+          readOnly: true
+          description: Masked creditor name, returned on the order response only; never sent by the client.
         value:
           type: string
           minLength: 1
