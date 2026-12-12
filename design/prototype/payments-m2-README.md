@@ -6,15 +6,16 @@ A clickable prototype of the M2 customer screens in the Harbour Bank app. It fol
 - step-up and signing
 - the repeat-payment warning and second confirm
 - the call-back hold
+- the new-device refusal (payments open again after a short wait)
 - Money Lock: lock an amount, unlock by step-up and a wait
 
-**Status:** first round. Needs the review of Kiến and An, then the design critique sign-off before the customer app issue starts.
+**Status:** second round, with Mai's answers on #307 (D-101 to D-105) applied. Needs the review of Kiến and An, then the design critique sign-off before the customer app issue starts.
 
 ## How to open it
 
 Open [payments-m2.html](payments-m2.html) in a browser. One file, no build step, loads only Google Fonts.
 
-- On a desktop the app sits in a 390 by 844 phone frame. The left list groups the 36 screens by journey. The switch on the right sets what the server decides next.
+- On a desktop the app sits in a 390 by 844 phone frame. The left list groups the 37 screens by journey. The switch on the right sets what the server decides next.
 - On a phone (560px wide or less) the app fills the screen.
 - Data is held in memory. **Start again from log in** resets it.
 
@@ -73,7 +74,7 @@ flowchart LR
 
 ## Screens and the issues behind them
 
-Images are in [payments-m2-screens/](payments-m2-screens/): 36 phone screens at 390 by 844, and 8 views each at 1440 by 900 and 1440 by 1200. File names start with the screen number.
+Images are in [payments-m2-screens/](payments-m2-screens/): 37 phone screens at 390 by 844, and 8 views each at 1440 by 900 and 1440 by 1200. File names start with the screen number.
 
 | # | Screen | The one job | Issue |
 |---|---|---|---|
@@ -87,6 +88,7 @@ Images are in [payments-m2-screens/](payments-m2-screens/): 36 phone screens at 
 | 10 | Limits, change waiting | See the waiting change in the list | #300 |
 | 11 | Over your limit | Change the amount | #300 |
 | 12 | Higher limit not active | Pay less, or see the date | #300 |
+| 12b | We could not send this yet | New phone: see when payments open again; pay less | #302, #307 |
 | 13 to 15 | Pay, Amount, Review | Same as M1 | M1 |
 | 16 | Confirm it's you | Face ID with the server's reason | #301 |
 | 17 | Approve this payment | Approve the amount and payee shown | #301 |
@@ -96,15 +98,15 @@ Images are in [payments-m2-screens/](payments-m2-screens/): 36 phone screens at 
 | 21 | Send it again? | Second confirm | #303 |
 | 22 | Not sent again | Done; nothing left the account | #303 |
 | 23, 24 | Sending, Arrived | Same as M1 | M1 |
-| 25 | Call-back hold | Wait for our call; Done | #304 |
-| 26, 27 | Home and Activity with a hold | Find the held payment again | #304 |
+| 25 | Call-back hold | See when we will call; Done | #304 |
+| 26, 27 | Home and Activity with a hold | Find it again; see when it is cancelled if we cannot reach you | #304 |
 | 28 | Hold cancelled | Pay again; nothing was sent | #304 |
 | 29 | Money Lock, off | Start locking | #306 |
 | 30 | Choose an amount | Type the amount to lock | #306 |
 | 31 | Locked | Done | #306 |
 | 32 | Money Lock, on | See locked and available; unlock | #306 |
 | 33 | Confirm it's you to unlock | Face ID before unlocking | #306, #301 |
-| 34 | Unlock waiting | See when it unlocks; keep it locked | #306 |
+| 34 | Unlock waiting | See when it unlocks (48 hours); keep it locked, no Face ID | #306 |
 | 35 | Unlocked | Done | #306 |
 | 36 | Some of your money is locked | Change the amount, or open Money Lock | #306 |
 
@@ -122,7 +124,8 @@ Every refusal and hold says first whether money moved, then gives one next actio
 | Not confirmed | We could not confirm it's you | Nothing was sent. Start the payment again. | Try again |
 | Changed after approval | The payment changed after you approved it | Nothing was sent. Check the details and approve again. | Check the details |
 | Repeat declined | You chose not to send it again | Nothing left your account. | Done |
-| Held | We will call you before sending this | No money has left your account. | Done |
+| New phone | We could not send this yet | Nothing was sent. Payments to this payee open again on 13 Dec, 8:42 am. | Pay a smaller amount |
+| Held | We will call you before sending this | We will call you by tomorrow 10:00 am. | Done |
 | Hold cancelled | We could not reach you | Nothing was sent. Your money is available again. | Pay again |
 
 Three rules keep the controls from leaking:
@@ -153,7 +156,12 @@ Unchanged from the M1 prototype and the customer app (tokens in `:root`). No new
 ## Notes for the build
 
 - The server decides step-up or signing, and the reason. The prototype's amounts (S$1,000.00, S$3,000.00) are examples.
-- The waiting period (24 hours here) is a profile value. Show the date the server returns.
+- Waits are bank-profile values, all shown as the date and time the server returns, in Singapore time, as "13 Dec, 3:40 pm":
+  - limit raise: 24 hours (screens 08 to 10, 12)
+  - Money Lock unlock: 48 hours (screens 32 to 34). Keeping it locked needs no Face ID. Locking is instant.
+  - new-device cooling-off (#302): 12 hours at least (screen 12b). The screen shows only when payments open again, never the SGD 200 total or the other limits; those show only in Settings. If a limit wait and the cooling-off both apply, show the one that opens last.
+  - call-back: "We will call you by <time>" (`callBackBy`, 4 hours, inside 08:00 to 21:00 call hours; "tomorrow <time>" when not today) on screen 25 and Home. Activity and the held row show "If we cannot reach you by <date, time>, we will cancel it" (`holdExpiresAt`, 24 hours).
+- M1 screen 30, the new-payee cap, is a cap and not a wait. It is unchanged and the app never calls it cooling-off.
 - Mask the phone number on the hold screen server-side. Never send the full number to the app.
 - The M1 offline, server-error and unavailable screens apply here too and are not repeated.
 - English only, as the customer app prototype. All copy fits with 30 percent more text.
@@ -176,7 +184,5 @@ Unchanged from the M1 prototype and the customer app (tokens in `:root`). No new
 
 **Open items**
 
-- The new-payee cooling-off cap (M1 screen 30) is not repeated. The "waiting period" screens here cover limit changes only. Mai to confirm there is no second customer-facing cooling-off.
-- The wait for Money Lock unlock may differ from the limit wait. The prototype shows one date for each.
-- Hold deadline: the screen shows the date the server returns. Mai to confirm the customer-facing deadline wording with Bảo.
+- Bảo confirms the refusal and hold wording before the bank profile is frozen (Mai's note on #307).
 - SMS-code step-up is the M1 customer app screen and is not repeated.
