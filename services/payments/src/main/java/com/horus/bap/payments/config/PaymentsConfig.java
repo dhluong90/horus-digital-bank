@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.adapter.out.outbox.OutboxEventPublisher;
 import com.horus.bap.payments.adapter.out.persistence.JdbcBillerStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcBankLimitStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcControlStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcFastParticipantStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcLimitStore;
@@ -13,11 +14,13 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupBudget;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupStore;
 import com.horus.bap.payments.application.port.in.BillerUseCase;
+import com.horus.bap.payments.application.port.in.BankLimitUseCase;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
 import com.horus.bap.payments.application.port.in.FastParticipantUseCase;
 import com.horus.bap.payments.application.port.in.LimitUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.BillerStore;
+import com.horus.bap.payments.application.port.out.BankLimitStore;
 import com.horus.bap.payments.application.port.out.ControlStore;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.FastParticipantStore;
@@ -27,6 +30,7 @@ import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.ProxyLookupBudget;
 import com.horus.bap.payments.application.port.out.ProxyLookupStore;
 import com.horus.bap.payments.application.service.BillerService;
+import com.horus.bap.payments.application.service.BankLimitService;
 import com.horus.bap.payments.application.service.ControlService;
 import com.horus.bap.payments.application.service.FastParticipantService;
 import com.horus.bap.payments.application.service.LimitService;
@@ -85,8 +89,19 @@ class PaymentsConfig {
     }
 
     @Bean
-    LimitService limitUseCase(LimitStore store, EventPublisher events, Clock clock, PaymentsProperties props) {
-        return new LimitService(store, events, clock, ZoneId.of(props.businessZone()), Ulid::next);
+    BankLimitStore bankLimitStore(JdbcClient jdbc) {
+        return new JdbcBankLimitStore(jdbc);
+    }
+
+    @Bean
+    BankLimitUseCase bankLimitUseCase(BankLimitStore store, ControlStore audit, EventPublisher events, Clock clock) {
+        return new BankLimitService(store, audit, events, clock, Ulid::next);
+    }
+
+    @Bean
+    LimitService limitUseCase(LimitStore store, BankLimitStore bankCaps, EventPublisher events, Clock clock,
+                              PaymentsProperties props) {
+        return new LimitService(store, bankCaps, events, clock, ZoneId.of(props.businessZone()), Ulid::next);
     }
 
     @Bean

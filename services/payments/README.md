@@ -111,3 +111,11 @@ unknown one. The service client `payments-svc` needs the scope `svc:customer.rea
 
 Sample, as Satish (C-1001) through the BFF: `POST /v1/payments/proxy-registrations` with
 `{"proxyType":"MOBILE","proxyValue":"+6591234567","accountId":"100-200001-1","stepUpToken":"<from verify>"}`.
+
+## Bank caps with four-eyes (#299)
+
+The bank caps a payment type (and optionally a channel) in two steps. Operator one proposes a daily and a per-payment cap with `POST /api/v1/bank-limit-changes`. A different operator approves with `POST /api/v1/bank-limit-changes/{changeId}:approve` or refuses with `:reject`; both need `Idempotency-Key` and `If-Match` (the ETag from the proposal; a stale value gets 412). The same operator cannot decide their own change (422 `FOUR_EYES_REQUIRED`). Nothing applies until approval.
+
+An approved cap is stored in `pay_bank_limit_cap` and read on the next limit reservation: it can only lower the limit the rule set gives. A payment over it is refused with the limit and what is left today. `GET /api/v1/bank-limit-caps` lists the caps in force.
+
+Every proposal, approval and rejection writes an append-only row in `pay_control_audit` (kind `BANK_LIMIT_CAP`, both users named) and emits `payments.control.limit-cap-{proposed,approved,rejected}.v1`. Until the back office (M5), operators use the API with two operator tokens (scopes `svc:payments.write` and `svc:payments.read`, distinct `sub`).

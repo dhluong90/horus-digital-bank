@@ -171,7 +171,7 @@ components:
     ControlChanged:
       name: payments.control.changed.v1
       title: Kill switch or operator payment block state changed
-      summary: Published on kill switch activation/lift and operator block creation, approval, lapse, or lift (payments.control.*.v1)
+      summary: Published on kill switch activation/lift and operator block creation, approval, lapse, or lift, and bank cap proposal, approval or rejection (payments.control.*.v1)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeControlChanged'
@@ -1096,6 +1096,7 @@ components:
           enum:
           - KILL_SWITCH
           - OPERATOR_BLOCK
+          - BANK_LIMIT_CAP
         partyId:
           type: string
         blockId:
@@ -1106,6 +1107,20 @@ components:
           type: string
         killSwitch:
           type: boolean
+        changeId:
+          type: string
+        limitType:
+          type: string
+        channel:
+          type: string
+        dailyLimit:
+          $ref: '#/components/schemas/Money'
+        perPaymentLimit:
+          $ref: '#/components/schemas/Money'
+        proposedBy:
+          type: string
+        decidedBy:
+          type: string
         reason:
           type: string
         actor:
@@ -1142,6 +1157,9 @@ components:
           - payments.control.block-approved.v1
           - payments.control.block-lapsed.v1
           - payments.control.block-lifted.v1
+          - payments.control.limit-cap-proposed.v1
+          - payments.control.limit-cap-approved.v1
+          - payments.control.limit-cap-rejected.v1
         subject:
           type: string
         time:

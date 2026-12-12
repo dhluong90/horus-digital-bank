@@ -1,0 +1,259 @@
+package com.horus.bap.payments;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/**
+ * Bank caps per payment type, changed by maker-checker (#299). Linh (op-maker) proposes lowering the PayNow daily cap;
+ * Bao (op-checker) approves; Satish's next PayNow payment above the new cap is refused with the limit and what is left.
+ */
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@AutoConfigureMockMvc
+class BankLimitCapsApiTest {
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=payments");
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @TestConfiguration
+    static class Security {
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return token -> {
+                throw new IllegalStateException("tests use the jwt() post processor");
+            };
+        }
+    }
+
+    static final String SPEC = "api/openapi.yaml";
+    static final String SATISH = "C-2001";
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcClient jdbc;
+
+    @BeforeEach
+    void clean() {
+        jdbc.sql("TRUNCATE pay_bank_limit_change, pay_bank_limit_cap, pay_control_audit, pay_limit_counter, "
+                + "pay_limit_reservation, pay_idempotency, pay_outbox").update();
+    }
+
+    static RequestPostProcessor operator(String tenant, String subject) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(subject))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
+                        new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+    }
+
+    static final RequestPostProcessor MAKER = operator("bank-a", "op-maker");
+    static final RequestPostProcessor CHECKER = operator("bank-a", "op-checker");
+
+    private static String proposal(long dailyMinor, long perPaymentMinor) {
+        return """
+                {"limitType":"SG_P2P","dailyLimit":{"currency":"SGD","amountMinor":%d},
+                 "perPaymentLimit":{"currency":"SGD","amountMinor":%d},"reason":"Scam wave on PayNow"}"""
+                .formatted(dailyMinor, perPaymentMinor);
+    }
+
+    private String propose(String key, long dailyMinor, long perPaymentMinor) throws Exception {
+        String body = mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(proposal(dailyMinor, perPaymentMinor)))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"1\""))
+                .andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
+                .andReturn().getResponse().getContentAsString();
+        return com.jayway.jsonpath.JsonPath.read(body, "$.changeId");
+    }
+
+    private ResultActions approve(String changeId, RequestPostProcessor who, String key, String ifMatch) throws Exception {
+        return mvc.perform(post("/api/v1/bank-limit-changes/" + changeId + ":approve").with(who)
+                .header("Idempotency-Key", key).header("If-Match", ifMatch)).andExpect(openApi().isValid(SPEC));
+    }
+
+    /** Satish reserves for a PayNow payment; the rule set allows SGD 5,000.00 a day. */
+    private ResultActions payNow(String key, long amountMinor) throws Exception {
+        return mvc.perform(post("/api/v1/limit-reservations").with(MAKER).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"partyId":"%s","limitType":"SG_P2P","paymentId":"pmt_%s","reservationKey":"rk-%s",
+                         "amount":{"currency":"SGD","amountMinor":%d},"limit":{"currency":"SGD","amountMinor":500000},
+                         "ttlSeconds":900}""".formatted(SATISH, key, key, amountMinor)));
+    }
+
+    private int auditRows(String action) {
+        return jdbc.sql("SELECT count(*) FROM pay_control_audit WHERE action = ?").param(action).query(Integer.class).single();
+    }
+
+    private int events(String type) {
+        return jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = ?").param(type).query(Integer.class).single();
+    }
+
+    @Test
+    void theMakerCannotApproveOrRejectTheirOwnChangeAndNothingChanges() throws Exception {
+        String id = propose("p1", 50_000, 50_000);
+
+        approve(id, MAKER, "a1", "\"1\"").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        mvc.perform(post("/api/v1/bank-limit-changes/" + id + ":reject").with(MAKER).header("Idempotency-Key", "r1")
+                        .header("If-Match", "\"1\"").contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"changed my mind\"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+
+        mvc.perform(get("/api/v1/bank-limit-caps").with(CHECKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/api/v1/bank-limit-changes/" + id).with(CHECKER)).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
+    }
+
+    @Test
+    void anApprovedCapRefusesTheNextPaymentOverItWithAPlainMessage() throws Exception {
+        // Given Satish has already reserved SGD 300.00 of PayNow today under the rule set's SGD 5,000.00 limit
+        payNow("s1", 30_000).andExpect(status().isCreated());
+        String id = propose("p1", 50_000, 50_000);
+        // A proposal alone changes nothing: another SGD 300.00 still passes
+        payNow("s2", 30_000).andExpect(status().isCreated());
+        jdbc.sql("TRUNCATE pay_limit_counter, pay_limit_reservation").update();
+        payNow("s3", 30_000).andExpect(status().isCreated());
+
+        // When the second operator approves a SGD 500.00 daily cap
+        approve(id, CHECKER, "a1", "\"1\"").andExpect(status().isOk()).andExpect(header().string("ETag", "\"2\""))
+                .andExpect(jsonPath("$.status").value("APPROVED")).andExpect(jsonPath("$.decidedBy").value("op-checker"));
+
+        // Then the next payment of SGD 300.00 is refused, telling Satish the limit and what is left, with no internal code
+        String detail = payNow("s4", 30_000).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("LIMIT_EXCEEDED"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat((String) com.jayway.jsonpath.JsonPath.read(detail, "$.detail"))
+                .isEqualTo("This payment is over your daily limit of SGD 500.00 for this type of payment. "
+                        + "You have SGD 200.00 left today.");
+        // and a payment that fits is still accepted
+        payNow("s5", 20_000).andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/bank-limit-caps").with(CHECKER)).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].limitType").value("SG_P2P"))
+                .andExpect(jsonPath("$.data[0].dailyLimit.amountMinor").value(50_000))
+                .andExpect(jsonPath("$.data[0].approvedBy").value("op-checker"));
+    }
+
+    @Test
+    void aPerPaymentCapRefusesASinglePaymentOverIt() throws Exception {
+        String id = propose("p1", 100_000, 25_000);
+        approve(id, CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+
+        String detail = payNow("s1", 30_000).andExpect(status().isUnprocessableEntity())
+                .andReturn().getResponse().getContentAsString();
+        assertThat((String) com.jayway.jsonpath.JsonPath.read(detail, "$.detail"))
+                .isEqualTo("This payment is over the SGD 250.00 limit for a single payment of this type.");
+        payNow("s2", 25_000).andExpect(status().isCreated());
+    }
+
+    @Test
+    void aRejectedChangeLeavesTheCurrentLimitAndCannotBeApprovedLater() throws Exception {
+        String id = propose("p1", 10_000, 10_000);
+
+        mvc.perform(post("/api/v1/bank-limit-changes/" + id + ":reject").with(CHECKER).header("Idempotency-Key", "r1")
+                        .header("If-Match", "\"1\"").contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Too tight for retail\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("REJECTED")).andExpect(jsonPath("$.decisionReason").value("Too tight for retail"));
+
+        payNow("s1", 30_000).andExpect(status().isCreated());
+        approve(id, CHECKER, "a1", "\"2\"").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BANK_LIMIT_CHANGE_STATE_CONFLICT"));
+    }
+
+    @Test
+    void aStaleIfMatchGets412AndAMissingOneGets428() throws Exception {
+        String id = propose("p1", 50_000, 50_000);
+
+        approve(id, CHECKER, "a1", "\"7\"").andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        mvc.perform(post("/api/v1/bank-limit-changes/" + id + ":approve").with(CHECKER).header("Idempotency-Key", "a2"))
+                .andExpect(status().isPreconditionRequired());
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_bank_limit_cap").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void everyStepIsInTheAuditTrailWithBothUsersAndEmitsAnEvent() throws Exception {
+        String approved = propose("p1", 50_000, 50_000);
+        approve(approved, CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+        String rejected = propose("p2", 40_000, 40_000);
+        mvc.perform(post("/api/v1/bank-limit-changes/" + rejected + ":reject").with(CHECKER).header("Idempotency-Key", "r1")
+                .header("If-Match", "\"1\"").contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"No\"}"))
+                .andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/payment-control-audits").with(CHECKER)).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(4));
+        List<String> actions = jdbc.sql("SELECT action || ':' || actor FROM pay_control_audit ORDER BY occurred_at, audit_id")
+                .query(String.class).list();
+        assertThat(actions).containsExactlyInAnyOrder("BANK_LIMIT_PROPOSED:op-maker", "BANK_LIMIT_APPROVED:op-checker",
+                "BANK_LIMIT_PROPOSED:op-maker", "BANK_LIMIT_REJECTED:op-checker");
+        assertThat(jdbc.sql("SELECT reason FROM pay_control_audit WHERE action = 'BANK_LIMIT_APPROVED'")
+                .query(String.class).single()).contains("proposed by op-maker").contains("decided by op-checker");
+        assertThat(events("payments.control.limit-cap-proposed.v1")).isEqualTo(2);
+        assertThat(events("payments.control.limit-cap-approved.v1")).isEqualTo(1);
+        assertThat(events("payments.control.limit-cap-rejected.v1")).isEqualTo(1);
+
+        // The trail cannot be rewritten
+        assertThatThrownBy(() -> jdbc.sql("UPDATE pay_control_audit SET actor = 'someone-else'").update())
+                .hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbc.sql("DELETE FROM pay_control_audit").update()).hasMessageContaining("append-only");
+    }
+
+    @Test
+    void aReplayedProposalReturnsTheOriginalAndOtherTenantsSeeNothing() throws Exception {
+        String id = propose("p1", 50_000, 50_000);
+
+        mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", "p1")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposal(50_000, 50_000)))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.changeId").value(id));
+        mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", "p1")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposal(99_000, 50_000)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_bank_limit_change").query(Integer.class).single()).isEqualTo(1);
+
+        mvc.perform(get("/api/v1/bank-limit-changes").with(operator("bank-b", "op-other")))
+                .andExpect(jsonPath("$.data.length()").value(0));
+        approve(id, operator("bank-b", "op-other"), "a1", "\"1\"").andExpect(status().isNotFound());
+    }
+
+    @Test
+    void aProposalWithAPerPaymentLimitAboveTheDailyLimitIsRefused() throws Exception {
+        mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", "p1")
+                        .contentType(MediaType.APPLICATION_JSON).content(proposal(10_000, 20_000)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+}
