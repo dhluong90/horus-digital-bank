@@ -96,7 +96,7 @@ payment-process:
     # claims, a jti used once, a lifetime no longer than max-lifetime. A header naming another customer or tenant is refused.
     allowed-azp: ${START_TOKEN_ALLOWED_AZP:payments-bff-svc}
     max-lifetime: ${START_TOKEN_MAX_LIFETIME:PT120S}
-    retention-skew: ${START_TOKEN_RETENTION_SKEW:PT60S}
+    retention-skew: ${START_TOKEN_RETENTION_SKEW:PT120S}
   stages:
     eligibility-enabled: ${STAGE_ELIGIBILITY_ENABLED:true}
     validation-enabled: ${STAGE_VALIDATION_ENABLED:true}

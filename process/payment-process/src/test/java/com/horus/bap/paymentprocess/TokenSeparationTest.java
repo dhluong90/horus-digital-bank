@@ -151,8 +151,9 @@ class TokenSeparationTest {
     }
 
     @Test
-    void theBffServiceTokenMayReadTheEngineApiAndTheCallerIsTheCustomerInTheHeader() throws Exception {
-        mvc.perform(get("/api/bpm/processes/v1/instances").header("Authorization", bffServiceToken())).andExpect(status().isOk());
+    void theBffServiceTokenHasNoEngineRoleAndTheCallerIsTheCustomerInTheHeader() throws Exception {
+        // ADR-0011 note 4: the plain BFF service token has no engine role, so the engine route refuses it.
+        mvc.perform(get("/api/bpm/processes/v1/instances").header("Authorization", bffServiceToken())).andExpect(status().isForbidden());
         mvc.perform(get("/process/v1/payments/pmt_unknown").header("Authorization", bffServiceToken())
                 .header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-1001")).andExpect(status().isNotFound());
     }
@@ -210,6 +211,19 @@ class TokenSeparationTest {
                         .contentType(MediaType.APPLICATION_JSON).content(START_BODY))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
         assertThat(refusals("TOKEN_REPLAYED")).isEqualTo(1);
+    }
+
+    @Test
+    void anExchangedTokenCannotStartOrReadAnEngineProcessDirectly() throws Exception {
+        String body = "{\"processKey\":\"pay-payment-v1\",\"variables\":{\"customerId\":\"C-9999\"}}";
+        for (String path : List.of("/api/bpm/processes/v1/instances", "/api/bpm/rules/v1/rule-sets")) {
+            mvc.perform(post(path).header("Authorization", exchangedToken("jti-eng-" + path.length(), 60, "svc:payment.start svc:payment.read svc:payment.step-up svc:payment.creditor.read svc:on-behalf"))
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/api/bpm/processes/v1/instances").header("Authorization", exchangedToken("jti-eng-get", 60, "svc:payment.start")))
+                .andExpect(status().isForbidden());
+        // Refused before the token is used: the engine route did not mark the jti.
+        assertThat(jdbc.sql("SELECT count(*) FROM prc_start_token_jti WHERE jti LIKE 'jti-eng-%'").query(Integer.class).single()).isZero();
     }
 
     @Test

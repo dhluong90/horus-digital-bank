@@ -13,6 +13,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import java.util.function.Supplier;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.AbstractOAuth2TokenAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.GrantedAuthority;
@@ -63,6 +70,10 @@ class HostSecurityConfiguration {
         var processApi = PathPatternRequestMatcher.withDefaults().matcher("/process/**");
         http.authorizeHttpRequests(requests -> requests
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                        // The engine routes take the operator's session only. A bearer token, including the one the payments BFF exchanged
+                        // for a customer's (#455), never starts or reads an engine process directly: it reaches the engine only through
+                        // /process/**, which binds the customer to the token claims and marks the jti used (ADR-0011).
+                        .requestMatchers("/api/bpm/**", "/bpm/**").access(HostSecurityConfiguration::sessionOnly)
                         .anyRequest().authenticated())
                 .formLogin(Customizer.withDefaults())
                 .logout(Customizer.withDefaults())
@@ -78,6 +89,14 @@ class HostSecurityConfiguration {
                 .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.jwtAuthenticationConverter(scopesAndChannelRole()))
                         .authenticationEntryPoint(problemEntryPoint));
         return http.build();
+    }
+
+    /** Granted to a signed-in operator session; refused for a bearer token whatever its scopes, audience or {@code azp}. */
+    static AuthorizationDecision sessionOnly(Supplier<? extends Authentication> authentication, RequestAuthorizationContext context) {
+        Authentication current = authentication.get();
+        boolean operator = current != null && current.isAuthenticated() && !(current instanceof AnonymousAuthenticationToken)
+                && !(current instanceof BearerTokenAuthentication || current instanceof AbstractOAuth2TokenAuthenticationToken<?>);
+        return new AuthorizationDecision(operator);
     }
 
     static CookieCsrfTokenRepository csrfCookies(Environment environment) {
