@@ -19,9 +19,11 @@ public record ExternalCreditor(String accountNumber, String bankCode, String nam
     /** Letters, combining marks, digits, the space and . , ' / &amp; ( ) -; no tab, newline or other control character. */
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{M}\\p{N} .,'/&()\\-]+");
     private static final Pattern ALPHANUMERIC = Pattern.compile("[A-Za-z0-9]+");
+    /** Letters and digits in groups joined by single hyphens, as the core prints own-bank numbers (100-300001-5). */
+    private static final Pattern ACCOUNT_NUMBER = Pattern.compile("[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*");
 
     public ExternalCreditor {
-        check("accountNumber", accountNumber, ACCOUNT_NUMBER_MAX, ALPHANUMERIC, "letters and digits only");
+        check("accountNumber", accountNumber, ACCOUNT_NUMBER_MAX, ACCOUNT_NUMBER, "letters and digits only, in groups joined by single hyphens");
         check("bankCode", bankCode, BANK_CODE_MAX, ALPHANUMERIC, "letters and digits only");
         check("name", name, NAME_MAX, NAME, "letters, digits, spaces and . , ' / & ( ) - only");
         if (!Normalizer.isNormalized(name, Normalizer.Form.NFC)) {

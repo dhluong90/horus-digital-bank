@@ -10,7 +10,7 @@ public interface OwnBankNameUseCase {
      */
     HolderName holderName(String tenantId, String partyId, String accountId);
 
-    /** The account and the name the core holds. The name is personal data: {@code toString} omits it. */
+    /** The account and the holder name, masked: the full name never leaves the service. The name is personal data: {@code toString} omits it. */
     record HolderName(String accountId, String holderName) {
         @Override
         public String toString() {

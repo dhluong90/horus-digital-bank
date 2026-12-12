@@ -169,7 +169,7 @@ class NameCheckApiTest {
         holderName(ROHAN).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(jsonPath("$.accountId").value(ROHAN))
-                .andExpect(jsonPath("$.holderName").value("Rohan Nair"));
+                .andExpect(jsonPath("$.holderName").value("Rohan N***"));
     }
 
     @Test
