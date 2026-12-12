@@ -7,6 +7,7 @@ import com.horus.bap.paymentsbff.adapter.in.web.Dtos.MoneyDto;
 import com.horus.bap.paymentsbff.application.port.in.MoneyLocksUseCase;
 import com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway.Locked;
 import com.horus.bap.paymentsbff.domain.model.MoneyLock;
+import com.horus.bap.paymentsbff.domain.model.MoneyLockAvailability;
 import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import java.net.URI;
 import java.time.Instant;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -57,7 +59,14 @@ class MoneyLocksController {
         }
     }
 
-    record LockList(List<LockDto> locks) {
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record LockList(List<LockDto> locks, String nextCursor) {
+    }
+
+    record AvailabilityDto(String accountId, MoneyDto balance, MoneyDto availableBalance) {
+    }
+
+    record PolicyDto(long unlockWaitHours) {
     }
 
     @PostMapping
@@ -79,10 +88,42 @@ class MoneyLocksController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
-    ResponseEntity<LockList> list() {
+    ResponseEntity<LockList> list(@RequestParam(defaultValue = "20") int limit, @RequestParam(required = false) String cursor) {
+        if (limit < 1 || limit > MoneyLocksUseCase.MAX_PAGE || (cursor != null && cursor.length() > 64)) {
+            throw ProblemException.validation("limit", "must be 1 to " + MoneyLocksUseCase.MAX_PAGE);
+        }
         Caller caller = Caller.current();
-        LockList body = new LockList(locks.list(caller.tenantId(), caller.requireCustomer()).stream().map(LockDto::of).toList());
+        MoneyLocksUseCase.Page page = locks.list(caller.tenantId(), caller.requireCustomer(), limit, cursor);
+        LockList body = new LockList(page.locks().stream().map(LockDto::of).toList(), page.nextCursor());
         return ResponseEntity.ok().header("Cache-Control", "no-store").body(body);
+    }
+
+    @GetMapping("/availability")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<AvailabilityDto> availability(@RequestParam String accountId) {
+        if (accountId.isBlank() || accountId.length() > 34) {
+            throw ProblemException.validation("accountId", "must be 1 to 34 characters");
+        }
+        Caller caller = Caller.current();
+        MoneyLockAvailability a = locks.availability(caller.tenantId(), caller.requireCustomer(), accountId.trim());
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(new AvailabilityDto(a.accountId(), MoneyDto.of(a.balance()), MoneyDto.of(a.availableBalance())));
+    }
+
+    @GetMapping("/policy")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    PolicyDto policy() {
+        Caller caller = Caller.current();
+        return new PolicyDto(locks.unlockWaitHours(caller.tenantId(), caller.requireCustomer()));
+    }
+
+    @GetMapping("/{lockId}")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<LockDto> read(@PathVariable String lockId) {
+        checkLockId(lockId);
+        Caller caller = Caller.current();
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(LockDto.of(locks.read(caller.tenantId(), caller.requireCustomer(), lockId)));
     }
 
     @PostMapping("/{lockId}:request-unlock")

@@ -185,6 +185,32 @@ class MoneyLockApiTest {
     }
 
     @Test
+    void availabilityIsShownWithoutAnyLockAndAfterOne() throws Exception {
+        when(liens.list("bank-a", ACC)).thenReturn(List.of());
+        mvc.perform(get("/api/v1/money-locks/availability").param("accountId", ACC).with(bffFor("bank-a", "C-1001")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.balance.amountMinor").value(600_000)).andExpect(jsonPath("$.availableBalance.amountMinor").value(600_000));
+        when(liens.list("bank-a", ACC)).thenReturn(List.of(new CoreLiens.Lien("LIN-000001", "x", Money.ofMinor("SGD", 500_000), "ACTIVE")));
+        mvc.perform(get("/api/v1/money-locks/availability").param("accountId", ACC).with(bffFor("bank-a", "C-1001")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.availableBalance.amountMinor").value(100_000));
+        mvc.perform(get("/api/v1/money-locks/availability").param("accountId", ACC).with(bffFor("bank-a", "C-9999")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+    }
+
+    @Test
+    void aReleasedLockCanBeReadByItsOwnerOnlyAndThePolicyShowsTheWait() throws Exception {
+        String id = lockId("k-1");
+        jdbc.sql("UPDATE pay_money_lock SET status = 'RELEASED'").update();
+        mvc.perform(get("/api/v1/money-locks/" + id).with(bffFor("bank-a", "C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("RELEASED"));
+        mvc.perform(get("/api/v1/money-locks/" + id).with(bffFor("bank-a", "C-1002"))).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MONEY_LOCK_NOT_FOUND"));
+        mvc.perform(get("/api/v1/money-locks/" + id).with(bffFor("bank-b", "C-1001"))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/money-locks/policy").with(bffFor("bank-a", "C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.unlockWaitHours").value(48));
+    }
+
+    @Test
     void aReplayWithTheSameKeyAnswersTheFirstResultAndPlacesOneLien() throws Exception {
         String id = lockId("k-1");
         lock("k-1").andExpect(status().isOk()).andExpect(jsonPath("$.lockId").value(id));

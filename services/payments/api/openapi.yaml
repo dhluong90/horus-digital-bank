@@ -800,7 +800,7 @@ paths:
       - payment-orders-v2
       summary: Record that every control passed
       description: >-
-        VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080); under pattern B without a hold reference `payments` places the hold itself and answers `422 INSUFFICIENT_FUNDS` when the core refuses it. Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        VALIDATED to AUTHORISED: controls, limits, screening and step-up passed; the limit reservation is recorded, and the channel hold reference from core-acl when the tenant uses pattern B (D-080); under pattern B without a hold reference `payments` places the hold itself and answers `422 INSUFFICIENT_FUNDS` when the core refuses it, or `422 FUNDS_LOCKED` when the balance would cover the amount but active Money Lock liens hold the money. Emits `payments.order.authorised.v3`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
 
         Guard: screening review and step-up both return the order to `VALIDATED`, so the state alone does not show which controls passed.
@@ -841,6 +841,7 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - CONTROL_OUTCOME_MISSING
       - INSUFFICIENT_FUNDS
+      - FUNDS_LOCKED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v2/payment-orders/{paymentId}:reject:
@@ -2011,6 +2012,110 @@ paths:
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/money-locks/availability:
+    get:
+      operationId: getMoneyLockAvailability
+      tags:
+      - money-locks
+      summary: The balance and available balance of one of my accounts
+      description: >-
+        For the customer's own active account, with or without a lock: the balance and the balance less the active liens the core lists.
+        Computed here; the BFF never subtracts. Nothing is stored. Another customer's account is `404 ACCOUNT_NOT_FOUND`; a core that does
+        not answer is `503 CORE_UNAVAILABLE` with no figures.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: accountId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 34
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The figures.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLockAvailability'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/money-locks/policy:
+    get:
+      operationId: getMoneyLockPolicy
+      tags:
+      - money-locks
+      summary: How long an unlock waits
+      description: >-
+        The wait, in whole hours, between a proved unlock request and the release: the profile value `moneyLock.unlockWaitHours`. It lets
+        the app say how long the wait is before the customer asks.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The wait.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLockPolicy'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - CUSTOMER_MISSING
+  /api/v1/money-locks/{lockId}:
+    get:
+      operationId: getMoneyLock
+      tags:
+      - money-locks
+      summary: Read one of my Money Locks
+      description: >-
+        One of the calling customer's locks in `LOCKED`, `UNLOCKING` or `RELEASED`, so the app can show a lock that has just been released.
+        It carries no balance figures. A lock still being placed, another customer's lock and an unknown id are all `404 MONEY_LOCK_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/MoneyLockId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The lock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - MONEY_LOCK_NOT_FOUND
       - CUSTOMER_MISSING
   /api/v1/money-locks/{lockId}:request-unlock:
     post:
@@ -4184,6 +4289,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MoneyLock'
+    MoneyLockAvailability:
+      type: object
+      required:
+      - accountId
+      - balance
+      - availableBalance
+      properties:
+        accountId:
+          type: string
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+    MoneyLockPolicy:
+      type: object
+      required:
+      - unlockWaitHours
+      properties:
+        unlockWaitHours:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 48
     ProxyRegistrationRequest:
       type: object
       required:

@@ -57,6 +57,22 @@ class RestMoneyLocksGatewayTest {
     }
 
     @Test
+    void readAvailabilityAndPolicyCallTheirRoutes() throws IOException {
+        RestMoneyLocksGateway g = answering(200, LOCK.replace("LOCKED", "RELEASED"));
+        assertThat(g.read("bank-a", "C-1001", ID).status()).isEqualTo("RELEASED");
+        assertThat(seen.get()).startsWith("GET /api/v1/money-locks/" + ID + " customer=C-1001");
+        stop();
+        g = answering(200, "{\"accountId\":\"100-200001-1\",\"balance\":{\"currency\":\"SGD\",\"amountMinor\":1250000},"
+                + "\"availableBalance\":{\"currency\":\"SGD\",\"amountMinor\":750000}}");
+        assertThat(g.availability("bank-a", "C-1001", "100-200001-1").availableBalance()).isEqualTo(Money.ofMinor("SGD", 750000));
+        assertThat(seen.get()).startsWith("GET /api/v1/money-locks/availability customer=C-1001");
+        stop();
+        g = answering(200, "{\"unlockWaitHours\":48}");
+        assertThat(g.unlockWaitHours("bank-a", "C-1001")).isEqualTo(48);
+        assertThat(seen.get()).startsWith("GET /api/v1/money-locks/policy customer=C-1001");
+    }
+
+    @Test
     void lockSendsTheCustomerInTheHeaderAndReadsPaymentsFigures() throws IOException {
         var out = answering(201, LOCK).lock("bank-a", "C-1001", "k-1", "100-200001-1", Money.ofMinor("SGD", 500000));
         assertThat(out.replayed()).isFalse();

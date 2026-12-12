@@ -29,11 +29,9 @@ public class ProxyRegistrationsService implements ProxyRegistrationsUseCase {
         if (wait > 0) {
             throw new PaymentProcess.Refused(429, "STEP_UP_RATE_LIMITED", "Too many confirmations. Wait a moment and try again.", (int) wait);
         }
-        Registered done = payments.register(tenantId, customerId, idempotencyKey, proxyType, proxyValue, accountId, stepUpToken);
-        if (!done.replayed()) {
-            stepUpLimit.record(tenantId, customerId);
-        }
-        return done;
+        // Every attempt counts, the ones payments refuses and the replays included, so guessing tokens is bounded.
+        stepUpLimit.record(tenantId, customerId);
+        return payments.register(tenantId, customerId, idempotencyKey, proxyType, proxyValue, accountId, stepUpToken);
     }
 
     @Override

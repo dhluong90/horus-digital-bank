@@ -11,10 +11,23 @@ public interface MoneyLockUseCase {
     record View(MoneyLock lock, Money balance, Money available) {
     }
 
+    /** What the customer can use on one of their own accounts: the balance and the balance less the active liens the core lists. */
+    record Availability(String accountId, Money balance, Money available) {
+    }
+
     MoneyLock lock(String tenantId, String customerId, String key, String accountId, Money amount, String correlationId);
 
     /** Active locks with balances. A lien the core released by itself is recorded as released and left out. */
     List<View> list(String tenantId, String customerId, String correlationId);
+
+    /** The balance and available balance of the customer's own account, whether or not it has a lock. */
+    Availability availability(String tenantId, String customerId, String accountId);
+
+    /** One of the customer's locks in any status the customer can see, a released one included; no figures from the core. */
+    MoneyLock read(String tenantId, String customerId, String lockId);
+
+    /** How long an unlock waits after a proved request, from the bank profile. */
+    java.time.Duration unlockWait();
 
     /** {@code stepUpToken} is spent here, once, with a binding rebuilt from the stored lock; it is never stored. */
     MoneyLock requestUnlock(String tenantId, String customerId, String key, String lockId, String stepUpToken, String correlationId);
