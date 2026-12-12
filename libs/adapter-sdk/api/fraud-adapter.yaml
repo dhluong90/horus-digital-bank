@@ -1,0 +1,331 @@
+openapi: 3.1.0
+info:
+  title: fraud adapter API
+  version: 0.1.0
+  description: 'The HORUS fraud and mule-list adapter API (`FraudPort` over HTTP, W102b). Implemented by `fraud-mock` for tests and by bank fraud gateways later. Called only by `payment-process` (`pay-scam-signals`, #304) over `/fraud/v1`. Every POST is idempotent on `Idempotency-Key`. **Internal only:** scores, signals and list names are server-side facts. A BFF, the app and every customer-facing path must never relay, log to a customer view or derive text from them; a held payment shows only the neutral call-back wording (D-105, no tipping-off). Score cut-offs are bank-profile values (D-103) and are never carried by this contract.'
+tags:
+- name: health
+  description: Adapter liveness check.
+- name: fraud
+  description: Payee risk scoring and mule-list lookup.
+paths:
+  /fraud/v1/ping:
+    get:
+      operationId: pingFraudAdapter
+      tags:
+      - health
+      summary: Adapter ping
+      description: Returns adapter service identity for health diagnostics.
+      security:
+      - oidc:
+        - fraud:read
+      responses:
+        '200':
+          description: Adapter identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PingResponse'
+        '401':
+          $ref: '#/components/responses/Problem401'
+  /fraud/v1/mule-checks:
+    post:
+      operationId: checkMuleList
+      tags:
+      - fraud
+      summary: Look up a payee on the mule list
+      description: Answers whether the payee is on a mule list. Replaying the same `Idempotency-Key` and body returns the original result (`200`).
+      security:
+      - oidc:
+        - fraud:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MuleCheckRequest'
+      responses:
+        '200':
+          description: Mule-list answer (new or replayed for the same key).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MuleCheckResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FRAUD_BAD_REQUEST
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - FRAUD_UNAVAILABLE
+  /fraud/v1/payee-risk-assessments:
+    post:
+      operationId: assessPayeeRisk
+      tags:
+      - fraud
+      summary: Score the risk of a payee
+      description: Returns a raw 0 to 100 payee risk score and the signals behind it, for the `payee risk` input of the scam rule set. Replaying the same `Idempotency-Key` and body returns the original result (`200`).
+      security:
+      - oidc:
+        - fraud:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayeeRiskRequest'
+      responses:
+        '200':
+          description: Payee risk result (new or replayed for the same key).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayeeRiskResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FRAUD_BAD_REQUEST
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - FRAUD_UNAVAILABLE
+components:
+  securitySchemes:
+    oidc:
+      type: oauth2
+      description: Keycloak realm horus-bank (AP-16).
+      flows:
+        authorizationCode:
+          authorizationUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/auth
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            fraud:read: fraud:read
+            fraud:write: fraud:write
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: One key per fraud check attempt (AP-08).
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    Problem400:
+      description: Malformed request body or missing header.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem401:
+      description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem422:
+      description: Validation or idempotency mismatch.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: Fraud provider unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    PingResponse:
+      type: object
+      required:
+      - service
+      - downstream
+      properties:
+        service:
+          type: string
+        downstream:
+          type: array
+          items:
+            type: string
+    PayeeScheme:
+      type: string
+      description: How the payee is identified. A PayNow proxy is sent as given, never resolved here.
+      enum:
+      - ACCOUNT
+      - MOBILE
+      - NRIC
+      - UEN
+    Payee:
+      type: object
+      required:
+      - scheme
+      - value
+      properties:
+        scheme:
+          $ref: '#/components/schemas/PayeeScheme'
+        value:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: '8888000001'
+        bankCode:
+          type: string
+          maxLength: 11
+          description: Recipient bank identifier (BIC or clearing code) when known.
+          example: DBSSSGSG
+    MuleCheckRequest:
+      type: object
+      required:
+      - payee
+      properties:
+        payee:
+          $ref: '#/components/schemas/Payee'
+    MuleCheckResult:
+      type: object
+      description: Server-side only. Never relayed to a customer channel (see the contract description).
+      required:
+      - checkRef
+      - listed
+      - listSource
+      - checkedAt
+      properties:
+        checkRef:
+          type: string
+          example: MUL-000001
+        listed:
+          type: boolean
+          description: True when the payee is on a mule list.
+        listSource:
+          type:
+          - string
+          - 'null'
+          description: Name of the list that matched, or null when not listed.
+          example: SEEDED_MULE_LIST
+        checkedAt:
+          type: string
+          format: date-time
+    RiskSignal:
+      type: string
+      description: Reason code behind a score. Server-side only; a customer channel never shows it.
+      enum:
+      - MULE_LISTED
+      - REPORTED_BY_OTHER_BANKS
+      - RECENTLY_OPENED_ACCOUNT
+      - UNUSUAL_AMOUNT_FOR_PAYEE
+    PayeeRiskRequest:
+      type: object
+      required:
+      - partyId
+      - payee
+      - amount
+      properties:
+        partyId:
+          type: string
+          example: C-1001
+        payee:
+          $ref: '#/components/schemas/Payee'
+        countryCode:
+          type: string
+          pattern: ^[A-Z]{2}$
+          example: SG
+        amount:
+          $ref: '#/components/schemas/Money'
+    PayeeRiskResult:
+      type: object
+      description: Server-side only. The score is raw; the bank's cut-offs (`scam.warnScore`, `scam.holdScore`) live in the profile and are applied by `payment-process`, never here.
+      required:
+      - assessmentRef
+      - score
+      - signals
+      - muleListed
+      - checkedAt
+      properties:
+        assessmentRef:
+          type: string
+          example: PRA-000001
+        score:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
+          example: 5
+        signals:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskSignal'
+        muleListed:
+          type: boolean
+        checkedAt:
+          type: string
+          format: date-time
+    Money:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          example: SGD
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
+          example: 20000
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - correlationId
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        code:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+        detail:
+          type: string
+        instance:
+          type: string
+        correlationId:
+          type: string
+        violations:
+          type: array
+          items:
+            type: object
+            required:
+            - field
+            - code
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string

@@ -103,6 +103,14 @@ services:
       <<: *health
       start_period: 3s
 
+  fraud-mock:
+    build:
+      context: ../libs/adapter-sdk/mock-servers/fraud
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9093/health"]
+      <<: *health
+      start_period: 3s
+
   customer:
     <<: *service
     build:

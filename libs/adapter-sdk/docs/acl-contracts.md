@@ -6,6 +6,7 @@ _Status: proposed with the `core-acl` and `payment-hub-acl` contracts, 9 Dec 202
 |---|---|---|
 | `core-acl` (`/core/v1`) | [`api/core-acl.yaml`](../api/core-acl.yaml) | `payments` only |
 | `payment-hub-acl` (`/hub/v1`) | [`api/payment-hub-acl.yaml`](../api/payment-hub-acl.yaml) | `payments` only |
+| `fraud-adapter` (`/fraud/v1`, W102b, #203) | [`api/fraud-adapter.yaml`](../api/fraud-adapter.yaml) | `payment-process` only (`FraudPort`, `pay-scam-signals`, #304); internal, never relayed to a customer path |
 | `payment-hub-acl` events (`payment-hub-acl.events.v1`) | [`api/events/payment-hub-acl.yaml`](../api/events/payment-hub-acl.yaml) | `payments` only |
 
 ## 1. Canonical reason codes
@@ -73,3 +74,10 @@ The `simulated` backends serve exactly the contracts above. A separate control A
 - With it on, the simulated hub does the funds check of pattern A against the simulated core's available balance (balance less holds and liens), refusing with `AM04` when it is short.
 - It books a payment that reaches `ACSC` as a debit keyed by the hub reference, and a return or an inbound credit as a credit keyed by its own reference. Each is booked once.
 - The link uses the core simulator's control API (`adapters/core-acl/api/simulator-control.yaml`, scope `svc:core-acl.simulate`) and never a shared database. Each ACL still serves only its own contract, and the `/core/v1` contract keeps `payments` as its only consumer.
+
+## 4. `fraud-adapter` (`/fraud/v1`, v0.1.0, #203)
+
+`payment-process` calls it through `FraudPort` for the payee-risk and mule-list inputs of `pay-scam-signals` (#304).
+- `POST /fraud/v1/mule-checks` answers `listed` and the list name. `POST /fraud/v1/payee-risk-assessments` answers a raw score from 0 to 100, the signal codes behind it and `muleListed`. Both are idempotent on `Idempotency-Key`; a replay returns the first answer, a changed body on the same key is `422`.
+- **No leaks.** The cut-offs (`scam.warnScore`, `scam.holdScore`, D-103) are profile values applied by `payment-process`; the adapter carries none, and returns no band or rule detail. The score, signals and list name are server-side facts: `payments-bff`, the app and every customer path never relay them, and a held payment shows only the neutral call-back wording (D-105). Responses carry `Cache-Control: no-store`.
+- **Mock.** `fraud-mock` (port 9093, `libs/adapter-sdk/mock-servers/fraud`) is seeded for the M2 demo: account `8888000001` and `8888000002`, mobile `+6591110001` and UEN `201900001MULE` are mule-listed (score 95); `7777000001` is reported by other banks (60); `6666000001` is a new account (35); a payee starting `5555` with SGD 10,000.00 or more adds 30. Everything else scores 5. Its control API (`/control/reset`, `/control/mode`, `/control/mule-list`) is for tests and demos only.

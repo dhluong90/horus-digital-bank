@@ -38,14 +38,14 @@ rules:
 
   # AP-02 Resource naming and URI style
   horus-path-layer-and-major:
-    description: Every path starts with its layer prefix and major version, /v1 (BFF), /process/v1, /api/v1, /rail/v1, /core/v1, /hub/v1, /notify/v1 or /screening/v1 (AP-02, AP-04).
+    description: Every path starts with its layer prefix and major version, /v1 (BFF), /process/v1, /api/v1, /rail/v1, /core/v1, /hub/v1, /notify/v1, /screening/v1 or /fraud/v1 (AP-02, AP-04).
     severity: error
     given: $.paths
     then:
       field: "@key"
       function: pattern
       functionOptions:
-        match: "^/(process/|api/|rail/|core/|hub/|notify/|screening/)?v[1-9][0-9]*/"
+        match: "^/(process/|api/|rail/|core/|hub/|notify/|screening/|fraud/)?v[1-9][0-9]*/"
 
   horus-path-kebab-case:
     description: Path segments are plural kebab-case nouns or {camelCase} parameters; a state transition is a ':verb' suffix on the last segment (AP-02, AP-06).
