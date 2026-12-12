@@ -45,7 +45,8 @@ paths:
 
         '
       security:
-      - exchangedCustomerToken: []
+      - exchangedCustomerToken:
+        - svc:payment.start
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -285,11 +286,15 @@ paths:
 components:
   securitySchemes:
     exchangedCustomerToken:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: 'A Keycloak token exchanged (RFC 8693) by payments-bff-svc for the customer''s access token. Audience `payment-process`, scope
-        `svc:payment.start`, lifetime 60 seconds, a `jti` that works once. Customer and tenant are its claims `customer_id` and `tenant_id` (ADR-0011).'
+      type: oauth2
+      description: 'A Keycloak token exchanged (RFC 8693, grant `urn:ietf:params:oauth:grant-type:token-exchange`) by payments-bff-svc for the customer''s
+        access token. Audience `payment-process`, lifetime 60 seconds, a `jti` that works once. Customer and tenant are its claims `customer_id` and
+        `tenant_id` (ADR-0011). OpenAPI cannot describe the exchange grant, so the flow below is the nearest form.'
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            svc:payment.start: Start a payment. Optional scope of payments-bff-svc, asked for by the exchange only
     oidc:
       type: oauth2
       description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.
