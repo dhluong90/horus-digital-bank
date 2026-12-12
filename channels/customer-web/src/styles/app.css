@@ -318,3 +318,11 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .mlwait .ic{width:16px;height:16px;flex:none}
 .hint.error .ic{width:16px;height:16px;vertical-align:-3px}
 .terminus.wait{background:var(--c-ink-2)}
+
+.btn .sym{font-size:.8em;font-weight:600;margin-right:.14em}
+.mlamount{display:flex;flex-direction:column}
+.mlamount .keypad{flex:1 1 auto;min-height:0;grid-template-rows:repeat(4,minmax(52px,92px));align-content:space-between}
+.mlamount .facts{margin-top:auto}
+.kv.focus{padding:16px 0}
+.kv.focus dt{color:var(--c-ink);font-size:16px;font-weight:700}
+.kv.focus dd{color:var(--c-accent-deep);font-size:22px;font-weight:800}

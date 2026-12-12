@@ -16,9 +16,21 @@ const LCK = 'lck_aaaaaaaaaaaaaaaaaaaaaaaa';
 const lock = (over: Partial<Lock> = {}): Lock => ({ lockId: LCK, accountId: '100-200001-1', amount: sgd(300000), status: 'LOCKED', lockedAt: '2026-12-12T09:00:00Z', balance: sgd(500000), availableBalance: sgd(200000), ...over });
 
 let locks: Lock[] = [];
+let pages: Lock[][] | null = null;
+let waitHours = 48;
 const calls: string[] = [];
 const server = setupServer(
-  http.get('*/v1/payments/money-locks', () => HttpResponse.json({ locks })),
+  http.get('*/v1/payments/money-locks', ({ request }) => {
+    const cursor = new URL(request.url).searchParams.get('cursor');
+    if (pages) {
+      const i = cursor ? Number(cursor) : 0;
+      return HttpResponse.json({ locks: pages[i], ...(i + 1 < pages.length ? { nextCursor: String(i + 1) } : {}) });
+    }
+    return HttpResponse.json({ locks });
+  }),
+  http.get('*/v1/payments/money-locks/availability', () => HttpResponse.json({ accountId: '100-200001-1', balance: sgd(500000), availableBalance: sgd(locks[0] ? 200000 : 500000) })),
+  http.get('*/v1/payments/money-locks/policy', () => HttpResponse.json({ unlockWaitHours: waitHours })),
+  http.get('*/v1/payments/money-locks/:id', ({ params }) => HttpResponse.json({ lockId: params['id'], accountId: '100-200001-1', amount: sgd(300000), status: 'RELEASED', lockedAt: '2026-12-12T09:00:00Z' })),
   http.post('*/v1/payments/money-locks/:id', ({ params }) => {
     calls.push(String(params['id']));
     return HttpResponse.json(lock({ status: 'LOCKED' }));
@@ -28,6 +40,8 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
 afterEach(() => {
   cleanup();
+  pages = null;
+  waitHours = 48;
   server.resetHandlers();
   calls.length = 0;
 });
@@ -40,6 +54,52 @@ describe('Money Lock screens', () => {
     renderIt(<MoneyLock accounts={accounts} onExit={() => undefined} />);
     expect(await screen.findByRole('heading', { name: 'Keep some money out of reach' })).toBeVisible();
     expect(screen.getByText('Locked money cannot be sent or paid.')).toBeVisible();
+    expect(await screen.findByText('Unlocking needs an extra check and takes 48 hours.')).toBeVisible();
+  });
+
+  it('says the unlock wait the BFF gives, in the singular too', async () => {
+    locks = [lock()];
+    waitHours = 1;
+    renderIt(<MoneyLock accounts={accounts} onExit={() => undefined} />);
+    expect(await screen.findByText('Unlocking takes 1 hour.')).toBeVisible();
+  });
+
+  it('reads every page of the lock list', async () => {
+    pages = [[lock({ lockId: 'lck_bbbbbbbbbbbbbbbbbbbbbbbb' })], [lock()]];
+    renderIt(<MoneyLock accounts={accounts} onExit={() => undefined} />);
+    expect(await screen.findByText('Money Lock is on')).toBeVisible();
+    expect(pages).toHaveLength(2);
+  });
+
+  it('on the amount screen, shows Available from the availability read when there is no lock', async () => {
+    locks = [];
+    renderIt(<MoneyLock accounts={accounts} onExit={() => undefined} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Lock money' }));
+    expect(await screen.findByText('S$5,000.00 available in Everyday')).toBeVisible();
+  });
+
+  it('writes the currency sign once on the Lock button', async () => {
+    locks = [];
+    renderIt(<MoneyLock accounts={accounts} onExit={() => undefined} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Lock money' }));
+    for (const d of '3000') await userEvent.click(screen.getByRole('button', { name: new RegExp(`^${d}$`) }));
+    const button = screen.getByRole('button', { name: 'Lock S$3,000.00' });
+    expect(button.textContent).not.toMatch(/\$\s*\$/);
+    expect(button.textContent?.match(/\$/g)).toHaveLength(2); // once for the screen reader text, once for the visual text
+  });
+
+  it('after the wait, reads the lock as released and shows the account figures', async () => {
+    locks = [lock({ status: 'UNLOCKING', unlockAt: '2026-12-14T12:42:00Z' })];
+    const view = renderIt(<MoneyLock accounts={accounts} onExit={() => undefined} />);
+    expect(await screen.findByText(/It unlocks on/)).toBeVisible();
+    locks = [];
+    // The list is read again when the app comes back to the foreground.
+    window.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await screen.findByRole('heading', { name: 'Your money is available again' })).toBeVisible();
+    expect(await screen.findByText('The lock has ended.')).toBeVisible();
+    expect(await screen.findAllByText('S$5,000.00', { selector: 'dd' })).toHaveLength(2); // balance and Available, both from the availability read
+    view.unmount();
   });
 
   it('shows the locked and available amounts exactly as the server sent them', async () => {
@@ -83,12 +143,13 @@ describe('Money Lock screens', () => {
 });
 
 describe('locked-money refusal (screen 36)', () => {
-  it('shows the BFF message as given and the lock figures', async () => {
+  it('shows the BFF message as given, the lock figures and Available from the availability read', async () => {
     locks = [lock()];
     server.use(http.get('*/v1/home', () => HttpResponse.json({ displayName: 'Satish', accounts })));
-    renderIt(<LockedRefusal message="Nothing was sent. You can send up to S$2,000.00." onChange={() => undefined} onOpenMoneyLock={() => undefined} />);
-    expect(screen.getByText('Nothing was sent. You can send up to S$2,000.00.')).toBeVisible();
+    renderIt(<LockedRefusal message="This payment needs money you have locked. No money moved." onChange={() => undefined} onOpenMoneyLock={() => undefined} />);
+    expect(screen.getByText('This payment needs money you have locked. No money moved.')).toBeVisible();
     expect(await screen.findByText('S$3,000.00')).toBeVisible();
+    expect(await screen.findByText('S$2,000.00')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Open Money Lock' })).toBeVisible();
   });
 });
@@ -96,6 +157,7 @@ describe('locked-money refusal (screen 36)', () => {
 describe('bffWording', () => {
   it('returns the detail only when there is one', () => {
     expect(bffWording(new ApiError({ status: 409, detail: 'Money Lock is already on for this account.' }))).toBe('Money Lock is already on for this account.');
+    expect(bffWording(new ApiError({ status: 422, title: 'Money Lock was not changed', detail: '  ' }))).toBe('Money Lock was not changed');
     expect(bffWording(new ApiError({ status: 503 }))).toBeNull();
     expect(bffWording(new Error('offline'))).toBeNull();
   });

@@ -7,7 +7,7 @@ import { now, untilParts } from '../../clock';
 import type { DailyLimit } from '../../api/types';
 import type { Rejection } from './flow';
 
-/** TODO(#308): the reason code payments will send for money that is locked; the name is confirmed with the payment-process step. */
+/** The reason code of a payment refused because active Money Locks hold the money (payments-bff contract: `reasonCode`). */
 const FUNDS_LOCKED = 'FUNDS_LOCKED';
 const KNOWN_REJECTIONS = ['LIMIT_EXCEEDED', 'INSUFFICIENT_FUNDS', 'PAYMENT_BLOCKED'] as const;
 type KnownRejection = (typeof KNOWN_REJECTIONS)[number];

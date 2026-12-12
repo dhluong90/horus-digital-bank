@@ -42,11 +42,13 @@ test('lock an amount, ask to unlock with step-up, then keep it locked', async ({
   await signIn(page);
   await openMoneyLock(page);
   await expect(page.getByRole('heading', { name: 'Keep some money out of reach' })).toBeVisible();
+  await expect(page.getByText('Unlocking needs an extra check and takes 48 hours.')).toBeVisible();
   await snap(page, '29-ml-intro');
 
   await page.getByRole('button', { name: 'Lock money' }).click();
   await type(page, '3000');
   await expect(page.getByText('S$5,000.00 available in Everyday')).toBeVisible();
+  await expect(page.locator('.dock .btn.primary')).not.toHaveText(/\$\s*\$/);
   await snap(page, '30-ml-amount');
   await page.getByRole('button', { name: 'Lock S$3,000.00' }).click();
   await expect(page.getByRole('heading', { name: 'This money is locked' })).toBeVisible();
@@ -56,7 +58,7 @@ test('lock an amount, ask to unlock with step-up, then keep it locked', async ({
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('heading', { name: 'Money Lock is on' })).toBeVisible();
   await expect(page.getByText('S$3,000.00 is locked.')).toBeVisible();
-  await expect(page.getByText('Unlocking needs a wait.')).toBeVisible();
+  await expect(page.getByText('Unlocking takes 48 hours.')).toBeVisible();
   await snap(page, '32-ml-manage');
 
   // Cancelling the step-up sheet asks nothing of the bank: the lock stays as it was.
@@ -101,7 +103,8 @@ test('a payment over the available amount shows the locked-money refusal, and th
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: /^Move S\$/ }).click();
   await expect(page.getByRole('heading', { name: 'Some of your money is locked' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Nothing was sent. You can send up to S$2,000.00.')).toBeVisible();
+  await expect(page.getByText('This payment needs money you have locked. No money moved. Lower the amount or unlock the money first.')).toBeVisible();
+  await expect(page.locator('.kv.focus')).toContainText('S$2,000.00');
   await snap(page, '36-pay-err-locked');
 
   await page.getByRole('button', { name: 'Open Money Lock' }).click();

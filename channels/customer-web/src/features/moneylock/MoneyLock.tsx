@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { bffWording, useCancelUnlock, useLockFunds, useMoneyLocks, useRequestUnlock } from '../../api/moneyLockApi';
+import { bffWording, useCancelUnlock, useLockFunds, useMoneyLockAvailability, useMoneyLockById, useMoneyLocks, useRequestUnlock, useUnlockWaitHours } from '../../api/moneyLockApi';
 import { ApiError } from '../../api/client';
 import { keys } from '../../api/queries';
+import { moneyLockKeys } from '../../api/moneyLockApi';
 import type { Account, Money, MoneyLock as Lock } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
-import { MoneyDisplay } from '../../components/Money';
+import { MoneyDisplay, MoneyInline } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
 import { formatInstant } from '../../clock';
 import { t } from '../../i18n';
@@ -20,7 +21,6 @@ type View =
   | { name: 'locked'; lock: Lock }
   | { name: 'stepup'; lock: Lock }
   | { name: 'waiting'; lock: Lock }
-  | { name: 'unlocked' }
   | { name: 'notice'; body: string };
 
 const accountOf = (accounts: ReadonlyArray<Account>, id: string) => accounts.find((a) => a.accountId === id);
@@ -40,11 +40,11 @@ function Head({ title, sub }: { title: string; sub: string }) {
   );
 }
 
-function Rows({ rows }: { rows: ReadonlyArray<readonly [string, string]> }) {
+function Rows({ rows, focus }: { rows: ReadonlyArray<readonly [string, string]>; focus?: string }) {
   return (
     <dl className="panelcard" style={{ padding: '4px 16px' }}>
       {rows.map(([k, v]) => (
-        <div className="kv" key={k}>
+        <div className={k === focus ? 'kv focus' : 'kv'} key={k}>
           <dt>{k}</dt>
           <dd>{v}</dd>
         </div>
@@ -62,6 +62,34 @@ function lockRows(lock: Lock, account: Account | undefined): Array<readonly [str
   return rows;
 }
 
+const hoursText = (hours: number) => t(hours === 1 ? 'ml.hours.one' : 'ml.hours.other', { n: String(hours) });
+
+/** Screen 35: the lock is read back as released, and the figures are the account's own as the Money Lock availability read gives them. */
+function Unlocked({ lockId, accountId, accounts, onExit }: { lockId: string; accountId: string; accounts: ReadonlyArray<Account>; onExit: () => void }) {
+  const qc = useQueryClient();
+  const released = useMoneyLockById(lockId);
+  const availability = useMoneyLockAvailability(accountId);
+  // The home figures changed with the release; read them again once, after the screen is shown.
+  useEffect(() => {
+    void qc.invalidateQueries({ queryKey: keys.home });
+  }, [qc]);
+  const a = availability.data;
+  const rows: Array<readonly [string, string]> = a ? [[accountOf(accounts, accountId)?.name ?? t('ml.row.balance'), formatMoney(a.balance)], [t('ml.row.available'), formatMoney(a.availableBalance)]] : [];
+  return (
+    <Outcome
+      kicker={t('ml.unlocked.kicker')}
+      title={t('ml.unlocked.title')}
+      sub={released.data?.status === 'RELEASED' ? t('ml.unlocked.sub') : ''}
+      rows={rows}
+      dock={
+        <button type="button" className="btn primary" onClick={onExit}>
+          {t('common.done')}
+        </button>
+      }
+    />
+  );
+}
+
 /** A finished step: one focal line, what happened to the money, one next action. */
 function Outcome(props: { kicker: string; title: string; sub: string; amount?: Money; icon?: 'check' | 'clock'; rows: ReadonlyArray<readonly [string, string]>; note?: string; dock: ReactNode }) {
   return (
@@ -74,7 +102,7 @@ function Outcome(props: { kicker: string; title: string; sub: string; amount?: M
           <div className="caps accent">{props.kicker}</div>
           {props.amount ? <MoneyDisplay money={props.amount} className="amt disp" /> : null}
           <h2>{props.title}</h2>
-          <p>{props.sub}</p>
+          {props.sub ? <p>{props.sub}</p> : null}
         </div>
         <div className="oc-body">
           <Rows rows={props.rows} />
@@ -98,12 +126,15 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
   const [amountError, setAmountError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const lockKey = useRef<string | null>(null);
-  const sawUnlocking = useRef(false);
+  const seenUnlocking = useRef<{ lockId: string; accountId: string } | null>(null);
+  const source = accounts[0];
+  const waitHours = useUnlockWaitHours();
+  const availability = useMoneyLockAvailability(source?.accountId);
 
   const active = locks.data?.[0];
   // The unlock time is an instant from the server; read again when it passes so the lock ends on screen.
   useEffect(() => {
-    if (active?.status === 'UNLOCKING') sawUnlocking.current = true;
+    if (active?.status === 'UNLOCKING') seenUnlocking.current = { lockId: active.lockId, accountId: active.accountId };
     if (active?.status !== 'UNLOCKING' || !active.unlockAt) return;
     const ms = Date.parse(active.unlockAt) - Date.now() + 1000;
     if (!Number.isFinite(ms) || ms > 2 ** 31 - 1) return;
@@ -115,7 +146,6 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
     setView(null);
     setActionError(null);
   };
-  const source = accounts[0];
 
   if (view?.name === 'notice') {
     return <NoticeView title={t('ml.refused.title')} body={view.body} tone="wait" icon="lock" primary={{ label: t('ml.refused.back'), onClick: back }} secondary={{ label: t('common.done'), onClick: onExit }} />;
@@ -134,9 +164,10 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             setView({ name: 'waiting', lock: next });
           } catch (e) {
             // A refusal about the lock itself ends here with the BFF's own sentence; step-up problems stay on the sheet.
-            if (e instanceof ApiError && e.code?.startsWith('MONEY_LOCK_')) {
-              void qc.invalidateQueries({ queryKey: ['money-locks'] });
-              return setView({ name: 'notice', body: bffWording(e) ?? noticeFor(e).body });
+            const wording = bffWording(e);
+            if (e instanceof ApiError && e.code?.startsWith('MONEY_LOCK_') && wording) {
+              void qc.invalidateQueries({ queryKey: moneyLockKeys.all });
+              return setView({ name: 'notice', body: wording });
             }
             throw e;
           }
@@ -195,25 +226,8 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
     );
   }
 
-  const gone = !locks.isPending && !active && sawUnlocking.current && view === null;
-  if (view?.name === 'unlocked' || gone) {
-    // TODO(#308): the BFF will read a released lock; until then the figures are the account's own, as the home read gives them.
-    void qc.invalidateQueries({ queryKey: keys.home });
-    const acct = source;
-    return (
-      <Outcome
-        kicker={t('ml.unlocked.kicker')}
-        title={t('ml.unlocked.title')}
-        sub={t('ml.unlocked.sub')}
-        rows={acct ? [[acct.name, formatMoney(acct.balance)], [t('ml.row.available'), formatMoney(acct.availableBalance)]] : []}
-        dock={
-          <button type="button" className="btn primary" onClick={onExit}>
-            {t('common.done')}
-          </button>
-        }
-      />
-    );
-  }
+  const gone = !locks.isPending && !active && view === null ? seenUnlocking.current : null;
+  if (gone) return <Unlocked lockId={gone.lockId} accountId={gone.accountId} accounts={accounts} onExit={onExit} />;
 
   if (view?.name === 'amount') {
     const currency = source?.balance.currency ?? 'SGD';
@@ -235,10 +249,12 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             // More than is available: the BFF's own sentence goes under the amount, and the customer chooses again.
             if (e instanceof ApiError && e.code === 'MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE') {
               lockKey.current = null;
-              return setAmountError(bffWording(e) ?? noticeFor(e).body);
+              const wording = bffWording(e);
+              if (wording) return setAmountError(wording);
             }
-            if (e instanceof ApiError && e.code?.startsWith('MONEY_LOCK_')) return setView({ name: 'notice', body: bffWording(e) ?? noticeFor(e).body });
-            setAmountError(bffWording(e) ?? noticeFor(e).body);
+            const wording = bffWording(e);
+            if (e instanceof ApiError && e.code?.startsWith('MONEY_LOCK_') && wording) return setView({ name: 'notice', body: wording });
+            setAmountError(wording ?? noticeFor(e).body);
           },
         },
       );
@@ -246,7 +262,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
     return (
       <div className="view">
         <AppBar title={t('ml.amount.title')} onBack={back} />
-        <div className="content amountwrap">
+        <div className="content amountwrap mlamount">
           <div className="caps" style={{ marginTop: 4 }}>
             {t('ml.amount.label')}
           </div>
@@ -263,9 +279,8 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             <p className="hint error" role="alert">
               <Icon name="info" /> {amountError}
             </p>
-          ) : source ? (
-            // TODO(#308): show the BFF's Available once it is read with no locks; until then this is the account's available balance as the home read gives it.
-            <p className="hint">{t('transfer.availableIn', { amount: formatMoney(source.availableBalance), name: source.name })}</p>
+          ) : source && availability.data ? (
+            <p className="hint">{t('transfer.availableIn', { amount: formatMoney(availability.data.availableBalance), name: source.name })}</p>
           ) : null}
           {source ? (
             <div className="facts">
@@ -277,7 +292,16 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
         </div>
         <Dock>
           <button type="button" className="btn primary" disabled={!money || lockFunds.isPending} onClick={submit}>
-            {lockFunds.isPending ? t('ml.amount.locking') : money ? `${t('ml.amount.cta')} ${formatMoney(money)}` : t('ml.intro.cta')}
+            {lockFunds.isPending ? (
+              t('ml.amount.locking')
+            ) : money ? (
+              <>
+                {t('ml.amount.cta')}{' '}
+                <MoneyInline money={money} />
+              </>
+            ) : (
+              t('ml.intro.cta')
+            )}
           </button>
         </Dock>
       </div>
@@ -337,7 +361,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             {(['ml.intro.1', 'ml.intro.2', 'ml.intro.3'] as const).map((k) => (
               <li key={k}>
                 <Icon name="check" />
-                {t(k)}
+                {k === 'ml.intro.3' && waitHours ? t('ml.intro.3.hours', { hours: hoursText(waitHours) }) : t(k)}
               </li>
             ))}
           </ul>
@@ -358,10 +382,9 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
       <div className="content">
         <Head title={t('ml.on.head')} sub={t('ml.on.sub', { amount: formatMoney(active.amount) })} />
         <Rows rows={lockRows(active, accountOf(accounts, active.accountId))} />
-        {/* TODO(#308): say how many hours unlocking takes once the BFF returns the wait before a request. */}
         <p className="hint mlwait">
           <Icon name="clock" />
-          {unlocking && active.unlockAt ? t('ml.on.unlocking', { at: formatInstant(active.unlockAt) }) : t('ml.on.wait')}
+          {unlocking && active.unlockAt ? t('ml.on.unlocking', { at: formatInstant(active.unlockAt) }) : waitHours ? t('ml.on.wait.hours', { hours: hoursText(waitHours) }) : t('ml.on.wait')}
         </p>
         {actionError ? <ErrorBanner>{actionError}</ErrorBanner> : null}
       </div>

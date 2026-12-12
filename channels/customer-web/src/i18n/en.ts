@@ -332,6 +332,7 @@ export const en = {
   'ml.intro.1': 'You choose how much to lock.',
   'ml.intro.2': 'Locking starts at once.',
   'ml.intro.3': 'Unlocking needs an extra check and a wait.',
+  'ml.intro.3.hours': 'Unlocking needs an extra check and takes {hours}.',
   'ml.intro.cta': 'Lock money',
   'ml.amount.title': 'Lock money',
   'ml.amount.label': 'Amount to lock',
@@ -350,6 +351,9 @@ export const en = {
   'ml.on.head': 'Money Lock is on',
   'ml.on.sub': '{amount} is locked.',
   'ml.on.wait': 'Unlocking needs a wait.',
+  'ml.on.wait.hours': 'Unlocking takes {hours}.',
+  'ml.hours.one': '{n} hour',
+  'ml.hours.other': '{n} hours',
   'ml.on.unlocking': 'It unlocks on {at}. Until then it stays locked.',
   'ml.unlock': 'Unlock money',
   'ml.keep': 'Keep it locked',
@@ -368,7 +372,6 @@ export const en = {
   'ml.profile.sub': 'Keep some money out of reach.',
   'ml.refusal.kicker': 'Not sent',
   'ml.refusal.title': 'Some of your money is locked',
-  'ml.refusal.body': 'Nothing was sent. You can send up to {amount}.',
   'ml.refusal.open': 'Open Money Lock',
 } as const;
 

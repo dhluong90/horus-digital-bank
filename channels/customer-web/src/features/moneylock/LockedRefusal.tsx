@@ -1,4 +1,4 @@
-import { useMoneyLocks } from '../../api/moneyLockApi';
+import { useMoneyLockAvailability, useMoneyLocks } from '../../api/moneyLockApi';
 import { useHome } from '../../api/queries';
 import { t } from '../../i18n';
 import { formatMoney } from '../../money';
@@ -11,16 +11,18 @@ interface Props {
 }
 
 /**
- * "Some of your money is locked" (screen 36): a payment the bank refused because part of the money is locked.
- * The figures are the customer's own, as the Money Lock read gives them; nothing is added or subtracted here.
- * TODO(#308): the refusal itself will carry Available (BFF gap route); until then it is read from the lock.
+ * "Some of your money is locked" (screen 36): a payment the bank refused because part of the money is locked (reason code FUNDS_LOCKED).
+ * The figures are the customer's own, as the Money Lock reads give them; nothing is added or subtracted here.
+ * Available comes from the availability read of the account, not from the refusal.
  */
 export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
   const lock = useMoneyLocks().data?.[0];
-  const accountName = useHome().data?.accounts.find((a) => a.accountId === lock?.accountId)?.name ?? t('ml.row.balance');
-  const available = lock?.availableBalance ?? null;
+  const home = useHome().data;
+  const account = home?.accounts.find((a) => a.accountId === lock?.accountId) ?? home?.accounts[0];
+  const availability = useMoneyLockAvailability(account?.accountId).data;
+  const available = availability?.availableBalance ?? null;
   const rows: Array<readonly [string, string]> = [];
-  if (lock?.balance) rows.push([accountName, formatMoney(lock.balance)]);
+  if (availability) rows.push([account?.name ?? t('ml.row.balance'), formatMoney(availability.balance)]);
   if (lock) rows.push([t('ml.row.locked'), formatMoney(lock.amount)]);
   if (available) rows.push([t('ml.row.available'), formatMoney(available)]);
   return (
@@ -30,12 +32,12 @@ export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
           {t('ml.refusal.kicker')}
         </p>
         <h1>{t('ml.refusal.title')}</h1>
-        <p>{message ?? (available ? t('ml.refusal.body', { amount: formatMoney(available) }) : t('reject.default.body'))}</p>
+        {message ? <p>{message}</p> : null}
       </div>
       {rows.length > 0 ? (
         <dl className="panelcard" style={{ padding: '4px 16px', marginTop: 16 }}>
           {rows.map(([k, v]) => (
-            <div className="kv" key={k}>
+            <div className={k === t('ml.row.available') ? 'kv focus' : 'kv'} key={k}>
               <dt>{k}</dt>
               <dd>{v}</dd>
             </div>
