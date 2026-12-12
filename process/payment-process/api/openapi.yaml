@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.3.0
+  version: 0.3.1
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -608,6 +608,25 @@ components:
         scannedQr:
           type: boolean
           description: Present and true when the payment was made from a scanned SGQR (#441); the channel shows it as SGQR.
+        authentication:
+          $ref: '#/components/schemas/Authentication'
+    Authentication:
+      type: object
+      description: >-
+        Present only while the status is PENDING_AUTH (#301). What the customer is asked for. The kind says which sheet to show;
+        the reason is always the same generic code, so the answer never reveals which rule asked or any threshold.
+      required:
+      - kind
+      - reasonCode
+      properties:
+        kind:
+          type: string
+          maxLength: 20
+          description: STEP_UP (confirm with Face ID) or SIGNING (confirm with Face ID over the amount and payee this case shows). A new value may appear; show the step-up sheet for any you do not know.
+        reasonCode:
+          type: string
+          maxLength: 40
+          description: Generic. Today only CONFIRMATION_REQUIRED; the app shows one line for every code.
     Money:
       type: object
       required:

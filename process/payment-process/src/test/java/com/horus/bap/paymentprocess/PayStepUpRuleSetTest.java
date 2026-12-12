@@ -28,6 +28,8 @@ class PayStepUpRuleSetTest {
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
         assertThat(rules.ruleIds()).containsExactly(
                 "SU-OWN-TRANSFER-SKIP",
+                "SU-SIGN-FAST-P2P-BILL",
+                "SU-SIGN-INTERNAL",
                 "SU-SCAM-HINT",
                 "SU-NEW-PAYEE-FLAG",
                 "SU-NEW-PAYEE-AGE",
@@ -52,7 +54,7 @@ class PayStepUpRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("SU-SCAM-HINT");
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_HINT");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
     @Test
@@ -61,7 +63,7 @@ class PayStepUpRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("SU-NEW-PAYEE-FLAG");
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("NEW_PAYEE");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
     @Test
@@ -70,7 +72,7 @@ class PayStepUpRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("SU-NEW-PAYEE-AGE");
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("NEW_PAYEE");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
     @Test
@@ -79,7 +81,7 @@ class PayStepUpRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("SU-P2P-FAST-THRESHOLD");
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("AMOUNT_THRESHOLD");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
     @Test
@@ -88,7 +90,7 @@ class PayStepUpRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("SU-BILL-THRESHOLD");
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("AMOUNT_THRESHOLD");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
     @Test
@@ -97,7 +99,7 @@ class PayStepUpRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("SU-INTERNAL-HIGH-AMOUNT");
         assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
         assertThat(r.output("authMethod", String.class)).isEqualTo("PASSKEY");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("AMOUNT_THRESHOLD");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
     }
 
     @Test
@@ -114,7 +116,7 @@ class PayStepUpRuleSetTest {
     void anOtherBankAccountPaymentHitsTheSameStepUpRules(RuleSetUnderTest rules) {
         DecisionResult newPayee = rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, true, 0, "NONE"));
         assertThat(newPayee.matchedRuleIds()).containsExactly("SU-NEW-PAYEE-FLAG");
-        assertThat(newPayee.output("reasonCode", String.class)).isEqualTo("NEW_PAYEE");
+        assertThat(newPayee.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
 
         DecisionResult recent = rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, false, 12, "NONE"));
         assertThat(recent.matchedRuleIds()).containsExactly("SU-NEW-PAYEE-AGE");
@@ -122,5 +124,49 @@ class PayStepUpRuleSetTest {
 
         assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 100_000, false, 240, "NONE")).matchedRuleIds())
                 .isEqualTo(rules.evaluate(inputs("SG_FAST", 100_000, false, 240, "NONE")).matchedRuleIds());
+    }
+
+    /** #301: S$3,000.00 or more to another person is signed over amount and payee; S$2,999.99 only asks for step-up. */
+    @Test
+    void threeThousandOrMoreAsksForSigningAndJustBelowAsksForStepUp(RuleSetUnderTest rules) {
+        DecisionResult signing = rules.evaluate(inputs("SG_FAST", 300_000, false, 240, "NONE"));
+        assertThat(signing.matchedRuleIds()).containsExactly("SU-SIGN-FAST-P2P-BILL");
+        assertThat(signing.output("outcome", String.class)).isEqualTo("SIGNING_REQUIRED");
+        assertThat(signing.output("authKind", String.class)).isEqualTo("SIGNING");
+
+        DecisionResult stepUp = rules.evaluate(inputs("SG_FAST", 299_999, false, 240, "NONE"));
+        assertThat(stepUp.output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
+        assertThat(stepUp.output("authKind", String.class)).isEqualTo("STEP_UP");
+    }
+
+    /** #301: a new payee with a small amount asks for step-up, not signing; a new payee with S$3,000.00 signs. */
+    @Test
+    void aNewPayeeAskedForStepUpUnlessTheAmountCallsForSigning(RuleSetUnderTest rules) {
+        assertThat(rules.evaluate(inputs("SG_P2P", 5_000, true, 0, "NONE")).output("authKind", String.class)).isEqualTo("STEP_UP");
+        assertThat(rules.evaluate(inputs("SG_P2P", 300_000, true, 0, "NONE")).output("authKind", String.class)).isEqualTo("SIGNING");
+    }
+
+    /** #301: internal transfers sign from S$10,000.00; an own-account transfer never asks. */
+    @Test
+    void internalTransfersSignFromTenThousandAndOwnTransfersNeverAsk(RuleSetUnderTest rules) {
+        assertThat(rules.evaluate(inputs("INTERNAL_TRANSFER", 1_000_000, false, 240, "NONE")).output("outcome", String.class))
+                .isEqualTo("SIGNING_REQUIRED");
+        assertThat(rules.evaluate(inputs("INTERNAL_TRANSFER", 999_999, false, 240, "NONE")).output("outcome", String.class))
+                .isEqualTo("STEP_UP_REQUIRED");
+        assertThat(rules.evaluate(inputs("OWN_TRANSFER", 5_000_000, false, 240, "NONE")).output("authKind", String.class)).isEqualTo("NONE");
+    }
+
+    /** An's design-review requirement: no answer the customer can see says why, and no answer differs by the row that matched. */
+    @Test
+    void everyConfirmationAnswerIsGeneric(RuleSetUnderTest rules) {
+        var answers = new java.util.HashSet<String>();
+        for (var in : java.util.List.of(
+                inputs("SG_P2P", 5_000, true, 0, "NONE"), inputs("SG_FAST", 120_000, false, 240, "NONE"),
+                inputs("SG_FAST", 300_000, false, 240, "NONE"), inputs("SG_P2P", 20_000, false, 120, "HIGH_AMOUNT_NEW_PAYEE"),
+                inputs("INTERNAL_TRANSFER", 600_000, false, 240, "NONE"))) {
+            DecisionResult r = rules.evaluate(in);
+            answers.add(r.output("reasonCode", String.class) + "|" + r.output("reasonMessage", String.class));
+        }
+        assertThat(answers).containsExactly("CONFIRMATION_REQUIRED|Please confirm to continue.");
     }
 }

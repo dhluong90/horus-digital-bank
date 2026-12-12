@@ -175,9 +175,33 @@ class StepUpWaitFlowTest {
         JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse()
                 .getContentAsString());
         assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+        // S$1,000.00 asks for step-up only, with the one generic reason (#301); the answer names no threshold or rule.
+        assertThat(waiting.get("authentication").get("kind").asString()).isEqualTo("STEP_UP");
+        assertThat(waiting.get("authentication").get("reasonCode").asString()).isEqualTo("CONFIRMATION_REQUIRED");
+        assertThat(waiting.get("authentication").size()).isEqualTo(2);
 
         assertThat(sendTokenWhenWaiting(id, "t-state", "sut_valid_faceid")).isEqualTo(202);
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
+    /** #301: Satish pays S$3,000.00 to Lim Mei Ling at DBS. The case asks for signing and shows the amount and masked payee that are signed. */
+    @Test
+    void aPaymentOfS3000AsksForSigningOverTheAmountAndPayeeAndEndsCompletedOnceSigned() throws Exception {
+        String id = startPayment("k-3000-sign", 300_000);
+        await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
+                .until(() -> downstream.calls.contains("requestAuthorisation"));
+
+        JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+        assertThat(waiting.get("authentication").get("kind").asString()).isEqualTo("SIGNING");
+        assertThat(waiting.get("authentication").get("reasonCode").asString()).isEqualTo("CONFIRMATION_REQUIRED");
+        assertThat(waiting.get("instructedAmount").get("amountMinor").asLong()).isEqualTo(300_000);
+        assertThat(waiting.toString()).doesNotContain("Lim Mei Ling", "0123456789");
+
+        assertThat(sendTokenWhenWaiting(id, "t-3000", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsOnlyOnce("sign").doesNotContain("expire", "releaseLimit", "rejectOrder");
     }
 
     @Test

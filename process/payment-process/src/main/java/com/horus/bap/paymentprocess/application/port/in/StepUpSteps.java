@@ -9,8 +9,12 @@ import java.util.Map;
  */
 public interface StepUpSteps {
 
+    /**
+     * {@code authKind} (STEP_UP or SIGNING) and the generic {@code reasonCode} come from the {@code pay-step-up} rule set and are
+     * kept for the customer's sheet; an unknown or empty kind is stored as STEP_UP.
+     */
     /** @return outcome REQUESTED with {@code waitingSince} and the order's {@code validUntil} ("" when payments states none), or REFUSED with reasonCode and reasonMessage */
-    Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId);
+    Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId, String authKind, String reasonCode);
 
     /**
      * @return outcome SIGNED, or REFUSED with reasonCode (for example STEP_UP_INVALID: the order stays PENDING_AUTH and the

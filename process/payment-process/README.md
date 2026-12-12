@@ -27,6 +27,8 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 
 ## Step-up wait (#409, ADR-0010)
 
+**Step-up or signing (#301).** `pay-step-up` decides one of three outcomes: `NOT_REQUIRED`, `STEP_UP_REQUIRED` or `SIGNING_REQUIRED` (with `authKind` `NONE`, `STEP_UP` or `SIGNING`). The defaults are examples the product owner replaces through maker-checker: step-up for a new payee or from S$1,000.00, signing from S$3,000.00 (S$10,000.00 for an internal transfer). Both go through the same wait below and the same sign at `payments`, whose binding already covers the payment id, debtor account, creditor, currency and amount, so a changed amount is refused at iam. The process keeps the kind in `prc_step_up_requirement` and the case read shows `authentication {kind, reasonCode}` while the payment is `PENDING_AUTH`. The reason is always `CONFIRMATION_REQUIRED`: the answer never says which rule asked or what a threshold is. The rule row that matched stays in the decision log.
+
 After the limit is reserved, `payment-order` asks the `pay-step-up` rule set whether the payment needs the customer's confirmation (for example S$1,000.00 or more to another bank). If not, it goes on to `:authorise`. If so:
 
 1. `payments` moves the order to `PENDING_AUTH` (`requestPaymentOrderAuthorisationV2`) and the process waits for the message `payment.step-up.token`, correlated on the payment id, or for the window to pass.
