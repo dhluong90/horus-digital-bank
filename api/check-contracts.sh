@@ -6,6 +6,8 @@
 # Needs Node 22 (for npx) and oasdiff 1.41 on PATH.
 set -euo pipefail
 
+export ASYNCAPI_METRICS=false
+
 base="${1:-origin/main}"
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
