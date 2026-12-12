@@ -186,9 +186,39 @@ class CoreAclLienTest {
     void anExpiredLienNoLongerLocksFundsAndCannotBeReleased() throws Exception {
         String body = """
                 {"accountId":"%s","amount":{"currency":"SGD","amountMinor":100000},"reference":"lck_5","reason":"MONEY_LOCK",
-                 "releaseRestriction":"STEP_UP","expiresAt":"2020-01-01T00:00:00Z"}""".formatted(SATISH);
+                 "releaseRestriction":"STEP_UP","expiresAt":"%s"}""".formatted(SATISH, Instant.now().plusSeconds(1));
         String id = lienId(place("k-exp", body).andExpect(status().isCreated()));
+        Thread.sleep(1500);
         account(SATISH).andExpect(jsonPath("$.availableBalance.amountMinor").value(500000));
         release("k-exp-r", id, "STEP_UP").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CORE_LIEN_STATE_CONFLICT"));
+    }
+
+    @Test
+    void aPastExpiryIsRefusedOnPlaceAndPlacesNothing() throws Exception {
+        String body = """
+                {"accountId":"%s","amount":{"currency":"SGD","amountMinor":100000},"reference":"lck_6","reason":"MONEY_LOCK",
+                 "releaseRestriction":"STEP_UP","expiresAt":"2020-01-01T00:00:00Z"}""".formatted(SATISH);
+        place("k-past", body).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        account(SATISH).andExpect(jsonPath("$.availableBalance.amountMinor").value(500000)).andExpect(jsonPath("$.liens.length()").value(0));
+    }
+
+    @Test
+    void reusingAReleaseKeyWithAnotherBodyIsRejected() throws Exception {
+        String id = lienId(place("k-rk", lien(SATISH, 100000, "lck_7")).andExpect(status().isCreated()));
+        release("k-rel", id, "STEP_UP").andExpect(status().isOk());
+        release("k-rel", id, "BRANCH").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+    }
+
+    @Test
+    void anotherTenantCannotSeeOrReleaseALien() throws Exception {
+        String id = lienId(place("k-t", lien(SATISH, 100000, "lck_8")).andExpect(status().isCreated()));
+        String other = "bank-other-" + UUID.randomUUID().toString().substring(0, 8);
+        mvc.perform(post("/core/v1/liens/" + id + ":release").with(payments(other)).header("Idempotency-Key", "k-x")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"satisfiedRestriction\":\"STEP_UP\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CORE_LIEN_NOT_FOUND"));
+        mvc.perform(get("/core/v1/liens").param("reference", "lck_8").with(payments(other))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        account(SATISH).andExpect(jsonPath("$.availableBalance.amountMinor").value(400000));
     }
 }

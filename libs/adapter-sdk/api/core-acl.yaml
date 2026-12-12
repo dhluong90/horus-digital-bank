@@ -229,7 +229,8 @@ paths:
         any debit that would take the balance below the active liens (`CORE_FUNDS_LOCKED`). Insufficient available
         balance answers `422 CORE_INSUFFICIENT_FUNDS` and places nothing. The lien carries the `releaseRestriction`
         that a later release must name. `reference` is the caller's lock id and is how the caller finds the lien after
-        a timeout. The lien lapses by itself at `expiresAt` if one is given.
+        a timeout. The lien lapses by itself at `expiresAt` if one is given; an `expiresAt` that is not in the future is
+        refused with `422 VALIDATION_FAILED`.
       security:
         - oidc:
             - svc:core-acl.write
@@ -656,7 +657,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: When the core lifts the lien by itself. Absent means until released.
+          description: When the core lifts the lien by itself. Absent means until released. Must be in the future on place, else 422 VALIDATION_FAILED.
       example:
         accountId: 100-200001-1
         amount:
@@ -667,7 +668,10 @@ components:
         releaseRestriction: STEP_UP
     ReleaseRestriction:
       type: string
-      description: What must be met before the core lets the lien go. The release names it; a different value is refused.
+      description: |
+        What must be met before the core lets the lien go. The release names it; a different value is refused. The
+        enum is closed in 1.x: new values arrive only in a minor version. A client treats a value it does not know
+        as not satisfied, never as releasable by it.
       enum:
         - STEP_UP
         - BRANCH

@@ -214,7 +214,7 @@ public final class CoreService implements CoreUseCase {
     }
 
     @Override
-    public LienAnswer placeLien(String tenantId, String key, PlaceLien request) {
+    public LienAnswer placeLien(String tenantId, String principal, String key, PlaceLien request) {
         Optional<AnswerStore.Stored<StoredLienAnswer>> stored =
                 answers.claim(tenantId, PLACE_LIEN, key, Idempotency.hash(request.toString()), StoredLienAnswer.class);
         if (stored.isPresent()) {
@@ -226,7 +226,7 @@ public final class CoreService implements CoreUseCase {
         }
         try {
             tx.executeWithoutResult(s -> log.append(tenantId, request.reference(), key, "LIEN_PLACE",
-                    request.accountId() + " " + request.amount().minorUnits() + " " + request.amount().currency()));
+                    request.accountId() + " " + request.amount().minorUnits() + " " + request.amount().currency() + " by " + principal));
             LienPlaceOutcome outcome = guarded(() -> backend.placeLien(tenantId, key, request));
             return switch (outcome) {
                 case LienPlaced p -> {
@@ -253,14 +253,14 @@ public final class CoreService implements CoreUseCase {
     }
 
     @Override
-    public LienAnswer releaseLien(String tenantId, String key, String lienId, ReleaseRestriction satisfied) {
+    public LienAnswer releaseLien(String tenantId, String principal, String key, String lienId, ReleaseRestriction satisfied) {
         Optional<AnswerStore.Stored<StoredLienAnswer>> stored =
                 answers.claim(tenantId, RELEASE_LIEN, key, Idempotency.hash(lienId + ":" + satisfied), StoredLienAnswer.class);
         if (stored.isPresent()) {
             return new LienAnswer(200, stored.get().answer().lien(), true);
         }
         try {
-            tx.executeWithoutResult(s -> log.append(tenantId, null, key, "LIEN_RELEASE", lienId));
+            tx.executeWithoutResult(s -> log.append(tenantId, null, key, "LIEN_RELEASE", lienId + " " + satisfied + " by " + principal));
             LienReleaseOutcome outcome = guarded(() -> backend.releaseLien(tenantId, lienId, satisfied));
             return switch (outcome) {
                 case LienReleased r -> {

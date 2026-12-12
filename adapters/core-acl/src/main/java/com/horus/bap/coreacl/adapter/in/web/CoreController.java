@@ -13,6 +13,7 @@ import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
 import com.horus.bap.coreacl.domain.model.PlaceLien;
 import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -35,8 +36,10 @@ class CoreController {
     private static final Pattern CURRENCY = Pattern.compile("^[A-Z]{3}$");
 
     private final CoreUseCase core;
+    private final Clock clock;
 
-    CoreController(CoreUseCase core) {
+    CoreController(CoreUseCase core, Clock clock) {
+        this.clock = clock;
         this.core = core;
     }
 
@@ -171,6 +174,9 @@ class CoreController {
         if (restriction == null) {
             v.add(new ProblemBody.Violation("releaseRestriction", "INVALID", "must be STEP_UP, BRANCH or CORE_OPERATOR"));
         }
+        if (body != null && body.expiresAt() != null && !body.expiresAt().isAfter(clock.instant())) {
+            v.add(new ProblemBody.Violation("expiresAt", "INVALID", "must be in the future"));
+        }
         if (key.length() > 128) {
             v.add(new ProblemBody.Violation("Idempotency-Key", "INVALID", "at most 128 characters"));
         }
@@ -179,7 +185,7 @@ class CoreController {
         }
         PlaceLien request = new PlaceLien(body.accountId(), Money.ofMinor(body.amount().currency(), body.amount().amountMinor()),
                 body.reference(), body.reason(), restriction, body.expiresAt());
-        LienAnswer answer = core.placeLien(Caller.current().tenantId(), key, request);
+        LienAnswer answer = core.placeLien(Caller.current().tenantId(), Caller.current().subject(), key, request);
         return ResponseEntity.status(answer.status())
                 .header("Idempotency-Replayed", String.valueOf(answer.replayed()))
                 .body(CoreLienDto.of(answer.lien()));
@@ -208,7 +214,7 @@ class CoreController {
         } catch (IllegalArgumentException | NullPointerException e) {
             throw ProblemException.validation("satisfiedRestriction", "must be STEP_UP, BRANCH or CORE_OPERATOR");
         }
-        LienAnswer answer = core.releaseLien(Caller.current().tenantId(), key, lienId, satisfied);
+        LienAnswer answer = core.releaseLien(Caller.current().tenantId(), Caller.current().subject(), key, lienId, satisfied);
         return ResponseEntity.ok().header("Idempotency-Replayed", String.valueOf(answer.replayed())).body(CoreLienDto.of(answer.lien()));
     }
 }

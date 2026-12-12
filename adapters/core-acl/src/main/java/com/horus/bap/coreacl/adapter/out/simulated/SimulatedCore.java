@@ -348,7 +348,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                 long locked = c.lienTotal(a, now);
                 if (a.balanceMinor - minor < locked) {
                     throw ProblemException.unprocessable("CORE_FUNDS_LOCKED", "Funds are locked",
-                            "The debit would take the balance below the active liens (" + locked + " minor units).");
+                            "The debit would take the balance below the active liens.");
                 }
                 if (h != null && h.accountId().equals(a.id) && c.current(h, now).status() == HoldStatus.ACTIVE) {
                     c.holds.put(h.holdId(), h.withStatus(HoldStatus.CONSUMED)); // the debit takes the earmarked money

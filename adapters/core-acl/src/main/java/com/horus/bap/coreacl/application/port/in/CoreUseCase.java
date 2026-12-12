@@ -21,12 +21,12 @@ public interface CoreUseCase {
     HoldAnswer release(String tenantId, String key, String holdId);
 
     /** 201 with the new lien, or 200 with {@code replayed}. */
-    LienAnswer placeLien(String tenantId, String key, PlaceLien request);
+    LienAnswer placeLien(String tenantId, String principal, String key, PlaceLien request);
 
     List<Lien> findLiens(String tenantId, String accountId, String reference, int limit);
 
     /** Releases the lien when {@code satisfied} is the restriction it was placed with, else 422 CORE_LIEN_RESTRICTION_NOT_MET. */
-    LienAnswer releaseLien(String tenantId, String key, String lienId, ReleaseRestriction satisfied);
+    LienAnswer releaseLien(String tenantId, String principal, String key, String lienId, ReleaseRestriction satisfied);
 
     record LienAnswer(int status, Lien lien, boolean replayed) {
     }
