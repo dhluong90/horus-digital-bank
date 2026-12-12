@@ -162,6 +162,15 @@ class ProxyQrPaymentApiTest {
     }
 
     @Test
+    void aPaymentRefusedBecauseTheMoneyIsLockedKeepsFundsLockedAndFixedWording() throws Exception {
+        when(process.start(any(), any(), eq("k-locked"), any())).thenThrow(new Refused(422, "FUNDS_LOCKED", "lien LIN-1 holds 10000.00"));
+        send("k-locked", qrBody(1250, "INV-7")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("FUNDS_LOCKED"))
+                .andExpect(jsonPath("$.detail").value(RefusalWording.forCustomer("FUNDS_LOCKED")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("LIN-1"))));
+    }
+
+    @Test
     void aQrPaymentNeedsItsLookupAndItsPayloadAndAProxyPaymentTakesNoPayload() throws Exception {
         send("k-1", qrBody(1250, "INV-7").replace("\"qrPayload\":\"" + QR + "\",", ""))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED")).andExpect(openApi().isValid(SPEC));

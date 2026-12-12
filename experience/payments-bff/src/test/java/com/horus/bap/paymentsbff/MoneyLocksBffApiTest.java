@@ -173,7 +173,7 @@ class MoneyLocksBffApiTest {
     }
 
     @Test
-    void aTokenPaymentsRefusesIsPassedOnAndUnlockTokensShareThePerCustomerLimit() throws Exception {
+    void refusedAndReplayedUnlockAttemptsCountAgainstThePerCustomerLimit() throws Exception {
         when(payments.requestUnlock(eq("bank-a"), eq("C-4001"), any(), any(), any()))
                 .thenThrow(new PaymentProcess.Refused(422, "STEP_UP_INVALID", "iam said: wrong binding"));
         for (int i = 0; i < 5; i++) {
@@ -181,16 +181,71 @@ class MoneyLocksBffApiTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
                     .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
         }
-        // a refused attempt counts only if it was accepted upstream, so the limit is reached by accepted ones: check the other customer path
-        when(payments.requestUnlock(eq("bank-a"), eq("C-4002"), any(), any(), any())).thenReturn(new Locked(UNLOCKING, false));
+        // five wrong tokens used the allowance: the sixth is stopped here and never reaches payments
+        mvc.perform(post("/v1/payments/money-locks/" + LOCK_ID + ":request-unlock").with(customer("C-4001")).header("Idempotency-Key", "r5")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC)).andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED"));
+        verify(payments, org.mockito.Mockito.times(5)).requestUnlock(eq("bank-a"), eq("C-4001"), any(), any(), any());
+
+        when(payments.requestUnlock(eq("bank-a"), eq("C-4002"), any(), any(), any())).thenReturn(new Locked(UNLOCKING, true));
         for (int i = 0; i < 5; i++) {
             mvc.perform(post("/v1/payments/money-locks/" + LOCK_ID + ":request-unlock").with(customer("C-4002")).header("Idempotency-Key", "s" + i)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isOk());
         }
         mvc.perform(post("/v1/payments/money-locks/" + LOCK_ID + ":request-unlock").with(customer("C-4002")).header("Idempotency-Key", "s5")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
-                .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC)).andExpect(header().exists("Retry-After"))
-                .andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED"));
+                .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED"));
+    }
+
+    @Test
+    void anAccountWithNoLockShowsItsAvailableAmountFromARoute() throws Exception {
+        when(payments.availability("bank-a", "C-5001", ACCOUNT))
+                .thenReturn(new com.horus.bap.paymentsbff.domain.model.MoneyLockAvailability(ACCOUNT, Money.ofMinor("SGD", 1250000), Money.ofMinor("SGD", 1250000)));
+        mvc.perform(get("/v1/payments/money-locks/availability").param("accountId", ACCOUNT).with(customer("C-5001")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.availableBalance.amountMinor").value(1250000)).andExpect(jsonPath("$.balance.amountMinor").value(1250000));
+        when(payments.availability("bank-a", "C-5002", ACCOUNT)).thenThrow(new PaymentProcess.Refused(404, "ACCOUNT_NOT_FOUND", "x"));
+        mvc.perform(get("/v1/payments/money-locks/availability").param("accountId", ACCOUNT).with(customer("C-5002")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+        mvc.perform(get("/v1/payments/money-locks/availability").param("accountId", " ").with(customer("C-5001")))
+                .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void aReleasedLockCanBeReadAndAnotherCustomersIs404() throws Exception {
+        MoneyLock released = new MoneyLock(LOCK_ID, ACCOUNT, Money.ofMinor("SGD", 500000), "RELEASED", AT,
+                Instant.parse("2026-12-13T09:00:00Z"), Instant.parse("2026-12-15T09:00:00Z"), null, null);
+        when(payments.read("bank-a", "C-1001", LOCK_ID)).thenReturn(released);
+        when(payments.read("bank-a", "C-1002", LOCK_ID)).thenThrow(new PaymentProcess.Refused(404, "MONEY_LOCK_NOT_FOUND", "x"));
+        mvc.perform(get("/v1/payments/money-locks/" + LOCK_ID).with(customer("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("RELEASED"));
+        mvc.perform(get("/v1/payments/money-locks/" + LOCK_ID).with(customer("C-1002"))).andExpect(status().isNotFound())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("MONEY_LOCK_NOT_FOUND"));
+        mvc.perform(get("/v1/payments/money-locks/not-a-lock").with(customer("C-1001"))).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MONEY_LOCK_NOT_FOUND"));
+    }
+
+    @Test
+    void theUnlockWaitIsKnownBeforeTheRequestFromTheProfile() throws Exception {
+        when(payments.unlockWaitHours("bank-a", "C-1001")).thenReturn(48L);
+        mvc.perform(get("/v1/payments/money-locks/policy").with(customer("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.unlockWaitHours").value(48));
+    }
+
+    @Test
+    void theListIsPagedWithAnOpaqueCursor() throws Exception {
+        List<MoneyLock> three = List.of(LOCKED, UNLOCKING, LOCKED);
+        when(payments.list("bank-a", "C-6001")).thenReturn(three);
+        String first = mvc.perform(get("/v1/payments/money-locks").param("limit", "2").with(customer("C-6001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.locks.length()").value(2)).andExpect(jsonPath("$.nextCursor").exists())
+                .andReturn().getResponse().getContentAsString();
+        String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
+        mvc.perform(get("/v1/payments/money-locks").param("limit", "2").param("cursor", cursor).with(customer("C-6001")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.locks.length()").value(1))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+        mvc.perform(get("/v1/payments/money-locks").param("cursor", "bogus!").with(customer("C-6001"))).andExpect(status().isUnprocessableContent());
+        mvc.perform(get("/v1/payments/money-locks").param("limit", "21").with(customer("C-6001"))).andExpect(status().is4xxClientError());
     }
 
     @Test
