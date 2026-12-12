@@ -20,7 +20,19 @@ import com.horus.bap.coreacl.domain.model.CoreAccount;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.HoldStatus;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienAccountUnknown;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienNotReleasable;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienPlaceOutcome;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienPlaced;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienRefused;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienReleaseOutcome;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienReleased;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.LienUnknown;
+import com.horus.bap.coreacl.application.port.out.CoreBackend.RestrictionNotMet;
+import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
+import com.horus.bap.coreacl.domain.model.PlaceLien;
+import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -36,6 +48,8 @@ public final class CoreService implements CoreUseCase {
 
     static final String PLACE = "placeCoreHold";
     static final String RELEASE = "releaseCoreHold";
+    static final String PLACE_LIEN = "placeCoreLien";
+    static final String RELEASE_LIEN = "releaseCoreLien";
 
     private final CoreBackend backend;
     private final MessageLog log;
@@ -184,6 +198,87 @@ public final class CoreService implements CoreUseCase {
             };
         } catch (RuntimeException e) {
             answers.abandon(tenantId, RELEASE, key);
+            throw e;
+        }
+    }
+
+    // ---- liens -----------------------------------------------------------------------------------------------------
+
+    /** The stored answer of a lien place or release: the lien, or the core's refusal. */
+    public record StoredLienAnswer(Lien lien, String code, String detail) {
+    }
+
+    @Override
+    public List<Lien> findLiens(String tenantId, String accountId, String reference, int limit) {
+        return guarded(() -> backend.findLiens(tenantId, accountId, reference, limit));
+    }
+
+    @Override
+    public LienAnswer placeLien(String tenantId, String key, PlaceLien request) {
+        Optional<AnswerStore.Stored<StoredLienAnswer>> stored =
+                answers.claim(tenantId, PLACE_LIEN, key, Idempotency.hash(request.toString()), StoredLienAnswer.class);
+        if (stored.isPresent()) {
+            StoredLienAnswer a = stored.get().answer();
+            if (a.lien() == null) {
+                throw ProblemException.unprocessable(a.code(), "The core refused the lien", a.detail());
+            }
+            return new LienAnswer(200, a.lien(), true);
+        }
+        try {
+            tx.executeWithoutResult(s -> log.append(tenantId, request.reference(), key, "LIEN_PLACE",
+                    request.accountId() + " " + request.amount().minorUnits() + " " + request.amount().currency()));
+            LienPlaceOutcome outcome = guarded(() -> backend.placeLien(tenantId, key, request));
+            return switch (outcome) {
+                case LienPlaced p -> {
+                    tx.executeWithoutResult(s -> {
+                        log.append(tenantId, request.reference(), key, "LIEN_PLACED", p.lien().lienId());
+                        answers.complete(tenantId, PLACE_LIEN, key, 201, new StoredLienAnswer(p.lien(), null, null));
+                    });
+                    yield new LienAnswer(201, p.lien(), false);
+                }
+                case LienRefused r -> {
+                    tx.executeWithoutResult(s -> {
+                        log.append(tenantId, request.reference(), key, "LIEN_REFUSED", r.code());
+                        answers.complete(tenantId, PLACE_LIEN, key, 422, new StoredLienAnswer(null, r.code(), r.detail()));
+                    });
+                    throw ProblemException.unprocessable(r.code(), "The core refused the lien", r.detail());
+                }
+                case LienAccountUnknown u ->
+                        throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + request.accountId() + ".");
+            };
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, PLACE_LIEN, key);
+            throw e;
+        }
+    }
+
+    @Override
+    public LienAnswer releaseLien(String tenantId, String key, String lienId, ReleaseRestriction satisfied) {
+        Optional<AnswerStore.Stored<StoredLienAnswer>> stored =
+                answers.claim(tenantId, RELEASE_LIEN, key, Idempotency.hash(lienId + ":" + satisfied), StoredLienAnswer.class);
+        if (stored.isPresent()) {
+            return new LienAnswer(200, stored.get().answer().lien(), true);
+        }
+        try {
+            tx.executeWithoutResult(s -> log.append(tenantId, null, key, "LIEN_RELEASE", lienId));
+            LienReleaseOutcome outcome = guarded(() -> backend.releaseLien(tenantId, lienId, satisfied));
+            return switch (outcome) {
+                case LienReleased r -> {
+                    tx.executeWithoutResult(s -> {
+                        log.append(tenantId, r.lien().reference(), key, r.alreadyReleased() ? "LIEN_ALREADY_RELEASED" : "LIEN_RELEASED", lienId);
+                        answers.complete(tenantId, RELEASE_LIEN, key, 200, new StoredLienAnswer(r.lien(), null, null));
+                    });
+                    yield new LienAnswer(200, r.lien(), false);
+                }
+                case RestrictionNotMet n -> throw ProblemException.unprocessable("CORE_LIEN_RESTRICTION_NOT_MET",
+                        "The release restriction is not met",
+                        "This lien is released only under " + n.lien().releaseRestriction() + ".");
+                case LienNotReleasable n -> throw ProblemException.conflict("CORE_LIEN_STATE_CONFLICT",
+                        "The lien is " + n.lien().status() + " and cannot be released.");
+                case LienUnknown u -> throw ProblemException.notFound("CORE_LIEN_NOT_FOUND", "No lien " + lienId + ".");
+            };
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, RELEASE_LIEN, key);
             throw e;
         }
     }

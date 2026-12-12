@@ -1,6 +1,6 @@
 # core-acl
 
-Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read (status, restrictions, balances, and the owner `customerId` and `productCode` the core knows), and the place, find-by-reference and release of channel holds. Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
+Anti-corruption layer to the bank's core (ADR-0008, D-079, D-080). It serves `libs/adapter-sdk/api/core-acl.yaml` to `payments`: account read (status, restrictions, balances, and the owner `customerId` and `productCode` the core knows), the place, find-by-reference and release of channel holds, and Money Lock liens (place, list, release under the restriction the lien carries; #347). Port 8091. Own database `core_acl`, schema `core_acl`. The core is the book of record, so the ACL keeps only the idempotency answers (`cac_idempotency`) and an append-only message log (`cac_message_log`). It publishes no events (design 7.7).
 
 The backend is chosen by the bank profile (`acl.core.backend`). The only backend today is `simulated`: a core in memory, one per tenant, seeded with the demo core's accounts, with a control API (`api/simulator-control.yaml`). A restart resets the test core. `ledger` still uses the Node demo core (`core-mock`) until it is removed.
 
@@ -15,7 +15,7 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
 - **The simulated hub shares this core's books (#348).** When the hub's core link is on, the hub reads `GET /core/v1/simulator/accounts/{id}` for its funds check and books settled payments, returns and inbound credits with `POST /core/v1/simulator/accounts/{id}/bookings`. Both calls are on the control API, need `svc:core-acl.simulate` and act on the caller's tenant.
   - Each booking reference is booked once: a replay answers `200` with `replayed: true`, and the same reference with another body is `409 CORE_BOOKING_REFERENCE_CONFLICT`.
   - A debit that names an active hold consumes it.
-  - A booking never refuses a debit for funds and can take the balance below zero: the funds check is the hub's, at submission. `POST /core/v1/simulator:reset` forgets the tenant's bookings with its holds.
+  - A booking does not refuse a debit for funds and can take the balance below zero, except that a debit may never take it below the active liens (`422 CORE_FUNDS_LOCKED`): the funds check is the hub's, at submission. `POST /core/v1/simulator:reset` forgets the tenant's bookings with its holds.
 
 ## Run locally
 
