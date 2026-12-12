@@ -45,4 +45,13 @@ class RefusalWordingTest {
         assertThat(RefusalWording.forCustomer("LIMIT_EXCEEDED"))
                 .isEqualTo("This payment is over your limit. No money moved. Lower the amount or change your limit in Settings.");
     }
+
+    @Test
+    void moneyLockCodesAreOnTheAllowlistAndAnInventedOneIsNot() {
+        for (String code : List.of("MONEY_LOCK_ALREADY_ON", "MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "MONEY_LOCK_NOT_FOUND",
+                "MONEY_LOCK_STATE_CONFLICT", "FEATURE_NOT_ENABLED")) {
+            assertThat(RefusalWording.channelCode(code)).isEqualTo(code);
+        }
+        assertThat(RefusalWording.channelCode("MONEY_LOCK_SCAM_SCORE_HIGH")).isEqualTo("PAYMENT_DECLINED");
+    }
 }

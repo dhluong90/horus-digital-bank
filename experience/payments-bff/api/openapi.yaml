@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.2.0
+  version: 0.3.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -23,6 +23,8 @@ tags:
   description: Check who a proxy or QR belongs to, and list the banks.
 - name: proxy-registrations
   description: Receive with PayNow. The customer links their own mobile number or NRIC to one of their accounts, and removes it.
+- name: money-locks
+  description: Money Lock. The customer locks part of their own money, asks to unlock it with a step-up and keeps it locked.
 - name: payees
   description: The caller's saved payees.
 - name: step-up
@@ -455,6 +457,221 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PROXY_REGISTRATION_NOT_FOUND
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/money-locks:
+    post:
+      operationId: lockFunds
+      tags:
+      - money-locks
+      summary: Lock an amount of my own money
+      description: 'Screens 29 to 31. Locking applies at once and needs no step-up. The customer is the signed-in one; the body cannot name a
+        customer or a tenant. The account must be the customer''s own and open (`404 ACCOUNT_NOT_FOUND`). More than the available amount
+        answers `422 MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE` and locks nothing; the app shows the customer''s own available amount from
+        `GET /v1/payments/money-locks`, and no bank figure. An account with a lock on answers `409 MONEY_LOCK_ALREADY_ON`. Repeat with the
+        same `Idempotency-Key` to get the original answer and no second lock. With the feature off for the bank the answer is
+        `404 FEATURE_NOT_ENABLED`.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoneyLockRequest'
+      responses:
+        '200':
+          description: The first answer, repeated for a replay of the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '201':
+          description: The amount is locked.
+          headers:
+            Location:
+              description: The lock, /v1/payments/money-locks/{lockId}.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - FEATURE_NOT_ENABLED
+      - ACCOUNT_NOT_FOUND
+      - ACCOUNT_NOT_ACTIVE
+      - MONEY_LOCK_ALREADY_ON
+      - MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+    get:
+      operationId: listMoneyLocks
+      tags:
+      - money-locks
+      summary: List my Money Locks with the available amount
+      description: 'Screens 29, 32 and 36. The signed-in customer''s own active locks (`LOCKED` or `UNLOCKING`), oldest first; empty when
+        there are none. `balance` and `availableBalance` are the figures payments computes (balance less the active locks); the app
+        shows them as given and never adds or subtracts. `unlockAt` is an instant: the app formats it in the tenant time zone. Never cached.
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The locks.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLockList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - SERVICE_UNAVAILABLE
+  /v1/payments/money-locks/{lockId}:request-unlock:
+    post:
+      operationId: requestMoneyLockUnlock
+      tags:
+      - money-locks
+      summary: Ask to unlock; the money is freed after the wait
+      description: 'Screens 33 and 34. Needs the customer''s step-up: start one with `POST /v1/payments/step-ups` (action `MONEY_LOCK_UNLOCK`,
+        binding `{lockId}`; the server builds the rest from the lock), verify it, and send the one-time `stepUpToken` here. Without one the
+        answer is `422 STEP_UP_REQUIRED` and nothing changes. The lock moves to `UNLOCKING` and `unlockAt` is the instant the money is freed;
+        until then it stays locked. A lock that is not `LOCKED` answers `409 MONEY_LOCK_STATE_CONFLICT`. A lock that is not the signed-in
+        customer''s, a malformed id and an unknown one all answer `404 MONEY_LOCK_NOT_FOUND`. Token submissions share the per-customer limit
+        of payment signing (`429 STEP_UP_RATE_LIMITED`). Repeat with the same `Idempotency-Key` to get the original answer.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MoneyLockId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoneyLockUnlockRequest'
+      responses:
+        '200':
+          description: The lock, `UNLOCKING`, with `unlockAt`; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - MONEY_LOCK_NOT_FOUND
+      - MONEY_LOCK_STATE_CONFLICT
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_RATE_LIMITED
+      - STEP_UP_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/money-locks/{lockId}:cancel-unlock:
+    post:
+      operationId: cancelMoneyLockUnlock
+      tags:
+      - money-locks
+      summary: Keep the money locked
+      description: 'Screen 34. Cancels a pending unlock and needs no step-up. Allowed only while the wait runs; after that, or for a lock that is
+        not `UNLOCKING`, the answer is `409 MONEY_LOCK_STATE_CONFLICT`. A lock that is not the signed-in customer''s answers
+        `404 MONEY_LOCK_NOT_FOUND`. Repeat with the same `Idempotency-Key` to get the original answer.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MoneyLockId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The lock, `LOCKED` again; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - MONEY_LOCK_NOT_FOUND
+      - MONEY_LOCK_STATE_CONFLICT
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
   /v1/payments/own-bank-accounts/{accountId}/holder-name:
@@ -1118,6 +1335,14 @@ components:
       schema:
         type: string
         pattern: ^pmt_[0-9A-Z]{26}$
+    MoneyLockId:
+      name: lockId
+      in: path
+      required: true
+      description: The `lockId` from the lock.
+      schema:
+        type: string
+        pattern: ^lck_[0-9A-Za-z_-]{20,64}$
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1764,6 +1989,90 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/ProxyRegistration'
+    MoneyLockRequest:
+      type: object
+      required:
+      - accountId
+      - amount
+      properties:
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 34
+          description: The customer's own open account.
+        amount:
+          $ref: '#/components/schemas/Money'
+    MoneyLockUnlockRequest:
+      type: object
+      required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The one-time token from `POST /v1/payments/step-ups/{challengeId}/verify`.
+    MoneyLock:
+      type: object
+      required:
+      - lockId
+      - accountId
+      - amount
+      - status
+      - lockedAt
+      properties:
+        lockId:
+          type: string
+          pattern: ^lck_[0-9A-Za-z_-]{20,64}$
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - LOCKED
+          - UNLOCKING
+        lockedAt:
+          type: string
+          format: date-time
+        unlockRequestedAt:
+          type: string
+          format: date-time
+        unlockAt:
+          type: string
+          format: date-time
+          description: When the money is freed; set while `status` is `UNLOCKING`.
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+      example:
+        lockId: lck_Qm9uZXNfYW5kX3N0b25lc19hbmRfd2F0ZXI
+        accountId: 100-200001-1
+        amount:
+          currency: SGD
+          amountMinor: 500000
+        status: UNLOCKING
+        lockedAt: '2026-12-12T09:00:00Z'
+        unlockRequestedAt: '2026-12-13T09:00:00Z'
+        unlockAt: '2026-12-15T09:00:00Z'
+        balance:
+          currency: SGD
+          amountMinor: 1250000
+        availableBalance:
+          currency: SGD
+          amountMinor: 750000
+    MoneyLockList:
+      type: object
+      required:
+      - locks
+      properties:
+        locks:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/MoneyLock'
     Problem:
       type: object
       required:

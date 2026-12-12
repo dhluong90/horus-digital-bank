@@ -44,7 +44,12 @@ public final class RefusalWording {
             "ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again.",
             "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again.",
             "IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again.",
-            "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.");
+            "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.",
+            "FEATURE_NOT_ENABLED", "Money Lock is not available for you.",
+            "MONEY_LOCK_ALREADY_ON", "Money Lock is already on for this account.",
+            "MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "That is more than you have available. Nothing was locked. Choose a smaller amount.",
+            "MONEY_LOCK_NOT_FOUND", "There is no such Money Lock for you.",
+            "MONEY_LOCK_STATE_CONFLICT", "This Money Lock has changed. Open Money Lock to see where it stands.");
 
     /** Every other error code the channel contract lists. The BFF raises these itself or maps them from upstream with its own text. */
     private static final Set<String> CHANNEL = Set.of(

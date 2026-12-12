@@ -1,7 +1,9 @@
 package com.horus.bap.paymentsbff.application.service;
 
 import com.horus.bap.paymentsbff.application.port.in.StepUps;
+import com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.domain.model.MoneyLock;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.StoredCreditor;
 import com.horus.bap.paymentsbff.domain.model.CreditorRef;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
@@ -24,16 +26,22 @@ public class StepUpService implements StepUps {
     private final PaymentProcess process;
     private final String orderSignAction;
     private final List<String> payeeKeys;
+    private final MoneyLocksGateway moneyLocks;
+    private final String moneyLockUnlockAction;
 
     /**
      * @param orderSignAction the action whose binding is derived from the stored payment order
      * @param payeeKeys       binding keys, in order of preference, whose value is shown masked as the payee
+     * @param moneyLockUnlockAction the action whose binding is derived from the customer's own stored Money Lock
      */
-    public StepUpService(StepUpGateway iam, PaymentProcess process, String orderSignAction, List<String> payeeKeys) {
+    public StepUpService(StepUpGateway iam, PaymentProcess process, String orderSignAction, List<String> payeeKeys,
+                         MoneyLocksGateway moneyLocks, String moneyLockUnlockAction) {
         this.iam = iam;
         this.process = process;
         this.orderSignAction = orderSignAction;
         this.payeeKeys = List.copyOf(payeeKeys);
+        this.moneyLocks = moneyLocks;
+        this.moneyLockUnlockAction = moneyLockUnlockAction;
     }
 
     @Override
@@ -49,6 +57,19 @@ public class StepUpService implements StepUps {
             facts.put("amountMinor", Long.toString(order.amount().minorUnits()));
             Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(creditorRef));
             return iam.challenge(tenantId, customerId, idempotencyKey, action, method, facts, display);
+        }
+        if (moneyLockUnlockAction.equals(action)) {
+            // The facts the customer approves come from the lock payments holds for them, never from the app: what payments checks at
+            // unlock is the same four values. A lock that is not theirs is the same 404 as an unknown one.
+            MoneyLock lock = moneyLocks.list(tenantId, customerId).stream().filter(l -> l.lockId().equals(binding.get("lockId"))).findFirst()
+                    .orElseThrow(() -> new Refused(404, "MONEY_LOCK_NOT_FOUND", "There is no such Money Lock for you."));
+            Map<String, String> facts = new LinkedHashMap<>();
+            facts.put("lockId", lock.lockId());
+            facts.put("accountId", lock.accountId());
+            facts.put("currency", lock.amount().currency().getCurrencyCode());
+            facts.put("amountMinor", Long.toString(lock.amount().minorUnits()));
+            return iam.challenge(tenantId, customerId, idempotencyKey, action, method, facts,
+                    new Display(lock.amount().currency().getCurrencyCode(), lock.amount().minorUnits(), null));
         }
         String payee = payeeKeys.stream().map(binding::get).filter(v -> v != null && !v.isBlank()).findFirst().map(StepUpService::mask).orElse(null);
         return iam.challenge(tenantId, customerId, idempotencyKey, action, method, binding, new Display(null, null, payee));
