@@ -13,11 +13,13 @@ import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
 interface Props {
   accounts: ReadonlyArray<Account>;
   onExit: () => void;
+  /** Where "Open Money Lock" goes from a refusal about locked money. */
+  onOpenMoneyLock?: () => void;
 }
 
 const label = (a: Account) => `${a.name} ••• ${a.maskedNumber}`;
 
-export function TransferFlow({ accounts, onExit }: Props) {
+export function TransferFlow({ accounts, onExit, onOpenMoneyLock }: Props) {
   const [state, dispatch] = useReducer(flowReducer, accounts, initialFlow);
   const from = accounts.find((a) => a.accountId === state.fromId);
   const to = accounts.find((a) => a.accountId === state.toId);
@@ -70,6 +72,7 @@ export function TransferFlow({ accounts, onExit }: Props) {
           onSend={(text) => dispatch({ type: 'prefill', text })}
           onChange={() => dispatch({ type: 'retry' })}
           onExit={onExit}
+          {...(onOpenMoneyLock ? { onOpenMoneyLock } : {})}
         />
       );
   }
