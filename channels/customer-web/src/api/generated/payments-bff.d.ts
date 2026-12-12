@@ -144,7 +144,7 @@ export interface paths {
         };
         /**
          * Show the holder's name of a Harbour Bank account
-         * @description Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned only when the account can be paid; an unknown, closed or credit-blocked account gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. Who is asking is the signed-in customer. The read counts against the same name-check limit as `createProxyLookup` (`429 RATE_LIMITED` with `Retry-After`). The name is personal data: never logged, never cached (`Cache-Control: no-store`).
+         * @description Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned masked (first word in full, later words as first letter and `***`) and only when the account can be paid; an unknown, closed or credit-blocked account gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. Who is asking is the signed-in customer. The read counts against the same name-check limit as `createProxyLookup` (`429 RATE_LIMITED` with `Retry-After`). The name is personal data: never logged, never cached (`Cache-Control: no-store`).
          */
         get: operations["getOwnBankAccountHolderName"];
         put?: never;
@@ -255,7 +255,7 @@ export interface paths {
         };
         /**
          * Read the status of one payment
-         * @description The polling fallback for the stream. While `PENDING`, the response carries `Retry-After` (seconds); wait that long before the next read.
+         * @description The polling fallback for the stream. While `PENDING` or `PENDING_AUTH`, the response carries `Retry-After` (seconds); wait that long before the next read.
          *     A payment of another customer or tenant answers `404`.
          */
         get: operations["getPayment"];
@@ -335,21 +335,21 @@ export interface components {
             /** @example 100-300001-5 */
             accountNumber: string;
             /**
-             * @description The name Harbour Bank holds for the account. Personal data.
-             * @example Rohan Nair
+             * @description The holder's name, already masked by the payments service (PO decision 12 Dec 2026). The first word is kept in full; every later word is its first letter followed by `***`, so "Tan Wei Ming" is shown as "Tan W*** M***". The full name never reaches this service or the app. Personal data.
+             * @example Rohan N***
              */
             holderName: string;
         };
         /**
-         * @description `OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore. `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR (`lookupId` and `qrPayload`). A payment read back shows `PAYNOW_PROXY` for both.
+         * @description `OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore. `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.
          * @enum {string}
          */
         PaymentType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT" | "PAYNOW_PROXY" | "SGQR";
         /**
-         * @description PENDING until the process ends. COMPLETED means money moved. REJECTED means no money moved (a held amount is released).
+         * @description PENDING until the process ends. PENDING_AUTH means the payment waits for the customer to confirm it with step-up ("Confirm it's you"); the app reacts to this state only and then calls `createStepUp`, `verifyStepUp` and `sendStepUpToken`. COMPLETED means money moved. REJECTED means no money moved (a held amount is released). Clients treat an unknown value as PENDING.
          * @enum {string}
          */
-        PaymentState: "PENDING" | "COMPLETED" | "REJECTED";
+        PaymentState: "PENDING" | "PENDING_AUTH" | "COMPLETED" | "REJECTED";
         /** @description Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; any other combination answers `422 VALIDATION_FAILED`. */
         PaymentRequest: {
             type: components["schemas"]["PaymentType"];
@@ -391,7 +391,7 @@ export interface components {
             amount: components["schemas"]["Money"];
             reference?: string;
             /**
-             * @description Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, CORE_UNAVAILABLE
+             * @description Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, CORE_UNAVAILABLE, NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved;
              * @example LIMIT_EXCEEDED
              */
             reasonCode?: string;
@@ -992,7 +992,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "accountNumber": "100-300001-5",
-                     *       "holderName": "Rohan Nair"
+                     *       "holderName": "Rohan N***"
                      *     }
                      */
                     "application/json": components["schemas"]["OwnBankName"];
@@ -1215,7 +1215,7 @@ export interface operations {
             /** @description The payment and its status. */
             200: {
                 headers: {
-                    /** @description Seconds to wait before polling again; present while PENDING */
+                    /** @description Seconds to wait before polling again; present while PENDING or PENDING_AUTH */
                     "Retry-After"?: string;
                     [name: string]: unknown;
                 };

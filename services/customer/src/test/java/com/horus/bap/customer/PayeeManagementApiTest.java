@@ -297,7 +297,12 @@ class PayeeManagementApiTest {
 
     @Test
     void theFirstSignedPaymentClearsTheNewFlagOnceAndIsAudited() throws Exception {
-        var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:customer.read"));
+        var token = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:customer.read"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+        RequestPostProcessor reader = request -> {
+            request.addHeader("X-Customer-Id", "C-1001");
+            return token.postProcessRequest(request);
+        };
         mvc.perform(get("/api/v1/payees/" + SEEDED + "/facts").with(reader)).andExpect(jsonPath("$.newPayee").value(true));
         mvc.perform(post(P + "/" + SEEDED + "/first-payment").with(paymentsFor("bank-a", "C-1001")).header("Idempotency-Key", "k-fp-1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.newPayee").value(false));

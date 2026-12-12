@@ -50,6 +50,7 @@ class RestIamStepUpTest {
                 .isInstanceOfSatisfying(StepUpGateway.Refused.class, e -> {
                     assertThat(e.status()).isEqualTo(422);
                     assertThat(e.code()).isEqualTo("STEP_UP_LOCKED");
+                    assertThat(e.getMessage()).doesNotContain("wrong attempts");
                 });
     }
 

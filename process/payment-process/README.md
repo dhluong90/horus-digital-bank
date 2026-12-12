@@ -19,7 +19,7 @@ A proxy or QR order quotes the lookup to payments; if payments refuses it (`QR_A
 An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub chooses FAST or MEPS+.
 
 - It ends COMPLETED when the hub settles it.
-- It ends REJECTED with the hub's reason code (for example `AC04`) and the limit reservation released.
+- It ends REJECTED with the hub's reason code (for example `NAME_MISMATCH` from BE01; the ISO code only when the hub gave no canonical one) and the limit reservation released.
 - An unknown bank code or a bad account format ends it REJECTED with `BANK_CODE_INVALID` or `ACCOUNT_FORMAT_INVALID` before anything is reserved.
 - The typed account is checked before anything is stored: account number 1 to 34 letters or digits, bank code 1 to 11 letters or digits, and a name of 1 to 140 characters (letters, digits, spaces and . , ' / & ( ) -, Unicode form C). Anything else answers `422 VALIDATION_FAILED`.
 - The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).
@@ -44,7 +44,7 @@ The token is never a process variable or job input. The route stores it in `prc_
 
 Timer cost: the wait uses a 5 s beat with a local check (no network call), so one pending order costs about 12 timer fires a minute; 1,000 pending orders are about 200 fires a second. It is replaced when the engine supports a timer duration taken from a variable or an expression (follow-up issue).
 
-Known limits: the payee-newness and scam-hint inputs of `pay-step-up` have no source yet (no anti-scam stage), so they are launched neutral (`payeeNew=false`, `scamHint=NONE`) and only the amount and type rules apply (source tracked in a follow-up issue); payments' own `signature-required-from` floor refuses an unsigned order at or above the threshold at `:authorise`.
+Known limits: the scam-hint input of `pay-step-up` has no source yet (no anti-scam stage), so it is launched neutral (`scamHint=NONE`). Payee newness comes from the customer record when the payment names a `payeeId` (`GET /api/v1/payees/{id}/facts`, #453): a payee that is new, unknown or not reachable launches with `payeeNew=true`, so the process asks for step-up before payments' `:authorise` would refuse the unsigned order. Payments' own `signature-required-from` floor stays as a second check.
 
 `GET /process/v1/payments/{paymentId}/creditor` (scope `svc:payment.creditor.read`, held by `payments-bff-svc` only) gives the payments-bff the stored creditor unmasked, so it can build the `creditorRef` of the step-up binding for an account at another bank. It is never passed to the app.
 

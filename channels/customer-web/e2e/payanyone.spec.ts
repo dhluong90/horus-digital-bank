@@ -153,7 +153,7 @@ test('pay a Harbour Bank account: the name comes from the bank', async ({ page }
   await chooseBank(page, 'Horus Digital Bank');
   await page.getByLabel('Account number').fill('1003000015');
   await page.getByRole('button', { name: 'Continue' }).click();
-  await expect(page.getByTestId('holder-name')).toHaveText('Rohan Nair');
+  await expect(page.getByTestId('holder-name')).toHaveText('Rohan N***');
   await expect(page.getByText('Name from Horus Digital Bank')).toBeVisible();
   await snap(page, 'acct-06-name-own-bank');
   await page.getByRole('button', { name: 'This is the right person' }).click();
@@ -161,7 +161,7 @@ test('pay a Harbour Bank account: the name comes from the bank', async ({ page }
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$75.00' }).click();
   await expect(page.getByText('Sent', { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Rohan Nair').first()).toBeVisible();
+  await expect(page.getByText('Rohan N***').first()).toBeVisible();
 });
 
 test('name check states: not found, timed out, unavailable, too many', async ({ page }) => {

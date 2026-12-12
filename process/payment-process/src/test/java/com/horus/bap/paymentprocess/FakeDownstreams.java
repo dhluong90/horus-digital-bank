@@ -21,7 +21,7 @@ import java.util.Optional;
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway {
 
     /** What the simulated hub does with a submitted order. */
-    enum Hub { SETTLE, REJECT_AC04, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
+    enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
 
     /** A Payment Order v2 as the fake payments service keeps it. */
     static final class V2 {
@@ -58,6 +58,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         forcePartySuspended = false;
         hub = Hub.SETTLE;
         limitExceeded = false;
+        newPayees.clear();
+        payeeOwners.clear();
         v2.clear();
         signedWith.clear();
         iamDown = false;
@@ -92,6 +94,18 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", "PRESTIGE", false, "PWA"));
     }
 
+    /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
+    final java.util.Set<String> newPayees = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Payees owned by someone other than the asking customer; any other payee belongs to the asker. */
+    final java.util.Map<String, String> payeeOwners = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Override
+    public synchronized Optional<PayeeFacts> payeeFacts(String tenantId, String partyId, String payeeId) {
+        calls.add("payeeFacts");
+        return Optional.of(new PayeeFacts(payeeId, payeeOwners.getOrDefault(payeeId, partyId), newPayees.contains(payeeId)));
+    }
+
     @Override
     public synchronized AccountRelationship accountRelationship(String tenantId, String partyId, String accountId) {
         calls.add("accountRelationship");
@@ -118,6 +132,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized Optional<FastParticipant> fastParticipant(String tenantId, String bankCode) {
         calls.add("fastParticipant");
+        if ("HORUSSGSG".equals(bankCode)) {
+            // The own bank's participant record as payments V12 seeds it: the core's account ids (100-300001-5) are valid.
+            return Optional.of(new FastParticipant("HORUSSGSG", "Horus Digital Bank", "HORUSSGSG",
+                    "^(acc_[0-9A-Z]{26}|[0-9]{10,14}|[0-9]{3}-[0-9]{6}-[0-9])$", 10, 30, true));
+        }
         if ("DBSSSGSG".equals(bankCode)) {
             return Optional.of(new FastParticipant("DBSSSGSG", "DBS Bank Ltd", "DBSSSGSG", "^[0-9]{10}$", 10, 10, true));
         }
@@ -284,6 +303,12 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
                 o.status = "FAILED";
                 o.iso = "AC04";
                 o.reasonCode = "HUB_REJECTED";
+            }
+            case REJECT_BE01 -> {
+                // payment-hub-acl maps BE01 to NAME_MISMATCH; payments keeps that canonical code beside the ISO one.
+                o.status = "FAILED";
+                o.iso = "BE01";
+                o.reasonCode = "NAME_MISMATCH";
             }
             case PENDING_THEN_ACCEPT -> {
                 o.status = "ROUTED";

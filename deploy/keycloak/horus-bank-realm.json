@@ -889,6 +889,28 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "rohan",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Rohan",
+      "email": "rohan@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ],
+        "customer_id": [
+          "C-1002"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER2_PASSWORD:Rohan-demo-1}",
+          "temporary": false
+        }
+      ]
     }
   ],
   "components": {

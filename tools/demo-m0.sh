@@ -55,8 +55,8 @@ echo "OK: 1 settled    $id COMPLETED, hub $(hubstatus "$e")"
 # 2. Rejected: the hub refuses at submission with AC04; the process releases the limit and rejects.
 e="M0${run}B"; script "{\"endToEndId\":\"$e\",\"scenario\":\"REJECT_AT_SUBMIT\",\"isoReasonCode\":\"AC04\"}"
 id="$(start "$e" 2100)"; c="$(await "$id" 60)"
-[[ "$(outcome "$c")" == "REJECTED AC04" ]] || fail "rejected case: $(outcome "$c")"
-echo "OK: 2 rejected   $id REJECTED AC04, refused by the hub at submission, limit reservation released"
+[[ "$(outcome "$c")" == "REJECTED CREDITOR_ACCOUNT_CLOSED" ]] || fail "rejected case: $(outcome "$c")"
+echo "OK: 2 rejected   $id REJECTED CREDITOR_ACCOUNT_CLOSED (AC04), refused by the hub at submission, limit reservation released"
 
 # 3. Lost status: no push ever comes; after the status timeout the wait asks the hub once and completes.
 e="M0${run}C"; script "{\"endToEndId\":\"$e\",\"scenario\":\"LOST_STATUS\"}"

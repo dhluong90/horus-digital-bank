@@ -179,6 +179,37 @@ class StepUpBffApiTest {
     }
 
     @Test
+    void aStepUpRefusalWithAnUnlistedCodeAndUpstreamTextIsToldInTheBffsWordsOnly() throws Exception {
+        when(iam.challenge(any(), any(), eq("k-leak"), any(), any(), any(), any()))
+                .thenThrow(new StepUpGateway.Refused(422, "ACCOUNT_RESTRICTED", "Customer ROHAN is under control C-17"));
+        mvc.perform(post("/v1/payments/step-ups").with(satish()).header("Idempotency-Key", "k-leak").contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
+                .andExpect(jsonPath("$.detail").value(com.horus.bap.paymentsbff.domain.model.RefusalWording.GENERIC))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string(
+                        org.hamcrest.Matchers.not(org.hamcrest.Matchers.anyOf(org.hamcrest.Matchers.containsString("ROHAN"),
+                                org.hamcrest.Matchers.containsString("ACCOUNT_RESTRICTED"), org.hamcrest.Matchers.containsString("C-17")))));
+    }
+
+    @Test
+    void findAndSendStepUpTokenRefusalsWithARawCodeAreFiltered() throws Exception {
+        Object[][] cases = {{"aml_hit", "k-f1"}, {"ACCOUNT_RESTRICTED", "k-f2"}};
+        for (Object[] c : cases) {
+            String key = (String) c[1];
+            org.mockito.Mockito.doThrow(new PaymentProcess.Refused(422, (String) c[0], "Creditor ROHAN SHOP")).when(process)
+                    .sendStepUpToken(any(), any(), eq(key), any(), any());
+            mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}"))
+                    .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED")).andExpect(jsonPath("$.detail").value(
+                            com.horus.bap.paymentsbff.domain.model.RefusalWording.GENERIC));
+        }
+        when(process.find("bank-a", "C-1001", PMT)).thenThrow(new PaymentProcess.Refused(422, "aml_hit", "AML match for ROHAN"));
+        mvc.perform(post("/v1/payments/step-ups").with(satish()).header("Idempotency-Key", "k-f3").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"PAYMENT_ORDER_SIGN\",\"binding\":{\"paymentId\":\"" + PMT + "\"}}"))
+                .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED")).andExpect(jsonPath("$.detail").value(
+                        com.horus.bap.paymentsbff.domain.model.RefusalWording.GENERIC));
+    }
+
+    @Test
     void aMissingTokenIsRefusedBeforeAnyCall() throws Exception {
         mvc.perform(post("/v1/payments/" + PMT + "/step-up").with(satish()).header("Idempotency-Key", "k-s2")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\" \"}"))

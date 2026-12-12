@@ -83,6 +83,25 @@ class OrderEventCorrelatorTest {
     }
 
     @Test
+    void theV2FailedEventKeepsTheCanonicalNameMismatchNotTheIsoCode() {
+        List<String> calls = new ArrayList<>();
+        ProcessMessageCorrelator port = (tenantId, messageName, key, vars, idem) -> {
+            calls.add(vars.get("status") + "|" + vars.get("reasonCode") + "|" + vars.get("isoReasonCode"));
+            return CorrelationOutcome.DELIVERED;
+        };
+        OrderEventCorrelator correlator = new OrderEventCorrelator(
+                port, json, OrderEventCorrelator.DEFAULT_RETRY_BACKOFFS, d -> { });
+
+        correlator.handleMessage("""
+                {"specversion":"1.0","id":"evt_10","source":"/horus/dbk/payments","type":"%s","subject":"pmt_10",
+                "time":"2026-12-09T10:00:00Z","tenantid":"bank-a",
+                "data":{"paymentId":"pmt_10","status":"FAILED","reasonCode":"NAME_MISMATCH","isoReasonCode":"BE01"}}
+                """.formatted(OrderEventCorrelator.FAILED_V2_EVENT_TYPE));
+
+        assertThat(calls).containsExactly("FAILED|NAME_MISMATCH|BE01");
+    }
+
+    @Test
     void retriesOnNotCorrelatedAndCorrelatesOnceCatchIsArmed() {
         AtomicInteger attempts = new AtomicInteger();
         List<Map<String, Object>> deliveredVars = new ArrayList<>();

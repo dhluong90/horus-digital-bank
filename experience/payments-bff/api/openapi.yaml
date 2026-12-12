@@ -463,7 +463,7 @@ paths:
       tags:
       - lookups
       summary: Show the holder's name of a Harbour Bank account
-      description: 'Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned only
+      description: 'Screen 06. The customer types a Harbour Bank account number and confirms who holds it before paying. The name is returned masked (first word in full, later words as first letter and `***`) and only
         when the account can be paid; an unknown, closed or credit-blocked account gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`.
         Who is asking is the signed-in customer. The read counts against the same name-check limit as `createProxyLookup` (`429 RATE_LIMITED`
         with `Retry-After`). The name is personal data: never logged, never cached (`Cache-Control: no-store`).
@@ -496,7 +496,7 @@ paths:
                 $ref: '#/components/schemas/OwnBankName'
               example:
                 accountNumber: 100-300001-5
-                holderName: Rohan Nair
+                holderName: Rohan N***
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -1223,8 +1223,8 @@ components:
         holderName:
           type: string
           maxLength: 140
-          description: The name Harbour Bank holds for the account. Personal data.
-          example: Rohan Nair
+          description: The holder's name, already masked by the payments service (PO decision 12 Dec 2026). The first word is kept in full; every later word is its first letter followed by `***`, so "Tan Wei Ming" is shown as "Tan W*** M***". The full name never reaches this service or the app. Personal data.
+          example: Rohan N***
     PaymentType:
       type: string
       enum:
@@ -1356,7 +1356,7 @@ components:
           type: string
         reasonCode:
           type: string
-          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, CORE_UNAVAILABLE, NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442)
+          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, CORE_UNAVAILABLE, NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442). Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
           example: LIMIT_EXCEEDED
         reasonMessage:
           type: string

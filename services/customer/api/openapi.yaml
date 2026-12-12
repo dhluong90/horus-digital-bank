@@ -435,7 +435,10 @@ paths:
       tags:
       - payees
       summary: Read payee cooling-off and third-party facts
-      description: Returns payee ownership, bank code, proxy details, third-party flag, and addedAt timestamp.
+      description: |
+        Returns payee ownership, bank code, proxy details, third-party flag, and addedAt timestamp. The caller acts for one customer
+        (`X-Customer-Id` with `svc:on-behalf`); a payee that belongs to another customer answers `404 PAYEE_NOT_FOUND`, the same as a
+        missing id. No customer context is `403 CUSTOMER_MISSING`.
       security:
       - oidc:
         - svc:customer.read
@@ -444,6 +447,12 @@ paths:
         in: path
         required: true
         description: Payee id.
+        schema:
+          type: string
+      - name: X-Customer-Id
+        in: header
+        required: false
+        description: The customer the calling service acts for (svc:on-behalf). Required unless the token carries customer_id.
         schema:
           type: string
       - $ref: '#/components/parameters/CorrelationId'

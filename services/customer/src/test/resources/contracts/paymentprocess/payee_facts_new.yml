@@ -4,6 +4,8 @@ description: Returns third-party PayNow payee cooling-off facts
 request:
   method: GET
   url: /api/v1/payees/pye_01JD0000000000000000000003/facts
+  headers:
+    X-Customer-Id: C-1001
 response:
   status: 200
   headers:

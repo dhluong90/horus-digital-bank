@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable;
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
+import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,8 +23,12 @@ class BffErrors {
 
     @ExceptionHandler(Refused.class)
     ResponseEntity<ProblemBody> refused(Refused e, HttpServletRequest r) {
+        // One choke point: a code outside the BFF's own list is shown as PAYMENT_DECLINED with the generic text. The message of a
+        // Refused is written by the BFF (adapters never copy upstream text into it), and fixed wording for the code wins over it.
+        String code = RefusalWording.channelCode(e.code());
+        String detail = RefusalWording.isChannelCode(e.code()) ? RefusalWording.wordingFor(code).orElse(e.getMessage()) : RefusalWording.GENERIC;
         ResponseEntity<ProblemBody> out = problems.problem(
-                new ProblemException(e.status(), e.code(), e.status() == 422 ? "Unprocessable" : "Request refused", e.getMessage()), r);
+                new ProblemException(e.status(), code, e.status() == 422 ? "Unprocessable" : "Request refused", detail), r);
         if (e.retryAfterSeconds() == null) {
             return out;
         }
@@ -46,7 +51,11 @@ class BffErrors {
             case 429 -> "Too many requests";
             default -> "Unprocessable";
         };
-        return problems.problem(new ProblemException(e.status(), e.code(), title, e.getMessage()), r);
+        // The text comes from the BFF only; iam's own text is never carried.
+        String code = RefusalWording.channelCode(e.code());
+        String detail = RefusalWording.wordingFor(code).orElse(RefusalWording.isChannelCode(e.code())
+                ? "The confirmation was not accepted. Check it and try again." : RefusalWording.GENERIC);
+        return problems.problem(new ProblemException(e.status(), code, title, detail), r);
     }
 
     @ExceptionHandler(StepUpGateway.Unavailable.class)

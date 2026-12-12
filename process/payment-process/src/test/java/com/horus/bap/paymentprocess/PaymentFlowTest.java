@@ -227,6 +227,16 @@ class PaymentFlowTest {
     }
 
     @Test
+    void aNameMismatchRefusalKeepsTheCanonicalReasonNotTheIsoCode() throws Exception {
+        downstream.hub = FakeDownstreams.Hub.REJECT_BE01;
+        MvcResult accepted = start("k-be01", body(10_000, FakeDownstreams.SAVINGS));
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("NAME_MISMATCH");
+    }
+
+    @Test
     void aLostStatusIsRecoveredByAQueryNeverByASecondSubmission() throws Exception {
         downstream.hub = FakeDownstreams.Hub.LOST_STATUS;
         MvcResult accepted = start("k-lost", body(10_000, FakeDownstreams.SAVINGS));
