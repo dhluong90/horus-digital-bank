@@ -70,18 +70,15 @@ public class RestIamStepUp implements StepUpGateway {
             return new Unavailable("iam answered " + status, e);
         }
         String code = "SERVICE_UNAVAILABLE";
-        String detail = "Step-up is not available right now.";
         try {
             Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
             if (problem.get("code") != null) {
                 code = String.valueOf(problem.get("code"));
             }
-            if (problem.get("detail") != null) {
-                detail = String.valueOf(problem.get("detail"));
-            }
         } catch (RuntimeException ignored) {
             return new Unavailable("iam answered " + status + " without a problem body", e);
         }
-        return new Refused(status, code, detail);
+        // iam's detail is never read: the BFF words the refusal.
+        return new Refused(status, code, "The confirmation was refused.");
     }
 }

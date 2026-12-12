@@ -102,7 +102,7 @@ final class Dtos {
                   Instant completedAt) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
-                    s.reference(), s.reasonCode(), com.horus.bap.paymentsbff.domain.model.RefusalWording.of(s.reasonCode()).orElse(s.reasonMessage()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt());
+                    s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt());
         }
     }
 }

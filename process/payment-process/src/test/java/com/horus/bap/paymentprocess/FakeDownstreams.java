@@ -21,7 +21,7 @@ import java.util.Optional;
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway {
 
     /** What the simulated hub does with a submitted order. */
-    enum Hub { SETTLE, REJECT_AC04, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
+    enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
 
     /** A Payment Order v2 as the fake payments service keeps it. */
     static final class V2 {
@@ -303,6 +303,12 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
                 o.status = "FAILED";
                 o.iso = "AC04";
                 o.reasonCode = "HUB_REJECTED";
+            }
+            case REJECT_BE01 -> {
+                // payment-hub-acl maps BE01 to NAME_MISMATCH; payments keeps that canonical code beside the ISO one.
+                o.status = "FAILED";
+                o.iso = "BE01";
+                o.reasonCode = "NAME_MISMATCH";
             }
             case PENDING_THEN_ACCEPT -> {
                 o.status = "ROUTED";

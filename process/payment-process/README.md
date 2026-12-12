@@ -19,7 +19,7 @@ A proxy or QR order quotes the lookup to payments; if payments refuses it (`QR_A
 An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub chooses FAST or MEPS+.
 
 - It ends COMPLETED when the hub settles it.
-- It ends REJECTED with the hub's reason code (for example `AC04`) and the limit reservation released.
+- It ends REJECTED with the hub's reason code (for example `NAME_MISMATCH` from BE01; the ISO code only when the hub gave no canonical one) and the limit reservation released.
 - An unknown bank code or a bad account format ends it REJECTED with `BANK_CODE_INVALID` or `ACCOUNT_FORMAT_INVALID` before anything is reserved.
 - The typed account is checked before anything is stored: account number 1 to 34 letters or digits, bank code 1 to 11 letters or digits, and a name of 1 to 140 characters (letters, digits, spaces and . , ' / & ( ) -, Unicode form C). Anything else answers `422 VALIDATION_FAILED`.
 - The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).

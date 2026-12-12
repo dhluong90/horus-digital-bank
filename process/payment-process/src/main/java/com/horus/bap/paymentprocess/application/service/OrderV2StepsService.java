@@ -223,10 +223,7 @@ public class OrderV2StepsService implements OrderV2Steps {
     }
 
     private static String reason(Order o) {
-        if (o.isoReasonCode() != null && !o.isoReasonCode().isBlank()) {
-            return o.isoReasonCode();
-        }
-        return o.reasonCode() == null ? "" : o.reasonCode();
+        return HubRefusalReason.of(o.reasonCode(), o.isoReasonCode());
     }
 
     private static Map<String, Object> wait(Order o, int queries, Instant now, Instant since) {

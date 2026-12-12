@@ -1,0 +1,30 @@
+package com.horus.bap.paymentsbff.adapter.in.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+
+class StatusDtoTest {
+
+    private static Dtos.Status of(String code, String upstreamText) {
+        return Dtos.Status.of(new PaymentStatus("pmt_1", PaymentStatus.State.REJECTED, "SG_FAST_ACCOUNT", "a", "b",
+                Money.ofMinor("SGD", 1000), null, code, upstreamText, null, Instant.now(), null));
+    }
+
+    @Test
+    void aFraudRefusalReachesTheCustomerAsPaymentDeclinedWithGenericText() {
+        Dtos.Status s = of("FRAUD_SUSPECTED", "Fraud rule 7 hit");
+        assertThat(s.reasonCode()).isEqualTo("PAYMENT_DECLINED");
+        assertThat(s.reasonMessage()).doesNotContain("FRAUD", "Fraud");
+    }
+
+    @Test
+    void aLimitRefusalKeepsItsCodeAndFixedWording() {
+        Dtos.Status s = of("LIMIT_EXCEEDED", "Over the limit.");
+        assertThat(s.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(s.reasonMessage()).startsWith("This payment is over your limit.");
+    }
+}
