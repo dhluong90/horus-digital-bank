@@ -207,8 +207,6 @@ class StepUpBffApiTest {
                         .content("{\"action\":\"PAYMENT_ORDER_SIGN\",\"binding\":{\"paymentId\":\"" + PMT + "\"}}"))
                 .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED")).andExpect(jsonPath("$.detail").value(
                         com.horus.bap.paymentsbff.domain.model.RefusalWording.GENERIC));
-        when(process.findCreditor("bank-a", "C-1001", PMT)).thenThrow(new PaymentProcess.Refused(422, "ACCOUNT_RESTRICTED", "ROHAN"));
-        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.empty());
     }
 
     @Test
