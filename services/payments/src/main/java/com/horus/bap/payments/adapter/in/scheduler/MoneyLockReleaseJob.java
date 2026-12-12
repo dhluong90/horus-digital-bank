@@ -20,5 +20,6 @@ public class MoneyLockReleaseJob {
     @Scheduled(fixedDelayString = "${payments.money-lock.release-interval:10s}")
     public void run() {
         locks.releaseDue(batch);
+        locks.reconcilePlacing(batch);
     }
 }

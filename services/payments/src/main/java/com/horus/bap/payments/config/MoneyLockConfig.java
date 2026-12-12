@@ -52,7 +52,7 @@ class MoneyLockConfig {
     MoneyLockUseCase moneyLockUseCase(MoneyLockStore store, CoreLiens liens, CoreAccounts accounts, CustomerStepUp stepUp,
                                       MoneyLockEvents events, Transactions tx, Clock clock, MoneyLockProperties p) {
         return new MoneyLockService(store, liens, accounts, stepUp, events, tx, clock,
-                new MoneyLockPolicy(p.enabled(), p.unlockWait(), p.unlockAction(), p.releaseLease()));
+                new MoneyLockPolicy(p.enabled(), p.unlockWait(), p.unlockAction(), p.releaseLease(), p.placingStaleAfter()));
     }
 
     @Configuration

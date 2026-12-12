@@ -24,4 +24,12 @@ public interface MoneyLockUseCase {
 
     /** The release job: frees every lock whose wait has elapsed, in its own tenant. @return how many were released */
     int releaseDue(int batch);
+
+    /**
+     * The sweeper: a lock stuck {@code PLACING} (the core did not answer) is checked against the core's liens, in its own tenant. The
+     * lien is adopted (the lock becomes {@code LOCKED}) or, when the core has none, the lock is dropped, so no live lien stays hidden.
+     *
+     * @return how many stuck locks were settled
+     */
+    int reconcilePlacing(int batch);
 }

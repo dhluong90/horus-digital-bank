@@ -41,6 +41,8 @@ public class MoneyLockService implements MoneyLockUseCase {
     private static final Logger LOG = LoggerFactory.getLogger(MoneyLockService.class);
     /** The restriction every Money Lock lien carries; it is part of the core-acl contract, not a business value. */
     static final String RESTRICTION = "STEP_UP";
+    /** The contract limit of {@code accountId} (MoneyLockRequest). */
+    static final int MAX_ACCOUNT_ID = 34;
 
     private final MoneyLockStore store;
     private final CoreLiens liens;
@@ -68,6 +70,9 @@ public class MoneyLockService implements MoneyLockUseCase {
         requireEnabled();
         if (amount == null || amount.isNegative() || amount.isZero()) {
             throw ProblemException.validation("amount", "must be more than zero");
+        }
+        if (accountId == null || accountId.isBlank() || accountId.length() > MAX_ACCOUNT_ID) {
+            throw ProblemException.validation("accountId", "must be 1 to " + MAX_ACCOUNT_ID + " characters");
         }
         AccountFacts account = ownAccount(tenantId, customerId, accountId);
         if (!account.currency().equals(amount.currency().getCurrencyCode())) {
@@ -202,7 +207,8 @@ public class MoneyLockService implements MoneyLockUseCase {
         }
         return tx.inTransaction(() -> {
             MoneyLock kept = lock.unlockCancelled(now);
-            if (!store.update(kept, Status.UNLOCKING)) {
+            // The wait is judged on the database clock, the same one the release job uses, so cancel and release cannot both win.
+            if (!store.cancelUnlockBeforeDue(kept)) {
                 throw stateConflict();
             }
             store.audit(new MoneyLockAudit(tenantId, lockId, Action.UNLOCK_CANCELLED, customerId, null, null, "no step-up needed", now));
@@ -216,38 +222,44 @@ public class MoneyLockService implements MoneyLockUseCase {
         if (!policy.enabled()) {
             return 0;
         }
-        Instant now = clock.instant();
         int done = 0;
-        for (MoneyLock lock : tx.inTransaction(() -> store.claimDue(now, now.plus(policy.releaseLease()), batch))) {
+        for (MoneyLock claimed : tx.inTransaction(() -> store.claimDue(policy.releaseLease(), batch))) {
             try {
-                if (release(lock, now)) {
+                if (release(claimed)) {
                     done++;
                 }
             } catch (RuntimeException e) {
                 // The claim lapses with its lease and the release is tried again; the core release is idempotent.
-                LOG.warn("money lock {} not released yet: {}", lock.lockId(), e.getMessage());
+                LOG.warn("money lock {} not released yet: {}", claimed.lockId(), e.getMessage());
             }
         }
         return done;
     }
 
-    private boolean release(MoneyLock lock, Instant now) {
-        if (!lock.releasable(now)) {
-            // The core takes the caller's word, so a lock without a recorded proof is never released.
-            tx.inTransaction(() -> {
-                store.audit(new MoneyLockAudit(lock.tenantId(), lock.lockId(), Action.RELEASE_REFUSED_NO_PROOF, MoneyLockAudit.SYSTEM,
+    private boolean release(MoneyLock claimed) {
+        Instant now = clock.instant();
+        // Under a row lock, confirm the lock is still due and unlocking, and audit the proof relied on before the core is asked. A cancel
+        // that committed first leaves nothing to release; once the wait is due by the database clock no cancel can succeed.
+        Optional<MoneyLock> due = tx.inTransaction(() -> {
+            Optional<MoneyLock> current = store.lockDueForRelease(claimed.tenantId(), claimed.lockId());
+            if (current.isEmpty()) {
+                return Optional.<MoneyLock>empty();
+            }
+            MoneyLock l = current.get();
+            if (!l.releasableWhenDue()) {
+                // The core takes the caller's word, so a lock without a recorded proof is never released.
+                store.audit(new MoneyLockAudit(l.tenantId(), l.lockId(), Action.RELEASE_REFUSED_NO_PROOF, MoneyLockAudit.SYSTEM,
                         null, null, "no recorded step-up proof; the core was not asked", now));
-                return null;
-            });
+                return Optional.<MoneyLock>empty();
+            }
+            store.auditOnce(new MoneyLockAudit(l.tenantId(), l.lockId(), Action.RELEASE_AUTHORISED, MoneyLockAudit.SYSTEM,
+                    l.unlockAuthRef(), l.unlockAuthMethod(), "wait elapsed at " + l.unlockAt() + "; restriction " + RESTRICTION, now));
+            return current;
+        });
+        if (due.isEmpty()) {
             return false;
         }
-        // The proof relied on is audited before the core is asked.
-        tx.inTransaction(() -> {
-            store.audit(new MoneyLockAudit(lock.tenantId(), lock.lockId(), Action.RELEASE_AUTHORISED, MoneyLockAudit.SYSTEM,
-                    lock.unlockAuthRef(), lock.unlockAuthMethod(), "wait elapsed at " + lock.unlockAt() + "; restriction " + RESTRICTION,
-                    now));
-            return null;
-        });
+        MoneyLock lock = due.get();
         boolean released = liens.release(lock.tenantId(), lock.coreLienId(), RESTRICTION);
         String by = released ? "WAIT_ELAPSED" : "CORE";
         Instant at = clock.instant();
@@ -260,6 +272,52 @@ public class MoneyLockService implements MoneyLockUseCase {
                     MoneyLockAudit.SYSTEM, lock.unlockAuthRef(), lock.unlockAuthMethod(),
                     released ? "core released the lien" : "the lien had already lapsed at the core", at));
             events.released(freed, by, null);
+            return true;
+        });
+    }
+
+    @Override
+    public int reconcilePlacing(int batch) {
+        if (!policy.enabled()) {
+            return 0;
+        }
+        int done = 0;
+        for (MoneyLock stuck : tx.inTransaction(() -> store.claimStalePlacing(policy.placingStaleAfter(), policy.releaseLease(), batch))) {
+            try {
+                if (settlePlacing(stuck)) {
+                    done++;
+                }
+            } catch (CoreAccounts.CoreUnavailable e) {
+                LOG.warn("money lock {} still PLACING: core unavailable ({})", stuck.lockId(), e.getMessage());
+            } catch (RuntimeException e) {
+                LOG.warn("money lock {} could not be settled yet: {}", stuck.lockId(), e.getMessage());
+            }
+        }
+        return done;
+    }
+
+    /** Asks the core, in the lock's own tenant, whether it holds the lien for this lock, and either adopts it or drops the row. */
+    private boolean settlePlacing(MoneyLock stuck) {
+        Optional<CoreLiens.Lien> lien = liens.list(stuck.tenantId(), stuck.accountId()).stream()
+                .filter(l -> stuck.lockId().equals(l.reference())).findFirst();
+        Instant now = clock.instant();
+        if (lien.isPresent() && lien.get().active()) {
+            return tx.inTransaction(() -> {
+                MoneyLock locked = stuck.locked(lien.get().lienId());
+                if (!store.update(locked, Status.PLACING)) {
+                    return false;
+                }
+                store.audit(new MoneyLockAudit(stuck.tenantId(), stuck.lockId(), Action.PLACING_ADOPTED, MoneyLockAudit.SYSTEM, null,
+                        null, "the core holds lien " + lien.get().lienId(), now));
+                events.locked(locked, null);
+                return true;
+            });
+        }
+        // No live lien at the core: nothing is held, so the stuck row is dropped and the account is free again.
+        return tx.inTransaction(() -> {
+            store.deletePlacing(stuck.tenantId(), stuck.lockId());
+            store.audit(new MoneyLockAudit(stuck.tenantId(), stuck.lockId(), Action.PLACING_ABANDONED, MoneyLockAudit.SYSTEM, null,
+                    null, lien.isPresent() ? "the core's lien is " + lien.get().status() : "the core holds no lien for this lock", now));
             return true;
         });
     }

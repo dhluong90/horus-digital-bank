@@ -48,3 +48,7 @@ END $$;
 
 CREATE TRIGGER pay_money_lock_audit_no_change BEFORE UPDATE OR DELETE ON pay_money_lock_audit
     FOR EACH ROW EXECUTE FUNCTION pay_money_lock_audit_immutable();
+
+-- TRUNCATE skips row triggers, so it is blocked by a statement trigger of its own.
+CREATE TRIGGER pay_money_lock_audit_no_truncate BEFORE TRUNCATE ON pay_money_lock_audit
+    FOR EACH STATEMENT EXECUTE FUNCTION pay_money_lock_audit_immutable();

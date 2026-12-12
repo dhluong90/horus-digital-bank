@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.port.out;
 
 import com.horus.bap.payments.domain.model.MoneyLock;
 import com.horus.bap.payments.domain.model.MoneyLockAudit;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -31,9 +32,32 @@ public interface MoneyLockStore {
 
     void audit(MoneyLockAudit row);
 
+    /** Writes the row unless the lock already has a row with the same action; a retry then adds no duplicate. @return true when written */
+    boolean auditOnce(MoneyLockAudit row);
+
     /**
-     * Locks that are {@code UNLOCKING} with {@code unlockAt <= now} and not claimed by another replica, claimed for {@code leaseUntil}.
-     * Rows of every tenant come back, each with its own tenant id; the caller acts on each in its own tenant.
+     * Cancels an unlock only while the wait has not elapsed by the <b>database</b> clock, so replicas with different clocks agree on
+     * the boundary. Writes {@code kept} when the stored status is {@code UNLOCKING} and {@code unlockAt} is still ahead.
+     *
+     * @return false when the wait elapsed or another call changed the lock first
      */
-    List<MoneyLock> claimDue(Instant now, Instant leaseUntil, int limit);
+    boolean cancelUnlockBeforeDue(MoneyLock kept);
+
+    /**
+     * Locks that are {@code UNLOCKING} with {@code unlockAt} reached by the database clock and not claimed by another replica, claimed
+     * for {@code lease}. Rows of every tenant come back, each with its own tenant id; the caller acts on each in its own tenant.
+     */
+    List<MoneyLock> claimDue(Duration lease, int limit);
+
+    /**
+     * Locks the row ({@code SELECT ... FOR UPDATE}) and returns it only while it is still {@code UNLOCKING} and its wait has elapsed by
+     * the database clock. Empty when a cancel or another release got there first. Call inside the transaction that audits the release.
+     */
+    Optional<MoneyLock> lockDueForRelease(String tenantId, String lockId);
+
+    /**
+     * {@code PLACING} locks older than {@code age} by the database clock and not claimed by another replica, claimed for {@code lease}.
+     * Rows of every tenant come back, each with its own tenant id.
+     */
+    List<MoneyLock> claimStalePlacing(Duration age, Duration lease, int limit);
 }

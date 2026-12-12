@@ -60,6 +60,7 @@ payments:
     release-interval: ${PAYMENTS_MONEY_LOCK_RELEASE_INTERVAL:PT10S}
     release-batch: ${PAYMENTS_MONEY_LOCK_RELEASE_BATCH:20}
     release-lease: ${PAYMENTS_MONEY_LOCK_RELEASE_LEASE:PT2M}
+    placing-stale-after: ${PAYMENTS_MONEY_LOCK_PLACING_STALE_AFTER:PT5M}
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
   proxy-lookup:
     # How long a proxy or QR lookup stays usable; at most PT24H (contract cap).

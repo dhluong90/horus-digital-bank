@@ -53,6 +53,9 @@ class MoneyLockServiceTest {
         final Map<String, String> placedKeys = new LinkedHashMap<>();
         int placeCalls;
         boolean down;
+        boolean failRelease;
+        boolean listDown;
+        boolean loseAnswer;
 
         long available(String tenant, String account) {
             long locked = liens.values().stream().filter(l -> l.active() && lienOwner.get(l.lienId()).equals(tenant + "/" + account))
@@ -77,12 +80,18 @@ class MoneyLockServiceTest {
             restriction.put(id, releaseRestriction);
             lienOwner.put(id, tenantId + "/" + accountId);
             placedKeys.put(key, id);
+            if (loseAnswer) {
+                throw new CoreUnavailable("timeout", null);
+            }
             return new Placed(id);
         }
 
         @Override
         public boolean release(String tenantId, String lienId, String satisfiedRestriction) {
             releaseCalls.add(lienId + ":" + satisfiedRestriction);
+            if (failRelease) {
+                throw new CoreUnavailable("down", null);
+            }
             if (!restriction.get(lienId).equals(satisfiedRestriction)) {
                 throw new CoreUnavailable("CORE_LIEN_RESTRICTION_NOT_MET", null);
             }
@@ -93,6 +102,9 @@ class MoneyLockServiceTest {
 
         @Override
         public List<Lien> list(String tenantId, String accountId) {
+            if (listDown) {
+                throw new CoreUnavailable("down", null);
+            }
             return liens.values().stream().filter(l -> lienOwner.get(l.lienId()).equals(tenantId + "/" + accountId)).toList();
         }
 
@@ -133,6 +145,10 @@ class MoneyLockServiceTest {
         final Map<String, MoneyLock> rows = new LinkedHashMap<>();
         final List<MoneyLockAudit> audit = new ArrayList<>();
         final List<String> usedRefs = new ArrayList<>();
+        /** The database clock; replicas share it, while each replica's own clock may differ. */
+        Supplier<Instant> db = () -> T0;
+        /** Runs between the claim and the re-check, where another replica may act. */
+        Runnable afterClaim = () -> { };
 
         @Override
         public boolean insert(MoneyLock l) {
@@ -185,8 +201,42 @@ class MoneyLockServiceTest {
         }
 
         @Override
-        public List<MoneyLock> claimDue(Instant now, Instant leaseUntil, int limit) {
-            return rows.values().stream().filter(l -> l.status() == Status.UNLOCKING && !l.unlockAt().isAfter(now)).limit(limit).toList();
+        public boolean auditOnce(MoneyLockAudit row) {
+            if (audit.stream().anyMatch(a -> a.lockId().equals(row.lockId()) && a.action() == row.action())) {
+                return false;
+            }
+            audit.add(row);
+            return true;
+        }
+
+        @Override
+        public boolean cancelUnlockBeforeDue(MoneyLock kept) {
+            MoneyLock cur = rows.get(kept.tenantId() + "/" + kept.lockId());
+            if (cur == null || cur.status() != Status.UNLOCKING || !db.get().isBefore(cur.unlockAt())) {
+                return false;
+            }
+            rows.put(kept.tenantId() + "/" + kept.lockId(), kept);
+            return true;
+        }
+
+        @Override
+        public List<MoneyLock> claimDue(Duration lease, int limit) {
+            List<MoneyLock> due = rows.values().stream().filter(l -> l.status() == Status.UNLOCKING && !l.unlockAt().isAfter(db.get()))
+                    .limit(limit).toList();
+            afterClaim.run();
+            return due;
+        }
+
+        @Override
+        public Optional<MoneyLock> lockDueForRelease(String tenantId, String lockId) {
+            return Optional.ofNullable(rows.get(tenantId + "/" + lockId))
+                    .filter(l -> l.status() == Status.UNLOCKING && !l.unlockAt().isAfter(db.get()));
+        }
+
+        @Override
+        public List<MoneyLock> claimStalePlacing(Duration age, Duration lease, int limit) {
+            return rows.values().stream().filter(l -> l.status() == Status.PLACING && l.lockedAt().isBefore(db.get().minus(age)))
+                    .limit(limit).toList();
         }
 
         List<Action> actions(String lockId) {
@@ -262,11 +312,12 @@ class MoneyLockServiceTest {
             return stepUpAnswer;
         };
         return new MoneyLockService(store, core, core, iam, events, tx, clock,
-                new MoneyLockPolicy(enabled, Duration.ofHours(48), "MONEY_LOCK_UNLOCK", Duration.ofMinutes(2)));
+                new MoneyLockPolicy(enabled, Duration.ofHours(48), "MONEY_LOCK_UNLOCK", Duration.ofMinutes(2), Duration.ofMinutes(5)));
     }
 
     @BeforeEach
     void setUp() {
+        store.db = clock::instant;
         core.balance.put("bank-a/" + ACC, 600_000L);
         service = newService(true);
     }
@@ -423,6 +474,103 @@ class MoneyLockServiceTest {
         clock.now = T0.plus(Duration.ofHours(48));
         assertThatThrownBy(() -> service.cancelUnlock("bank-a", "C-1001", locked.lockId(), "corr"))
                 .isInstanceOfSatisfying(ProblemException.class, e -> assertThat(e.code()).isEqualTo("MONEY_LOCK_STATE_CONFLICT"));
+    }
+
+    @Test
+    void aCancelThatLandsBetweenTheClaimAndTheCoreCallMeansNoRelease() {
+        MoneyLock locked = lock5000();
+        service.requestUnlock("bank-a", "C-1001", "key-2", locked.lockId(), "sut_x", "corr");
+        // Replica B's clock lags by two seconds: it still sees the wait running, while the database says it is due.
+        clock.now = T0.plus(Duration.ofHours(48)).minusSeconds(2);
+        store.db = () -> T0.plus(Duration.ofHours(48));
+        // Another replica cancels after this one claimed the row. The cancel committed first, so the re-check finds nothing to release.
+        store.afterClaim = () -> {
+            store.afterClaim = () -> { };
+            store.db = () -> T0.plus(Duration.ofHours(48)).minusSeconds(3);
+            service.cancelUnlock("bank-a", "C-1001", locked.lockId(), "corr");
+            store.db = () -> T0.plus(Duration.ofHours(48));
+        };
+        assertThat(service.releaseDue(10)).isZero();
+        assertThat(core.releaseCalls).isEmpty();
+        assertThat(store.rows.get("bank-a/" + locked.lockId()).status()).isEqualTo(Status.LOCKED);
+        assertThat(store.actions(locked.lockId())).containsExactly(Action.LOCKED, Action.UNLOCK_REQUESTED, Action.UNLOCK_CANCELLED);
+        assertThat(core.available("bank-a", ACC)).isEqualTo(100_000);
+    }
+
+    @Test
+    void aCancelAtTheBoundaryIsRefusedOnTheDatabaseClockEvenWhenThisReplicaLags() {
+        MoneyLock locked = lock5000();
+        service.requestUnlock("bank-a", "C-1001", "key-2", locked.lockId(), "sut_x", "corr");
+        clock.now = T0.plus(Duration.ofHours(48)).minusSeconds(1); // this replica thinks the wait still runs
+        store.db = () -> T0.plus(Duration.ofHours(48));            // the database says it elapsed
+        assertThatThrownBy(() -> service.cancelUnlock("bank-a", "C-1001", locked.lockId(), "corr"))
+                .isInstanceOfSatisfying(ProblemException.class, e -> assertThat(e.code()).isEqualTo("MONEY_LOCK_STATE_CONFLICT"));
+        assertThat(service.releaseDue(10)).isEqualTo(1);
+        assertThat(core.releaseCalls).containsExactly("LIN-1:STEP_UP");
+    }
+
+    @Test
+    void aRetryAfterAFailedCoreReleaseAuditsTheAuthorisationOnce() {
+        MoneyLock locked = lock5000();
+        service.requestUnlock("bank-a", "C-1001", "key-2", locked.lockId(), "sut_x", "corr");
+        clock.now = T0.plus(Duration.ofHours(48));
+        core.failRelease = true;
+        assertThat(service.releaseDue(10)).isZero();
+        assertThat(service.releaseDue(10)).isZero();
+        core.failRelease = false;
+        assertThat(service.releaseDue(10)).isEqualTo(1);
+        assertThat(store.actions(locked.lockId()).stream().filter(a -> a == Action.RELEASE_AUTHORISED)).hasSize(1);
+    }
+
+    @Test
+    void aLockStuckPlacingIsAdoptedWhenTheCoreHoldsItsLien() {
+        MoneyLock stuck = placeThenLoseTheAnswer();
+        clock.now = T0.plus(Duration.ofMinutes(6));
+        assertThat(service.reconcilePlacing(10)).isEqualTo(1);
+        assertThat(store.rows.get("bank-a/" + stuck.lockId()).status()).isEqualTo(Status.LOCKED);
+        assertThat(store.rows.get("bank-a/" + stuck.lockId()).coreLienId()).isEqualTo("LIN-1");
+        assertThat(store.actions(stuck.lockId())).containsExactly(Action.PLACING_ADOPTED);
+        assertThat(service.list("bank-a", "C-1001", "corr")).hasSize(1);
+    }
+
+    @Test
+    void aLockStuckPlacingIsDroppedWhenTheCoreHoldsNoLienAndNothingIsHidden() {
+        core.down = true;
+        assertThatThrownBy(this::lock5000).isInstanceOf(ProblemException.class);
+        core.down = false;
+        clock.now = T0.plus(Duration.ofMinutes(6));
+        assertThat(service.reconcilePlacing(10)).isEqualTo(1);
+        assertThat(store.rows).isEmpty();
+        assertThat(core.available("bank-a", ACC)).isEqualTo(600_000);
+        assertThat(store.audit).extracting(MoneyLockAudit::action).containsExactly(Action.PLACING_ABANDONED);
+        assertThat(lock5000().status()).isEqualTo(Status.LOCKED); // the account is free again
+    }
+
+    @Test
+    void aRecentPlacingRowIsLeftAloneAndAnUnreachableCoreKeepsTheRow() {
+        core.down = true;
+        assertThatThrownBy(this::lock5000).isInstanceOf(ProblemException.class);
+        clock.now = T0.plus(Duration.ofMinutes(4));
+        assertThat(service.reconcilePlacing(10)).isZero();
+        clock.now = T0.plus(Duration.ofMinutes(6));
+        core.listDown = true;
+        assertThat(service.reconcilePlacing(10)).isZero();
+        assertThat(store.rows).hasSize(1);
+    }
+
+    @Test
+    void anAccountIdLongerThanTheContractLimitIsRefusedBeforeAnyCoreCall() {
+        assertThatThrownBy(() -> service.lock("bank-a", "C-1001", "key-9", "x".repeat(35), sgd(1_000), "corr"))
+                .isInstanceOfSatisfying(ProblemException.class, e -> assertThat(e.code()).isEqualTo("VALIDATION_FAILED"));
+        assertThat(core.placeCalls).isZero();
+    }
+
+    /** The core placed the lien but the answer was lost: the row stays PLACING and the lien is live at the core. */
+    private MoneyLock placeThenLoseTheAnswer() {
+        core.loseAnswer = true;
+        assertThatThrownBy(this::lock5000).isInstanceOf(ProblemException.class);
+        core.loseAnswer = false;
+        return store.rows.values().iterator().next();
     }
 
     @Test

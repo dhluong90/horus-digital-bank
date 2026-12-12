@@ -12,7 +12,7 @@ public record MoneyLockAudit(String tenantId, String lockId, Action action, Stri
 
     public enum Action {
         LOCKED, LOCK_REFUSED, UNLOCK_REQUESTED, UNLOCK_CANCELLED, RELEASE_AUTHORISED, RELEASE_REFUSED_NO_PROOF, RELEASED,
-        RELEASED_BY_CORE
+        RELEASED_BY_CORE, PLACING_ADOPTED, PLACING_ABANDONED
     }
 
     public static final String SYSTEM = "SYSTEM";

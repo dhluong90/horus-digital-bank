@@ -8,6 +8,7 @@ import com.horus.bap.payments.domain.model.MoneyLockAudit;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -88,16 +89,60 @@ public class JdbcMoneyLockStore implements MoneyLockStore {
     }
 
     @Override
-    public List<MoneyLock> claimDue(Instant now, Instant leaseUntil, int limit) {
+    public boolean auditOnce(MoneyLockAudit a) {
+        return jdbc.sql("""
+                INSERT INTO pay_money_lock_audit (tenant_id, lock_id, action, actor, authorisation_ref, auth_method, detail, at)
+                SELECT :t, :id, :action, :actor, :ref, :method, :detail, :at
+                WHERE NOT EXISTS (SELECT 1 FROM pay_money_lock_audit WHERE tenant_id = :t AND lock_id = :id AND action = :action)""")
+                .param("t", a.tenantId()).param("id", a.lockId()).param("action", a.action().name()).param("actor", a.actor())
+                .param("ref", a.authorisationRef()).param("method", a.authMethod()).param("detail", a.detail()).param("at", ts(a.at()))
+                .update() == 1;
+    }
+
+    @Override
+    public boolean cancelUnlockBeforeDue(MoneyLock l) {
+        return jdbc.sql("""
+                UPDATE pay_money_lock SET status = :s, core_lien_id = :lien, unlock_requested_at = NULL, unlock_at = NULL,
+                    unlock_auth_ref = NULL, unlock_auth_method = NULL, released_at = NULL, claim_until = NULL
+                WHERE tenant_id = :t AND lock_id = :id AND status = 'UNLOCKING' AND unlock_at > now()""")
+                .param("s", l.status().name()).param("lien", l.coreLienId()).param("t", l.tenantId()).param("id", l.lockId())
+                .update() == 1;
+    }
+
+    @Override
+    public List<MoneyLock> claimDue(Duration lease, int limit) {
         return jdbc.sql("""
                 WITH due AS (
                     SELECT tenant_id, lock_id FROM pay_money_lock
-                    WHERE status = 'UNLOCKING' AND unlock_at <= :now AND (claim_until IS NULL OR claim_until < :now)
+                    WHERE status = 'UNLOCKING' AND unlock_at <= now() AND (claim_until IS NULL OR claim_until < now())
                     ORDER BY unlock_at LIMIT :limit FOR UPDATE SKIP LOCKED)
-                UPDATE pay_money_lock l SET claim_until = :lease FROM due
+                UPDATE pay_money_lock l SET claim_until = now() + make_interval(secs => :secs) FROM due
                 WHERE l.tenant_id = due.tenant_id AND l.lock_id = due.lock_id
                 RETURNING l.*""")
-                .param("now", ts(now)).param("lease", ts(leaseUntil)).param("limit", limit).query(JdbcMoneyLockStore::map).list();
+                .param("secs", lease.toMillis() / 1000.0).param("limit", limit).query(JdbcMoneyLockStore::map).list();
+    }
+
+    @Override
+    public Optional<MoneyLock> lockDueForRelease(String tenantId, String lockId) {
+        return jdbc.sql("""
+                SELECT * FROM pay_money_lock
+                WHERE tenant_id = :t AND lock_id = :id AND status = 'UNLOCKING' AND unlock_at <= now() FOR UPDATE""")
+                .param("t", tenantId).param("id", lockId).query(JdbcMoneyLockStore::map).optional();
+    }
+
+    @Override
+    public List<MoneyLock> claimStalePlacing(Duration age, Duration lease, int limit) {
+        return jdbc.sql("""
+                WITH stale AS (
+                    SELECT tenant_id, lock_id FROM pay_money_lock
+                    WHERE status = 'PLACING' AND locked_at < now() - make_interval(secs => :age)
+                      AND (claim_until IS NULL OR claim_until < now())
+                    ORDER BY locked_at LIMIT :limit FOR UPDATE SKIP LOCKED)
+                UPDATE pay_money_lock l SET claim_until = now() + make_interval(secs => :secs) FROM stale
+                WHERE l.tenant_id = stale.tenant_id AND l.lock_id = stale.lock_id
+                RETURNING l.*""")
+                .param("age", age.toMillis() / 1000.0).param("secs", lease.toMillis() / 1000.0).param("limit", limit)
+                .query(JdbcMoneyLockStore::map).list();
     }
 
     private static Timestamp ts(Instant i) {

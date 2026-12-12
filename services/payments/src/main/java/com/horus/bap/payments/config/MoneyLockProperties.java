@@ -19,6 +19,7 @@ import org.springframework.validation.annotation.Validated;
  * @param releaseInterval how often the release job looks for locks whose wait has elapsed
  * @param releaseBatch    most locks one run claims
  * @param releaseLease    how long one replica owns a lock it claimed before another replica may claim it
+ * @param placingStaleAfter how long a lock may stay PLACING (the core did not answer) before the sweeper looks for its lien at the core
  */
 @Validated
 @ConfigurationProperties("payments.money-lock")
@@ -27,7 +28,8 @@ public record MoneyLockProperties(@DefaultValue("false") boolean enabled,
                                   @NotBlank @DefaultValue("MONEY_LOCK_UNLOCK") String unlockAction,
                                   @NotNull @DefaultValue("PT10S") Duration releaseInterval,
                                   @Min(1) @Max(500) @DefaultValue("20") int releaseBatch,
-                                  @NotNull @DefaultValue("PT2M") Duration releaseLease) {
+                                  @NotNull @DefaultValue("PT2M") Duration releaseLease,
+                                  @NotNull @DefaultValue("PT5M") Duration placingStaleAfter) {
 
     public MoneyLockProperties {
         if (unlockWait.isNegative() || unlockWait.isZero()) {

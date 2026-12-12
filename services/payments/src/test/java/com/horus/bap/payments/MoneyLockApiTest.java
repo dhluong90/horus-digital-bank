@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -94,7 +95,9 @@ class MoneyLockApiTest {
 
     @BeforeEach
     void clean() {
+        jdbc.sql("ALTER TABLE pay_money_lock_audit DISABLE TRIGGER pay_money_lock_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_money_lock, pay_money_lock_audit, pay_idempotency, pay_outbox, pay_step_up_use").update();
+        jdbc.sql("ALTER TABLE pay_money_lock_audit ENABLE TRIGGER pay_money_lock_audit_no_truncate").update();
         reset(iam, liens, core);
         when(core.facts("bank-a", ACC)).thenReturn(Optional.of(new AccountFacts(ACC, "C-1001", "SAVINGS", "SGD", "ACTIVE", List.of())));
         when(core.balance("bank-a", ACC)).thenReturn(Optional.of(new AccountBalance(ACC, "C-1001", "SAVINGS", "SGD",
@@ -182,6 +185,7 @@ class MoneyLockApiTest {
         lockId("k-1");
         assertThatThrownBy(() -> jdbc.sql("UPDATE pay_money_lock_audit SET detail = 'x'").update()).hasMessageContaining("append-only");
         assertThatThrownBy(() -> jdbc.sql("DELETE FROM pay_money_lock_audit").update()).hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbc.sql("TRUNCATE pay_money_lock_audit").update()).hasMessageContaining("append-only");
     }
 
     @Test
@@ -194,5 +198,68 @@ class MoneyLockApiTest {
         assertThat(jdbc.sql("SELECT status FROM pay_money_lock").query(String.class).single()).isEqualTo("RELEASED");
         assertThat(jdbc.sql("SELECT string_agg(action, ',' ORDER BY audit_id) FROM pay_money_lock_audit").query(String.class).single())
                 .isEqualTo("LOCKED,UNLOCK_REQUESTED,RELEASE_AUTHORISED,RELEASED");
+    }
+
+    @Test
+    void aCancelAfterTheDatabaseClockPassedUnlockAtIsRefusedAndTheReleaseStillRuns() throws Exception {
+        String id = lockId("k-1");
+        unlock("bank-a", id, "k-2").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_money_lock SET unlock_at = now() - interval '1 second'").update();
+        mvc.perform(post("/api/v1/money-locks/" + id + ":cancel-unlock").with(bffFor("bank-a", "C-1001"))
+                .header("Idempotency-Key", "k-3").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.sql("SELECT status FROM pay_money_lock").query(String.class).single()).isEqualTo("UNLOCKING");
+        when(liens.release("bank-a", "LIN-000001", "STEP_UP")).thenReturn(true);
+        assertThat(service.releaseDue(10)).isEqualTo(1);
+    }
+
+    @Test
+    void aRowCancelledAfterTheClaimIsNotReleased() throws Exception {
+        String id = lockId("k-1");
+        unlock("bank-a", id, "k-2").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_money_lock SET unlock_at = now() + interval '2 seconds'").update();
+        mvc.perform(post("/api/v1/money-locks/" + id + ":cancel-unlock").with(bffFor("bank-a", "C-1001"))
+                .header("Idempotency-Key", "k-3").contentType(MediaType.APPLICATION_JSON)).andExpect(status().isOk());
+        assertThat(service.releaseDue(10)).isZero();
+        verify(liens, never()).release(anyString(), anyString(), anyString());
+        assertThat(jdbc.sql("SELECT status FROM pay_money_lock").query(String.class).single()).isEqualTo("LOCKED");
+    }
+
+    @Test
+    void aRetryAfterAFailedCoreReleaseWritesOneAuthorisationRow() throws Exception {
+        String id = lockId("k-1");
+        unlock("bank-a", id, "k-2").andExpect(status().isOk());
+        jdbc.sql("UPDATE pay_money_lock SET unlock_at = now() - interval '1 minute'").update();
+        when(liens.release("bank-a", "LIN-000001", "STEP_UP")).thenThrow(new CoreAccounts.CoreUnavailable("down", null)).thenReturn(true);
+        assertThat(service.releaseDue(10)).isZero();
+        jdbc.sql("UPDATE pay_money_lock SET claim_until = NULL").update();
+        assertThat(service.releaseDue(10)).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_money_lock_audit WHERE action = 'RELEASE_AUTHORISED'").query(Integer.class).single())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void theSweeperAdoptsAStuckPlacingRowWhoseLienTheCoreHoldsAndDropsOneItDoesNot() throws Exception {
+        jdbc.sql("""
+                INSERT INTO pay_money_lock (tenant_id, lock_id, party_id, account_id, currency, amount_minor, status, locked_at)
+                VALUES ('bank-a', 'lck_stuck1', 'C-1001', :acc, 'SGD', 500000, 'PLACING', now() - interval '10 minutes')""")
+                .param("acc", ACC).update();
+        when(liens.list("bank-a", ACC)).thenReturn(List.of(new CoreLiens.Lien("LIN-000009", "lck_stuck1",
+                Money.ofMinor("SGD", 500_000), "ACTIVE")));
+        assertThat(service.reconcilePlacing(10)).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT status || ':' || core_lien_id FROM pay_money_lock").query(String.class).single())
+                .isEqualTo("LOCKED:LIN-000009");
+
+        jdbc.sql("DELETE FROM pay_money_lock").update();
+        jdbc.sql("""
+                INSERT INTO pay_money_lock (tenant_id, lock_id, party_id, account_id, currency, amount_minor, status, locked_at)
+                VALUES ('bank-a', 'lck_stuck2', 'C-1001', :acc, 'SGD', 500000, 'PLACING', now() - interval '10 minutes'),
+                       ('bank-a', 'lck_fresh', 'C-1002', '100-200002-1', 'SGD', 100, 'PLACING', now())""")
+                .param("acc", ACC).update();
+        when(liens.list("bank-a", ACC)).thenReturn(List.of());
+        assertThat(service.reconcilePlacing(10)).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT string_agg(lock_id, ',') FROM pay_money_lock").query(String.class).single()).isEqualTo("lck_fresh");
+        assertThat(jdbc.sql("SELECT string_agg(action, ',' ORDER BY audit_id) FROM pay_money_lock_audit").query(String.class).single())
+                .isEqualTo("PLACING_ADOPTED,PLACING_ABANDONED");
     }
 }

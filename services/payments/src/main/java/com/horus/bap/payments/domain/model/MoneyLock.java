@@ -78,8 +78,13 @@ public record MoneyLock(String tenantId, String lockId, String partyId, String a
     }
 
     /** True when the core may be asked to release: proof recorded and the wait elapsed. */
+    /** The proof and the lien are recorded; whether the wait has elapsed is decided by the store, on the database clock. */
+    public boolean releasableWhenDue() {
+        return status == Status.UNLOCKING && hasStepUpProof() && coreLienId != null;
+    }
+
     public boolean releasable(Instant now) {
-        return status == Status.UNLOCKING && hasStepUpProof() && coreLienId != null && !now.isBefore(unlockAt);
+        return releasableWhenDue() && !now.isBefore(unlockAt);
     }
 
     public MoneyLock released(Instant now) {
