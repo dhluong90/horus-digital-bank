@@ -1,6 +1,8 @@
 package com.horus.bap.paymentprocess;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -69,7 +71,15 @@ class TokenSeparationTest {
         }
     }
 
+    static final String START_BODY = "{\"paymentType\":\"INTERNAL_TRANSFER\",\"debtorAccountId\":\"100-200001-1\","
+            + "\"creditorAccountId\":\"100-200002-9\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":20000}}";
+
     @Autowired MockMvc mvc;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient jdbc;
+
+    int refusals(String reason) {
+        return jdbc.sql("SELECT count(*) FROM prc_start_token_refusal WHERE reason = :r").param("r", reason).query(Integer.class).single();
+    }
 
     static KeyPair keys() {
         try {
@@ -93,6 +103,27 @@ class TokenSeparationTest {
     /** What Keycloak issues to Alice through the customer-bff client: BFF audiences, customer scopes. */
     static String aliceCustomerToken() throws Exception {
         return token("customer-bff", List.of("customer-bff", "payments-bff"), "openid payments:write payments:read accounts:read");
+    }
+
+    /** What Keycloak issues for a token exchange of Satish's token: his customer id and tenant, azp payments-bff-svc, 60 seconds. */
+    static String exchangedToken(String jti, long lifetimeSeconds, String scope) throws Exception {
+        Instant now = Instant.now();
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().jwtID(jti).subject("u-satish").audience("payment-process").claim("azp", "payments-bff-svc")
+                .claim("scope", scope).claim("tenant_id", "bank-a").claim("customer_id", "C-1001").issueTime(Date.from(now))
+                .expirationTime(Date.from(now.plusSeconds(lifetimeSeconds))).build();
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).build(), claims);
+        jwt.sign(new RSASSASigner((RSAPrivateKey) KEYS.getPrivate()));
+        return "Bearer " + jwt.serialize();
+    }
+
+    /** What the BFF's own client-credentials call returns when it asks for the optional scope: no customer, no jti guarantee. */
+    static String serviceTokenAskingForStartScope() throws Exception {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().jwtID("jti-svc").subject("service-account-payments-bff-svc").audience("payment-process")
+                .claim("azp", "payments-bff-svc").claim("scope", "svc:payment.start svc:payment.read svc:on-behalf").claim("tenant_id", "bank-a")
+                .issueTime(new Date()).expirationTime(Date.from(Instant.now().plusSeconds(60))).build();
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).build(), claims);
+        jwt.sign(new RSASSASigner((RSAPrivateKey) KEYS.getPrivate()));
+        return "Bearer " + jwt.serialize();
     }
 
     static String bffServiceToken() throws Exception {
@@ -135,6 +166,50 @@ class TokenSeparationTest {
                         .contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
                         .value("TENANT_FORBIDDEN"));
+    }
+
+    @Test
+    void aServiceTokenThatAsksForTheOptionalStartScopeCannotStartAPaymentForAnyoneInAHeader() throws Exception {
+        mvc.perform(post("/process/v1/payments").header("Authorization", serviceTokenAskingForStartScope()).header("Idempotency-Key", "k-svc")
+                        .header("X-Tenant-Id", "bank-a").header("X-Customer-Id", "C-1001")
+                        .contentType(MediaType.APPLICATION_JSON).content(START_BODY))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("TOKEN_NOT_ALLOWED"));
+        assertThat(refusals("NOT_A_CUSTOMER_TOKEN")).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void aHeaderNamingAnotherCustomerIsRefusedAndTheTokenIsNotMarkedUsed() throws Exception {
+        String token = exchangedToken("jti-mismatch", 60, "svc:payment.start");
+        mvc.perform(post("/process/v1/payments").header("Authorization", token).header("Idempotency-Key", "k-mm").header("X-Customer-Id", "C-1002")
+                        .contentType(MediaType.APPLICATION_JSON).content(START_BODY))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CALLER_MISMATCH"));
+        assertThat(jdbc.sql("SELECT count(*) FROM prc_start_token_jti WHERE jti = 'jti-mismatch'").query(Integer.class).single()).isZero();
+        assertThat(refusals("HEADER_DISAGREES_WITH_TOKEN")).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void anExpiredExchangedTokenIsRefused() throws Exception {
+        mvc.perform(post("/process/v1/payments").header("Authorization", exchangedToken("jti-old", -120, "svc:payment.start"))
+                .header("Idempotency-Key", "k-old").contentType(MediaType.APPLICATION_JSON).content(START_BODY)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aTokenLivedLongerThanTheCeilingIsRefused() throws Exception {
+        mvc.perform(post("/process/v1/payments").header("Authorization", exchangedToken("jti-long", 900, "svc:payment.start"))
+                .header("Idempotency-Key", "k-long").contentType(MediaType.APPLICATION_JSON).content(START_BODY))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+    }
+
+    @Test
+    void theSameExchangedTokenCannotStartASecondPaymentWithANewIdempotencyKey() throws Exception {
+        String token = exchangedToken("jti-replay", 60, "svc:payment.start");
+        // The first call passes the token checks (the unknown payment type then answers 422, but the token is already used).
+        mvc.perform(post("/process/v1/payments").header("Authorization", token).header("Idempotency-Key", "k-r1")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnprocessableEntity());
+        mvc.perform(post("/process/v1/payments").header("Authorization", token).header("Idempotency-Key", "k-r2")
+                        .contentType(MediaType.APPLICATION_JSON).content(START_BODY))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+        assertThat(refusals("TOKEN_REPLAYED")).isEqualTo(1);
     }
 
     @Test

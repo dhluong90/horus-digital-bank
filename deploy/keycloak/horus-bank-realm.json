@@ -149,6 +149,16 @@
             "access.token.claim": "true",
             "id.token.claim": "false"
           }
+        },
+        {
+          "name": "aud-payments-bff-svc",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments-bff-svc",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
         }
       ]
     },
@@ -260,7 +270,28 @@
     {
       "name": "svc:payment.start",
       "protocol": "openid-connect",
-      "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
+      "description": "Start a payment (#455). Optional scope of payments-bff-svc: only the token exchange of a customer token requests it; it is not in the service token by default. payment-process refuses a token that holds it without a customer_id.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-process",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-process",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payment.step-up",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#455). Hands the customer's step-up token to a payment waiting for it; header-based until #456.",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
@@ -709,7 +740,7 @@
       "defaultClientScopes": [
         "profile",
         "roles",
-        "svc:payment.start",
+        "svc:payment.step-up",
         "svc:payment.read",
         "svc:payment.creditor.read",
         "svc:customer.read",
@@ -719,7 +750,26 @@
         "svc:on-behalf",
         "svc:iam.write"
       ],
-      "optionalClientScopes": []
+      "optionalClientScopes": [
+        "svc:payment.start",
+        "tenant"
+      ],
+      "attributes": {
+        "standard.token.exchange.enabled": "true",
+        "access.token.lifespan": "60"
+      }
+    },
+    {
+      "clientId": "payment-process",
+      "name": "payment-process (audience of the exchanged token, #455)",
+      "enabled": true,
+      "description": "A resource client with no sign-in of its own. Keycloak needs it so that a token exchange can name payment-process as the audience.",
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "bearerOnly": true
     },
     {
       "clientId": "payment-process-svc",

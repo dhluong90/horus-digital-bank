@@ -111,15 +111,18 @@ class HostSecurityConfiguration {
     }
 
     /**
-     * Scope claims become {@code SCOPE_*} authorities for the endpoint checks. A service token that may start payments (svc:payment.start, held only by payments-bff-svc) also gets
-     * the channel role, which {@code application.yml} maps to engine permissions.
+     * Scope claims become {@code SCOPE_*} authorities for the endpoint checks. A token that may start payments (svc:payment.start)
+     * and names a customer, which is the token the BFF exchanged for the customer's (#455), also gets the channel role, which
+     * {@code application.yml} maps to engine permissions. A service token that asked for the optional scope has no customer and gets no role.
      */
     static JwtAuthenticationConverter scopesAndChannelRole() {
         JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
             Collection<GrantedAuthority> authorities = new ArrayList<>(scopes.convert(jwt));
-            if (authorities.stream().anyMatch(a -> a.getAuthority().equals("SCOPE_svc:payment.start"))) {
+            String customer = jwt.getClaimAsString("customer_id");
+            if (customer != null && !customer.isBlank()
+                    && authorities.stream().anyMatch(a -> a.getAuthority().equals("SCOPE_svc:payment.start"))) {
                 authorities.add(new SimpleGrantedAuthority(CHANNEL_ROLE));
             }
             return authorities;

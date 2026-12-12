@@ -75,7 +75,8 @@ import tools.jackson.databind.ObjectMapper;
     LimitProperties.class,
     OrderEventsProperties.class,
     PaymentTypeProperties.class,
-    StageToggleProperties.class
+    StageToggleProperties.class,
+    StartTokenProperties.class
 })
 class PaymentProcessConfig {
 
@@ -214,6 +215,18 @@ class PaymentProcessConfig {
     StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
                               StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock) {
         return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.StartTokenRegister startTokenRegister(JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStartTokenRegister(jdbc, clock);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.StartTokenPolicy startTokenPolicy(
+            com.horus.bap.paymentprocess.application.port.out.StartTokenRegister register, StartTokenProperties props) {
+        return new com.horus.bap.paymentprocess.application.service.StartTokenPolicy(register,
+                java.util.Set.copyOf(props.allowedAzp()), props.maxLifetime(), props.retentionSkew());
     }
 
     @Bean

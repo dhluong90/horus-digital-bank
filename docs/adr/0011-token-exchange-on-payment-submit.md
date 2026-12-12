@@ -124,3 +124,29 @@ Until the follow-up is done, read calls from both BFFs keep `X-Customer-Id` and 
 - Contract test (Spring Cloud Contract, as in ADR-0006): `payment-process` accepts an exchanged token with the right audience, scope and `azp`, and refuses each of the seven checks above.
 - A unit test that `X-Customer-Id` is ignored or refused on start.
 - `ci-local` passes, and the same flow works on the real stack (`tools/demo-m0.sh` or its successor) against the Keycloak realm import, with a decoded exchanged token showing `aud`, scope, `azp`, `exp - iat` 60.
+
+## Implementation notes (#455)
+
+What the real Keycloak 26.4.7 showed while this was built, and the decisions that follow. They refine the sections above; where they differ, these win.
+
+1. **The audience must be a client.** Keycloak refuses `audience=payment-process` with `Audience not found` unless a client of that id exists. The realm gains a resource client `payment-process` (bearer only, no flows). The existing audience mapper on `svc:payment.start` still puts the audience in the token.
+2. **Customer and tenant need the `tenant` scope.** The exchanged token is built for the requesting client, so the user-attribute mappers of the customer token do not carry over. `payments-bff-svc` holds the `tenant` scope (which maps `customer_id` and `tenant_id` from the user) as an optional scope, and the BFF asks for `svc:payment.start tenant`. The client's hard-coded `tenant_id` mapper gives the same value for the demo tenant; a bank with several tenants removes that mapper so the claim comes from the user.
+3. **Least privilege is only partly in Keycloak.** Keycloak adds the default scopes of the requesting client to the exchanged token, whatever `scope` asks for. The exchanged token therefore also holds `svc:on-behalf`, `svc:payment.read` and the like, but its audience is `payment-process` only, so no other service accepts it. The control is in `payment-process`: the start call reads nothing from those scopes and takes the customer from the claims only. Until #456 an exchanged token (60 seconds) can also be used on the read calls of `payment-process` with the headers; this is part of the header residual risk in [THREAT-MODEL.md](../THREAT-MODEL.md). #456 removes `svc:on-behalf` from the BFF clients and closes it. `access.token.lifespan=60` on the client also shortens the BFF's service token to 60 seconds (it renews 20 seconds early).
+4. **A service token may ask for the optional scope.** `client_credentials` for `payments-bff-svc` with `scope=svc:payment.start` returns a token that holds it. That token has no `customer_id`, so check 5 refuses it with `403 TOKEN_NOT_ALLOWED`, and it gets no engine role, so it cannot start a process through `/api/bpm` either. Tests: `TokenSeparationTest.aServiceTokenThatAsksForTheOptionalStartScopeCannotStartAPaymentForAnyoneInAHeader` and `tools/smoke.sh` step 7.
+5. **Single-use `jti`.** Table `prc_start_token_jti` (primary key tenant and jti, V9). A token is marked used before the payment starts, so a replay is `401 TOKEN_INVALID` under a new `Idempotency-Key` too. A refusal by checks 4 to 7 does not mark it. The mark is kept until the token's expiry plus 60 seconds and removed by the next insert. A retry of the same submit exchanges again, so it has a new `jti` and the idempotency record answers it.
+6. **Refusals are audited.** Table `prc_start_token_refusal` (append-only by trigger) keeps the reason, `azp`, customer id and `jti`, never the token. Settings: `payment-process.start-token.allowed-azp`, `max-lifetime` (120 s) and `retention-skew`.
+7. **Step-up claims do not carry into the exchanged token.** ADR-0010's step-up is a one-time iam token the customer sends in the body of the step-up call, bound to the exact amount and payee. It is not an access-token claim, and the customer token has no `acr`, `amr` or `auth_time` claim for the exchange to copy. The exchanged token states who the customer is and nothing about how strongly they signed in, and the start reads no such claim. Whether a payment needs step-up is decided by the process rules (`pay-step-up`). Test: `StepUpWaitFlowTest.aTokenClaimingAStrongSignInDoesNotSkipTheStepUpOfS1000`.
+8. **The step-up submit gets its own scope.** `POST /process/v1/payments/{id}/step-up` used `svc:payment.start`. That scope is now optional and meant for the exchange only, so the step-up call uses a new default scope `svc:payment.step-up` of `payments-bff-svc`, with the on-behalf headers as before (until #456).
+9. **BFF behaviour.** `payments-bff.token-exchange` holds the audience, the scope, the timeouts (1 s connect, 2 s read) and the `Retry-After` (2 s). No retry, no cache. Refused is `502`, unreachable or slow is `503` with `Retry-After`, in both cases with the generic `SERVICE_UNAVAILABLE` problem. The keycloak error code goes to the log; the subject token and the exchanged token never do.
+
+### State-changing calls that still name the customer in headers (the work of #456)
+
+| Caller to callee | Call | Note |
+|---|---|---|
+| payments-bff to payment-process | `POST /process/v1/payments/{id}/step-up` | scope `svc:payment.step-up` |
+| payments-bff to iam | `POST /api/v1/step-ups`, `POST /api/v1/step-ups/{id}/verify` | scope `svc:iam.write` |
+| payments-bff to payments | `POST /api/v1/proxy-lookups`, `POST /api/v1/proxy-lookups/{id}:confirm`, `POST` and `DELETE /api/v1/proxy-registrations` | |
+| payments-bff to customer | `POST /api/v1/parties/{id}/payees`, `POST .../payees/{id}:rename`, `DELETE .../payees/{id}` | |
+| customer-bff to payments | `POST /api/v1/accounts/balances:query` | a read in effect (POST for the body) |
+
+Calls made by a service with its own token on a customer's behalf after the start (payment-process to payments, customer and iam; payments to customer and iam to consume a step-up; customer to iam) are the design of decision 3 and are not part of #456. Reads from both BFFs are listed in #456.

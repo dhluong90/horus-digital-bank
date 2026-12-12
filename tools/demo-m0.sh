@@ -22,7 +22,8 @@ from="$(echo "$accounts" | jq -r '.data[] | select(.name=="Everyday") | .account
 to="$(echo "$accounts" | jq -r '.data[] | select(.name=="Savings") | .accountId')"
 [[ -n "$from" && -n "$to" ]] || fail "Satish's accounts not found"
 
-# The channel's service client starts payments for Satish; the demo client scripts the simulated hub.
+# The channel's service client reads cases for Satish (headers, until #456); starting a payment takes a token the BFF exchanged for
+# Satish's own (ADR-0011): the process takes the customer from that token and refuses a header that names another. The demo client scripts the simulated hub.
 token() { curl -sS -d grant_type=client_credentials -d "client_id=$1" -d "client_secret=$2" "$kc" | jq -r .access_token; }
 bff="$(token payments-bff-svc "${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}")"
 acl="$(token acl-demo "${ACL_DEMO_CLIENT_SECRET:-horus-acl-demo}")"
@@ -32,8 +33,17 @@ script() { [[ "$(hubcall -o /dev/null -w '%{http_code}' -d "$1" "$hub/hub/v1/sim
 hubstatus() { hubcall "$hub/hub/v1/payment-orders/$1" | jq -r '.hubStatus // "none"'; }
 run="$(date +%s)"
 
+exchanged() { # a fresh, single-use start token for Satish, as the payments BFF gets it from Keycloak (RFC 8693)
+  local sub
+  sub="$(curl -sS -d grant_type=password -d client_id=customer-bff -d "client_secret=${CUSTOMER_BFF_CLIENT_SECRET:-horus-customer-bff-demo}" \
+    -d username=satish -d "password=${DEMO_USER_PASSWORD:-Satish-demo-1}" "$kc" | jq -r .access_token)"
+  curl -sS "$kc" -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange -d client_id=payments-bff-svc \
+    -d "client_secret=${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}" --data-urlencode "subject_token=$sub" \
+    -d subject_token_type=urn:ietf:params:oauth:token-type:access_token -d requested_token_type=urn:ietf:params:oauth:token-type:access_token \
+    -d audience=payment-process --data-urlencode 'scope=svc:payment.start tenant' | jq -r .access_token
+}
 start() { # endToEndId amountMinor -> paymentId
-  curl -sS -H "Authorization: Bearer $bff" -H 'X-Tenant-Id: bank-a' -H 'X-Customer-Id: C-1001' -H 'Content-Type: application/json' \
+  curl -sS -H "Authorization: Bearer $(exchanged)" -H 'Content-Type: application/json' \
     -H "Idempotency-Key: m0-$1" -d "{\"paymentType\":\"INTERNAL_TRANSFER\",\"debtorAccountId\":\"$from\",\"creditorAccountId\":\"$to\",\
 \"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":$2},\"remittanceInformation\":{\"unstructured\":\"M0 demo\"},\"endToEndId\":\"$1\"}" \
     "$process/process/v1/payments" | jq -r .paymentId
