@@ -7,7 +7,8 @@
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
-const SCHEMES = new Set(['ACCOUNT', 'MOBILE', 'NRIC', 'UEN']);
+// Open string like the contract: any upper snake case scheme is accepted (new schemes are minor versions).
+const SCHEME_PATTERN = /^[A-Z][A-Z0-9_]*$/;
 const LIST_SOURCE = 'SEEDED_MULE_LIST';
 
 // Seeded for the M2 demo: a payee on the mule list.
@@ -21,6 +22,8 @@ const SEED_MULES = [
 const SEED_REPORTED = new Set(['ACCOUNT:7777000001', 'MOBILE:+6592220001']);
 // Seeded: account opened days ago.
 const SEED_NEW_ACCOUNTS = new Set(['ACCOUNT:6666000001']);
+// Seeded: a signal code newer than the contract's known values, so consumers prove they cope with it.
+const SEED_NEW_CODE = new Map([['ACCOUNT:3333000001', 'NEW_DEVICE_LINKED']]);
 // Above this many minor units to a payee the bank has not seen before (mock-only scenario value).
 const UNUSUAL_AMOUNT_MINOR = 1_000_000;
 const UNKNOWN_PAYEE_PREFIX = '5555';
@@ -28,7 +31,7 @@ const UNKNOWN_PAYEE_PREFIX = '5555';
 const entryKey = (payee) => `${payee.scheme}:${payee.value}`;
 
 function isValidPayee(p) {
-  return p && typeof p === 'object' && SCHEMES.has(p.scheme)
+  return p && typeof p === 'object' && typeof p.scheme === 'string' && SCHEME_PATTERN.test(p.scheme)
     && typeof p.value === 'string' && p.value.length > 0 && p.value.length <= 64;
 }
 function isValidMoney(m) {
@@ -54,6 +57,7 @@ export function createFraud() {
     if (mules.has(k)) { signals.push('MULE_LISTED'); s = 95; }
     else if (SEED_REPORTED.has(k)) { signals.push('REPORTED_BY_OTHER_BANKS'); s = 60; }
     else if (SEED_NEW_ACCOUNTS.has(k)) { signals.push('RECENTLY_OPENED_ACCOUNT'); s = 35; }
+    if (SEED_NEW_CODE.has(k)) { signals.push(SEED_NEW_CODE.get(k)); s = 45; }
     if (!signals.includes('MULE_LISTED') && payee.value.startsWith(UNKNOWN_PAYEE_PREFIX)
         && amount.amountMinor >= UNUSUAL_AMOUNT_MINOR) {
       signals.push('UNUSUAL_AMOUNT_FOR_PAYEE');

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: fraud adapter API
   version: 0.1.0
-  description: 'The HORUS fraud and mule-list adapter API (`FraudPort` over HTTP, W102b). Implemented by `fraud-mock` for tests and by bank fraud gateways later. Called only by `payment-process` (`pay-scam-signals`, #304) over `/fraud/v1`. Every POST is idempotent on `Idempotency-Key`. **Internal only:** scores, signals and list names are server-side facts. A BFF, the app and every customer-facing path must never relay, log to a customer view or derive text from them; a held payment shows only the neutral call-back wording (D-105, no tipping-off). Score cut-offs are bank-profile values (D-103) and are never carried by this contract.'
+  description: 'The HORUS fraud and mule-list adapter API (`FraudPort` over HTTP, W102b). Implemented by `fraud-mock` for tests and by bank fraud gateways later. Called only by `payment-process` (`pay-scam-signals`, #304) over `/fraud/v1`. Every POST is idempotent on `Idempotency-Key`. **Internal only:** scores, signals and list names are server-side facts. A BFF, the app and every customer-facing path must never relay, log to a customer view or derive text from them; a held payment shows only the neutral call-back wording (D-105, no tipping-off). Score cut-offs are bank-profile values (D-103) and are never carried by this contract. **Tenant:** the tenant comes from the access token; one deployment serves one bank, so no request carries a tenant. **Open codes:** `RiskSignal` and `PayeeScheme` are open strings. A consumer treats an unknown code generically (an unknown signal is one more signal, an unknown scheme is passed through as given) and never fails on it; the score still drives the decision. **Versioning:** changes within 0.x are additive only; a new signal code or payee scheme is a minor version, and a removed or renamed field or code is a new major version. **Logging:** a real adapter must not log request or response bodies; `NRIC` is an allowed payee scheme, so a body can hold a national ID, and one is sent only where the bank''s data-sharing basis allows it.'
 tags:
 - name: health
   description: Adapter liveness check.
@@ -34,7 +34,7 @@ paths:
       tags:
       - fraud
       summary: Look up a payee on the mule list
-      description: Answers whether the payee is on a mule list. Replaying the same `Idempotency-Key` and body returns the original result (`200`).
+      description: Answers whether the payee is on a mule list. This is the endpoint behind the `mule listed` input of `pay-scam-signals` (#304). Replaying the same `Idempotency-Key` and body returns the original result (`200`).
       security:
       - oidc:
         - fraud:write
@@ -71,7 +71,7 @@ paths:
       tags:
       - fraud
       summary: Score the risk of a payee
-      description: Returns a raw 0 to 100 payee risk score and the signals behind it, for the `payee risk` input of the scam rule set. Replaying the same `Idempotency-Key` and body returns the original result (`200`).
+      description: Returns a raw 0 to 100 payee risk score and the signals behind it, for the `payee risk` input of the scam rule set. `payment-process` uses `muleListed` here as a signal alongside the score; `POST /fraud/v1/mule-checks` is the dedicated list lookup that `pay-scam-signals` calls for the `mule listed` input and for the list name. Replaying the same `Idempotency-Key` and body returns the original result (`200`).
       security:
       - oidc:
         - fraud:write
@@ -164,8 +164,12 @@ components:
             type: string
     PayeeScheme:
       type: string
-      description: How the payee is identified. A PayNow proxy is sent as given, never resolved here.
-      enum:
+      description: How the payee is identified, an open string (upper snake case). A PayNow proxy is sent as given, never resolved here. Known values are listed in `x-extensible-enum`; more (for example `IBAN`) can appear in a minor version, and a consumer must handle an unknown scheme without failing.
+      pattern: ^[A-Z][A-Z0-9_]*$
+      maxLength: 32
+      examples:
+      - ACCOUNT
+      x-extensible-enum:
       - ACCOUNT
       - MOBILE
       - NRIC
@@ -221,8 +225,12 @@ components:
           format: date-time
     RiskSignal:
       type: string
-      description: Reason code behind a score. Server-side only; a customer channel never shows it.
-      enum:
+      description: Reason code behind a score, an open string (upper snake case). Server-side only; a customer channel never shows it. Known values are listed in `x-extensible-enum`; a gateway can add codes in a minor version, and a consumer treats an unknown code as a generic signal and never fails on it.
+      pattern: ^[A-Z][A-Z0-9_]*$
+      maxLength: 64
+      examples:
+      - MULE_LISTED
+      x-extensible-enum:
       - MULE_LISTED
       - REPORTED_BY_OTHER_BANKS
       - RECENTLY_OPENED_ACCOUNT

@@ -37,7 +37,7 @@ const schemaBlock = (name) => {
   return m[1];
 };
 const contractProps = (name) => [...schemaBlock(name).matchAll(/^ {8}(\w+):$/gm)].map((x) => x[1]);
-const contractEnum = (name) => [...schemaBlock(name).matchAll(/^ {6}- (\w+)$/gm)].map((x) => x[1]);
+const contractEnum = (name) => [...schemaBlock(name).split('x-extensible-enum:')[1].matchAll(/^ {6}- (\w+)$/gm)].map((x) => x[1]);
 
 test('contract: paths and operations are declared under /fraud/v1', () => {
   for (const p of ['/fraud/v1/ping:', '/fraud/v1/mule-checks:', '/fraud/v1/payee-risk-assessments:']) {
@@ -49,6 +49,12 @@ test('contract: paths and operations are declared under /fraud/v1', () => {
 test('contract: result schemas carry no threshold, band or rule detail', () => {
   assert.deepEqual(contractProps('PayeeRiskResult').sort(), ['assessmentRef', 'checkedAt', 'muleListed', 'score', 'signals']);
   assert.deepEqual(contractProps('MuleCheckResult').sort(), ['checkRef', 'checkedAt', 'listSource', 'listed']);
+  for (const n of ['RiskSignal', 'PayeeScheme']) {
+    assert.match(schemaBlock(n), /type: string\n/, n);
+    assert.ok(!/^ {6}enum:/m.test(schemaBlock(n)), `${n} is an open string, not a closed enum`);
+    assert.ok(schemaBlock(n).includes('pattern: ^[A-Z][A-Z0-9_]*$'), n);
+  }
+  assert.deepEqual(contractEnum('PayeeScheme'), ['ACCOUNT', 'MOBILE', 'NRIC', 'UEN']);
   assert.deepEqual(contractEnum('RiskSignal'), ['MULE_LISTED', 'REPORTED_BY_OTHER_BANKS', 'RECENTLY_OPENED_ACCOUNT', 'UNUSUAL_AMOUNT_FOR_PAYEE']);
 });
 
@@ -85,7 +91,7 @@ test('risk scoring scenarios: clean, new account, reported, mule listed, large t
       assert.equal(r.status, 200);
       const b = await r.json();
       assert.deepEqual(Object.keys(b).sort(), contractProps('PayeeRiskResult').sort());
-      for (const s of b.signals) assert.ok(contractEnum('RiskSignal').includes(s), s);
+      for (const s of b.signals) assert.match(s, /^[A-Z][A-Z0-9_]*$/, s);
       assert.ok(Number.isInteger(b.score) && b.score >= 0 && b.score <= 100);
       return b;
     };
@@ -112,6 +118,16 @@ test('risk scoring scenarios: clean, new account, reported, mule listed, large t
     assert.deepEqual(big.signals, ['UNUSUAL_AMOUNT_FOR_PAYEE']);
     const small = await run('r6', '5555000009');
     assert.equal(small.score, 5);
+
+    // A signal code the contract does not list is still a valid answer; the score still stands.
+    const newer = await run('r7', '3333000001');
+    assert.equal(newer.score, 45);
+    assert.deepEqual(newer.signals, ['NEW_DEVICE_LINKED']);
+    assert.ok(!contractEnum('RiskSignal').includes('NEW_DEVICE_LINKED'));
+
+    // A scheme the contract does not list (IBAN) is accepted too.
+    const iban = await post(base, '/fraud/v1/payee-risk-assessments', 'r8', risk('x', { payee: { scheme: 'IBAN', value: 'GB82WEST12345698765432' } }));
+    assert.equal(iban.status, 200);
   });
 });
 
@@ -145,7 +161,7 @@ test('bad requests answer 400 with a problem body', async () => {
     assert.equal(noKey.status, 400);
     assert.equal(noKey.headers.get('content-type'), 'application/problem+json');
     assert.equal((await noKey.json()).code, 'FRAUD_BAD_REQUEST');
-    assert.equal((await post(base, '/fraud/v1/mule-checks', 'b1', { payee: { scheme: 'CARD', value: '1' } })).status, 400);
+    assert.equal((await post(base, '/fraud/v1/mule-checks', 'b1', { payee: { scheme: 'card 1', value: '1' } })).status, 400);
     assert.equal((await post(base, '/fraud/v1/payee-risk-assessments', 'b2', { partyId: 'C-1' })).status, 400);
     assert.equal((await post(base, '/fraud/v1/payee-risk-assessments', 'b3', risk('1', { amount: { currency: 'sgd', amountMinor: 1 } }))).status, 400);
   });
