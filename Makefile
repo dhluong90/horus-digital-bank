@@ -15,6 +15,7 @@ build: engines     ## compile and run every unit test
 test: build profile-check
 	cd libs/adapter-sdk/mock-servers/core && node --test
 	cd libs/adapter-sdk/mock-servers/screening && node --test
+	cd libs/adapter-sdk/mock-servers/fraud && node --test
 
 profile-check:     ## validate the bank profile bundle
 	tools/apply-profile.sh --check profiles/bank-a/profile.yaml
