@@ -534,7 +534,7 @@ paths:
       tags:
       - money-locks
       summary: List my Money Locks with the available amount
-      description: 'Screens 29, 32 and 36. The signed-in customer''s own active locks (`LOCKED` or `UNLOCKING`), oldest first; empty when
+      description: 'Screens 29, 32 and 36. The signed-in customer''s own active locks (`LOCKED` or `UNLOCKING`), oldest first (by `lockedAt`, then `lockId`); empty when
         there are none. `balance` and `availableBalance` are the figures payments computes (balance less the active locks); the app
         shows them as given and never adds or subtracts. `unlockAt` is an instant: the app formats it in the tenant time zone. Never cached.
         `limit` (1 to 20, default 20) and `cursor` page the list; `nextCursor` is set when more follow and absent on the last page.
@@ -556,10 +556,10 @@ paths:
       - name: cursor
         in: query
         required: false
-        description: The `nextCursor` of the previous page; opaque.
+        description: The `nextCursor` of the previous page; opaque, and good only for the customer it was issued to.
         schema:
           type: string
-          maxLength: 64
+          maxLength: 200
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':

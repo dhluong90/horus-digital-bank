@@ -5,12 +5,13 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.ProxyRegistrationsGateway;
 import com.horus.bap.paymentsbff.application.port.out.ProxyRegistrationsGateway.Registered;
 import com.horus.bap.paymentsbff.domain.model.ProxyRegistration;
+import java.time.Instant;
 import java.util.List;
 
 /**
  * Passes the customer's registration to payments, which checks the account, the number and the step-up and spends the token. Here
  * the party is always the caller, and a registration step-up token counts against the same per-customer limit as a payment's, so
- * guessing tokens is bounded the same way.
+ * guessing tokens is bounded the same way. A replay of the same Idempotency-Key does not.
  */
 public class ProxyRegistrationsService implements ProxyRegistrationsUseCase {
 
@@ -29,9 +30,14 @@ public class ProxyRegistrationsService implements ProxyRegistrationsUseCase {
         if (wait > 0) {
             throw new PaymentProcess.Refused(429, "STEP_UP_RATE_LIMITED", "Too many confirmations. Wait a moment and try again.", (int) wait);
         }
-        // Every attempt counts, the ones payments refuses and the replays included, so guessing tokens is bounded.
-        stepUpLimit.record(tenantId, customerId);
-        return payments.register(tenantId, customerId, idempotencyKey, proxyType, proxyValue, accountId, stepUpToken);
+        // Every fresh attempt counts, the ones payments refuses included, so guessing tokens is bounded. A replay of a key payments
+        // already answered tests no token and is given back.
+        Instant counted = stepUpLimit.record(tenantId, customerId);
+        Registered done = payments.register(tenantId, customerId, idempotencyKey, proxyType, proxyValue, accountId, stepUpToken);
+        if (done.replayed()) {
+            stepUpLimit.refund(tenantId, customerId, counted);
+        }
+        return done;
     }
 
     @Override

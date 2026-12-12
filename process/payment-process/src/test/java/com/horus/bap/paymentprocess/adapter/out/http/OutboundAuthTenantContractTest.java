@@ -52,6 +52,8 @@ class OutboundAuthTenantContractTest {
             } else if (path.endsWith("/payment-facts")) {
                 reply = "{\"partyId\":\"C-2001\",\"fullName\":\"Bob\",\"status\":\"ACTIVE\",\"kycState\":\"CURRENT\","
                         + "\"segment\":\"RETAIL\",\"restricted\":false,\"channel\":\"PWA\"}";
+            } else if (path.startsWith("/api/v1/payees/") && path.endsWith("/facts")) {
+                reply = "{\"payeeId\":\"pye_1\",\"partyId\":\"C-2001\",\"newPayee\":false}";
             } else if (path.contains("/account-relationships/")) {
                 reply = "{\"partyId\":\"C-2001\",\"accountId\":\"acc_B1\",\"linked\":true,"
                         + "\"relationshipType\":\"OWNER\",\"mandateType\":\"SINGLE\",\"canDebit\":true}";
@@ -144,7 +146,10 @@ class OutboundAuthTenantContractTest {
             assertThat(payments.fastParticipant("bank-b", "DBSSSGSG")).isPresent();
             assertThat(payments.biller("bank-b", "SP-SERVICES")).isPresent();
 
-            assertThat(captured).hasSize(14);
+            // The payee-facts call names the payer: customer answers only for the payee of the party in X-Customer-Id.
+            assertThat(customers.payeeFacts("bank-b", "C-2001", "pye_1")).isPresent();
+
+            assertThat(captured).hasSize(15);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
             assertThat(captured).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             // Ownership is read from the core's account facts at payments (D-080), with the service's own identity only.
@@ -152,6 +157,8 @@ class OutboundAuthTenantContractTest {
             assertThat(captured.get(0).customer()).isNull();
             assertThat(captured.get(6).path()).endsWith("/payment-facts");
             assertThat(captured.get(7).path()).isEqualTo("/api/v2/payment-orders");
+            assertThat(captured.get(14).path()).isEqualTo("/api/v1/payees/pye_1/facts");
+            assertThat(captured.get(14).customer()).isEqualTo("C-2001");
             assertThat(List.of(5, 7, 8, 9, 10, 11)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);
