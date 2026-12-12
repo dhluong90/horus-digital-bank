@@ -7,6 +7,8 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 base="${1:-origin/main}"
 
+export ASYNCAPI_METRICS=false
+
 results=()
 failed=0
 
