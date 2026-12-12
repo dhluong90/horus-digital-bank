@@ -279,6 +279,12 @@ class StepUpApiTest {
     }
 
     @Test
+    void acceptsAMoneyLockUnlockStepUp() throws Exception {
+        call("C-2090", "/api/v1/step-ups", "{\"action\":\"MONEY_LOCK_UNLOCK\",\"method\":\"PASSKEY\",\"binding\":{\"lockId\":\"lck_1\",\"accountId\":\"acc_1\",\"currency\":\"SGD\",\"amountMinor\":\"500000\"}}", key())
+            .andExpect(status().isCreated());
+    }
+
+    @Test
     void refusesUnofferedActionsBadBindingsAndMissingScope() throws Exception {
         call("C-2009", "/api/v1/step-ups", "{\"action\":\"CARD_FREEZE\",\"binding\":{\"cardId\":\"crd_1\"}}", key())
             .andExpect(status().isUnprocessableEntity())

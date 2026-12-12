@@ -241,6 +241,9 @@ services:
       HUB_EVENTS_CONSUMER_ENABLED: "true"
       # holds.pattern of profiles/bank-a/profile.yaml: A, the hub checks the funds.
       PAYMENTS_HOLD_PATTERN: A
+      # features.moneyLock and moneyLock.unlockWaitHours of profiles/bank-a/profile.yaml (D-102): a lien in the core, unlock after 48 hours.
+      PAYMENTS_MONEY_LOCK_ENABLED: "true"
+      PAYMENTS_MONEY_LOCK_UNLOCK_WAIT: PT48H
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }

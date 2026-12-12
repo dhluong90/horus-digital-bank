@@ -67,6 +67,16 @@ properties:
     description: Hub service levels the bank offers (ADR-0008; the hub chooses the scheme). Replaces rails.
     propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
     additionalProperties: { $ref: '#/$defs/serviceLevel' }
+  moneyLock:
+    type: object
+    description: Money Lock settings; the feature itself is features.moneyLock (D-102, D-103).
+    additionalProperties: false
+    properties:
+      unlockWaitHours:
+        type: integer
+        minimum: 1
+        default: 48
+        description: Hours between a customer's proved unlock request and the release of the lien. Our choice, not a MAS rule; the customer can cancel during the wait with no step-up.
   holds:
     type: object
     description: Thin hold register in payments (D-080).

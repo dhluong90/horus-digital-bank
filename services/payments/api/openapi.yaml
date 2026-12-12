@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.6.0
+  version: 0.7.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -30,6 +30,8 @@ tags:
   description: Store and confirm PayNow proxy lookups.
 - name: proxy-registrations
   description: A customer's own PayNow proxies (mobile number, NRIC) linked to their accounts in the scheme directory, through the hub (#295).
+- name: money-locks
+  description: A customer's voluntary Money Lock, a lien in the bank's core through core-acl; unlocked by step-up and a profile wait (D-102, #306).
 - name: fast-participants
   description: 'Deprecated: scheme participants belong to the bank''s payment hub (ADR-0008).'
 - name: billers
@@ -1905,6 +1907,215 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/money-locks:
+    post:
+      operationId: lockFunds
+      tags:
+      - money-locks
+      summary: Lock an amount of my own money
+      description: >-
+        Places a lien in the core through core-acl (contract 1.2.0) with release restriction `STEP_UP`; locking applies at once and needs no
+        step-up (D-102). The customer is the one the calling service acts for (`X-Customer-Id` with `svc:on-behalf`); no body field names it.
+        The account must be the customer's own, active and in the currency of the amount, otherwise `404 ACCOUNT_NOT_FOUND`. An amount
+        above the available balance answers `422 MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE` and locks nothing. One account holds one active
+        lock: a second answers `409 MONEY_LOCK_ALREADY_ON`. The lock id is derived from the tenant, the customer and the key, and the
+        same key is sent to the core, so a retry after a timeout never locks twice. A replay with the same key answers the first result.
+        With the `moneyLock` feature off the answer is `404 FEATURE_NOT_ENABLED`. Emits `payments.money-lock.locked.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoneyLockRequest'
+      responses:
+        '200':
+          description: The first answer, repeated for a replay of the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '201':
+          description: The amount is locked.
+          headers:
+            Location:
+              description: The lock, /api/v1/money-locks/{lockId}.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - FEATURE_NOT_ENABLED
+      - ACCOUNT_NOT_FOUND
+      - ACCOUNT_NOT_ACTIVE
+      - MONEY_LOCK_ALREADY_ON
+      - MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+    get:
+      operationId: listMoneyLocks
+      tags:
+      - money-locks
+      summary: List my Money Locks with the available balance
+      description: >-
+        The calling customer's active locks (`LOCKED` or `UNLOCKING`), oldest first. Each shows the account balance and the available balance,
+        computed here as the balance less the active liens the core lists for the account; the BFF never subtracts. Nothing is stored. A lien
+        the core released by itself (a branch release inside the core, D-102) is recorded as released and no longer listed. A core that does
+        not answer is `503 CORE_UNAVAILABLE` with no figures. Another customer's locks, and another tenant's, are never listed.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's active locks; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLockList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/money-locks/{lockId}:request-unlock:
+    post:
+      operationId: requestMoneyLockUnlock
+      tags:
+      - money-locks
+      summary: Ask to unlock; the money is freed after the wait
+      description: >-
+        Starts the unlock (D-102). The customer's one-time `stepUpToken` is spent here at iam `consumeStepUp` with the action
+        `MONEY_LOCK_UNLOCK` and the binding lockId, accountId, currency and amountMinor built from the stored lock; it is not stored. A token
+        iam refuses answers `422 STEP_UP_INVALID`; iam not reachable answers `503 STEP_UP_UNAVAILABLE` and nothing changes. The lock moves
+        to `UNLOCKING` and `unlockAt` is the request time plus the profile wait `moneyLock.unlockWaitHours` (default 48). The iam
+        authorisation reference and method are recorded in the audit trail; the release in the core is made only for a lock that holds
+        such a record. Until `unlockAt` the funds stay locked. A lock that is not `LOCKED` answers `409 MONEY_LOCK_STATE_CONFLICT`. A replay with the same key
+        answers the first result. Emits `payments.money-lock.unlock-requested.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MoneyLockId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoneyLockUnlockRequest'
+      responses:
+        '200':
+          description: The lock with `status` `UNLOCKING` and `unlockAt`; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503StepUp'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - FEATURE_NOT_ENABLED
+      - MONEY_LOCK_NOT_FOUND
+      - MONEY_LOCK_STATE_CONFLICT
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/money-locks/{lockId}:cancel-unlock:
+    post:
+      operationId: cancelMoneyLockUnlock
+      tags:
+      - money-locks
+      summary: Keep the money locked
+      description: >-
+        Cancels a pending unlock; the lock stays and needs no step-up (D-102). Allowed only while the wait runs: from `unlockAt` the release
+        is due and the answer is `409 MONEY_LOCK_STATE_CONFLICT`, as for a lock that is not `UNLOCKING`. A lock of another customer, or an
+        unknown one, is `404 MONEY_LOCK_NOT_FOUND`. A replay with the same key answers the first result. Emits
+        `payments.money-lock.unlock-cancelled.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MoneyLockId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The lock, `LOCKED` again; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyLock'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - MONEY_LOCK_NOT_FOUND
+      - MONEY_LOCK_STATE_CONFLICT
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
   /api/v1/fast-participants:
     get:
       operationId: listFastParticipants
@@ -2182,6 +2393,14 @@ components:
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
+    MoneyLockId:
+      name: lockId
+      in: path
+      required: true
+      description: Lock id from lockFunds.
+      schema:
+        type: string
+        pattern: ^lck_[0-9A-Za-z_-]{20,64}$
     CoreAccountId:
       name: accountId
       in: path
@@ -3875,6 +4094,96 @@ components:
         reviewCaseId:
           type: string
           maxLength: 64
+    MoneyLockRequest:
+      type: object
+      required:
+      - accountId
+      - amount
+      properties:
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 34
+          description: The customer's own active account.
+        amount:
+          $ref: '#/components/schemas/Money'
+      example:
+        accountId: 100-200001-1
+        amount:
+          currency: SGD
+          amountMinor: 500000
+    MoneyLockUnlockRequest:
+      type: object
+      required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The customer's one-time token from iam `verifyStepUp`; spent here and not stored.
+    MoneyLock:
+      type: object
+      required:
+      - lockId
+      - accountId
+      - amount
+      - status
+      - lockedAt
+      properties:
+        lockId:
+          type: string
+          pattern: ^lck_[0-9A-Za-z_-]{20,64}$
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - LOCKED
+          - UNLOCKING
+          - RELEASED
+          description: RELEASED is returned only by the call that cannot see the lock again; lists show LOCKED and UNLOCKING.
+        lockedAt:
+          type: string
+          format: date-time
+        unlockRequestedAt:
+          type: string
+          format: date-time
+        unlockAt:
+          type: string
+          format: date-time
+          description: When the funds are freed, set while `status` is `UNLOCKING`; request time plus the profile wait `moneyLock.unlockWaitHours`.
+        balance:
+          $ref: '#/components/schemas/Money'
+        availableBalance:
+          $ref: '#/components/schemas/Money'
+      example:
+        lockId: lck_Qm9uZXNfYW5kX3N0b25lc19hbmRfd2F0ZXI
+        accountId: 100-200001-1
+        amount:
+          currency: SGD
+          amountMinor: 500000
+        status: UNLOCKING
+        lockedAt: '2026-12-12T09:00:00Z'
+        unlockRequestedAt: '2026-12-13T09:00:00Z'
+        unlockAt: '2026-12-15T09:00:00Z'
+        balance:
+          currency: SGD
+          amountMinor: 1250000
+        availableBalance:
+          currency: SGD
+          amountMinor: 750000
+    MoneyLockList:
+      type: object
+      required:
+      - locks
+      properties:
+        locks:
+          type: array
+          items:
+            $ref: '#/components/schemas/MoneyLock'
     ProxyRegistrationRequest:
       type: object
       required:

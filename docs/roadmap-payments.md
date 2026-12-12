@@ -25,7 +25,7 @@ How we know it is met: a final demo and acceptance test with you, run against th
 | | Step-up and transaction signing above a threshold | Not started |
 | | Anti-scam: cooling-off after a new device, duplicate warning, scam and mule scoring, call-back hold | Partial: rule sets |
 | | Kill switch, operator block with four eyes, sanctions screening hook | Partial: APIs and screening port |
-| | Money Lock as a lien in the core, through `core-acl` | Not started |
+| | Money Lock as a lien in the core, through `core-acl` | `payments` API, release job and audit built (#306); BFF routes and iam action pending |
 | Status and after-payment | Status pushed to the customer, "we are checking" when unknown, hub pending wording | Partial: push built, states ledger-era |
 | | Recall request to the hub; returns applied to the order | Not started |
 | | Inbound credit advices and payment alerts | Not started |
