@@ -8,7 +8,11 @@ import com.horus.bap.coreacl.domain.model.CoreAccount;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.HoldStatus;
+import com.horus.bap.coreacl.domain.model.Lien;
+import com.horus.bap.coreacl.domain.model.LienStatus;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
+import com.horus.bap.coreacl.domain.model.PlaceLien;
+import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The {@code simulated} backend of {@code core-acl}: a core in memory, one per tenant, seeded with the demo accounts.
- * Available balance is the ledger balance less active holds. The simulated hub, when linked (#348), reads that balance
+ * Available balance is the ledger balance less active holds and liens. The simulated hub, when linked (#348), reads that balance
  * and books settled payments and returns through the control API, never through a shared database. A restart is a reset
  * of the test bank.
  */
@@ -68,8 +72,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                 return Optional.empty();
             }
             Instant now = clock.instant();
-            return Optional.of(new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, List.copyOf(a.restrictions),
-                    Money.ofMinor(a.currency, a.balanceMinor), Money.ofMinor(a.currency, c.available(a, now)), businessDate(), a.holderName));
+            return Optional.of(new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, c.restrictions(a, clock.instant()),
+                    Money.ofMinor(a.currency, a.balanceMinor), Money.ofMinor(a.currency, c.available(a, now)), businessDate(), a.holderName, c.activeLiens(a, now)));
         }
     }
 
@@ -145,6 +149,75 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
                     Hold released = h.released(clock.instant());
                     c.holds.put(holdId, released);
                     yield new Released(released, false);
+                }
+            };
+        }
+    }
+
+    @Override
+    public LienPlaceOutcome placeLien(String tenantId, String key, PlaceLien request) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            Acc a = c.accounts.get(request.accountId());
+            if (a == null) {
+                return new LienAccountUnknown();
+            }
+            if (!"ACTIVE".equals(a.status) || a.restrictions.stream().anyMatch(BLOCKS_DEBIT::contains)) {
+                return new LienRefused("CORE_ACCOUNT_RESTRICTED", "The account is " + a.status + " " + a.restrictions + ".");
+            }
+            if (!a.currency.equals(request.amount().currency().getCurrencyCode())) {
+                return new LienRefused("CORE_CURRENCY_MISMATCH", "The account is in " + a.currency + ".");
+            }
+            Instant now = clock.instant();
+            if (c.available(a, now) < request.amount().minorUnits()) {
+                return new LienRefused("CORE_INSUFFICIENT_FUNDS", "The available balance is lower than the amount.");
+            }
+            String lienId = "LIN-" + String.format(Locale.ROOT, "%06d", ++c.lienSequence);
+            Lien lien = new Lien(lienId, a.id, request.amount(), request.reference(), request.reason(),
+                    request.releaseRestriction(), key, LienStatus.ACTIVE, now, request.expiresAt(), null);
+            c.liens.put(lienId, lien);
+            return new LienPlaced(lien);
+        }
+    }
+
+    @Override
+    public List<Lien> findLiens(String tenantId, String accountId, String reference, int limit) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            Instant now = clock.instant();
+            return c.liens.values().stream()
+                    .filter(l -> accountId == null || l.accountId().equals(accountId))
+                    .filter(l -> reference == null || l.reference().equals(reference))
+                    .map(l -> c.current(l, now))
+                    .sorted(Comparator.comparing(Lien::placedAt).thenComparing(Lien::lienId).reversed())
+                    .limit(limit)
+                    .toList();
+        }
+    }
+
+    @Override
+    public LienReleaseOutcome releaseLien(String tenantId, String lienId, ReleaseRestriction satisfied) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            Lien l = c.liens.get(lienId);
+            if (l == null) {
+                return new LienUnknown();
+            }
+            Instant now = clock.instant();
+            l = c.current(l, now);
+            return switch (l.status()) {
+                case RELEASED -> new LienReleased(l, true);
+                case EXPIRED -> new LienNotReleasable(l);
+                case ACTIVE -> {
+                    if (l.releaseRestriction() != satisfied) {
+                        yield new RestrictionNotMet(l);
+                    }
+                    Lien released = l.released(now);
+                    c.liens.put(lienId, released);
+                    yield new LienReleased(released, false);
                 }
             };
         }
@@ -231,8 +304,9 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             if (a == null) {
                 throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + ".");
             }
-            return new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, List.copyOf(a.restrictions), Money.ofMinor(a.currency, a.balanceMinor),
-                    Money.ofMinor(a.currency, c.available(a, clock.instant())), businessDate(), a.holderName);
+            return new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, c.restrictions(a, clock.instant()), Money.ofMinor(a.currency, a.balanceMinor),
+                    Money.ofMinor(a.currency, c.available(a, clock.instant())), businessDate(), a.holderName,
+                    c.activeLiens(a, clock.instant()));
         }
     }
 
@@ -271,6 +345,11 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             long minor = request.amount().minorUnits();
             if ("DEBIT".equals(request.direction())) {
                 Hold h = request.holdId() == null ? null : c.holds.get(request.holdId());
+                long locked = c.lienTotal(a, now);
+                if (a.balanceMinor - minor < locked) {
+                    throw ProblemException.unprocessable("CORE_FUNDS_LOCKED", "Funds are locked",
+                            "The debit would take the balance below the active liens.");
+                }
                 if (h != null && h.accountId().equals(a.id) && c.current(h, now).status() == HoldStatus.ACTIVE) {
                     c.holds.put(h.holdId(), h.withStatus(HoldStatus.CONSUMED)); // the debit takes the earmarked money
                 }
@@ -294,7 +373,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
         TenantCore c = core(tenantId);
         synchronized (c) {
             return "available=" + c.available + " nativeIdempotency=" + c.nativeIdempotency + " nextPlaceTimeout="
-                    + (c.nextPlaceTimeout == null ? "none" : c.nextPlaceTimeout) + " holds=" + c.holds.size() + " bookings=" + c.bookings.size();
+                    + (c.nextPlaceTimeout == null ? "none" : c.nextPlaceTimeout) + " holds=" + c.holds.size() + " liens=" + c.liens.size() + " bookings=" + c.bookings.size();
         }
     }
 
@@ -330,6 +409,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
     private static final class TenantCore {
         final Map<String, Acc> accounts = new LinkedHashMap<>();
         final Map<String, Hold> holds = new LinkedHashMap<>();
+        final Map<String, Lien> liens = new LinkedHashMap<>();
         final Map<String, String> byKey = new HashMap<>();
         final Map<String, BookingRequest> bookings = new HashMap<>();
         final Map<String, String> bookedOn = new HashMap<>();
@@ -337,6 +417,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
         boolean nativeIdempotency;
         String nextPlaceTimeout;
         long holdSequence;
+        long lienSequence;
 
         TenantCore(SimulatedCoreProperties props) {
             props.accounts().forEach(a -> accounts.put(a.id(), new Acc(a)));
@@ -354,12 +435,33 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             return h.status() == HoldStatus.ACTIVE && !h.earmarksAt(now) ? h.withStatus(HoldStatus.EXPIRED) : h;
         }
 
+        Lien current(Lien l, Instant now) {
+            return l.status() == LienStatus.ACTIVE && !l.locksAt(now) ? l.withStatus(LienStatus.EXPIRED) : l;
+        }
+
+        List<Lien> activeLiens(Acc a, Instant now) {
+            return liens.values().stream().filter(l -> l.accountId().equals(a.id) && l.locksAt(now)).toList();
+        }
+
+        /** The account's restrictions, plus LIEN_PRESENT while a lien locks funds. */
+        List<String> restrictions(Acc a, Instant now) {
+            List<String> r = new ArrayList<>(a.restrictions);
+            if (!activeLiens(a, now).isEmpty() && !r.contains("LIEN_PRESENT")) {
+                r.add("LIEN_PRESENT");
+            }
+            return List.copyOf(r);
+        }
+
+        long lienTotal(Acc a, Instant now) {
+            return activeLiens(a, now).stream().mapToLong(l -> l.amount().minorUnits()).sum();
+        }
+
         long available(Acc a, Instant now) {
             long held = holds.values().stream()
                     .filter(h -> h.accountId().equals(a.id) && h.earmarksAt(now))
                     .mapToLong(h -> h.amount().minorUnits())
                     .sum();
-            return a.balanceMinor - held;
+            return a.balanceMinor - held - lienTotal(a, now);
         }
     }
 }
