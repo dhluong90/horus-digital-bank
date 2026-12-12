@@ -220,7 +220,7 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 /* activity rows */
 .arow{display:grid;grid-template-columns:48px 1fr auto;gap:14px;align-items:center;min-height:64px;width:100%;padding:8px 0}
 .arow .who{font-size:15px;font-weight:700;line-height:1.35;min-width:0}
-.arow .who small{display:block;font-size:13px;font-weight:500;color:var(--c-ink-3);margin-top:1px}
+.arow .who small{text-wrap:balance;display:block;font-size:13px;font-weight:500;color:var(--c-ink-3);margin-top:1px}
 .arow .amt{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;line-height:1.35}
 .arow .amt.in{color:var(--c-accent)}
 .arow .amt small{display:block;font-size:12px;font-weight:700;color:var(--c-error)}
@@ -317,6 +317,7 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .oc .amt small{font-size:.6em}
 .oc .to{font-size:16px;margin-top:6px;color:var(--c-ink-2);line-height:1.45}
 .oc .to b{color:var(--c-ink);font-weight:700}
+.oc h2,.oc p{text-wrap:balance}
 .oc h2{font-weight:800;font-size:24px;line-height:1.25;margin-top:6px;letter-spacing:-.01em}
 .oc p{font-size:15px;color:var(--c-ink-2);margin-top:8px;line-height:1.5;max-width:300px}
 .oc-body{margin-top:24px;background:var(--c-surface);border:1px solid var(--c-hair);border-radius:var(--r-card);padding:4px 16px;box-shadow:var(--e1)}
@@ -633,8 +634,8 @@ const cd = () => { const s = Math.max(0, S._expires ? Math.round((S._expires - D
 /* ---------- demo data (Singapore, Harbour Bank) ---------- */
 const DAY = '13 Dec';
 const NOW = 'Sat 12 Dec, 8:42 pm', LATER = '13 Dec, 8:42 pm';
-/* every time comes from the server, Singapore time: limit wait 24 h, Money Lock unlock wait 48 h, new-device cooling-off 12 h, call-back 4 h, hold expiry 24 h */
-const ML_AT = '14 Dec, 8:42 pm', COOL_AT = '13 Dec, 8:42 am', CALL_BY = 'tomorrow 10:00 am', HOLD_EXP = '13 Dec, 8:42 pm';
+/* every time is an instant from the server, formatted by the app in the tenant time zone (Singapore): limit wait 24 h, Money Lock unlock wait 48 h, new-device cooling-off 12 h, call-back 4 h, hold expiry 24 h */
+const ML_AT = '14\u00a0Dec, 8:42\u00a0pm', COOL_AT = '13\u00a0Dec, 8:42\u00a0am', CALL_BY = 'tomorrow 11:42\u00a0am', HOLD_EXP = '13\u00a0Dec, 8:42\u00a0pm';
 const TYPES = { paynow:{name:'PayNow', cap:500000, icon:'plane', tile:'sky'}, bank:{name:'Bank transfer', cap:500000, icon:'bank', tile:''}, qr:{name:'Scan to pay', cap:100000, icon:'qr', tile:''} };
 let S, timers = [];
 function fresh(){
@@ -644,9 +645,9 @@ function fresh(){
     lim:{ paynow:{mine:200000, used:25000, pend:null}, bank:{mine:500000, used:0, pend:null}, qr:{mine:50000, used:0, pend:null} },
     edit:'paynow', amt:'',
     ml:{ amt:'', unlocking:false },
-    payees:[ {id:'ben', nick:'Ben Lim', name:'BEN L**', line:'PayNow · +65 9123 4567', isNew:false}, {id:'siti', nick:'Siti', name:'SITI R*****', line:'PayNow · +65 8234 1190', isNew:false} ],
+    payees:[ {id:'ben', nick:'Ben Lim', name:'Ben L***', line:'PayNow · +65 9123 4567', isNew:false}, {id:'siti', nick:'Siti', name:'Siti R***', line:'PayNow · +65 8234 1190', isNew:false} ],
     p:null, hold:null, dup:null,
-    activity:[ {day:'Today', time:'1:05 pm', who:'TAN WEI JIE', kind:'PayNow received', amt:4500, inbound:true}, {day:'Yesterday', time:'7:48 pm', who:'Ben Lim', kind:'PayNow', amt:-3250}, {day:'Yesterday', time:'9:02 am', who:'Sunrise Utilities', kind:'Bill payment', amt:-9215} ],
+    activity:[ {day:'Today', time:'1:05 pm', who:'Tan W*** J***', kind:'PayNow received', amt:4500, inbound:true}, {day:'Yesterday', time:'7:48 pm', who:'Ben L***', kind:'PayNow', amt:-3250}, {day:'Yesterday', time:'9:02 am', who:'Sunrise Utilities', kind:'Bill payment', amt:-9215} ],
     clock:0, seq:7730, hist:[], cur:'login', toast:null, last:null
   };
 }
@@ -657,7 +658,7 @@ const cents = () => S.p ? toCents(S.p.amt) : 0;
 const nextRef = () => `HB 0912 0011 ${++S.seq}`;
 /* Example rule only: the server decides step-up or signing and the reason (#301). */
 const stepKind = (isNew, c) => c >= 300000 ? 'sign' : (isNew || c >= 100000) ? 'step' : 'none';
-const stepReason = (isNew) => isNew ? 'First payment to a new payee.' : 'This payment needs an extra check.';
+const stepReason = () => "Confirm it's you to continue.";
 const day = s => s;
 const SRC = { paynow: () => `<div class="src">${ic('check')}Name from PayNow</div>` };
 const topline = (title, sub) => `<h2 class="pagetitle">${title}</h2><p class="lede2">${sub}</p>`;
@@ -689,7 +690,7 @@ R.home = () => view(`<header class="topbar"><div class="greet"><small>Good eveni
       <button class="qa" data-act="goLock"><span class="c">${ic('lock')}</span>Money Lock</button>
       <button class="qa" data-act="tab" data-arg="payees"><span class="c">${ic('people')}</span>Payees</button>
     </div>
-    ${S.hold ? `<button class="tip paused" data-act="go" data-arg="p-hold"><span class="tile">${ic('clock')}</span><span class="who">A payment is on hold<small>We will call you by ${CALL_BY}</small></span>${ic('chev')}</button>` : ''}
+    ${S.hold ? `<button class="tip paused" data-act="go" data-arg="p-hold"><span class="tile">${ic('clock')}</span><span class="who">A payment is on hold<small>We will call you by<br>${CALL_BY}</small></span>${ic('chev')}</button>` : ''}
     <div class="sect"><h2 class="sh">Recent activity</h2><button class="link" data-act="tab" data-arg="activity">See all${ic('chev')}</button></div>
     ${holdRow()}${S.activity.slice(0,S.hold?2:3).map(actRow).join('')}
   </main>${tabs('home')}`);
@@ -738,7 +739,7 @@ R['lim-edit'] = () => { const k = limKey(), st = limState(), c = toCents(S.amt);
   </main>
   <footer class="dock">${keypad()}${btn('primary','saveLimit','Save limit','',!(st.kind==='lower'||st.kind==='raise'))}</footer>`); };
 R['lim-edit-over'] = R['lim-edit'];
-R['lim-stepup'] = () => withSheet(R['lim-edit']().replace(/<footer class="dock">[\s\S]*<\/footer>/, ''), stepSheet('Raising a limit needs an extra check.', 'face', 'limRaise'), "Confirm it's you", false);
+R['lim-stepup'] = () => withSheet(R['lim-edit']().replace(/<footer class="dock">[\s\S]*<\/footer>/, ''), stepSheet("Confirm it's you to continue.", 'face', 'limRaise'), "Confirm it's you", false);
 R['lim-lowered'] = () => outcome({label:'Limit lowered', amount:limitOf(S.edit), title:`Your daily ${TYPES[S.edit].name} limit`, sub:'It starts now. We sent you an alert.',
   body: kv([['Before', fmt(S.before||0)],['Now', fmt(limitOf(S.edit))]]), dock: btn('primary','go','See my limits','lim-list')+btn('quiet','home','Done')});
 R['lim-waiting'] = () => { const L = S.lim[S.edit]; return outcome({kind:'neutral', label:'Waiting period', icon:'clock', title:`Your limit goes up on ${DAY}`, sub:`Until then it stays ${fmt(L.mine)}.`,
@@ -752,7 +753,7 @@ R['pay-err-limit'] = () => outcome({kind:'neutral', label:'Not sent', title:'Ove
 R['pay-err-cooling'] = () => outcome({kind:'neutral', icon:'clock', label:'Not sent', title:'Your higher limit is not active yet', sub:`Nothing was sent. It starts on ${LATER}.`,
   body: kv([['Limit today', fmt(limitOf('paynow'))],['Limit from then', fmt(S.lim.paynow.pend?S.lim.paynow.pend.amt:300000)]]), dock: btn('primary','fixAmount','Pay a smaller amount')+btn('quiet','go','See my limits','lim-list-waiting')});
 R['pay-err-newdevice'] = () => outcome({kind:'neutral', icon:'clock', label:'Not sent', title:'We could not send this yet', sub:`Nothing was sent. Payments to this payee open again on ${COOL_AT}.`,
-  body: kv([['Money','Not moved'],['Opens again', COOL_AT]]) + `<p class="plain">This is for your safety.</p>`, dock: btn('primary','fixAmount','Pay a smaller amount')+btn('quiet','home','Done')});
+  body: kv([['Opens again', COOL_AT]]), dock: btn('primary','home','Done')});
 R['pay-err-locked'] = () => outcome({kind:'neutral', icon:'lock', label:'Not sent', title:'Some of your money is locked', sub:`Nothing was sent. You can send up to ${fmt(avail())}.`,
   body: kv([['Everyday', fmt(S.ev)],['Locked', fmt(S.locked)],['Available', fmt(avail())]]), dock: btn('primary','fixAmount','Change amount')+btn('quiet','goLock','Open Money Lock')});
 
@@ -778,7 +779,7 @@ R['p-review'] = () => { const p = S.p, c = cents(); return view(`${appbar('Revie
   </main>
   <footer class="dock">${btn('primary','confirmPay','Send '+fmt(c))}</footer>`); };
 const noFoot = h => h.replace(/<footer class="dock">[\s\S]*<\/footer>/, '');
-R['p-stepup'] = () => withSheet(noFoot(R['p-review']()), stepSheet(stepReason(S.p.to.isNew), 'face', 'payAuth'), "Confirm it's you", false);
+R['p-stepup'] = () => withSheet(noFoot(R['p-review']()), stepSheet(stepReason(), 'face', 'payAuth'), "Confirm it's you", false);
 R['p-sign'] = () => { const p = S.p, c = cents(); return withSheet(noFoot(R['p-review']()),
   `<div class="stepup-head"><span class="tile">${ic('shield')}</span><div><h2>Approve this payment</h2><p>Your approval covers these details.</p></div></div>
    <div class="panelcard signcard">${kv([['Amount', `<b>${fmt(c)}</b>`],['To', esc(p.to.name)],['Account', p.to.line.replace('PayNow · ','PayNow ')]])}</div>
@@ -789,7 +790,7 @@ R['p-err-stepup'] = () => outcome({kind:'neutral', label:'Not sent', title:"We c
   body: kv([['Money','Not moved']]), dock: btn('primary','fixAmount','Try again')+btn('quiet','home','Done')});
 R['p-err-changed'] = () => outcome({kind:'err', label:'Not sent', title:'The payment changed after you approved it', sub:'Nothing was sent. Check the details and approve again.',
   body: kv([['Money','Not moved']]), dock: btn('primary','fixAmount','Check the details')+btn('quiet','home','Done')});
-R['p-dup'] = () => { const d = S.dup || {who:'BEN L**', c:25000}; return view(`${appbar('Pay again?')}
+R['p-dup'] = () => { const d = S.dup || {who:'Ben L***', c:25000}; return view(`${appbar('Pay again?')}
   <main class="content">
     <div class="state"><span class="badge paused">${ic('info')}</span><div><h2>This looks like a payment you just made</h2><p>Please check before you send it again.</p></div></div>
     <div class="caps">Earlier payment</div>
@@ -798,19 +799,19 @@ R['p-dup'] = () => { const d = S.dup || {who:'BEN L**', c:25000}; return view(`$
     <div class="who-card"><span class="ring">${initials(d.who)}</span><span class="tx"><b>${esc(d.who)}</b><span>PayNow · now</span></span><b class="num">${fmt(d.c)}</b></div>
   </main>
   <footer class="dock">${btn('primary','dupNo',"Don't send it again")}${btn('outline','dupAsk','Send it again')}</footer>`); };
-R['p-dup-confirm'] = () => { const d = S.dup || {who:'BEN L**', c:25000}; return withSheet(noFoot(R['p-dup']()),
-  `<div class="stepup-head"><span class="tile">${ic('info')}</span><div><h2>Send ${fmt(d.c)} again?</h2><p>This will be a second payment to ${esc(d.who)}.</p></div></div>
+R['p-dup-confirm'] = () => { const d = S.dup || {who:'Ben L***', c:25000}; return withSheet(noFoot(R['p-dup']()),
+  `<div class="stepup-head"><span class="tile">${ic('info')}</span><div><h2>Send ${fmt(d.c)} again?</h2><p>This will be a second payment to ${esc(d.who).replace(' ','&nbsp;')}.</p></div></div>
    <div style="display:grid;gap:2px;margin-top:16px">${btn('primary','dupYes','Yes, send it again')}${btn('quiet','back','Cancel')}</div>`, 'Confirm second payment', false); };
 R['p-dup-declined'] = () => outcome({kind:'neutral', label:'Not sent', title:'You chose not to send it again', sub:'Nothing left your account.',
   body: kv([['Money','Not moved']]), dock: btn('primary','home','Done')});
 R['p-sending'] = () => { const p = S.p, c = cents(); return view(`<div class="proc"><div class="caps accent">On its way</div><h2>Sending ${fmt(c)}</h2><p>to ${esc(p.to.name)}</p>
     <div class="route">${leg('todo','',`<div class="v">Checked</div>`)}${leg('todo','',`<div class="v">Sent</div>`)}${leg('todo','',`<div class="v">Arrived</div>`,true)}</div></div>`); };
-R['p-sent'] = () => { const L = S.last || {amt:25000, who:'BEN L**', time:'8:44 pm', ref:'HB 0912 0011 7731'}; return outcome({label:'Arrived', amount:L.amt, to:`reached <b>${esc(L.who)}</b>`,
+R['p-sent'] = () => { const L = S.last || {amt:25000, who:'Ben L***', time:'8:44 pm', ref:'HB 0912 0011 7731'}; return outcome({label:'Arrived', amount:L.amt, to:`reached <b>${esc(L.who)}</b>`,
   body: kv([[L.time, `Left ${acctLine()}`],['Reference', L.ref],['Date','Saturday, 12 Dec 2026']]), dock: btn('primary','home','Done')}); };
 
 /* ---------- Journey 4: held for a call-back (#304) ---------- */
-R['p-hold'] = () => { const h = S.hold || {who:'Ben Lim', c:75000};
-  return outcome({kind:'neutral', icon:'clock', label:'On hold', title:'We will call you before sending this', sub:`We will call you by ${CALL_BY}.`,
+R['p-hold'] = () => { const h = S.hold || {who:'Ben L***', c:75000};
+  return outcome({kind:'neutral', icon:'clock', label:'On hold', title:'We will call you before sending this', sub:`We will call you by<br>${CALL_BY}.`,
   body: kv([['Payment', fmt(h.c)],['To', esc(h.who)],['We will call','+65 •••• 0001'],['Call from','Harbour Bank']]) + `<p class="plain">No money has left your account.</p>`,
   dock: btn('primary','home','Done')+btn('quiet','toast','Use the number on the back of your card')}); };
 R['home-hold'] = R.home;
@@ -833,9 +834,9 @@ R['ml-locked'] = () => outcome({label:'Locked', amount:S.locked, title:'This mon
 R['ml-manage'] = () => view(`${appbar('Money Lock')}<main class="content">
   <div class="state"><span class="badge">${ic('lock')}</span><div><h2>Money Lock is on</h2><p>${fmt(S.locked)} is locked.</p></div></div>
   <div class="panelcard">${kv([['Everyday', fmt(S.ev)],['Locked', fmt(S.locked)],['Available', fmt(avail())]])}</div>
-  ${S.ml.unlocking ? `<div class="hint" style="margin-top:14px">${ic('clock')}It unlocks on ${ML_AT}. Until then it stays locked.</div>` : ''}</main>
+  ${S.ml.unlocking ? `<div class="hint" style="margin-top:14px">${ic('clock')}It unlocks on ${ML_AT}. Until then it stays locked.</div>` : `<div class="hint" style="margin-top:14px">${ic('clock')}Unlocking takes 48 hours.</div>`}</main>
   <footer class="dock">${S.ml.unlocking ? btn('outline','keepLock','Keep it locked') : btn('outline','go','Unlock money','ml-unlock-ask')}</footer>`);
-R['ml-unlock-ask'] = () => withSheet(noFoot(R['ml-manage']()), stepSheet('Unlocking money needs an extra check.', 'face', 'unlock'), "Confirm it's you", false);
+R['ml-unlock-ask'] = () => withSheet(noFoot(R['ml-manage']()), stepSheet("Confirm it's you to continue.", 'face', 'unlock'), "Confirm it's you", false);
 R['ml-stepup'] = R['ml-unlock-ask'];
 R['ml-waiting'] = () => outcome({kind:'neutral', label:'Unlock requested', icon:'clock', title:`It unlocks on ${ML_AT}`, sub:'Until then it stays locked.',
   body: kv([['Locked now', fmt(S.locked)],['Unlocks', ML_AT]]) + `<p class="plain">Keeping it locked needs no extra check.</p>`, dock: btn('primary','go','Done','ml-manage')+btn('quiet','keepLock','Keep it locked')});
@@ -845,12 +846,12 @@ R['ml-unlocked'] = () => outcome({label:'Unlocked', title:'Your money is availab
 /* ---------- screen index (jump list) ---------- */
 const JOURNEYS = [
   ['Start', [['login','Log in'],['home','Home'],['profile','Profile']]],
-  ['Daily limits', [['lim-list','Your limits'],['lim-edit','Lower a limit'],['lim-lowered','Limit lowered'],['lim-edit-over','Above the bank maximum'],['lim-stepup','Confirm it is you to raise'],['lim-waiting','Waiting period'],['lim-list-waiting','Limits, change waiting'],['pay-err-limit','Over your limit'],['pay-err-cooling','Higher limit not active'],['pay-err-newdevice','Not sent yet, new phone']]],
-  ['Pay with checks', [['pay','Pay'],['p-amount','Amount'],['p-review','Review'],['p-stepup','Confirm it is you'],['p-sign','Approve this payment'],['p-err-stepup','Could not confirm'],['p-err-changed','Payment changed'],['p-dup','Possible repeat'],['p-dup-confirm','Send it again?'],['p-dup-declined','Not sent again'],['p-sending','Sending'],['p-sent','Arrived']]],
+  ['Daily limits', [['lim-list','Your limits'],['lim-edit','Lower a limit'],['lim-lowered','Limit lowered'],['lim-edit-over','Above the bank maximum'],['lim-stepup',"Confirm it's you to raise"],['lim-waiting','Waiting period'],['lim-list-waiting','Limits, change waiting'],['pay-err-limit','Over your limit'],['pay-err-cooling','Higher limit not active'],['pay-err-newdevice','Not sent yet, new phone']]],
+  ['Pay with checks', [['pay','Pay'],['p-amount','Amount'],['p-review','Review'],['p-stepup','Confirm it\'s you'],['p-sign','Approve this payment'],['p-err-stepup','Could not confirm'],['p-err-changed','Payment changed'],['p-dup','Possible repeat'],['p-dup-confirm','Send it again?'],['p-dup-declined','Not sent again'],['p-sending','Sending'],['p-sent','Arrived']]],
   ['On hold', [['p-hold','Call-back hold'],['home-hold','Home, payment on hold'],['activity-hold','Activity, on hold'],['p-hold-cancelled','Hold cancelled']]],
-  ['Money Lock', [['ml-intro','Money Lock, off'],['ml-amount','Choose an amount'],['ml-locked','Locked'],['ml-manage','Money Lock, on'],['ml-unlock-ask','Confirm it is you to unlock'],['ml-waiting','Unlock waiting'],['ml-unlocked','Unlocked'],['pay-err-locked','Money is locked']]]
+  ['Money Lock', [['ml-intro','Money Lock, off'],['ml-amount','Choose an amount'],['ml-locked','Locked'],['ml-manage','Money Lock, on'],['ml-unlock-ask',"Confirm it's you to unlock"],['ml-waiting','Unlock waiting'],['ml-unlocked','Unlocked'],['pay-err-locked','Some of your money is locked']]]
 ];
-const PAYEE = (i=0) => ({kind:'paynow', to:S.payees[i] || {name:'PRIYA D***', line:'PayNow · NRIC/FIN S••••012A', isNew:true}, amt:''});
+const PAYEE = (i=0) => ({kind:'paynow', to:S.payees[i] || {name:'Priya D***', line:'PayNow · NRIC/FIN S••••012A', isNew:true}, amt:''});
 const PRE = {
   'lim-edit'(){ S.edit='paynow'; S.amt='150'; },
   'lim-lowered'(){ S.edit='paynow'; S.before=200000; S.lim.paynow.mine=100000; },
@@ -868,12 +869,12 @@ const PRE = {
   'p-sending'(){ S.p = PAYEE(); S.p.amt='250'; },
   'p-err-stepup'(){ S.p = PAYEE(); S.p.amt='1500'; },
   'p-err-changed'(){ S.p = PAYEE(); S.p.amt='3000'; },
-  'p-dup'(){ S.p = PAYEE(); S.p.amt='250'; S.dup={who:'BEN L**', c:25000}; },
-  'p-dup-confirm'(){ S.p = PAYEE(); S.p.amt='250'; S.dup={who:'BEN L**', c:25000}; },
-  'p-sent'(){ S.last = {amt:25000, who:'BEN L**', time:'8:44 pm', ref:'HB 0912 0011 7731'}; },
-  'p-hold'(){ S.hold={who:'Ben Lim', c:75000}; },
-  'home-hold'(){ S.hold={who:'Ben Lim', c:75000}; S._as='home'; },
-  'activity-hold'(){ S.hold={who:'Ben Lim', c:75000}; S._as='activity'; },
+  'p-dup'(){ S.p = PAYEE(); S.p.amt='250'; S.dup={who:'Ben L***', c:25000}; },
+  'p-dup-confirm'(){ S.p = PAYEE(); S.p.amt='250'; S.dup={who:'Ben L***', c:25000}; },
+  'p-sent'(){ S.last = {amt:25000, who:'Ben L***', time:'8:44 pm', ref:'HB 0912 0011 7731'}; },
+  'p-hold'(){ S.hold={who:'Ben L***', c:75000}; },
+  'home-hold'(){ S.hold={who:'Ben L***', c:75000}; S._as='home'; },
+  'activity-hold'(){ S.hold={who:'Ben L***', c:75000}; S._as='activity'; },
   'p-hold-cancelled'(){ S.hold=null; S.p=PAYEE(); S.p.amt='750'; },
   'ml-amount'(){ S.ml.amt='5000'; },
   'ml-locked'(){ S.locked=500000; },
@@ -889,7 +890,7 @@ Object.assign(PRE, {'p-stepup':PRE['p-stepup']});
 /* ---------- state changes ---------- */
 function tick(){ S.clock++; return clockStr(S.clock); }
 function commit(){ const p = S.p, c = cents(); S.ev -= c; S.lim.paynow.used += c; const t = tick();
-  S.last = {amt:c, who:p.to.name, time:t, ref:nextRef()}; S.activity.unshift({day:'Today', time:t, who:p.to.nick||p.to.name, kind:'PayNow', amt:-c}); S._recent = {who:p.to.name, c}; }
+  S.last = {amt:c, who:p.to.name, time:t, ref:nextRef()}; S.activity.unshift({day:'Today', time:t, who:p.to.name, kind:'PayNow', amt:-c}); S._recent = {who:p.to.name, c}; }
 
 /* ---------- navigation ---------- */
 const app = document.getElementById('app');
@@ -920,7 +921,7 @@ function afterAuth(){
   send();
 }
 function send(){
-  if (S.next==='hold'){ S.next='ok'; S.hold = {who:S.p.to.nick||S.p.to.name, c:cents()}; S.hist=[]; return go('p-hold',{replace:true}); }
+  if (S.next==='hold'){ S.next='ok'; S.hold = {who:S.p.to.name, c:cents()}; S.hist=[]; return go('p-hold',{replace:true}); }
   go('p-sending',{replace:true});
 }
 const AFTER = {
@@ -946,7 +947,7 @@ const A = {
     if (st.kind==='lower'){ S.before = S.lim[k].mine; S.lim[k].mine = c; S.lim[k].pend = null; S.hist=['profile']; return go('lim-lowered',{replace:true}); }
     if (st.kind==='raise'){ S._expires = Date.now() + 300000; return go('lim-stepup',{replace:true}); } },
   keepLimit(){ const k = S.edit; S.lim[k].pend = null; toast('Your limit stays the same'); S.hist=['profile']; go('lim-list',{replace:true}); },
-  payTo(id){ const p = S.payees.find(x => x.id===id) || {name:'PRIYA D***', nick:'Priya', line:'PayNow · NRIC/FIN S••••012A', isNew:true}; S.p = {kind:'paynow', to:p, amt:''}; go('p-amount'); },
+  payTo(id){ const p = S.payees.find(x => x.id===id) || {name:'Priya D***', nick:'Priya', line:'PayNow · NRIC/FIN S••••012A', isNew:true}; S.p = {kind:'paynow', to:p, amt:''}; go('p-amount'); },
   fixAmount(){ if (!S.p) S.p = PAYEE(); S.p.amt=''; S.cur='p-amount'; S.hist = ['pay']; draw(); },
   confirmPay(){ const p = S.p, c = cents();
     const L = S.lim.paynow;
