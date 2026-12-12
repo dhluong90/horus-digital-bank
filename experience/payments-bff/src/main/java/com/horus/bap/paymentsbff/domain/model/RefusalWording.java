@@ -39,6 +39,13 @@ public final class RefusalWording {
     /** Codes the BFF raises itself, with its own text; they pass the create-payment refusal unchanged. */
     private static final Set<String> BFF_OWNED = Set.of("STEP_UP_RATE_LIMITED", "STEP_UP_UNAVAILABLE", "PAYMENT_TYPE_UNSUPPORTED");
 
+    /** Codes the create-payment contract lists, each with the BFF's own fixed text: the code is kept, the upstream text never is. */
+    private static final Map<String, String> CONTRACT = Map.of(
+            "ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again.",
+            "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again.",
+            "IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again.",
+            "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.");
+
     private RefusalWording() {
     }
 
@@ -53,6 +60,11 @@ public final class RefusalWording {
             return null;
         }
         return WORDS.containsKey(reasonCode) ? reasonCode : DECLINED;
+    }
+
+    /** The fixed text of a contract-listed create-payment code that is not a status reason. */
+    public static Optional<String> contractWording(String code) {
+        return Optional.ofNullable(code == null ? null : CONTRACT.get(code));
     }
 
     /** True for a code the BFF raises itself with its own text. */

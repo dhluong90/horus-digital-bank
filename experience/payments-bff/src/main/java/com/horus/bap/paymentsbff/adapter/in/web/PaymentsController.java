@@ -83,6 +83,10 @@ class PaymentsController {
             if (RefusalWording.isBffOwned(e.code())) {
                 throw new Refused(e.status(), e.code(), e.getMessage(), e.retryAfterSeconds());
             }
+            String contract = RefusalWording.contractWording(e.code()).orElse(null);
+            if (contract != null) {
+                throw new Refused(e.status(), e.code(), contract, e.retryAfterSeconds());
+            }
             throw new Refused(e.status(), RefusalWording.publicCode(e.code()), RefusalWording.forCustomer(e.code()), e.retryAfterSeconds());
         }
         ResponseEntity.BodyBuilder out = ResponseEntity.accepted().header("Location", "/v1/payments/" + s.paymentId());
