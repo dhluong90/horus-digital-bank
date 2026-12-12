@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -21,6 +22,7 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.session.SessionStore;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
+import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
@@ -140,6 +142,23 @@ class ProxyQrPaymentApiTest {
             assertThat(String.valueOf(e.getThrowableProxy() == null ? "" : ch.qos.logback.classic.spi.ThrowableProxyUtil.asString(e.getThrowableProxy())))
                     .doesNotContain(QR);
         }
+    }
+
+    @Test
+    void aCreatePaymentRefusalNeverCarriesTheUpstreamDetailOrAnUnlistedCode() throws Exception {
+        when(process.start(any(), any(), eq("k-restricted"), any()))
+                .thenThrow(new Refused(422, "ACCOUNT_RESTRICTED", "Creditor ROHAN SHOP is under control C-17"));
+        when(process.start(any(), any(), eq("k-aml"), any())).thenThrow(new Refused(422, "aml_hit", "AML watchlist match"));
+        when(process.start(any(), any(), eq("k-limit"), any())).thenThrow(new Refused(422, "LIMIT_EXCEEDED", "upstream limit text 3000"));
+        send("k-restricted", qrBody(1250, "INV-7")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
+                .andExpect(jsonPath("$.detail").value(RefusalWording.GENERIC))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("ROHAN"))))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("ACCOUNT_RESTRICTED"))));
+        send("k-aml", qrBody(1250, "INV-7")).andExpect(jsonPath("$.code").value("PAYMENT_DECLINED"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("AML"))));
+        send("k-limit", qrBody(1250, "INV-7")).andExpect(jsonPath("$.code").value("LIMIT_EXCEEDED"))
+                .andExpect(jsonPath("$.detail").value(RefusalWording.forCustomer("LIMIT_EXCEEDED")));
     }
 
     @Test

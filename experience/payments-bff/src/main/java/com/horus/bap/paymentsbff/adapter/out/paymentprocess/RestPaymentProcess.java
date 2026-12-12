@@ -192,14 +192,10 @@ public class RestPaymentProcess implements PaymentProcess {
             return new Unavailable("payment-process answered " + status.value(), e);
         }
         String code = "SERVICE_UNAVAILABLE";
-        String detail = e.getMessage();
         try {
             Map<?, ?> problem = json.readValue(e.getResponseBodyAsByteArray(), Map.class);
             if (problem.get("code") != null) {
                 code = String.valueOf(problem.get("code"));
-            }
-            if (problem.get("detail") != null) {
-                detail = String.valueOf(problem.get("detail"));
             }
         } catch (RuntimeException ignored) {
             // keep the defaults
@@ -207,6 +203,7 @@ public class RestPaymentProcess implements PaymentProcess {
         if ("PAYMENT_TYPE_INACTIVE".equals(code)) {
             code = "PAYMENT_TYPE_UNSUPPORTED";
         }
-        return new Refused(status.value(), code, detail);
+        // The upstream detail is dropped: only the code goes on, and the BFF words it.
+        return new Refused(status.value(), code, "The payment was refused.");
     }
 }

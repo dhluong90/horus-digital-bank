@@ -1,12 +1,14 @@
 package com.horus.bap.paymentsbff.domain.model;
 
-import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 
 /**
  * The fixed words for the reasons a PayNow or QR payment is refused (#437). The upstream text is never shown: it could carry what the
- * customer scanned or typed. A code not on this list, and every fraud, sanctions, AML, regulatory or blocked-account code, gets the generic text: naming the cause would tip the customer off.
+ * customer scanned or typed. The customer sees a refusal code only if it is a key of this list; every other code is shown as
+ * {@link #DECLINED} with the generic text, so a new or oddly cased code name cannot tip the customer off. The real code stays in
+ * process variables and events.
  */
 public final class RefusalWording {
 
@@ -22,19 +24,20 @@ public final class RefusalWording {
             Map.entry("NAME_MISMATCH", "The name does not match the account. No money moved. Check the name and try again."),
             Map.entry("LIMIT_EXCEEDED", "This payment is over your limit. No money moved. Lower the amount or change your limit in Settings."),
             Map.entry("INSUFFICIENT_FUNDS", "There is not enough money in the account. No money moved. Lower the amount or add funds."),
-            Map.entry("NEW_PAYEE_CAP_EXCEEDED", "This payment is over the cap for a new payee. No money moved. Lower the amount or try again later."),
+            Map.entry("NEW_PAYEE_CAP_EXCEEDED", "This payment is over the limit for a new payee. No money moved. Lower the amount, or try again later."),
             Map.entry("STEP_UP_EXPIRED", "The confirmation timed out. No money moved. Start the payment again."),
             Map.entry("STEP_UP_ATTEMPTS_EXCEEDED", "Too many wrong confirmations. No money moved. Start the payment again."),
-            Map.entry("CREDITOR_ACCOUNT_CLOSED", "The receiving account is closed. No money moved. Check the details with the person you are paying."),
+            Map.entry("CREDITOR_ACCOUNT_CLOSED", "The payment could not reach that account. No money moved. Check the details with the person you are paying."),
             Map.entry("CREDITOR_ACCOUNT_INVALID", "The receiving account details are not valid. No money moved. Check the account number and try again."));
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
 
-    /** The one neutral code the customer channel sees for a fraud, sanctions, AML or regulatory refusal. */
+    /** The one neutral code the customer channel sees for any refusal code that has no fixed wording. */
     public static final String DECLINED = "PAYMENT_DECLINED";
 
-    private static final List<String> SENSITIVE = List.of("FRAUD", "SANCTION", "AML", "REGULATORY", "WATCHLIST", "SCAM", "TERROR");
+    /** Codes the BFF raises itself, with its own text; they pass the create-payment refusal unchanged. */
+    private static final Set<String> BFF_OWNED = Set.of("STEP_UP_RATE_LIMITED", "STEP_UP_UNAVAILABLE", "PAYMENT_TYPE_UNSUPPORTED");
 
     private RefusalWording() {
     }
@@ -44,14 +47,17 @@ public final class RefusalWording {
         return of(reasonCode).orElse(GENERIC);
     }
 
-    /** True for a code that must never reach the customer: it would tip them off. */
-    public static boolean isSensitive(String reasonCode) {
-        return reasonCode != null && SENSITIVE.stream().anyMatch(reasonCode::contains);
+    /** The code the customer channel may see: the code itself only if it has fixed wording, else {@link #DECLINED}. */
+    public static String publicCode(String reasonCode) {
+        if (reasonCode == null) {
+            return null;
+        }
+        return WORDS.containsKey(reasonCode) ? reasonCode : DECLINED;
     }
 
-    /** The code the customer channel may see: the neutral {@link #DECLINED} for a sensitive code, else the code itself. */
-    public static String publicCode(String reasonCode) {
-        return isSensitive(reasonCode) ? DECLINED : reasonCode;
+    /** True for a code the BFF raises itself with its own text. */
+    public static boolean isBffOwned(String code) {
+        return code != null && BFF_OWNED.contains(code);
     }
 
     public static Optional<String> of(String reasonCode) {

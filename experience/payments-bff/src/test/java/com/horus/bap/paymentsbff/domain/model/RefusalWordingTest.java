@@ -13,27 +13,31 @@ class RefusalWordingTest {
     }
 
     @Test
-    void sensitiveCodesGetTheGenericTextAndNeverNameThemselves() {
-        for (String code : List.of("FRAUD_SUSPECTED", "REGULATORY_REASON", "SANCTIONS_HIT", "AML_REVIEW", "ACCOUNT_BLOCKED")) {
-            assertThat(RefusalWording.forCustomer(code)).isEqualTo(RefusalWording.GENERIC).doesNotContain(code);
-        }
+    void anUnknownCodeIsShownAsPaymentDeclinedWithTheGenericText() {
+        assertThat(RefusalWording.publicCode("SOMETHING_NEW")).isEqualTo("PAYMENT_DECLINED");
+        assertThat(RefusalWording.forCustomer("SOMETHING_NEW")).isEqualTo(RefusalWording.GENERIC);
     }
 
     @Test
-    void closedAndInvalidCreditorAccountsHaveSpecificWording() {
-        assertThat(RefusalWording.forCustomer("CREDITOR_ACCOUNT_CLOSED"))
-                .isEqualTo("The receiving account is closed. No money moved. Check the details with the person you are paying.");
-        assertThat(RefusalWording.forCustomer("CREDITOR_ACCOUNT_INVALID"))
-                .isEqualTo("The receiving account details are not valid. No money moved. Check the account number and try again.");
-    }
-
-    @Test
-    void sensitiveCodesAreShownToTheChannelAsPaymentDeclined() {
-        for (String code : List.of("FRAUD_SUSPECTED", "REGULATORY_REASON", "SANCTIONS_HIT", "AML_REVIEW")) {
+    void lowerAndMixedCaseCodesCannotBypassTheAllowlist() {
+        for (String code : List.of("aml_hit", "Fraud_x", "limit_exceeded", "Sanctions_Hit", "ACCOUNT_BLOCKED", "FRAUD_SUSPECTED")) {
             assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
+            assertThat(RefusalWording.forCustomer(code)).isEqualTo(RefusalWording.GENERIC);
         }
-        assertThat(RefusalWording.publicCode("LIMIT_EXCEEDED")).isEqualTo("LIMIT_EXCEEDED");
         assertThat(RefusalWording.publicCode(null)).isNull();
+    }
+
+    @Test
+    void anAllowlistedCodeIsShownAsIsWithItsWording() {
+        assertThat(RefusalWording.publicCode("LIMIT_EXCEEDED")).isEqualTo("LIMIT_EXCEEDED");
+    }
+
+    @Test
+    void newPayeeAndClosedCreditorWordingRevealNothingAboutTheControlOrTheAccount() {
+        assertThat(RefusalWording.forCustomer("NEW_PAYEE_CAP_EXCEEDED"))
+                .isEqualTo("This payment is over the limit for a new payee. No money moved. Lower the amount, or try again later.");
+        assertThat(RefusalWording.forCustomer("CREDITOR_ACCOUNT_CLOSED"))
+                .isEqualTo("The payment could not reach that account. No money moved. Check the details with the person you are paying.");
     }
 
     @Test
