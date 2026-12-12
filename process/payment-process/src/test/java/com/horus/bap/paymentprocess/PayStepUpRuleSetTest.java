@@ -29,6 +29,7 @@ class PayStepUpRuleSetTest {
         assertThat(rules.ruleIds()).containsExactly(
                 "SU-OWN-TRANSFER-SKIP",
                 "SU-SIGN-FAST-P2P-BILL",
+                "SU-SIGN-UNLISTED",
                 "SU-SIGN-INTERNAL",
                 "SU-SCAM-HINT",
                 "SU-NEW-PAYEE-FLAG",
@@ -36,6 +37,7 @@ class PayStepUpRuleSetTest {
                 "SU-P2P-FAST-THRESHOLD",
                 "SU-BILL-THRESHOLD",
                 "SU-INTERNAL-HIGH-AMOUNT",
+                "SU-STEP-UP-UNLISTED",
                 "SU-DEFAULT-NOT-REQUIRED");
     }
 
@@ -168,5 +170,28 @@ class PayStepUpRuleSetTest {
             answers.add(r.output("reasonCode", String.class) + "|" + r.output("reasonMessage", String.class));
         }
         assertThat(answers).containsExactly("CONFIRMATION_REQUIRED|Please confirm to continue.");
+    }
+
+    /** Review fix (#301, An): every bank-a payment type outside the listed vocabulary fails closed. S$50,000.00 signs, S$2,999.99 and S$1.00 ask for step-up. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "SG_INTERNAL_THIRD_PARTY", "SG_BILL", "SG_XB_PAYNOW", "SG_SWIFT_OUT", "SG_SOMETHING_NEW"})
+    void aPaymentTypeTheRuleSetDoesNotListFailsClosed(String paymentType, RuleSetUnderTest rules) {
+        DecisionResult large = rules.evaluate(inputs(paymentType, 5_000_000, false, 240, "NONE"));
+        assertThat(large.matchedRuleIds()).containsExactly("SU-SIGN-UNLISTED");
+        assertThat(large.output("authKind", String.class)).isEqualTo("SIGNING");
+        assertThat(rules.evaluate(inputs(paymentType, 300_000, false, 240, "NONE")).output("authKind", String.class)).isEqualTo("SIGNING");
+
+        DecisionResult below = rules.evaluate(inputs(paymentType, 299_999, false, 240, "NONE"));
+        assertThat(below.matchedRuleIds()).containsExactly("SU-STEP-UP-UNLISTED");
+        assertThat(below.output("authKind", String.class)).isEqualTo("STEP_UP");
+        assertThat(below.output("reasonCode", String.class)).isEqualTo("CONFIRMATION_REQUIRED");
+        assertThat(rules.evaluate(inputs(paymentType, 100, false, 240, "NONE")).output("authKind", String.class)).isEqualTo("STEP_UP");
+    }
+
+    /** The profile's own-account type is an own-account transfer: it never asks. */
+    @Test
+    void anOwnAccountProfileTypeNeverAsks(RuleSetUnderTest rules) {
+        assertThat(rules.evaluate(inputs("SG_INTERNAL_OWN", 5_000_000, false, 240, "NONE")).output("authKind", String.class)).isEqualTo("NONE");
     }
 }

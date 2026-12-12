@@ -59,7 +59,8 @@ class StepUpFloorContractTest {
             Map<String, Object> when = (Map<String, Object>) rule.get("when");
             Object amount = when.get("amount");
             Object types = when.get("paymentType");
-            if (amount == null || types == null) {
+            // A catch-all row ("not in [...]") names the types it excludes, not the types it covers.
+            if (amount == null || types == null || types.toString().trim().startsWith("not in")) {
                 continue;
             }
             Matcher a = AMOUNT.matcher(amount.toString().trim());

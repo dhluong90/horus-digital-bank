@@ -20,6 +20,7 @@ import org.springframework.validation.annotation.Validated;
  * @param maxRefusedSigns refused signs (a token iam refused) one order accepts; the order then expires with
  *                        STEP_UP_ATTEMPTS_EXCEEDED, because payments has no state between PENDING_AUTH and EXPIRED
  * @param tokenPrefix prefix of a step-up token as iam issues it; anything else is refused before the process is told
+ * @param requirementRetention how long a {@code prc_step_up_requirement} row is kept; every insert deletes older rows
  * @param tenants per-tenant windows keyed by tenant id
  */
 @Validated
@@ -27,6 +28,7 @@ import org.springframework.validation.annotation.Validated;
 public record StepUpWaitProperties(@NotNull @DurationMin(seconds = 5) @DefaultValue("PT5M") Duration timeout,
                                    @NotBlank @DefaultValue("sut_") String tokenPrefix,
                                    @Min(1) @DefaultValue("3") int maxRefusedSigns,
+                                   @NotNull @DurationMin(days = 1) @DefaultValue("P90D") Duration requirementRetention,
                                    Map<String, Duration> tenants) {
 
     public static final Duration MAX = Duration.ofMinutes(30);

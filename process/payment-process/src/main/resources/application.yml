@@ -123,6 +123,8 @@ payment-process:
     timeout: ${STEP_UP_TIMEOUT:PT5M}
     max-refused-signs: ${STEP_UP_MAX_REFUSED:3}
     token-prefix: ${STEP_UP_TOKEN_PREFIX:sut_}
+    # How long prc_step_up_requirement rows are kept; every insert deletes older rows.
+    requirement-retention: ${STEP_UP_REQUIREMENT_RETENTION:P90D}
   events:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
     topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}

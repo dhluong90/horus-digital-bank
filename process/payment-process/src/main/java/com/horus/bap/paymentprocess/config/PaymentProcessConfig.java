@@ -219,8 +219,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    StepUpRequirements stepUpRequirements(JdbcClient jdbc, Clock clock) {
-        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStepUpRequirements(jdbc, clock);
+    StepUpRequirements stepUpRequirements(JdbcClient jdbc, Clock clock, StepUpWaitProperties stepUp) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStepUpRequirements(jdbc, clock, stepUp.requirementRetention());
     }
 
     @Bean

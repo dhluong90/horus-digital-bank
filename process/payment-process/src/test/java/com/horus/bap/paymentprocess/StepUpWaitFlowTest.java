@@ -81,6 +81,7 @@ class StepUpWaitFlowTest {
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
     @Autowired JdbcClient jdbc;
+    @Autowired com.horus.bap.paymentprocess.application.port.out.StepUpRequirements requirements;
 
     private PaymentProcessDrain processes;
 
@@ -398,5 +399,18 @@ class StepUpWaitFlowTest {
         assertThat(sendTokenWhenWaiting(id, "t-rest-ok", "sut_valid_atrest")).isEqualTo(202);
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(tablesHolding("sut_valid_atrest")).isEmpty();
+    }
+
+    /** Retention (#301): an insert deletes requirement rows older than the retention window and keeps the recent ones. */
+    @Test
+    void aNewRequirementDeletesRowsOlderThanTheRetentionWindow() {
+        var old = java.sql.Timestamp.from(java.time.Instant.now().minus(Duration.ofDays(400)));
+        jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'old', 'SIGNING', 'CONFIRMATION_REQUIRED', :c)")
+                .param("c", old).update();
+        jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'recent', 'STEP_UP', 'CONFIRMATION_REQUIRED', now())").update();
+        requirements.record("t-ret", "new", new com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement("SIGNING", "CONFIRMATION_REQUIRED"));
+        assertThat(requirements.find("t-ret", "old")).isEmpty();
+        assertThat(requirements.find("t-ret", "recent")).isPresent();
+        assertThat(requirements.find("t-ret", "new")).isPresent();
     }
 }

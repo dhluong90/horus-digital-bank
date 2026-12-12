@@ -4,7 +4,7 @@ description: Decides none, step-up or signing from payment type, amount, payee a
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, SG_INTERNAL_OWN, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT; any other value (for example SG_INTERNAL_THIRD_PARTY, SG_BILL, SG_XB_PAYNOW, SG_SWIFT_OUT) takes the catch-all rows" }
   - { name: amount, type: money, description: "Instructed payment amount" }
   - { name: payeeNew, type: boolean, description: "Whether payee has not been paid before" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
@@ -19,7 +19,7 @@ outputs:
 
 rules:
   - id: SU-OWN-TRANSFER-SKIP
-    when: { paymentType: "== 'OWN_TRANSFER'" }
+    when: { paymentType: "in ['OWN_TRANSFER', 'SG_INTERNAL_OWN']" }
     then:
       outcome: "'NOT_REQUIRED'"
       authMethod: "'NONE'"
@@ -28,6 +28,14 @@ rules:
       reasonMessage: "'No confirmation is needed.'"
   - id: SU-SIGN-FAST-P2P-BILL
     when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
+    then:
+      outcome: "'SIGNING_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      authKind: "'SIGNING'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
+  - id: SU-SIGN-UNLISTED
+    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
     then:
       outcome: "'SIGNING_REQUIRED'"
       authMethod: "'PASSKEY'"
@@ -84,6 +92,14 @@ rules:
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-INTERNAL-HIGH-AMOUNT
     when: { paymentType: "== 'INTERNAL_TRANSFER'", amount: ">= 5000 SGD" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
+  - id: SU-STEP-UP-UNLISTED
+    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authKind: "'STEP_UP'"

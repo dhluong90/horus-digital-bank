@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.out.persistence;
 import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -10,14 +11,18 @@ public class JdbcStepUpRequirements implements StepUpRequirements {
 
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final Duration retention;
 
-    public JdbcStepUpRequirements(JdbcClient jdbc, Clock clock) {
+    public JdbcStepUpRequirements(JdbcClient jdbc, Clock clock, Duration retention) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.retention = retention;
     }
 
     @Override
     public void record(String tenantId, String paymentId, Requirement r) {
+        jdbc.sql("DELETE FROM prc_step_up_requirement WHERE created_at < :cutoff")
+                .param("cutoff", Timestamp.from(clock.instant().minus(retention))).update();
         jdbc.sql("""
                 INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at)
                 VALUES (:t, :p, :k, :c, :now)
