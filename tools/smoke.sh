@@ -85,8 +85,10 @@ exch="$(curl -sS "$kc" -d grant_type=urn:ietf:params:oauth:grant-type:token-exch
   --data-urlencode "subject_token=$ctoken" -d subject_token_type=urn:ietf:params:oauth:token-type:access_token \
   -d requested_token_type=urn:ietf:params:oauth:token-type:access_token -d audience=payment-process --data-urlencode 'scope=svc:payment.start tenant' | jq -r .access_token)"
 [[ -n "$exch" && "$exch" != null ]] || fail "token exchange gave no token"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $exch" -H 'Content-Type: application/json' -d '{}' "$process/api/bpm/processes/v1/instances")" == 403 ]] \
+  || fail "an exchanged token reached the engine start route"
 post() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $exch" -H 'Content-Type: application/json' -H "Idempotency-Key: $1" -d '{}' "$process/process/v1/payments"; }
 [[ "$(post smoke-x1)" == 422 ]] || fail "the first use of an exchanged token was not accepted"
 [[ "$(post smoke-x2)" == 401 ]] || fail "a replayed exchanged token was accepted"
-echo "OK: a service token with the start scope is 403; an exchanged token works once and its replay is 401"
+echo "OK: a service token with the start scope is 403; an exchanged token is 403 on the engine start route, works once on the payment start and its replay is 401"
 echo "SMOKE PASSED"
