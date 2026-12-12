@@ -36,6 +36,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | PT48H | `moneyLock.unlockWaitHours` of the bank profile: the wait between a proved unlock request and the release (D-102; our choice, not a MAS rule) |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_ACTION` | `MONEY_LOCK_UNLOCK` | the iam step-up action an unlock consumes; iam must list it in its `actions` (binding lockId, accountId, currency, amountMinor) |
 | `PAYMENTS_MONEY_LOCK_RELEASE_INTERVAL`, `_RELEASE_BATCH`, `_RELEASE_LEASE` | PT10S, 20, PT2M | how often the release job runs, how many locks one run claims, and how long a replica owns a claimed lock |
+| `PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the sweep that gives the daily limit back for reservations past their expiry that never reached the hub (pinned, in-flight ones are never touched) |
 
 A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
 never gives back the amount of a payment in flight. It becomes `CONSUMED` when the order settles (and stays consumed on a
