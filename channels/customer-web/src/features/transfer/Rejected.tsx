@@ -2,10 +2,13 @@ import { HarbourScene } from '../../components/Harbour';
 import { Icon } from '../../components/Icon';
 import { t } from '../../i18n';
 import { formatMoneyShort, sharePercent, toAmountInput, type Money } from '../../money';
+import { LockedRefusal } from '../moneylock/LockedRefusal';
 import { now, untilParts } from '../../clock';
 import type { DailyLimit } from '../../api/types';
 import type { Rejection } from './flow';
 
+/** TODO(#308): the reason code payments will send for money that is locked; the name is confirmed with the payment-process step. */
+const FUNDS_LOCKED = 'FUNDS_LOCKED';
 const KNOWN_REJECTIONS = ['LIMIT_EXCEEDED', 'INSUFFICIENT_FUNDS', 'PAYMENT_BLOCKED'] as const;
 type KnownRejection = (typeof KNOWN_REJECTIONS)[number];
 const isKnown = (code: string | null): code is KnownRejection => KNOWN_REJECTIONS.some((c) => c === code);
@@ -18,6 +21,8 @@ interface Props {
   onSend: (amountText: string) => void;
   onChange: () => void;
   onExit: () => void;
+  /** Opens Money Lock from the refusal about locked money. */
+  onOpenMoneyLock?: () => void;
 }
 
 /** A payment the bank refused. Calm, specific, and always with a next step. */
@@ -29,7 +34,15 @@ export function RejectedStep(props: Props) {
       <button type="button" className="back" onClick={props.onExit} aria-label={t('common.back')}>
         <Icon name="back" />
       </button>
-      <div className="lsheet">{code === 'LIMIT_EXCEEDED' ? <OverLimit {...props} /> : <Refused code={code} {...props} />}</div>
+      <div className="lsheet">
+        {code === 'LIMIT_EXCEEDED' ? (
+          <OverLimit {...props} />
+        ) : code === FUNDS_LOCKED && props.onOpenMoneyLock ? (
+          <LockedRefusal message={props.rejection?.message ?? null} onChange={props.onChange} onOpenMoneyLock={props.onOpenMoneyLock} />
+        ) : (
+          <Refused code={code} {...props} />
+        )}
+      </div>
     </div>
   );
 }

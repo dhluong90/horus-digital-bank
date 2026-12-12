@@ -135,6 +135,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/money-locks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my Money Locks with the available amount
+         * @description Screens 29, 32 and 36. The signed-in customer's own active locks (`LOCKED` or `UNLOCKING`), oldest first; empty when there are none. `balance` and `availableBalance` are the figures payments computes (balance less the active locks); the app shows them as given and never adds or subtracts. `unlockAt` is an instant: the app formats it in the tenant time zone. Never cached.
+         */
+        get: operations["listMoneyLocks"];
+        put?: never;
+        /**
+         * Lock an amount of my own money
+         * @description Screens 29 to 31. Locking applies at once and needs no step-up. The customer is the signed-in one; the body cannot name a customer or a tenant. The account must be the customer's own and open (`404 ACCOUNT_NOT_FOUND`). More than the available amount answers `422 MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE` and locks nothing; the app shows the customer's own available amount from `GET /v1/payments/money-locks`, and no bank figure. An account with a lock on answers `409 MONEY_LOCK_ALREADY_ON`. Repeat with the same `Idempotency-Key` to get the original answer and no second lock. With the feature off for the bank the answer is `404 FEATURE_NOT_ENABLED`.
+         */
+        post: operations["lockFunds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/money-locks/{lockId}:request-unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask to unlock; the money is freed after the wait
+         * @description Screens 33 and 34. Needs the customer's step-up: start one with `POST /v1/payments/step-ups` (action `MONEY_LOCK_UNLOCK`, binding `{lockId}`; the server builds the rest from the lock), verify it, and send the one-time `stepUpToken` here. Without one the answer is `422 STEP_UP_REQUIRED` and nothing changes. The lock moves to `UNLOCKING` and `unlockAt` is the instant the money is freed; until then it stays locked. A lock that is not `LOCKED` answers `409 MONEY_LOCK_STATE_CONFLICT`. A lock that is not the signed-in customer's, a malformed id and an unknown one all answer `404 MONEY_LOCK_NOT_FOUND`. Token submissions share the per-customer limit of payment signing (`429 STEP_UP_RATE_LIMITED`). Repeat with the same `Idempotency-Key` to get the original answer.
+         */
+        post: operations["requestMoneyLockUnlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/money-locks/{lockId}:cancel-unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep the money locked
+         * @description Screen 34. Cancels a pending unlock and needs no step-up. Allowed only while the wait runs; after that, or for a lock that is not `UNLOCKING`, the answer is `409 MONEY_LOCK_STATE_CONFLICT`. A lock that is not the signed-in customer's answers `404 MONEY_LOCK_NOT_FOUND`. Repeat with the same `Idempotency-Key` to get the original answer.
+         */
+        post: operations["cancelMoneyLockUnlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/own-bank-accounts/{accountId}/holder-name": {
         parameters: {
             query?: never;
@@ -591,6 +655,58 @@ export interface components {
         ProxyRegistrationList: {
             registrations: components["schemas"]["ProxyRegistration"][];
         };
+        MoneyLockRequest: {
+            /** @description The customer's own open account. */
+            accountId: string;
+            amount: components["schemas"]["Money"];
+        };
+        MoneyLockUnlockRequest: {
+            /** @description The one-time token from `POST /v1/payments/step-ups/{challengeId}/verify`. */
+            stepUpToken: string;
+        };
+        /**
+         * @example {
+         *       "lockId": "lck_Qm9uZXNfYW5kX3N0b25lc19hbmRfd2F0ZXI",
+         *       "accountId": "100-200001-1",
+         *       "amount": {
+         *         "currency": "SGD",
+         *         "amountMinor": 500000
+         *       },
+         *       "status": "UNLOCKING",
+         *       "lockedAt": "2026-12-12T09:00:00Z",
+         *       "unlockRequestedAt": "2026-12-13T09:00:00Z",
+         *       "unlockAt": "2026-12-15T09:00:00Z",
+         *       "balance": {
+         *         "currency": "SGD",
+         *         "amountMinor": 1250000
+         *       },
+         *       "availableBalance": {
+         *         "currency": "SGD",
+         *         "amountMinor": 750000
+         *       }
+         *     }
+         */
+        MoneyLock: {
+            lockId: string;
+            accountId: string;
+            amount: components["schemas"]["Money"];
+            /** @enum {string} */
+            status: "LOCKED" | "UNLOCKING";
+            /** Format: date-time */
+            lockedAt: string;
+            /** Format: date-time */
+            unlockRequestedAt?: string;
+            /**
+             * Format: date-time
+             * @description When the money is freed; set while `status` is `UNLOCKING`.
+             */
+            unlockAt?: string;
+            balance?: components["schemas"]["Money"];
+            availableBalance?: components["schemas"]["Money"];
+        };
+        MoneyLockList: {
+            locks: components["schemas"]["MoneyLock"][];
+        };
         Problem: {
             /** Format: uri */
             type: string;
@@ -706,6 +822,8 @@ export interface components {
     parameters: {
         /** @description Payment id, type-prefixed ULID. */
         PaymentId: string;
+        /** @description The `lockId` from the lock. */
+        MoneyLockId: string;
         /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
         IdempotencyKey: string;
         /** @description Set by the edge, passed unchanged (AP-15). */
@@ -956,6 +1074,155 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listMoneyLocks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The locks. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyLockList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    lockFunds: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoneyLockRequest"];
+            };
+        };
+        responses: {
+            /** @description The first answer, repeated for a replay of the same key. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyLock"];
+                };
+            };
+            /** @description The amount is locked. */
+            201: {
+                headers: {
+                    /** @description The lock, /v1/payments/money-locks/{lockId}. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyLock"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    requestMoneyLockUnlock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `lockId` from the lock. */
+                lockId: components["parameters"]["MoneyLockId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoneyLockUnlockRequest"];
+            };
+        };
+        responses: {
+            /** @description The lock, `UNLOCKING`, with `unlockAt`; also the answer to a replay. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyLock"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    cancelMoneyLockUnlock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `lockId` from the lock. */
+                lockId: components["parameters"]["MoneyLockId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lock, `LOCKED` again; also the answer to a replay. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoneyLock"];
+                };
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
