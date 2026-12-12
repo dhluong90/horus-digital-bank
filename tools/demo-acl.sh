@@ -50,3 +50,17 @@ call -o /dev/null -d '{"state":"STAND_IN","serviceLevels":["INSTANT"],"durationS
 e="E2EDEMO${run}D"; echo "Submitted $e in the window: ack $(submit "$e" | jq -r .ackStatus), $(status "$e")"
 echo "    window closed, released $(call -X DELETE "$hub/hub/v1/simulator/windows" | jq -r .released)"; sleep 3
 echo "OK: $e is $(status "$e")"
+
+# 6. One set of books (#348, #373): a settled payment lowers the balance core-acl shows, and the return puts it back.
+#    The demo compose turns the core link on for the simulated hub; without it the balance never moves.
+avail() { call "$core/core/v1/accounts/100-200001-1" | jq -r .availableBalance.amountMinor; }
+poll() { # expected balance -> waits up to 15 s for core-acl to show it
+  for _ in $(seq 1 15); do [[ "$(avail)" == "$1" ]] && return 0; sleep 1; done; return 1
+}
+before="$(avail)"
+e="E2EDEMO${run}E"; script "{\"endToEndId\":\"$e\",\"scenario\":\"RETURN_AFTER_SETTLEMENT\",\"isoReasonCode\":\"AC04\",\"delaySeconds\":6}"
+submit "$e" >/dev/null
+poll $((before - 12500)) || fail "core-acl still shows $(avail), expected $((before - 12500)) after the settled payment (is ACL_SIMULATOR_CORE_LINK_ENABLED on?)"
+echo "OK: $e settled (ACSC): core-acl shows $((before - 12500)), SGD 125.00 lower than $before"
+poll "$before" || fail "core-acl still shows $(avail), expected $before after the return"
+echo "OK: $e returned: core-acl shows $before again"
