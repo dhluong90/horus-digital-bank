@@ -153,8 +153,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types) {
-        return new EngineProcessLauncher(engine, stages, types.catalog());
+    ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types,
+                                    CustomerGateway customers) {
+        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers));
     }
 
     @Bean
