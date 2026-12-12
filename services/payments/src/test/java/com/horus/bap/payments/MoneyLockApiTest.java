@@ -26,9 +26,11 @@ import com.horus.bap.payments.application.port.out.CustomerStepUp.Consumed;
 import com.horus.bap.payments.application.port.out.CustomerStepUp.Refused;
 import com.horus.bap.payments.domain.model.AccountBalance;
 import com.horus.bap.payments.domain.model.AccountFacts;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ScheduledFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +40,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -68,6 +71,30 @@ class MoneyLockApiTest {
         r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=payments");
         r.add("spring.datasource.username", POSTGRES::getUsername);
         r.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    /**
+     * The release job runs once at start-up (fixedDelay has no initial delay), and in a full module run that run can land inside the
+     * first test and claim its rows, so these tests drive releaseDue and reconcilePlacing themselves and the scheduler never fires.
+     */
+    @TestConfiguration
+    static class NoScheduledRuns {
+        @Bean
+        ThreadPoolTaskScheduler taskScheduler() {
+            ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler() {
+                @Override
+                public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, Duration delay) {
+                    return super.scheduleWithFixedDelay(task, Instant.now().plus(Duration.ofDays(365)), delay);
+                }
+
+                @Override
+                public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) {
+                    return super.scheduleWithFixedDelay(task, Instant.now().plus(Duration.ofDays(365)), delay);
+                }
+            };
+            scheduler.setPoolSize(1);
+            return scheduler;
+        }
     }
 
     @TestConfiguration
