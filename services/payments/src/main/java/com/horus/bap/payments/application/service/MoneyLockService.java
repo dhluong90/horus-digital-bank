@@ -157,6 +157,41 @@ public class MoneyLockService implements MoneyLockUseCase {
         return List.copyOf(views);
     }
 
+    @Override
+    public Availability availability(String tenantId, String customerId, String accountId) {
+        requireEnabled();
+        if (accountId == null || accountId.isBlank() || accountId.length() > MAX_ACCOUNT_ID) {
+            throw ProblemException.validation("accountId", "must be 1 to " + MAX_ACCOUNT_ID + " characters");
+        }
+        AccountFacts account = ownAccount(tenantId, customerId, accountId.trim());
+        try {
+            com.horus.bap.payments.domain.model.AccountBalance balance = accounts.balance(tenantId, account.accountId())
+                    .orElseThrow(() -> ProblemException.notFound("ACCOUNT_NOT_FOUND", "There is no account " + accountId + " for you."));
+            Money locked = Money.zero(account.currency());
+            for (CoreLiens.Lien l : liens.list(tenantId, account.accountId())) {
+                if (l.active()) {
+                    locked = locked.plus(l.amount());
+                }
+            }
+            return new Availability(account.accountId(), balance.balance(), balance.balance().minus(locked));
+        } catch (CoreAccounts.CoreUnavailable e) {
+            throw coreUnavailable();
+        }
+    }
+
+    @Override
+    public MoneyLock read(String tenantId, String customerId, String lockId) {
+        requireEnabled();
+        return store.find(tenantId, customerId, lockId).filter(l -> l.status() != Status.PLACING)
+                .orElseThrow(() -> ProblemException.notFound("MONEY_LOCK_NOT_FOUND", "There is no Money Lock like this for you."));
+    }
+
+    @Override
+    public java.time.Duration unlockWait() {
+        requireEnabled();
+        return policy.unlockWait();
+    }
+
     /** The core released or expired the lien on its own, for example by a branch release inside the bank's core (D-102). */
     private void reconcile(MoneyLock lock, String correlationId) {
         Instant now = clock.instant();

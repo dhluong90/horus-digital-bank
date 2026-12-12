@@ -72,6 +72,12 @@ class MoneyLockController {
     record LockList(List<LockDto> locks) {
     }
 
+    record AvailabilityDto(String accountId, MoneyDto balance, MoneyDto availableBalance) {
+    }
+
+    record PolicyDto(long unlockWaitHours) {
+    }
+
     @PostMapping
     @PreAuthorize(WRITE)
     ResponseEntity<LockDto> lock(@RequestHeader("Idempotency-Key") String key, @RequestBody LockRequest b) {
@@ -106,6 +112,28 @@ class MoneyLockController {
         Caller caller = Caller.current();
         return new LockList(locks.list(caller.tenantId(), caller.requireCustomer(), Correlation.current()).stream()
                 .map(v -> LockDto.of(v.lock(), v.balance(), v.available())).toList());
+    }
+
+    @GetMapping("/availability")
+    @PreAuthorize(READ)
+    AvailabilityDto availability(@org.springframework.web.bind.annotation.RequestParam String accountId) {
+        Caller caller = Caller.current();
+        MoneyLockUseCase.Availability a = locks.availability(caller.tenantId(), caller.requireCustomer(), accountId);
+        return new AvailabilityDto(a.accountId(), MoneyDto.of(a.balance()), MoneyDto.of(a.available()));
+    }
+
+    @GetMapping("/policy")
+    @PreAuthorize(READ)
+    PolicyDto policy() {
+        Caller.current().requireCustomer();
+        return new PolicyDto(locks.unlockWait().toHours());
+    }
+
+    @GetMapping("/{lockId}")
+    @PreAuthorize(READ)
+    LockDto read(@PathVariable String lockId) {
+        Caller caller = Caller.current();
+        return LockDto.of(locks.read(caller.tenantId(), caller.requireCustomer(), lockId));
     }
 
     @PostMapping("/{lockId}:request-unlock")

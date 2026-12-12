@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.adapter.out.UpstreamErrors;
 import com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway;
 import com.horus.bap.paymentsbff.domain.model.MoneyLock;
+import com.horus.bap.paymentsbff.domain.model.MoneyLockAvailability;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +60,51 @@ public class RestMoneyLocksGateway implements MoneyLocksGateway {
         try {
             return client.get().uri("/api/v1/money-locks").headers(h -> tokens.apply(h, tenantId, customerId)).retrieve()
                     .body(LockList.class).locks().stream().map(LockDto::toDomain).toList();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record AvailabilityDto(String accountId, MoneyDto balance, MoneyDto availableBalance) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PolicyDto(long unlockWaitHours) {
+    }
+
+    @Override
+    public MoneyLock read(String tenantId, String customerId, String lockId) {
+        try {
+            return client.get().uri("/api/v1/money-locks/{id}", lockId).headers(h -> tokens.apply(h, tenantId, customerId)).retrieve()
+                    .body(LockDto.class).toDomain();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public MoneyLockAvailability availability(String tenantId, String customerId, String accountId) {
+        try {
+            AvailabilityDto a = client.get().uri(u -> u.path("/api/v1/money-locks/availability").queryParam("accountId", accountId).build())
+                    .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(AvailabilityDto.class);
+            return new MoneyLockAvailability(a.accountId(), MoneyDto.toDomain(a.balance()), MoneyDto.toDomain(a.availableBalance()));
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public long unlockWaitHours(String tenantId, String customerId) {
+        try {
+            return client.get().uri("/api/v1/money-locks/policy").headers(h -> tokens.apply(h, tenantId, customerId)).retrieve()
+                    .body(PolicyDto.class).unlockWaitHours();
         } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);
         } catch (ResourceAccessException e) {

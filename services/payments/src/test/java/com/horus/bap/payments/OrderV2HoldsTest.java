@@ -242,6 +242,18 @@ class OrderV2HoldsTest {
     }
 
     @Test
+    void aHoldRefusedBecauseLiensHoldTheMoneyAnswersFundsLocked() throws Exception {
+        when(holds.place(eq("bank-a"), eq(P1), anyString(), any(), any()))
+                .thenReturn(new CoreHolds.Insufficient("FUNDS_LOCKED", "The balance covers the amount, but active liens hold the money."));
+        mvc.perform(post("/api/v2/payment-orders").with(service("bank-a")).header("Idempotency-Key", "c1")
+                .contentType(MediaType.APPLICATION_JSON).content(ownTransfer())).andExpect(status().isCreated());
+        call(":validate", "v1", "{}").andExpect(status().isOk());
+        call(":authorise", "a1", "{\"limitReservationId\":\"" + LIM + "\"}").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("FUNDS_LOCKED"));
+        mvc.perform(get("/api/v2/payment-orders/" + P1).with(service("bank-a"))).andExpect(jsonPath("$.status").value("VALIDATED"));
+    }
+
+    @Test
     void twoReplicasNeverClaimTheSameHoldToRelease() throws Exception {
         // Given a failed order whose hold must be released
         when(holds.place(eq("bank-a"), eq(P1), anyString(), any(), any())).thenReturn(new CoreHolds.Placed("hld_01JD00000000000000000000H4"));

@@ -27,4 +27,11 @@ class StatusDtoTest {
         assertThat(s.reasonCode()).isEqualTo("LIMIT_EXCEEDED");
         assertThat(s.reasonMessage()).startsWith("This payment is over your limit.");
     }
+
+    @Test
+    void aFundsLockedRejectionKeepsItsCodeAndFixedWording() {
+        Dtos.Status s = of("FUNDS_LOCKED", "lien LIN-1 holds 10000.00");
+        assertThat(s.reasonCode()).isEqualTo("FUNDS_LOCKED");
+        assertThat(s.reasonMessage()).startsWith("This payment needs money you have locked.").doesNotContain("LIN-1");
+    }
 }
