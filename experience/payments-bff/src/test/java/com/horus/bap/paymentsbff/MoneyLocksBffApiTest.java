@@ -173,7 +173,7 @@ class MoneyLocksBffApiTest {
     }
 
     @Test
-    void refusedAndReplayedUnlockAttemptsCountAgainstThePerCustomerLimit() throws Exception {
+    void refusedUnlockAttemptsCountAgainstThePerCustomerLimit() throws Exception {
         when(payments.requestUnlock(eq("bank-a"), eq("C-4001"), any(), any(), any()))
                 .thenThrow(new PaymentProcess.Refused(422, "STEP_UP_INVALID", "iam said: wrong binding"));
         for (int i = 0; i < 5; i++) {
@@ -187,8 +187,18 @@ class MoneyLocksBffApiTest {
                 .andExpect(status().isTooManyRequests()).andExpect(openApi().isValid(SPEC)).andExpect(header().exists("Retry-After"))
                 .andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED"));
         verify(payments, org.mockito.Mockito.times(5)).requestUnlock(eq("bank-a"), eq("C-4001"), any(), any(), any());
+    }
 
+    @Test
+    void replaysOfTheSameUnlockKeyDoNotSpendTheBudgetButFreshAttemptsDo() throws Exception {
         when(payments.requestUnlock(eq("bank-a"), eq("C-4002"), any(), any(), any())).thenReturn(new Locked(UNLOCKING, true));
+        // Satish's app retries one request ten times on a bad network: payments answers each from its stored result
+        for (int i = 0; i < 10; i++) {
+            mvc.perform(post("/v1/payments/money-locks/" + LOCK_ID + ":request-unlock").with(customer("C-4002")).header("Idempotency-Key", "same")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isOk());
+        }
+        // the whole allowance of five is still there for fresh keys
+        when(payments.requestUnlock(eq("bank-a"), eq("C-4002"), any(), any(), any())).thenReturn(new Locked(UNLOCKING, false));
         for (int i = 0; i < 5; i++) {
             mvc.perform(post("/v1/payments/money-locks/" + LOCK_ID + ":request-unlock").with(customer("C-4002")).header("Idempotency-Key", "s" + i)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isOk());
@@ -233,19 +243,53 @@ class MoneyLocksBffApiTest {
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.unlockWaitHours").value(48));
     }
 
+    static MoneyLock lockAt(String id, String lockedAt) {
+        return new MoneyLock("lck_" + id, ACCOUNT, Money.ofMinor("SGD", 100000), "LOCKED", Instant.parse(lockedAt), null, null, null, null);
+    }
+
     @Test
     void theListIsPagedWithAnOpaqueCursor() throws Exception {
-        List<MoneyLock> three = List.of(LOCKED, UNLOCKING, LOCKED);
-        when(payments.list("bank-a", "C-6001")).thenReturn(three);
+        MoneyLock a = lockAt("AAAAAAAAAAAAAAAAAAAAAAAA", "2026-12-10T09:00:00Z");
+        MoneyLock b = lockAt("BBBBBBBBBBBBBBBBBBBBBBBB", "2026-12-11T09:00:00Z");
+        MoneyLock c = lockAt("CCCCCCCCCCCCCCCCCCCCCCCC", "2026-12-12T09:00:00Z");
+        when(payments.list("bank-a", "C-6001")).thenReturn(List.of(c, a, b));
         String first = mvc.perform(get("/v1/payments/money-locks").param("limit", "2").with(customer("C-6001"))).andExpect(status().isOk())
-                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.locks.length()").value(2)).andExpect(jsonPath("$.nextCursor").exists())
-                .andReturn().getResponse().getContentAsString();
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.locks.length()").value(2)).andExpect(jsonPath("$.locks[0].lockId").value(a.lockId()))
+                .andExpect(jsonPath("$.nextCursor").exists()).andReturn().getResponse().getContentAsString();
         String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
         mvc.perform(get("/v1/payments/money-locks").param("limit", "2").param("cursor", cursor).with(customer("C-6001")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.locks.length()").value(1))
-                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+                .andExpect(jsonPath("$.locks[0].lockId").value(c.lockId())).andExpect(jsonPath("$.nextCursor").doesNotExist());
         mvc.perform(get("/v1/payments/money-locks").param("cursor", "bogus!").with(customer("C-6001"))).andExpect(status().isUnprocessableContent());
         mvc.perform(get("/v1/payments/money-locks").param("limit", "21").with(customer("C-6001"))).andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    void aLockChangingBetweenPagesSkipsAndRepeatsNothing() throws Exception {
+        MoneyLock a = lockAt("AAAAAAAAAAAAAAAAAAAAAAAA", "2026-12-10T09:00:00Z");
+        MoneyLock b = lockAt("BBBBBBBBBBBBBBBBBBBBBBBB", "2026-12-11T09:00:00Z");
+        MoneyLock c = lockAt("CCCCCCCCCCCCCCCCCCCCCCCC", "2026-12-12T09:00:00Z");
+        MoneyLock d = lockAt("DDDDDDDDDDDDDDDDDDDDDDDD", "2026-12-13T09:00:00Z");
+        when(payments.list("bank-a", "C-6003")).thenReturn(List.of(a, b, c, d));
+        String first = mvc.perform(get("/v1/payments/money-locks").param("limit", "2").with(customer("C-6003"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
+        // the first lock is released and the page's last lock too, between the two requests: with an offset, c would be skipped
+        when(payments.list("bank-a", "C-6003")).thenReturn(List.of(c, d));
+        mvc.perform(get("/v1/payments/money-locks").param("limit", "2").param("cursor", cursor).with(customer("C-6003")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.locks.length()").value(2)).andExpect(jsonPath("$.locks[0].lockId").value(c.lockId()))
+                .andExpect(jsonPath("$.locks[1].lockId").value(d.lockId())).andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    void aCursorIsGoodOnlyForTheCustomerItWasIssuedTo() throws Exception {
+        when(payments.list("bank-a", "C-6004")).thenReturn(List.of(lockAt("AAAAAAAAAAAAAAAAAAAAAAAA", "2026-12-10T09:00:00Z"),
+                lockAt("BBBBBBBBBBBBBBBBBBBBBBBB", "2026-12-11T09:00:00Z")));
+        String first = mvc.perform(get("/v1/payments/money-locks").param("limit", "1").with(customer("C-6004"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
+        mvc.perform(get("/v1/payments/money-locks").param("cursor", cursor).with(customer("C-6005")))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test

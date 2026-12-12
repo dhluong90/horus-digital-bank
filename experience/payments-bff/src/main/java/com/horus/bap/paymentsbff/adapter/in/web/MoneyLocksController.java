@@ -89,7 +89,7 @@ class MoneyLocksController {
     @GetMapping
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<LockList> list(@RequestParam(defaultValue = "20") int limit, @RequestParam(required = false) String cursor) {
-        if (limit < 1 || limit > MoneyLocksUseCase.MAX_PAGE || (cursor != null && cursor.length() > 64)) {
+        if (limit < 1 || limit > MoneyLocksUseCase.MAX_PAGE || (cursor != null && cursor.length() > 200)) {
             throw ProblemException.validation("limit", "must be 1 to " + MoneyLocksUseCase.MAX_PAGE);
         }
         Caller caller = Caller.current();

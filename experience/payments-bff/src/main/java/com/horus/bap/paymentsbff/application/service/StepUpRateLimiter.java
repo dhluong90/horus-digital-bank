@@ -35,13 +35,31 @@ public final class StepUpRateLimiter {
         }
     }
 
-    /** Counts a token that was delivered to the process. Tokens refused before delivery (not pending yet) do not count. */
-    public void record(String tenantId, String customerId) {
+    /**
+     * Counts a token that was delivered to the process. Tokens refused before delivery (not pending yet) do not count.
+     *
+     * @return the instant counted, to hand back to {@link #refund} when the call turns out to be a replay
+     */
+    public Instant record(String tenantId, String customerId) {
         Instant now = clock.instant();
         Deque<Instant> q = hits.computeIfAbsent(tenantId + ":" + customerId, k -> new ArrayDeque<>());
         synchronized (q) {
             expire(q, now);
             q.addLast(now);
+        }
+        return now;
+    }
+
+    /**
+     * Gives back one count made by {@link #record}. A same-key replay returns a result the process already stored and tests no token, so
+     * it must not spend the budget; a fresh attempt and a refused token are never refunded.
+     */
+    public void refund(String tenantId, String customerId, Instant counted) {
+        Deque<Instant> q = hits.get(tenantId + ":" + customerId);
+        if (q != null) {
+            synchronized (q) {
+                q.removeLastOccurrence(counted);
+            }
         }
     }
 
