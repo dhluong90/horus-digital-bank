@@ -46,6 +46,16 @@ public final class RefusalWording {
             "IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again.",
             "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.");
 
+    /** Every other error code the channel contract lists. The BFF raises these itself or maps them from upstream with its own text. */
+    private static final Set<String> CHANNEL = Set.of(
+            "ACCOUNT_NAME_UNAVAILABLE", "ACCOUNT_NOT_ACTIVE", "ACCOUNT_NOT_FOUND", "NAME_CHECK_TIMEOUT", "NAME_CHECK_UNAVAILABLE",
+            "PAYEE_EXISTS", "PAYEE_LIMIT_REACHED", "PAYEE_NOT_FOUND", "PAYMENT_METHOD_UNKNOWN", "PAYMENT_NOT_FOUND", "PAYMENT_NOT_PENDING",
+            "PROXY_ALREADY_REGISTERED", "PROXY_LOOKUP_ALREADY_CONFIRMED", "PROXY_LOOKUP_NOT_FOUND", "PROXY_NOT_FOUND", "PROXY_NOT_OWNED",
+            "PROXY_REGISTERED_AT_OTHER_BANK", "PROXY_REGISTRATION_NOT_FOUND", "PROXY_REGISTRATION_REFUSED", "PROXY_TYPE_NOT_SUPPORTED",
+            "RATE_LIMITED", "SAME_ACCOUNT", "STEP_UP_ACTION_UNSUPPORTED", "STEP_UP_ALREADY_VERIFIED", "STEP_UP_CUSTOMER_LOCKED",
+            "STEP_UP_INVALID", "STEP_UP_LOCKED", "STEP_UP_METHOD_UNSUPPORTED", "STEP_UP_NOT_FOUND", "STEP_UP_PROOF_INVALID",
+            "STEP_UP_REQUIRED", "VALIDATION_FAILED", "PAYMENT_DECLINED");
+
     private RefusalWording() {
     }
 
@@ -74,5 +84,20 @@ public final class RefusalWording {
 
     public static Optional<String> of(String reasonCode) {
         return Optional.ofNullable(reasonCode == null ? null : WORDS.get(reasonCode));
+    }
+
+    /** True if the channel may show this code: a wording key, a contract code or a code the BFF raises itself. */
+    public static boolean isChannelCode(String code) {
+        return code != null && (WORDS.containsKey(code) || CONTRACT.containsKey(code) || BFF_OWNED.contains(code) || CHANNEL.contains(code));
+    }
+
+    /** The code any error body may carry: itself if the BFF owns it, else {@link #DECLINED}. */
+    public static String channelCode(String code) {
+        return isChannelCode(code) ? code : DECLINED;
+    }
+
+    /** Fixed wording for a code, if the BFF has any. */
+    public static Optional<String> wordingFor(String code) {
+        return of(code).or(() -> contractWording(code));
     }
 }
