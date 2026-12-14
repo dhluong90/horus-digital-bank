@@ -97,7 +97,7 @@ final class Dtos {
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                   AuthenticationDto authentication) {
+                   AuthenticationDto authentication, Instant opensAt) {
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }
@@ -110,7 +110,7 @@ final class Dtos {
             return new CaseDto(c.paymentId(), status, c.paymentType(), c.debtorAccountId(),
                     other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
                     c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE,
-                    status.equals("PENDING_AUTH") ? authentication : null);
+                    status.equals("PENDING_AUTH") ? authentication : null, "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null);
         }
     }
 }

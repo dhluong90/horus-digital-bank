@@ -12,7 +12,15 @@ public interface PaymentUseCase {
      */
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
-                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload) {
+                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String deviceId) {
+
+        /** A request with no device named; the new-device cooling-off then treats the device as new. */
+        public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
+                            String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
+                            String endToEndId, String payeeId, String proxyLookupId, String qrPayload) {
+            this(tenantId, customerId, paymentType, debtorAccountId, creditorAccountId, creditorAccount, amount, remittanceInformation,
+                    endToEndId, payeeId, proxyLookupId, qrPayload, null);
+        }
 
         /** The scanned QR payload is personal data and never printed. */
         @Override

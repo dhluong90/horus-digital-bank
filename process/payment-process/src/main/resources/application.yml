@@ -123,6 +123,16 @@ payment-process:
     # goes to repair after status-timeout. Per bank: payment-process.hub-wait.tenants.<tenantId>.<any of the above>.
     tick: ${HUB_TICK:PT10S}
     pending-tick: ${HUB_PENDING_TICK:PT1M}
+  new-device:
+    # New-device cooling-off (#302, D-103, D-104). Mirrors the bank profile: enabled is features.coolingOff, cooling-off-hours is
+    # newDevice.coolingOffHours (never below 12, the SRF floor) and max-total-minor is newDevice.maxTotalSgd in minor units (20000 = SGD 200.00).
+    # Off by default: the check needs the device claim on the exchanged token (device-claim) and reads the binding from iam.
+    enabled: ${NEW_DEVICE_COOLING_OFF_ENABLED:false}
+    cooling-off-hours: ${NEW_DEVICE_COOLING_OFF_HOURS:12}
+    max-total-minor: ${NEW_DEVICE_MAX_TOTAL_MINOR:20000}
+    currency: ${NEW_DEVICE_CURRENCY:SGD}
+    device-claim: ${NEW_DEVICE_CLAIM:device_id}
+    iam-url: ${IAM_URL:http://localhost:8087}
   step-up:
     # payment-order: how long the customer has to confirm with step-up before the order expires (PENDING_AUTH to EXPIRED).
     # The engine beats every 5 s, so the window is rounded up to the next beat. Per bank: payment-process.step-up.tenants.<tenantId>.

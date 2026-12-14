@@ -77,7 +77,8 @@ import tools.jackson.databind.ObjectMapper;
     OrderEventsProperties.class,
     PaymentTypeProperties.class,
     StageToggleProperties.class,
-    StartTokenProperties.class
+    StartTokenProperties.class,
+    NewDeviceProperties.class
 })
 class PaymentProcessConfig {
 
@@ -126,6 +127,30 @@ class PaymentProcessConfig {
     @Bean
     CustomerGateway customerGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
         return new RestCustomerGateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.DeviceGateway deviceGateway(NewDeviceProperties device, DownstreamProperties props,
+                                                                                  ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentprocess.adapter.out.http.RestDeviceGateway(RestClient.builder(), device.iamUrl(), props, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps coolingOffSteps(
+            com.horus.bap.paymentprocess.application.port.out.DeviceGateway devices, CaseStore cases, PaymentTypeProperties types,
+            Clock clock, NewDeviceProperties device) {
+        return new com.horus.bap.paymentprocess.application.service.CoolingOffService(devices, cases, types.catalog(), clock,
+                device.enabled(), device.coolingOffHours(), com.horus.bap.commons.money.Money.ofMinor(device.currency(), device.maxTotalMinor()));
+    }
+
+    @Bean
+    ServiceTaskHandler coolingOffFactsStep(com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps steps) {
+        return PaymentProcessSteps.coolingOffFacts(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler recordOpensAtStep(com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps steps) {
+        return PaymentProcessSteps.recordOpensAt(steps);
     }
 
     @Bean

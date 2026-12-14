@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.3.2
+  version: 0.4.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -616,6 +616,14 @@ components:
           type: string
         reasonMessage:
           type: string
+        opensAt:
+          type: string
+          format: date-time
+          description: >-
+            Present only when the payment was refused with `COOLING_OFF_ACTIVE` (#302): when payments open again after the
+            customer's new device was bound. The server computes it from the bank's `newDevice.coolingOffHours`; no client adds or
+            subtracts it. Absent for every other case.
+          example: '2026-12-13T00:42:00Z'
         limitDecision:
           $ref: '#/components/schemas/LimitDecision'
         limit:

@@ -26,6 +26,7 @@ public final class RefusalWording {
             Map.entry("INSUFFICIENT_FUNDS", "There is not enough money in the account. No money moved. Lower the amount or add funds."),
             Map.entry("FUNDS_LOCKED", "This payment needs money you have locked. No money moved. Lower the amount or unlock the money first."),
             Map.entry("NEW_PAYEE_CAP_EXCEEDED", "This payment is over the limit for a new payee. No money moved. Lower the amount, or try again later."),
+            Map.entry("COOLING_OFF_ACTIVE", "Nothing was sent. Payments open again at the time shown."),
             Map.entry("STEP_UP_EXPIRED", "The confirmation timed out. No money moved. Start the payment again."),
             Map.entry("STEP_UP_ATTEMPTS_EXCEEDED", "Too many wrong confirmations. No money moved. Start the payment again."),
             Map.entry("CREDITOR_ACCOUNT_CLOSED", "The payment could not reach that account. No money moved. Check the details with the person you are paying."),

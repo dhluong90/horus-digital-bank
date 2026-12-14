@@ -99,11 +99,13 @@ final class Dtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Status(String paymentId, String status, String type, String fromAccountId, String toAccountId, MoneyDto amount,
                   String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                  Instant completedAt, Authentication authentication) {
+                  Instant completedAt, Authentication authentication, Instant opensAt) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
                     s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt(),
-                    s.authKind() == null ? null : new Authentication(s.authKind()));
+                    s.authKind() == null ? null : new Authentication(s.authKind()),
+                    // Only the one code carries it; the server computed it and the app never adds or subtracts (D-104).
+                    "COOLING_OFF_ACTIVE".equals(s.reasonCode()) ? s.opensAt() : null);
         }
     }
 

@@ -52,6 +52,15 @@ Known limits: the scam-hint input of `pay-step-up` has no source yet (no anti-sc
 
 Demo: `STEP_UP_TIMEOUT=PT20S make demo`, then `STEP_UP_WAIT=60 tools/demo-step-up.sh` (S$1,000.00 confirmed with Face ID is sent; left unconfirmed for 20 s it expires). With the default five-minute window the script waits up to 330 s (`STEP_UP_WAIT`).
 
+## New-device cooling-off (#302)
+
+After a customer's device is bound, a payment to a new payee, or one that takes the total paid since the binding above the bank's total, is refused until the period ends. The refusal is `COOLING_OFF_ACTIVE` and the case read carries `opensAt`, the time payments open again. Own-account payments are exempt.
+
+- The step `case.coolingOffFacts` reads the device from iam (`GET /api/v1/parties/{partyId}/devices/{deviceId}/facts`) and the customer's live cases since the binding from this service's own table, then rule set `pay-cooling-off` decides. The check runs after validation and before the limit is checked, so nothing is reserved.
+- The device is named by the `device_id` claim of the exchanged start token (ADR-0011). A token with no claim, or a device iam does not know or has revoked, counts as bound now: the check fails closed. An iam that cannot answer fails the step.
+- The period and the total are profile values (`newDevice.coolingOffHours`, `newDevice.maxTotalSgd`, with `features.coolingOff`), checked by `tools/apply-profile.sh --check` (12 hours is the regulatory floor). The rule set reads them as inputs, so no figure of the new-device rule is in a row.
+- Off by default (`NEW_DEVICE_COOLING_OFF_ENABLED=false`): turn it on only where the realm puts the device claim on the exchanged token.
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
@@ -69,6 +78,7 @@ Demo: `STEP_UP_TIMEOUT=PT20S make demo`, then `STEP_UP_WAIT=60 tools/demo-step-u
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payment-process`, `payments-bff-svc` | the audience and calling clients (`azp`) this service accepts; a customer token has neither, so `/process/**` and `/api/bpm/**` refuse it |
+| `NEW_DEVICE_COOLING_OFF_ENABLED`, `NEW_DEVICE_COOLING_OFF_HOURS`, `NEW_DEVICE_MAX_TOTAL_MINOR`, `NEW_DEVICE_CURRENCY`, `NEW_DEVICE_CLAIM`, `IAM_URL` | `false`, 12 (not below 12), 20000, `SGD`, `device_id`, `http://localhost:8087` | New-device cooling-off (#302), mirroring `features.coolingOff` and `newDevice.*` of the bank profile |
 | `START_TOKEN_ALLOWED_AZP`, `START_TOKEN_MAX_LIFETIME`, `START_TOKEN_RETENTION_SKEW` | `payments-bff-svc`, PT120S, PT120S (retention skew, at least 120 s) | `POST /process/v1/payments` takes only a token the payments BFF exchanged for the customer's (ADR-0011): customer and tenant from its claims, a single-use `jti`, lifetime (`exp - iat`) at most the ceiling. `X-Customer-Id` and `X-Tenant-Id` are not read and a disagreeing value is refused. Refusals are audited in `prc_start_token_refusal` |
 | `STEP_UP_MAX_REFUSED` | 3 | refused tokens one order accepts before it expires |
 | `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |

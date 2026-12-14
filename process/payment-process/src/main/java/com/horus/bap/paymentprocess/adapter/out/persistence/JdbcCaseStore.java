@@ -38,13 +38,13 @@ public class JdbcCaseStore implements CaseStore {
         jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, "
                         + "creditor_account_id, amount_minor, currency, remittance_info, end_to_end_id, uetr, status, created_at, "
                         + "stage, profile_version, attempts, reservations, limit_result, reserve_result, screen_result, "
-                        + "creditor_bank_code, creditor_name, payee_id, proxy_lookup_id, qr_ref) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        + "creditor_bank_code, creditor_name, payee_id, proxy_lookup_id, qr_ref, device_id) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(c.tenantId(), c.paymentId(), c.customerId(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
                         c.amount().minorUnits(), c.amount().currency().getCurrencyCode(), c.remittanceInformation(), c.endToEndId(),
                         c.uetr(), c.status().name(), Timestamp.from(c.createdAt()), c.stage(), c.profileVersion(),
                         writeJson(c.attempts()), writeJson(c.reservations()), writeJson(c.limit()),
-                        writeJson(c.reserve()), writeJson(c.screen()), c.creditorBankCode(), c.creditorName(), c.payeeId(), c.proxyLookupId(), c.qrRef())
+                        writeJson(c.reserve()), writeJson(c.screen()), c.creditorBankCode(), c.creditorName(), c.payeeId(), c.proxyLookupId(), c.qrRef(), c.deviceId())
                 .update();
     }
 
@@ -60,7 +60,7 @@ public class JdbcCaseStore implements CaseStore {
         jdbc.sql("UPDATE prc_payment_case SET status = ?, reason_code = ?, reason_message = ?, limit_rule_set = ?, "
                         + "limit_rule_version = ?, limit_outcome = ?, limit_rule_id = ?, limit_daily_minor = ?, limit_used_minor = ?, limit_resets_at = ?, "
                         + "hold_id = ?, journal_id = ?, completed_at = ?, stage = ?, profile_version = ?, attempts = ?, "
-                        + "reservations = ?, limit_result = ?, reserve_result = ?, screen_result = ? "
+                        + "reservations = ?, limit_result = ?, reserve_result = ?, screen_result = ?, opens_at = ? "
                         + "WHERE tenant_id = ? AND payment_id = ?")
                 .params(c.status().name(), c.reasonCode(), c.reasonMessage(), d == null ? null : d.ruleSet(),
                         d == null ? null : d.ruleSetVersion(), d == null ? null : d.outcome(), d == null ? null : d.ruleId(),
@@ -70,7 +70,7 @@ public class JdbcCaseStore implements CaseStore {
                         c.holdId(), c.journalId(), c.completedAt() == null ? null : Timestamp.from(c.completedAt()),
                         c.stage(), c.profileVersion(), writeJson(c.attempts()), writeJson(c.reservations()),
                         writeJson(c.limit()), writeJson(c.reserve()), writeJson(c.screen()),
-                        c.tenantId(), c.paymentId())
+                        c.opensAt() == null ? null : Timestamp.from(c.opensAt()), c.tenantId(), c.paymentId())
                 .update();
     }
 
@@ -78,6 +78,19 @@ public class JdbcCaseStore implements CaseStore {
     public void setInstanceId(String tenantId, String paymentId, String instanceId) {
         jdbc.sql("UPDATE prc_payment_case SET instance_id = ? WHERE tenant_id = ? AND payment_id = ?")
                 .params(instanceId, tenantId, paymentId).update();
+    }
+
+    @Override
+    public Money liveTotalSince(String tenantId, String customerId, String currency, java.time.Instant since,
+                                java.util.Collection<String> exemptTypes, String excludePaymentId) {
+        // Pending and completed cases count; a rejected one never moved money. The exempt types are the customer's own accounts.
+        String notExempt = exemptTypes.isEmpty() ? "" : " AND payment_type NOT IN (" + String.join(", ", java.util.Collections.nCopies(exemptTypes.size(), "?")) + ")";
+        java.util.List<Object> args = new java.util.ArrayList<>(java.util.List.of(tenantId, customerId, currency, Timestamp.from(since), excludePaymentId));
+        args.addAll(exemptTypes);
+        long minor = jdbc.sql("SELECT COALESCE(SUM(amount_minor), 0) FROM prc_payment_case WHERE tenant_id = ? AND customer_id = ? "
+                        + "AND currency = ? AND created_at >= ? AND payment_id <> ? AND status IN ('PENDING', 'COMPLETED')" + notExempt)
+                .params(args).query(Long.class).single();
+        return Money.ofMinor(currency, minor);
     }
 
     private String writeJson(Map<String, ?> map) {
@@ -119,6 +132,7 @@ public class JdbcCaseStore implements CaseStore {
                 readJson(rs.getString("reserve_result"), RESULT_TYPE),
                 readJson(rs.getString("screen_result"), RESULT_TYPE),
                 rs.getString("creditor_bank_code"), rs.getString("creditor_name"), rs.getString("payee_id"),
-                rs.getString("proxy_lookup_id"), rs.getString("qr_ref"));
+                rs.getString("proxy_lookup_id"), rs.getString("qr_ref"), rs.getString("device_id"),
+                rs.getTimestamp("opens_at") == null ? null : rs.getTimestamp("opens_at").toInstant());
     }
 }

@@ -68,7 +68,7 @@ public class RestPaymentProcess implements PaymentProcess {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                AuthenticationDto authentication) {
+                AuthenticationDto authentication, Instant opensAt) {
     }
 
     /** What the process says the waiting customer is asked for; the reason is generic and is not passed on. */
@@ -147,7 +147,8 @@ public class RestPaymentProcess implements PaymentProcess {
                     Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
                     c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt(),
-                    PaymentStatus.authKindOf(state(c.status()), c.authentication() == null ? null : c.authentication().kind())));
+                    PaymentStatus.authKindOf(state(c.status()), c.authentication() == null ? null : c.authentication().kind()),
+                    "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

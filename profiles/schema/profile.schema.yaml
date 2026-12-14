@@ -67,6 +67,21 @@ properties:
     description: Hub service levels the bank offers (ADR-0008; the hub chooses the scheme). Replaces rails.
     propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
     additionalProperties: { $ref: '#/$defs/serviceLevel' }
+  newDevice:
+    type: object
+    description: New-device cooling-off settings; the feature itself is features.coolingOff (D-103, D-104, #302).
+    additionalProperties: false
+    properties:
+      coolingOffHours:
+        type: integer
+        minimum: 12
+        default: 12
+        description: Hours after a device is bound that a new payee, or a total above maxTotalSgd, is refused. 12 is the SRF minimum after a security token is activated (regulatory floor); a bank may set it higher. tools/apply-profile.sh --check rejects less.
+      maxTotalSgd:
+        type: string
+        pattern: '^[0-9]+\.[0-9]{2}$'
+        default: '200.00'
+        description: Most the customer may pay in total during the period, as an amount with two decimals. Our choice; MAS sets no figure.
   moneyLock:
     type: object
     description: Money Lock settings; the feature itself is features.moneyLock (D-102, D-103).
