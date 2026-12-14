@@ -5,3 +5,5 @@ GET /process/v1/payments/{paymentId}/creditor response-property-became-optional 
 POST /process/v1/payments response-property-enum-value-added added the new `PENDING_AUTH` enum value to the `status` response property for the response status `200`
 POST /process/v1/payments response-property-enum-value-added added the new `PENDING_AUTH` enum value to the `status` response property for the response status `202`
 GET /process/v1/payments/{paymentId} response-property-enum-value-added added the new `PENDING_AUTH` enum value to the `status` response property for the response status `200`
+# One-time exception for #455 (the start call takes a token exchanged for the customer's, ADR-0011; the old scheme entry was documentation only, the scope check is svc:payment.start). Delete this file with #411.
+POST /process/v1/payments api-security-removed the endpoint scheme security `oidc[payments:write]` was removed from the API

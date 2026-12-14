@@ -50,6 +50,11 @@ paths:
 
         Repeat the call with the same `Idempotency-Key` and body to get the same `202` and no second payment.
 
+        Behind this call (ADR-0011) the BFF exchanges the customer''s access token (RFC 8693) for a token of at most 60 seconds, for the
+        audience `payment-process`, and starts the payment with that token only. If Keycloak refuses the exchange the answer is `502`; if it is
+        unreachable or slow (1 s to connect, 2 s to answer) the answer is `503` with `Retry-After`. Nothing is started in either case, and the
+        BFF never falls back to its own service token. Retry with the same `Idempotency-Key`.
+
         '
       security:
       - oidc:
@@ -120,6 +125,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '429':
           $ref: '#/components/responses/Problem429'
+        '502':
+          $ref: '#/components/responses/Problem502'
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
@@ -1557,6 +1564,12 @@ components:
             $ref: '#/components/schemas/Problem'
     Problem504:
       description: The payment network did not answer the name check in time (NAME_CHECK_TIMEOUT). Nothing was sent or held; try again.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem502:
+      description: The identity provider refused the token exchange for the payment start (SERVICE_UNAVAILABLE). Nothing was started; the BFF does not fall back to another token.
       content:
         application/problem+json:
           schema:
