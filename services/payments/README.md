@@ -99,7 +99,7 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
 
 ## Repeat-payment lookup (#303)
 
-`GET /api/v2/payment-orders/{paymentId}/duplicate?windowSeconds=N` tells the payment process whether the same customer already sent the same payee, amount and type from the same debtor account in the last N seconds. The tenant comes from the token and the customer from the stored order; another user's payment is never matched or shown. Only the customer's own earlier order summary is returned (masked payee, amount, createdAt). Orders in `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED` and `UNKNOWN` count. A PayNow proxy payee is compared by its real value. Ceiling: `payments.duplicate-check.max-window` (default `P1D`); the window itself is the bank-profile value sent by the process.
+`GET /api/v2/payment-orders/{paymentId}/duplicate` tells the payment process whether the same customer already sent the same payee, amount and type from the same debtor account inside the bank's window. Service tokens only (`svc:payments.read`); a customer token gets `403`. The tenant comes from the token and the customer from the stored order; another user's payment is never matched or shown. Only the customer's own earlier order summary is returned (masked payee, amount, createdAt). Orders in `VALIDATED` (so two identical payments sent at once cannot both pass), `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED` and `UNKNOWN` count. A PayNow proxy payee is compared by its real value. The window is `payments.duplicate-check.window` (env `PAYMENTS_DUPLICATE_WINDOW`, default `PT10M`, between `PT1S` and `P1D`), mirroring the profile's `duplicateCheck.windowMinutes`; the caller cannot set it.
 
 ## Proxy and QR lookup controls
 

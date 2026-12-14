@@ -22,7 +22,8 @@ class DuplicateCheckConfig {
     }
 
     @Bean
-    DuplicateCheckUseCase duplicateCheckUseCase(OrderV2Store orders, DuplicateOrderLookup lookup, Clock clock) {
-        return new DuplicateCheckService(orders, lookup, clock);
+    DuplicateCheckUseCase duplicateCheckUseCase(OrderV2Store orders, DuplicateOrderLookup lookup, Clock clock,
+                                                 DuplicateCheckProperties props) {
+        return new DuplicateCheckService(orders, lookup, clock, props.window());
     }
 }

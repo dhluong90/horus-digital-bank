@@ -21,10 +21,11 @@ public class JdbcDuplicatePrompts implements DuplicatePrompts {
     }
 
     @Override
-    public void open(String tenantId, String paymentId, Prompt p) {
+    public void open(String tenantId, String paymentId, Prompt p, String actor) {
         jdbc.sql("DELETE FROM prc_duplicate_prompt WHERE created_at < :cutoff")
                 .param("cutoff", Timestamp.from(clock.instant().minus(retention))).update();
         jdbc.sql("""
+                WITH up AS (
                 INSERT INTO prc_duplicate_prompt (tenant_id, payment_id, earlier_payment_id, payee_name_masked, amount_minor, currency,
                     earlier_created_at, state, created_at)
                 VALUES (:t, :p, :e, :n, :a, :c, :ec, 'WAITING', :now)
@@ -32,7 +33,10 @@ public class JdbcDuplicatePrompts implements DuplicatePrompts {
                     payee_name_masked = EXCLUDED.payee_name_masked, amount_minor = EXCLUDED.amount_minor, currency = EXCLUDED.currency,
                     earlier_created_at = EXCLUDED.earlier_created_at
                 WHERE prc_duplicate_prompt.state = 'WAITING'
-                """).param("t", tenantId).param("p", paymentId).param("e", p.earlierPaymentId()).param("n", p.payeeNameMasked())
+                RETURNING tenant_id, payment_id, earlier_payment_id)
+                INSERT INTO prc_duplicate_audit (tenant_id, payment_id, event, actor, earlier_payment_id, occurred_at)
+                SELECT tenant_id, payment_id, 'PROMPTED', :actor, earlier_payment_id, :now FROM up
+                """).param("actor", actor).param("t", tenantId).param("p", paymentId).param("e", p.earlierPaymentId()).param("n", p.payeeNameMasked())
                 .param("a", p.amount().minorUnits()).param("c", p.amount().currency().getCurrencyCode())
                 .param("ec", Timestamp.from(p.earlierCreatedAt())).param("now", Timestamp.from(p.waitingSince())).update();
     }
@@ -50,10 +54,14 @@ public class JdbcDuplicatePrompts implements DuplicatePrompts {
     }
 
     @Override
-    public boolean close(String tenantId, String paymentId, String state) {
+    public boolean close(String tenantId, String paymentId, String state, String actor) {
         return jdbc.sql("""
+                WITH closed AS (
                 UPDATE prc_duplicate_prompt SET state = :s, answered_at = :now
-                 WHERE tenant_id = :t AND payment_id = :p AND state = 'WAITING'""")
-                .param("s", state).param("now", Timestamp.from(clock.instant())).param("t", tenantId).param("p", paymentId).update() > 0;
+                 WHERE tenant_id = :t AND payment_id = :p AND state = 'WAITING'
+                RETURNING tenant_id, payment_id, earlier_payment_id, state)
+                INSERT INTO prc_duplicate_audit (tenant_id, payment_id, event, actor, earlier_payment_id, occurred_at)
+                SELECT tenant_id, payment_id, state, :actor, earlier_payment_id, :now FROM closed""")
+                .param("actor", actor).param("s", state).param("now", Timestamp.from(clock.instant())).param("t", tenantId).param("p", paymentId).update() > 0;
     }
 }

@@ -488,24 +488,14 @@ paths:
       description: >-
         Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same
         customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than
-        `windowSeconds` ago, and already authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
-        order itself does not count. The window is a bank-profile value kept by the Process layer; this service refuses a longer window
-        than `payments.duplicate-check.max-window` (default one day). `earlier` carries only what the customer may be shown: the payee name
+        the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
+        order itself does not count. Service tokens only (`svc:payments.read`); a customer token is refused with `403`. `earlier` carries only what the customer may be shown: the payee name
         masked as D-099 says, the amount and the time. No account number, proxy value or reference.
       security:
       - oidc:
         - payments:read
       parameters:
       - $ref: '#/components/parameters/PaymentId'
-      - name: windowSeconds
-        in: query
-        required: true
-        description: How far back to look, in seconds, from now. The service refuses more than `payments.duplicate-check.max-window`.
-        schema:
-          type: integer
-          format: int64
-          minimum: 1
-          example: 600
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
@@ -520,11 +510,8 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
-        '422':
-          $ref: '#/components/responses/Problem422'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
-      - VALIDATION_FAILED
   /api/v2/payment-orders/{paymentId}:activate:
     post:
       operationId: activatePaymentOrderV2

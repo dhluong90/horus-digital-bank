@@ -14,24 +14,27 @@ import java.util.stream.Stream;
 public class DuplicateCheckService implements DuplicateCheckUseCase {
 
     /**
-     * Orders that count as "a payment the customer made": authorised or on their way. An order that is still being checked, waits for
-     * the customer, or ended without money moving is not a payment the customer could be repeating.
+     * Orders that count as "a payment the customer made": validated (so two identical payments sent at once cannot both pass; the later
+     * one is held), authorised or on their way. An order that waits for the customer, or ended without money moving, is not a payment
+     * the customer could be repeating.
      */
-    static final List<String> COUNTED = Stream.of(OrderStateV2.AUTHORISED, OrderStateV2.ROUTED, OrderStateV2.SENT, OrderStateV2.SETTLED,
+    static final List<String> COUNTED = Stream.of(OrderStateV2.VALIDATED, OrderStateV2.AUTHORISED, OrderStateV2.ROUTED, OrderStateV2.SENT, OrderStateV2.SETTLED,
             OrderStateV2.UNKNOWN).map(Enum::name).toList();
 
     private final OrderV2Store orders;
     private final DuplicateOrderLookup lookup;
     private final Clock clock;
+    private final Duration window;
 
-    public DuplicateCheckService(OrderV2Store orders, DuplicateOrderLookup lookup, Clock clock) {
+    public DuplicateCheckService(OrderV2Store orders, DuplicateOrderLookup lookup, Clock clock, Duration window) {
+        this.window = window;
         this.orders = orders;
         this.lookup = lookup;
         this.clock = clock;
     }
 
     @Override
-    public Optional<Earlier> find(String tenantId, String paymentId, Duration window) {
+    public Optional<Earlier> find(String tenantId, String paymentId) {
         if (window == null || window.isZero() || window.isNegative()) {
             throw new IllegalArgumentException("window must be positive");
         }

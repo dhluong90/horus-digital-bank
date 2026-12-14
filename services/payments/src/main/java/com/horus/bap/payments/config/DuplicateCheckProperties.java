@@ -7,18 +7,21 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * Duplicate payment check (#303). The window itself is a bank-profile value held by the Process layer (D-103) and arrives on each call;
- * this service only refuses a window longer than {@code maxWindow}, so a typo cannot make every payment of a day look like a repeat.
+ * Duplicate payment check (#303, D-103). The window mirrors the bank profile value {@code duplicateCheck.windowMinutes}; the caller
+ * never chooses it, so a request cannot widen or narrow what counts as a repeat.
  *
- * @param maxWindow longest window a caller may ask for; default one day
+ * @param window how far back an earlier identical payment of the same customer still counts as a repeat; our choice (10 minutes),
+ *               not a regulated figure; between one second and one day
  */
 @Validated
 @ConfigurationProperties("payments.duplicate-check")
-public record DuplicateCheckProperties(@NotNull @DefaultValue("P1D") Duration maxWindow) {
+public record DuplicateCheckProperties(@NotNull @DefaultValue("PT10M") Duration window) {
+
+    public static final Duration MAX_WINDOW = Duration.ofDays(1);
 
     public DuplicateCheckProperties {
-        if (maxWindow != null && (maxWindow.isNegative() || maxWindow.isZero())) {
-            throw new IllegalArgumentException("payments.duplicate-check.max-window must be positive");
+        if (window != null && (window.compareTo(Duration.ofSeconds(1)) < 0 || window.compareTo(MAX_WINDOW) > 0)) {
+            throw new IllegalArgumentException("payments.duplicate-check.window must be between PT1S and P1D, was " + window);
         }
     }
 }

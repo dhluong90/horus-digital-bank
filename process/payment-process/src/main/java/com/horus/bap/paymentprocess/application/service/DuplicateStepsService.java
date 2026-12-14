@@ -24,12 +24,13 @@ public class DuplicateStepsService implements DuplicateSteps, DuplicateAnswers {
     public interface Policy {
         boolean enabled(String tenantId);
 
-        /** How far back an earlier payment still counts as a repeat. */
-        Duration window(String tenantId);
-
         /** How long the customer has to answer before the payment ends without being sent. */
         Duration answerTimeout(String tenantId);
     }
+
+    /** Actor of the audit events the process writes by itself. */
+    public static final String SYSTEM_ACTOR = "system:payment-process";
+    public static final String TIMER_ACTOR = "system:answer-timeout";
 
     public static final String NOT_WAITING = "PAYMENT_NOT_WAITING";
 
@@ -53,7 +54,7 @@ public class DuplicateStepsService implements DuplicateSteps, DuplicateAnswers {
     @Override
     public Map<String, Object> find(String tenantId, String paymentId) {
         Map<String, Object> out = new LinkedHashMap<>();
-        Optional<Earlier> earlier = policy.enabled(tenantId) ? lookup.find(tenantId, paymentId, policy.window(tenantId)) : Optional.empty();
+        Optional<Earlier> earlier = policy.enabled(tenantId) ? lookup.find(tenantId, paymentId) : Optional.empty();
         out.put("duplicate", earlier.isPresent());
         earlier.ifPresent(e -> {
             out.put("earlierPaymentId", e.paymentId());
@@ -71,19 +72,19 @@ public class DuplicateStepsService implements DuplicateSteps, DuplicateAnswers {
         prompts.open(tenantId, paymentId, new Prompt(String.valueOf(earlier.get("earlierPaymentId")),
                 earlier.get("payeeNameMasked") == null ? "" : earlier.get("payeeNameMasked").toString(),
                 Money.ofMinor(String.valueOf(earlier.get("currency")), ((Number) earlier.get("amountMinor")).longValue()),
-                Instant.parse(String.valueOf(earlier.get("earlierCreatedAt"))), now));
+                Instant.parse(String.valueOf(earlier.get("earlierCreatedAt"))), now), SYSTEM_ACTOR);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("waitingSince", now.toString());
         return out;
     }
 
     @Override
-    public Map<String, Object> close(String tenantId, String paymentId, String state) {
+    public Map<String, Object> close(String tenantId, String paymentId, String state, String actor) {
         String finalState = DuplicatePrompts.CONFIRMED.equals(state) || DuplicatePrompts.DECLINED.equals(state) ? state
                 : DuplicatePrompts.EXPIRED;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("state", finalState);
-        out.put("closed", prompts.close(tenantId, paymentId, finalState));
+        out.put("closed", prompts.close(tenantId, paymentId, finalState, actor == null || actor.isBlank() ? SYSTEM_ACTOR : actor));
         return out;
     }
 
@@ -100,7 +101,7 @@ public class DuplicateStepsService implements DuplicateSteps, DuplicateAnswers {
             throw notWaiting();
         }
         CorrelationOutcome outcome = correlator.correlate(tenantId, MESSAGE, paymentId,
-                Map.of("answer", confirmed ? DuplicatePrompts.CONFIRMED : DuplicatePrompts.DECLINED), idempotencyKey);
+                Map.of("answer", confirmed ? DuplicatePrompts.CONFIRMED : DuplicatePrompts.DECLINED, "answeredBy", String.valueOf(customerId)), idempotencyKey);
         if (outcome != CorrelationOutcome.DELIVERED) {
             throw notWaiting();
         }

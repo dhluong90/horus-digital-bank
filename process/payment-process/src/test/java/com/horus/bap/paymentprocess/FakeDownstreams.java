@@ -69,7 +69,6 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         requestedAt = null;
         expiredAt = null;
         duplicateOf = null;
-        duplicateWindows.clear();
     }
 
     @Override
@@ -228,11 +227,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     /** When set, payments finds this earlier payment for every order (#303); the window each lookup asked for is kept (not in {@code calls}, so the existing exact call lists stay as they are). */
     Earlier duplicateOf;
-    final List<java.time.Duration> duplicateWindows = new ArrayList<>();
 
     @Override
-    public synchronized Optional<Earlier> find(String tenantId, String paymentId, java.time.Duration window) {
-        duplicateWindows.add(window);
+    public synchronized Optional<Earlier> find(String tenantId, String paymentId) {
         return Optional.ofNullable(duplicateOf);
     }
 

@@ -1,7 +1,6 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
 import com.horus.bap.commons.money.Money;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 
@@ -16,5 +15,5 @@ public interface DuplicateLookup {
     }
 
     /** {@code 503} or a timeout is {@link DownstreamUnavailableException}: nothing was decided, the step may be repeated. */
-    Optional<Earlier> find(String tenantId, String paymentId, Duration window);
+    Optional<Earlier> find(String tenantId, String paymentId);
 }

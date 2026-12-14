@@ -40,7 +40,7 @@ public class JdbcDuplicateOrderLookup implements DuplicateOrderLookup {
                 ON e.tenant_id = me.tenant_id AND e.party_id = me.party_id AND e.debtor_account_id = me.debtor_account_id
                AND e.payment_type = me.payment_type AND e.amount_minor = me.amount_minor AND e.currency = me.currency
                AND e.payee_key = me.payee_key
-             WHERE e.payment_id <> me.payment_id AND e.status IN (:states) AND e.created_at >= :since AND e.created_at <= me.created_at
+             WHERE e.payment_id <> me.payment_id AND e.status IN (:states) AND e.created_at >= :since AND (e.created_at < me.created_at OR (e.created_at = me.created_at AND e.payment_id < me.payment_id))
              ORDER BY e.created_at DESC, e.payment_id DESC
              LIMIT 1""".formatted(PAYEE_KEY);
 

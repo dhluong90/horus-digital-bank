@@ -34,7 +34,7 @@ public final class DuplicateProcessSteps {
     /** Local step: closes the question as CONFIRMED, DECLINED or (anything else) EXPIRED. */
     public static ServiceTaskHandler close(DuplicateSteps steps) {
         return new Local("case.duplicateClose", call -> HandlerResult.completed(
-                steps.close(TenantGuard.of(call), text(call.inputs(), "paymentId"), text(call.inputs(), "state"))));
+                steps.close(TenantGuard.of(call), text(call.inputs(), "paymentId"), text(call.inputs(), "state"), text(call.inputs(), "actor"))));
     }
 
     /** Local step on each engine beat of the wait: whether the customer's time to answer has passed. Calls nothing. */

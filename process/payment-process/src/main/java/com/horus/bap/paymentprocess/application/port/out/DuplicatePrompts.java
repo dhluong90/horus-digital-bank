@@ -19,11 +19,14 @@ public interface DuplicatePrompts {
     }
 
     /** Opens the question of a payment; a repeat for the same payment replaces it (a retried step). */
-    void open(String tenantId, String paymentId, Prompt prompt);
+    void open(String tenantId, String paymentId, Prompt prompt, String actor);
 
     /** The open question of a payment, if it is still waiting. */
     Optional<Prompt> waiting(String tenantId, String paymentId);
 
-    /** Closes the open question with the final state; false when there was none open. */
-    boolean close(String tenantId, String paymentId, String state);
+    /**
+     * Closes the open question with the final state; false when there was none open. The immutable audit event (who: {@code actor}) is
+     * written in the same statement as the change.
+     */
+    boolean close(String tenantId, String paymentId, String state, String actor);
 }

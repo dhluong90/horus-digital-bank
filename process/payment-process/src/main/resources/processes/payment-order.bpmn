@@ -127,6 +127,7 @@
     <bpmn:intermediateCatchEvent id="catch-dup-answer" name="Customer's answer" horus:correlationKey="paymentId">
       <bpmn:extensionElements>
         <horus:output name="duplicateAnswer" from="answer"/>
+        <horus:output name="duplicateAnsweredBy" from="answeredBy"/>
       </bpmn:extensionElements>
       <bpmn:messageEventDefinition messageRef="m-duplicate-answer"/>
     </bpmn:intermediateCatchEvent>
@@ -143,6 +144,7 @@
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="state" value="${instance.duplicateAnswer}"/>
+        <horus:input name="actor" value="${instance.duplicateAnsweredBy}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="dup-answer-gw" name="Send it again?" default="dup-declined"/>
@@ -150,6 +152,7 @@
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="state" value="EXPIRED"/>
+        <horus:input name="actor" value="system:answer-timeout"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:serviceTask id="reject-duplicate-declined" name="Reject order (customer declined the repeat)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">

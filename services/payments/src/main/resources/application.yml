@@ -51,6 +51,9 @@ horus:
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
 
 payments:
+  # Repeat-payment check (#303, D-103). window mirrors the profile value duplicateCheck.windowMinutes (10 minutes, our choice).
+  duplicate-check:
+    window: ${PAYMENTS_DUPLICATE_WINDOW:PT10M}
   # Money Lock (#306, D-102). enabled mirrors the profile feature moneyLock; unlock-wait mirrors moneyLock.unlockWaitHours (48 hours,
   # our choice, not a MAS rule).
   money-lock:

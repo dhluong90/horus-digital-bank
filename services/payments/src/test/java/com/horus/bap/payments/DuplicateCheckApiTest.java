@@ -64,8 +64,7 @@ class DuplicateCheckApiTest {
     static final String SAVINGS = "100-200002-9";
     static final String NOW_ID = "pmt_01JD0000000000000000000NOW";
     static final String EARLIER_ID = "pmt_01JD00000000000000000EARL1";
-    static final String WINDOW = "600";
-
+    
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
 
@@ -98,8 +97,8 @@ class DuplicateCheckApiTest {
         order(id, "bank-a", party, debtor, "SG_FAST_ACCOUNT", minor, status, at, benLim(), "0123456789", "Ben Lim");
     }
 
-    private ResultActions check(String tenant, String paymentId, String window) throws Exception {
-        return mvc.perform(get("/api/v2/payment-orders/" + paymentId + "/duplicate").param("windowSeconds", window).with(service(tenant)))
+    private ResultActions check(String tenant, String paymentId) throws Exception {
+        return mvc.perform(get("/api/v2/payment-orders/" + paymentId + "/duplicate").with(service(tenant)))
                 .andExpect(openApi().isValid(SPEC));
     }
 
@@ -112,7 +111,7 @@ class DuplicateCheckApiTest {
         benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(4, ChronoUnit.MINUTES));
         thisPayment();
 
-        String body = check("bank-a", NOW_ID, WINDOW).andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(true))
+        String body = check("bank-a", NOW_ID).andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(true))
                 .andExpect(jsonPath("$.earlier.paymentId").value(EARLIER_ID))
                 .andExpect(jsonPath("$.earlier.amount.amountMinor").value(25_000))
                 .andExpect(jsonPath("$.earlier.amount.currency").value("SGD"))
@@ -122,14 +121,12 @@ class DuplicateCheckApiTest {
     }
 
     @Test
-    void theSamePaymentElevenMinutesLaterIsOutsideAWindowOfTenMinutes() throws Exception {
+    void theSamePaymentElevenMinutesLaterIsOutsideTheConfiguredWindowOfTenMinutes() throws Exception {
         benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(11, ChronoUnit.MINUTES));
         thisPayment();
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(false))
+        check("bank-a", NOW_ID).andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(false))
                 .andExpect(jsonPath("$.earlier").doesNotExist());
-        // The same earlier payment is inside a window of fifteen minutes: the window is the caller's value.
-        check("bank-a", NOW_ID, "900").andExpect(jsonPath("$.duplicate").value(true));
     }
 
     @Test
@@ -137,7 +134,7 @@ class DuplicateCheckApiTest {
         benLimToday(EARLIER_ID, "C-1002", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(2, ChronoUnit.MINUTES));
         thisPayment();
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(false));
     }
 
     @Test
@@ -146,8 +143,8 @@ class DuplicateCheckApiTest {
                 benLim(), "0123456789", "Ben Lim");
         thisPayment();
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(false));
-        check("bank-b", NOW_ID, WINDOW).andExpect(status().isNotFound());
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-b", NOW_ID).andExpect(status().isNotFound());
     }
 
     @Test
@@ -155,7 +152,7 @@ class DuplicateCheckApiTest {
         benLimToday(EARLIER_ID, "C-1001", SAVINGS, 25_000, "SETTLED", Instant.now().minus(2, ChronoUnit.MINUTES));
         thisPayment();
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(false));
     }
 
     @Test
@@ -172,27 +169,27 @@ class DuplicateCheckApiTest {
                 "{\"kind\":\"ACCOUNT\",\"accountNumber\":\"0123456789\",\"bankCode\":\"OCBCSGSG\",\"name\":\"Ben Lim\"}", "0123456789", "Ben Lim");
         thisPayment();
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(false));
     }
 
     @Test
     void anEarlierOrderThatNeverMovedMoneyOrIsStillWaitingDoesNotCount() throws Exception {
         int n = 0;
-        for (String state : new String[] {"INITIATED", "VALIDATED", "PENDING_AUTH", "REJECTED", "EXPIRED", "BLOCKED", "FAILED"}) {
+        for (String state : new String[] {"INITIATED", "PENDING_AUTH", "REJECTED", "EXPIRED", "BLOCKED", "FAILED"}) {
             benLimToday("pmt_01JD00000000000000000000S" + n++, "C-1001", EVERYDAY, 25_000, state, Instant.now().minus(2, ChronoUnit.MINUTES));
         }
         thisPayment();
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(false));
     }
 
     @Test
     void anEarlierOrderThatIsOnItsWayCountsAndTheOrderNeverMatchesItself() throws Exception {
         thisPayment();
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(false));
 
         benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "SENT", Instant.now().minus(1, ChronoUnit.MINUTES));
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(true));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(true));
     }
 
     /** PayNow: each payment has its own lookup id, so the payee is the proxy value the lookup resolved, not the lookup id or the masked value. */
@@ -205,21 +202,43 @@ class DuplicateCheckApiTest {
         proxyOrder(NOW_ID, "lkp_B", Instant.now());
         proxyOrder("pmt_01JD00000000000000000OTHER", "lkp_C", Instant.now());
 
-        check("bank-a", NOW_ID, WINDOW).andExpect(jsonPath("$.duplicate").value(true)).andExpect(jsonPath("$.earlier.payeeNameMasked").value("Ben L***"));
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(true)).andExpect(jsonPath("$.earlier.payeeNameMasked").value("Ben L***"));
         // Another mobile number whose masked form is the same ("+65****0001") is another payee.
-        check("bank-a", "pmt_01JD00000000000000000OTHER", WINDOW).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", "pmt_01JD00000000000000000OTHER").andExpect(jsonPath("$.duplicate").value(false));
+    }
+
+    /** Two identical payments sent at once with different keys: the later one finds the earlier one while it is only VALIDATED. */
+    @Test
+    void anEarlierOrderStillOnlyValidatedCountsSoTwoIdenticalPaymentsAtOnceAreNotBothLetThrough() throws Exception {
+        benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "VALIDATED", Instant.now().minus(1, ChronoUnit.SECONDS));
+        thisPayment();
+
+        check("bank-a", NOW_ID).andExpect(jsonPath("$.duplicate").value(true)).andExpect(jsonPath("$.earlier.paymentId").value(EARLIER_ID));
+        // The earlier one does not see the later one, so exactly one of the two is held.
+        check("bank-a", EARLIER_ID).andExpect(jsonPath("$.duplicate").value(false));
+    }
+
+    /** #303 review: the endpoint serves service tokens only, so customer A cannot ask about customer B's payment, nor their own. */
+    @Test
+    void aCustomerTokenCannotQueryAnyPaymentNotEvenAnotherCustomers() throws Exception {
+        benLimToday(EARLIER_ID, "C-1002", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(2, ChronoUnit.MINUTES));
+        benLimToday(NOW_ID, "C-1002", EVERYDAY, 25_000, "VALIDATED", Instant.now());
+        var customerA = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:read"), new SimpleGrantedAuthority("SCOPE_svc:payments.write"));
+
+        mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(customerA)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(jwt().jwt(j -> j.claim("tenant_id", "bank-a"))))
+                .andExpect(status().isForbidden());
     }
 
     @Test
-    void aWindowOfZeroOrBeyondTheMaximumIsRefusedAndAnUnknownOrderIs404() throws Exception {
+    void theCallerCannotChooseTheWindowAndAnUnknownOrderIs404() throws Exception {
+        benLimToday(EARLIER_ID, "C-1001", EVERYDAY, 25_000, "SETTLED", Instant.now().minus(11, ChronoUnit.MINUTES));
         thisPayment();
-        // Outside the contract's own minimum or the configured maximum (one day by default), so no contract validation here.
-        for (String window : new String[] {"0", "-5", "86401"}) {
-            mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").param("windowSeconds", window).with(service("bank-a")))
-                    .andExpect(status().isUnprocessableEntity());
-        }
-        check("bank-a", NOW_ID, "86400").andExpect(status().isOk());
-        check("bank-a", "pmt_01JD0000000000000000000NO1", WINDOW).andExpect(status().isNotFound());
+        // A window in the query is ignored: the configured ten minutes apply.
+        mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").param("windowSeconds", "86400").with(service("bank-a")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(false));
+        check("bank-a", "pmt_01JD0000000000000000000NO1").andExpect(status().isNotFound());
     }
 
     private void lookup(String id, String type, String value) {

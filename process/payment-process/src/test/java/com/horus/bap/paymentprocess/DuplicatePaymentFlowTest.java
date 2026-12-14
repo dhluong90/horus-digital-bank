@@ -146,6 +146,11 @@ class DuplicatePaymentFlowTest {
         return status[0];
     }
 
+    private java.util.List<String> audit(String id) {
+        return jdbc.sql("SELECT event || ':' || actor FROM prc_duplicate_audit WHERE payment_id = :p ORDER BY id").param("p", id)
+                .query(String.class).list();
+    }
+
     private void earlier() {
         downstream.duplicateOf = new com.horus.bap.paymentprocess.application.port.out.DuplicateLookup.Earlier("pay_earlier", "SG_FAST_ACCOUNT",
                 com.horus.bap.commons.money.Money.ofMinor("SGD", 25_000), "Lim M***", java.time.Instant.now().minusSeconds(120));
@@ -171,7 +176,8 @@ class DuplicatePaymentFlowTest {
         assertThat(answerWhenWaiting(id, "a-1", true)).isEqualTo(202);
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.calls).containsOnlyOnce("submitToHub").doesNotContain("rejectOrder");
-        assertThat(downstream.duplicateWindows).containsExactly(Duration.ofMinutes(10));
+        // Immutable audit: who prompted, who confirmed.
+        assertThat(audit(id)).containsExactly("PROMPTED:system:payment-process", "CONFIRMED:C-1001");
     }
 
     @Test
@@ -184,6 +190,7 @@ class DuplicatePaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("REJECTED");
         assertThat(done.get("reasonCode").asString()).isEqualTo("DUPLICATE_DECLINED");
         assertThat(downstream.calls).contains("rejectOrder").doesNotContain("submitToHub", "reserveLimit", "sign");
+        assertThat(audit(id)).containsExactly("PROMPTED:system:payment-process", "DECLINED:C-1001");
     }
 
     @Test
@@ -206,6 +213,12 @@ class DuplicatePaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("REJECTED");
         assertThat(done.get("reasonCode").asString()).isEqualTo("DUPLICATE_NOT_CONFIRMED");
         assertThat(downstream.calls).contains("rejectOrder").doesNotContain("submitToHub", "reserveLimit");
+        assertThat(audit(id)).containsExactly("PROMPTED:system:payment-process", "EXPIRED:system:answer-timeout");
+        // The audit is immutable: it cannot be changed or deleted, even by the service's own database user.
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("UPDATE prc_duplicate_audit SET actor = 'x' WHERE payment_id = :p")
+                .param("p", id).update()).hasMessageContaining("append-only");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("DELETE FROM prc_duplicate_audit WHERE payment_id = :p")
+                .param("p", id).update()).hasMessageContaining("append-only");
     }
 
     @Test

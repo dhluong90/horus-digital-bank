@@ -4,7 +4,6 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.application.port.out.DuplicateLookup;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import org.springframework.web.client.RestClient;
@@ -27,9 +26,9 @@ public class RestDuplicateLookup implements DuplicateLookup {
     }
 
     @Override
-    public Optional<Earlier> find(String tenantId, String paymentId, Duration window) {
+    public Optional<Earlier> find(String tenantId, String paymentId) {
         CheckReply r = HttpSupport.call("payments", () -> client.get()
-                .uri("/api/v2/payment-orders/{id}/duplicate?windowSeconds={w}", paymentId, window.toSeconds())
+                .uri("/api/v2/payment-orders/{id}/duplicate", paymentId)
                 .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(CheckReply.class));
         if (r == null) {
             throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("payments answered nothing", null);
