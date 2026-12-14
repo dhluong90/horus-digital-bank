@@ -69,7 +69,7 @@ properties:
     additionalProperties: { $ref: '#/$defs/serviceLevel' }
   newDevice:
     type: object
-    description: New-device cooling-off settings; the feature itself is features.coolingOff (D-103, D-104, #302).
+    description: New-device cooling-off settings; the feature itself is features.coolingOff (D-103, D-104, #302). tools/apply-profile.sh --emit-env writes the payment-process environment from these values. Keep the runtime flag off outside the demo until the Keycloak device_id mapper with an iam ownership check ships and payee, limit and alert changes have cooling-off checks.
     additionalProperties: false
     properties:
       coolingOffHours:

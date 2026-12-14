@@ -7,8 +7,12 @@ default_profile="${repo_root}/profiles/bank-a/profile.yaml"
 usage() {
   cat >&2 <<'EOF'
 Usage: tools/apply-profile.sh --check [<profile.yaml>]
+       tools/apply-profile.sh --emit-env [<profile.yaml>]
 
-Validates a bank profile bundle before applying it.
+--check     validates a bank profile bundle before applying it.
+--emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
+            (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR). Append it to the
+            payment-process environment file or pass it to the container.
 Defaults to profiles/bank-a/profile.yaml when <profile.yaml> is omitted.
 EOF
 }
@@ -18,8 +22,8 @@ profile_path=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --check)
-      mode="check"
+    --check|--emit-env)
+      mode="${1#--}"
       shift
       if [[ $# -gt 0 && "$1" != -* ]]; then
         profile_path="$1"
@@ -38,7 +42,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$mode" != "check" ]]; then
+if [[ "$mode" != "check" && "$mode" != "emit-env" ]]; then
   usage
   exit 2
 fi
@@ -57,7 +61,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-python3 - "$profile_path" <<'PY'
+python3 - "$profile_path" "$mode" <<'PY'
 import re
 import sys
 
@@ -491,5 +495,13 @@ if acl_violations:
 if failed:
     sys.exit(1)
 
-print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
+if sys.argv[2] == "emit-env":
+    # #302: the profile drives the runtime. Hours are whole; the total is a two-decimal string turned into minor units without floats.
+    features_text = entries("features").get("coolingOff", "false").strip().lower()
+    major, minor = (str(new_device.get("maxTotalSgd", "0.00")).strip().strip('"').strip("'")).split(".")
+    print(f"NEW_DEVICE_COOLING_OFF_ENABLED={'true' if features_text == 'true' else 'false'}")
+    print(f"NEW_DEVICE_COOLING_OFF_HOURS={int(str(new_device.get('coolingOffHours', NEW_DEVICE_FLOOR_HOURS)).strip())}")
+    print(f"NEW_DEVICE_MAX_TOTAL_MINOR={int(major) * 100 + int(minor)}")
+else:
+    print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
 PY

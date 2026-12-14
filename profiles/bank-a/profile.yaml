@@ -56,7 +56,9 @@ serviceLevels:   # ADR-0008: the hub chooses the scheme; replaces rails
   INSTANT:   { enabled: true, currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 }, hours: always, statusQuery: true, hubStatusTimeout: PT20S, resolutionDeadline: PT30M }
   XB_PAYNOW: { enabled: true, currencies: [SGD], hours: always, statusQuery: true, hubStatusTimeout: PT60S, resolutionDeadline: PT60M }
   SWIFT:     { enabled: true, currencies: [SGD, USD], hours: sg-banking, statusQuery: true, hubStatusTimeout: P2D, resolutionDeadline: P5D }
-newDevice:       # D-103, D-104 (#302): after a device is bound, a new payee and a total above this are refused until the period ends
+newDevice:       # D-103, D-104 (#302): after a device is bound, a new payee and a total above this are refused until the period ends.
+                 # tools/apply-profile.sh --emit-env turns these into the payment-process environment. Keep the runtime flag OFF outside the demo
+                 # until the Keycloak device_id mapper with an iam ownership check ships and payee, limit and alert changes have cooling-off checks.
   coolingOffHours: 12     # regulatory floor (SRF, 12 h after a security token is activated); a bank may set it higher, never lower
   maxTotalSgd: "200.00"   # our choice, MAS sets no figure: most the customer may pay in total during the period
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
