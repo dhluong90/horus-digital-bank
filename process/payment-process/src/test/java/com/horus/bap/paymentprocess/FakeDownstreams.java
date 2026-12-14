@@ -18,7 +18,8 @@ import java.util.Optional;
  * Stands in for payments (with a simulated payment hub behind Payment Order v2), the account reads and the customer service: in memory,
  * idempotent on the key, and records every call except the reads of the hub wait.
  */
-class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway {
+class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway,
+        com.horus.bap.paymentprocess.application.port.out.DuplicateLookup {
 
     /** What the simulated hub does with a submitted order. */
     enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
@@ -68,6 +69,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         movedBeforeExpire = null;
         requestedAt = null;
         expiredAt = null;
+        duplicateOf = null;
     }
 
     @Override
@@ -222,6 +224,14 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         o.status = "REJECTED";
         o.reasonCode = reasonCode;
         return view(paymentId, o);
+    }
+
+    /** When set, payments finds this earlier payment for every order (#303); the window each lookup asked for is kept (not in {@code calls}, so the existing exact call lists stay as they are). */
+    Earlier duplicateOf;
+
+    @Override
+    public synchronized Optional<Earlier> find(String tenantId, String paymentId) {
+        return Optional.ofNullable(duplicateOf);
     }
 
     /** Tokens payments (stood in here) hands to iam: {@code sut_valid} signs, {@code sut_other} is refused as another amount. */

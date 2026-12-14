@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- payment-order: one payment on Payment Order v2 (#274, ADR-0008), with reusable subprocesses (W06a).
      Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> validate-order -> check-cooling-off (new device, #302)
-           -> check-limit -> reserve-limit
+           -> [repeat warning] -> check-limit -> reserve-limit
            -> check-step-up (pay-step-up) -> [request-auth -> wait for the customer's token or the window -> sign-order]
            -> authorise-order -> pay-hub-submit-v1 -> finish-completed after notify.
      Step-up (#409, ADR-0010): when pay-step-up requires it, payments moves the order to PENDING_AUTH and the process waits for
@@ -9,6 +9,11 @@
      checked on a five-second beat because engine timers are literal). The process hands the token to payments :sign and never
      calls iam; an invalid token leaves the order in PENDING_AUTH and the wait continues until the window ends, then the order
      expires, the limit reservation is released and the customer is told it was rejected with STEP_UP_EXPIRED.
+     Repeat warning (#303, DBK-F-045): before any limit is reserved, find-duplicate asks payments for an earlier payment of the same
+     customer, from the same account, to the same payee for the same amount and type inside the bank's window; the rule set
+     pay-duplicate-check decides. A repeat waits for the message payment.duplicate.answer (confirmed or declined) or the answer window
+     (payment-process.duplicate.answer-timeout, on the same five-second beat). Confirmed carries on to the limit check; declined or no
+     answer rejects the order (DUPLICATE_DECLINED, DUPLICATE_NOT_CONFIRMED) before anything is reserved or sent.
      The hub moves the money; this process keeps no ledger posting. A failure at the hub releases the limit reservation
      and is notified as a rejection; an outcome the hub wait could not establish parks the case in repair.
      Business refusals route via reject-* -> pay-notify-v1 -> finish-rejected -> end-rejected.
@@ -20,6 +25,7 @@
                   targetNamespace="urn:horus-bank:payments"
                   expressionLanguage="urn:horus-bpm:expr:v1">
   <bpmn:message id="m-step-up-token" name="payment.step-up.token"/>
+  <bpmn:message id="m-duplicate-answer" name="payment.duplicate.answer"/>
   <bpmn:process id="payment-order" name="Payment order" isExecutable="true">
     <bpmn:startEvent id="start" name="Payment requested"/>
 
@@ -96,6 +102,74 @@
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
+    <bpmn:serviceTask id="find-duplicate" name="Look for a repeat of an earlier payment" horus:mode="remote" horus:handler="payments.findDuplicate" horus:resultVariable="dupFind">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="check-duplicate" name="Is this a repeat to confirm?" horus:ruleSet="pay-duplicate-check" horus:resultVariable="dupRule">
+      <bpmn:extensionElements>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="duplicateFound" value="${instance.dupFind.duplicate}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="dup-gw" name="Repeat to confirm?" default="dup-default-repair"/>
+    <bpmn:serviceTask id="open-duplicate-prompt" name="Show the customer the earlier payment" horus:handler="case.duplicatePrompt" horus:resultVariable="dupPrompt">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="earlierPaymentId" value="${instance.dupFind.earlierPaymentId}"/>
+        <horus:input name="payeeNameMasked" value="${instance.dupFind.payeeNameMasked}"/>
+        <horus:input name="amountMinor" value="${instance.dupFind.amountMinor}"/>
+        <horus:input name="currency" value="${instance.dupFind.currency}"/>
+        <horus:input name="earlierCreatedAt" value="${instance.dupFind.earlierCreatedAt}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:eventBasedGateway id="dup-race" name="Answer or window?"/>
+    <bpmn:intermediateCatchEvent id="catch-dup-answer" name="Customer's answer" horus:correlationKey="paymentId">
+      <bpmn:extensionElements>
+        <horus:output name="duplicateAnswer" from="answer"/>
+        <horus:output name="duplicateAnsweredBy" from="answeredBy"/>
+      </bpmn:extensionElements>
+      <bpmn:messageEventDefinition messageRef="m-duplicate-answer"/>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:intermediateCatchEvent id="dup-tick" name="Beat">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT5S</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="dup-due" name="Answer window passed?" horus:handler="case.duplicateDue" horus:resultVariable="dupBeat">
+      <bpmn:extensionElements>
+        <horus:input name="waitingSince" value="${instance.dupPrompt.waitingSince}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="dup-due-gw" name="Expire now?" default="dup-not-due"/>
+    <bpmn:serviceTask id="close-dup-answered" name="Close the question (answered)" horus:handler="case.duplicateClose" horus:resultVariable="dupClosed">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="state" value="${instance.duplicateAnswer}"/>
+        <horus:input name="actor" value="${instance.duplicateAnsweredBy}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="dup-answer-gw" name="Send it again?" default="dup-declined"/>
+    <bpmn:serviceTask id="close-dup-expired" name="Close the question (no answer)" horus:handler="case.duplicateClose" horus:resultVariable="dupClosed">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="state" value="EXPIRED"/>
+        <horus:input name="actor" value="system:answer-timeout"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-duplicate-declined" name="Reject order (customer declined the repeat)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="DUPLICATE_DECLINED"/>
+        <horus:input name="reasonMessage" value="You chose not to send it again. Nothing was sent."/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-duplicate-expired" name="Reject order (repeat not confirmed)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="DUPLICATE_NOT_CONFIRMED"/>
+        <horus:input name="reasonMessage" value="The repeat payment was not confirmed in time. Nothing was sent."/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:serviceTask id="cooling-facts" name="Read the device and the total since it was bound" horus:handler="case.coolingOffFacts" horus:resultVariable="coolingFacts">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
@@ -414,10 +488,37 @@
 
     <bpmn:sequenceFlow id="f-check-rec" sourceRef="check-limit" targetRef="record-limit"/>
     <bpmn:sequenceFlow id="f-rec-limit-gw" sourceRef="record-limit" targetRef="limit-gw"/>
+        <bpmn:sequenceFlow id="f-find-dup-rule" sourceRef="find-duplicate" targetRef="check-duplicate"/>
+    <bpmn:sequenceFlow id="f-dup-rule-gw" sourceRef="check-duplicate" targetRef="dup-gw"/>
+    <bpmn:sequenceFlow id="dup-proceed" sourceRef="dup-gw" targetRef="check-limit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">dupRule.outcome == 'PROCEED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="dup-confirm" sourceRef="dup-gw" targetRef="open-duplicate-prompt">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">dupRule.outcome == 'CONFIRM_REQUIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="dup-default-repair" sourceRef="dup-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-dup-prompt-race" sourceRef="open-duplicate-prompt" targetRef="dup-race"/>
+    <bpmn:sequenceFlow id="f-dup-race-answer" sourceRef="dup-race" targetRef="catch-dup-answer"/>
+    <bpmn:sequenceFlow id="f-dup-race-tick" sourceRef="dup-race" targetRef="dup-tick"/>
+    <bpmn:sequenceFlow id="f-dup-answer-close" sourceRef="catch-dup-answer" targetRef="close-dup-answered"/>
+    <bpmn:sequenceFlow id="f-dup-close-gw" sourceRef="close-dup-answered" targetRef="dup-answer-gw"/>
+    <bpmn:sequenceFlow id="dup-confirmed" sourceRef="dup-answer-gw" targetRef="check-limit">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">duplicateAnswer == 'CONFIRMED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="dup-declined" sourceRef="dup-answer-gw" targetRef="reject-duplicate-declined"/>
+    <bpmn:sequenceFlow id="f-dup-tick-due" sourceRef="dup-tick" targetRef="dup-due"/>
+    <bpmn:sequenceFlow id="f-dup-due-gw" sourceRef="dup-due" targetRef="dup-due-gw"/>
+    <bpmn:sequenceFlow id="dup-expired" sourceRef="dup-due-gw" targetRef="close-dup-expired">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">dupBeat.due == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="dup-not-due" sourceRef="dup-due-gw" targetRef="dup-race"/>
+    <bpmn:sequenceFlow id="f-dup-expired-reject" sourceRef="close-dup-expired" targetRef="reject-duplicate-expired"/>
+    <bpmn:sequenceFlow id="f-rej-dup-declined" sourceRef="reject-duplicate-declined" targetRef="call-notify-rejected"/>
+    <bpmn:sequenceFlow id="f-rej-dup-expired" sourceRef="reject-duplicate-expired" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-validated-cooling" sourceRef="validate-order" targetRef="cooling-facts"/>
     <bpmn:sequenceFlow id="f-cooling-facts-rule" sourceRef="cooling-facts" targetRef="check-cooling-off"/>
     <bpmn:sequenceFlow id="f-cooling-gw" sourceRef="check-cooling-off" targetRef="cooling-gw"/>
-    <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="check-limit">
+    <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="find-duplicate">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome in ['ALLOW', 'STEP_UP']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="cooling-block" sourceRef="cooling-gw" targetRef="record-cooling">

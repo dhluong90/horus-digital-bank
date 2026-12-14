@@ -19,7 +19,7 @@ class ServiceOnlyScopeTest {
 
     static final Path REALM = Path.of("../../deploy/keycloak/horus-bank-realm.json");
     static final List<String> SERVICE_SCOPES = List.of("svc:payments.read", "svc:payments.write", "svc:payments.proxy-record",
-            "svc:payments.balances.read");
+            "svc:payments.balances.read", "svc:payments.duplicate-check");
 
     @Test
     void onlyServiceClientsHoldThePaymentsServiceScopes() throws Exception {
@@ -41,5 +41,22 @@ class ServiceOnlyScopeTest {
             assertThat(client.path("implicitFlowEnabled").asBoolean(false)).as(id + " has no implicit flow").isFalse();
         }
         assertThat(holders).contains("payment-process-svc", "customer-bff-svc");
+    }
+
+    /** #303: the repeat lookup is for payment-process only; no BFF client may hold it. */
+    @Test
+    void onlyPaymentProcessHoldsTheDuplicateCheckScope() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.duplicate-check")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payment-process-svc");
     }
 }

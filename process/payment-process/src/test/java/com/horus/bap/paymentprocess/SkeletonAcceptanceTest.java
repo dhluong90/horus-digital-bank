@@ -270,6 +270,10 @@ class SkeletonAcceptanceTest {
             return;
         }
 
+        if ("GET".equals(method) && path.startsWith(ORDERS + "/") && path.endsWith("/duplicate")) {
+            sendJson(exchange, 200, "{\"duplicate\":false}");
+            return;
+        }
         if ("GET".equals(method) && path.startsWith(ORDERS + "/")) {
             sendJson(exchange, 200, orderJson(path.substring(ORDERS.length() + 1)));
             return;

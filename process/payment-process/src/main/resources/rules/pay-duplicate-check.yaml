@@ -1,0 +1,34 @@
+schemaVersion: 1
+ruleSet: pay-duplicate-check
+description: Decides whether a payment that repeats an earlier one (same customer, account, payee, amount and type inside the bank's window) waits for the customer's second confirmation (DBK-F-045, #303). The window itself is a bank-profile value of payment-process.duplicate, not a row here. The customer is never told a rule or a threshold.
+hitPolicy: first
+
+inputs:
+  - { name: paymentType, type: string, description: "Payment type code of the bank profile; own-account types are exempt, any other value takes the repeat rows" }
+  - { name: duplicateFound, type: boolean, description: "Whether payments found an earlier payment of the same customer to the same payee for the same amount and type inside the window" }
+
+outputs:
+  - { name: outcome, type: string, description: "PROCEED or CONFIRM_REQUIRED" }
+  - { name: reasonCode, type: string, description: "Customer-facing and generic: OK or DUPLICATE_SUSPECTED" }
+
+rules:
+  - id: DUP-OWN-ACCOUNT-EXEMPT
+    when: { paymentType: "in ['OWN_TRANSFER', 'SG_INTERNAL_OWN']" }
+    then:
+      outcome: "'PROCEED'"
+      reasonCode: "'OK'"
+  - id: DUP-NOT-FOUND
+    when: { duplicateFound: "== false" }
+    then:
+      outcome: "'PROCEED'"
+      reasonCode: "'OK'"
+  - id: DUP-CONFIRM-REQUIRED
+    when: { duplicateFound: "== true" }
+    then:
+      outcome: "'CONFIRM_REQUIRED'"
+      reasonCode: "'DUPLICATE_SUSPECTED'"
+  - id: DUP-DEFAULT-PROCEED
+    when: {}
+    then:
+      outcome: "'PROCEED'"
+      reasonCode: "'OK'"

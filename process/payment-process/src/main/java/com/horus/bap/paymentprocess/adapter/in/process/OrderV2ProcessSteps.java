@@ -33,7 +33,7 @@ public final class OrderV2ProcessSteps {
     private OrderV2ProcessSteps() {
     }
 
-    private record Remote(String name, Function<AdapterCall, AdapterResult> body) implements ServiceAdapter {
+    record Remote(String name, Function<AdapterCall, AdapterResult> body) implements ServiceAdapter {
         @Override
         public AdapterResult execute(AdapterCall call) {
             try {
@@ -54,7 +54,7 @@ public final class OrderV2ProcessSteps {
         }
     }
 
-    private record Local(String name, Function<ServiceCall, HandlerResult> body) implements ServiceTaskHandler {
+    record Local(String name, Function<ServiceCall, HandlerResult> body) implements ServiceTaskHandler {
         @Override
         public HandlerResult handle(ServiceCall call) {
             return body.apply(call);

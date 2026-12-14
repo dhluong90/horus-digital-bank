@@ -67,6 +67,23 @@ properties:
     description: Hub service levels the bank offers (ADR-0008; the hub chooses the scheme). Replaces rails.
     propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
     additionalProperties: { $ref: '#/$defs/serviceLevel' }
+  duplicateCheck:
+    type: object
+    description: Repeat-payment warning (#303, D-103). Payments looks for the customer's own earlier order to the same payee, amount and type inside the window.
+    additionalProperties: false
+    properties:
+      windowMinutes:
+        type: integer
+        minimum: 1
+        maximum: 1440
+        default: 10
+        description: Minutes back in which an earlier identical payment makes a new one a repeat.
+      answerSeconds:
+        type: integer
+        minimum: 30
+        maximum: 1800
+        default: 300
+        description: Seconds the customer has to confirm; without an answer the payment ends without being sent.
   newDevice:
     type: object
     description: New-device cooling-off settings; the feature itself is features.coolingOff (D-103, D-104, #302). tools/apply-profile.sh --emit-env writes the payment-process environment from these values. Keep the runtime flag off outside the demo until the Keycloak device_id mapper with an iam ownership check ships and payee, limit and alert changes have cooling-off checks.

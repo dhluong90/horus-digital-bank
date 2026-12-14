@@ -54,6 +54,24 @@ final class Dtos {
         }
     }
 
+    /** The customer's answer to the repeat warning: true sends the payment, false ends it without sending. */
+    record DuplicateAnswerCommand(Boolean confirmed) {
+    }
+
+    record DuplicateAnswerAccepted(String paymentId) {
+    }
+
+    /** The customer's own earlier payment, as the warning shows it: the payee masked as the server returns it (D-099), amount and time. */
+    record EarlierPaymentDto(String payeeNameMasked, MoneyDto amount, Instant createdAt) {
+    }
+
+    /** Present on a case read only while the payment waits for the answer to the repeat warning. */
+    record DuplicateDto(EarlierPaymentDto earlier) {
+        static DuplicateDto of(com.horus.bap.paymentprocess.application.port.out.DuplicatePrompts.Prompt p) {
+            return new DuplicateDto(new EarlierPaymentDto(p.payeeNameMasked(), MoneyDto.of(p.amount()), p.earlierCreatedAt()));
+        }
+    }
+
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
     record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId) {
         @Override
@@ -98,20 +116,25 @@ final class Dtos {
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                   AuthenticationDto authentication, Instant opensAt) {
+                   AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate) {
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }
 
-        /** A pending case whose order waits for the customer's step-up shows as PENDING_AUTH; a finished case never does. */
         static CaseDto of(PaymentCase c, boolean awaitingConfirmation, AuthenticationDto authentication) {
+            return of(c, awaitingConfirmation, authentication, null);
+        }
+
+        /** A pending case whose order waits for the customer's step-up shows as PENDING_AUTH; a finished case never does. */
+        static CaseDto of(PaymentCase c, boolean awaitingConfirmation, AuthenticationDto authentication, DuplicateDto duplicate) {
             CreditorAccountView other = CreditorAccountView.of(c);
             String status = awaitingConfirmation && c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                     ? "PENDING_AUTH" : c.status().name();
             return new CaseDto(c.paymentId(), status, c.paymentType(), c.debtorAccountId(),
                     other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
                     c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE,
-                    status.equals("PENDING_AUTH") ? authentication : null, "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null);
+                    status.equals("PENDING_AUTH") ? authentication : null, "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
+                    c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? duplicate : null);
         }
     }
 }

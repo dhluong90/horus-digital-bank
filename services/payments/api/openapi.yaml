@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.8.0
+  version: 0.9.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -473,6 +473,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentOrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+  /api/v2/payment-orders/{paymentId}/duplicate:
+    get:
+      operationId: checkPaymentOrderDuplicateV2
+      tags:
+      - payment-orders-v2
+      summary: Does the order repeat an earlier payment
+      description: >-
+        Answers whether the customer already made a payment like this one inside the window (#303). Same tenant (from the token), same
+        customer and debtor account (from the stored order, never from the request), same payee, payment type and amount, made less than
+        the bank's window ago (`payments.duplicate-check.window`, a profile value; the caller cannot change it), and already created, validated, authorised or sent. An order that was rejected, expired, blocked, never authorised or is the
+        order itself does not count. Only payment-process holds the scope `svc:payments.duplicate-check`; a customer token or another service client (such as a BFF) is refused with `403`. `earlier` carries only what the customer may be shown: the payee name
+        masked as D-099 says, the amount and the time. No account number, proxy value or reference.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The check; `earlier` is present only when `duplicate` is true.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateCheck'
         '401':
           $ref: '#/components/responses/Problem401'
         '403':
@@ -3103,6 +3136,41 @@ components:
         reasonMessage:
           type: string
           maxLength: 200
+    DuplicateCheck:
+      type: object
+      required:
+      - duplicate
+      properties:
+        duplicate:
+          type: boolean
+          description: True when an earlier payment of the same customer matches.
+        earlier:
+          $ref: '#/components/schemas/EarlierPayment'
+    EarlierPayment:
+      type: object
+      description: The customer's own earlier payment, as far as the customer may see it.
+      required:
+      - paymentId
+      - paymentType
+      - amount
+      - createdAt
+      properties:
+        paymentId:
+          type: string
+          pattern: ^pmt_[0-9A-Z]{26}$
+        paymentType:
+          type: string
+          description: Payment type code of the bank profile (ADR-0009); the set is open.
+          example: SG_P2P
+        amount:
+          $ref: '#/components/schemas/Money'
+        payeeNameMasked:
+          type: string
+          description: The payee name masked as D-099 says, for example `Ben L***`. Absent when no name was stored.
+          example: Ben L***
+        createdAt:
+          type: string
+          format: date-time
     Money:
       type: object
       required:

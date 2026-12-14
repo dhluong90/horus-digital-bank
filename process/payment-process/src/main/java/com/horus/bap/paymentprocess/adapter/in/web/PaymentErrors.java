@@ -5,6 +5,7 @@ import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.service.CaseNotFound;
+import com.horus.bap.paymentprocess.application.service.DuplicateRefusal;
 import com.horus.bap.paymentprocess.application.service.PaymentFailure;
 import com.horus.bap.paymentprocess.application.service.StepUpRefusal;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,6 +36,11 @@ class PaymentErrors {
             default -> ProblemException.unprocessable(e.code(), "Unprocessable", e.getMessage());
         };
         return problems.problem(p, r);
+    }
+
+    @ExceptionHandler(DuplicateRefusal.class)
+    ResponseEntity<ProblemBody> duplicate(DuplicateRefusal e, HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict(e.code(), e.getMessage()), r);
     }
 
     @ExceptionHandler(CaseNotFound.class)

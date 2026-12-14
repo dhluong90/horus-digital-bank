@@ -40,7 +40,8 @@ class DevRuleSetSeeder {
             "pay-cooling-off",
             "pay-scam-signals",
             "pay-screening",
-            "pay-step-up");
+            "pay-step-up",
+            "pay-duplicate-check");
 
     private final VersionService versions;
 
