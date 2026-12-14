@@ -300,6 +300,12 @@ services:
       # The hub outcome (settled.v2, failed.v2) reaches the waiting process from the payments events (#274).
       KAFKA_BOOTSTRAP: kafka:9092
       ORDER_EVENTS_CONSUMER_ENABLED: "true"
+      # New-device cooling-off (#302). Off by default: it needs the device_id mapper on the exchanged token. A bank's values come from
+      # its profile: tools/apply-profile.sh --emit-env profiles/<bank>/profile.yaml > deploy/.env (git-ignored, read by compose).
+      NEW_DEVICE_COOLING_OFF_ENABLED: ${NEW_DEVICE_COOLING_OFF_ENABLED:-false}
+      NEW_DEVICE_COOLING_OFF_HOURS: ${NEW_DEVICE_COOLING_OFF_HOURS:-12}
+      NEW_DEVICE_MAX_TOTAL_MINOR: ${NEW_DEVICE_MAX_TOTAL_MINOR:-20000}
+      IAM_URL: http://iam:8087
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
     depends_on:
