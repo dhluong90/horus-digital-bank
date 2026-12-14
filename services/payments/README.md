@@ -16,6 +16,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc` | token audience and the clients (`azp`) that may call |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
+| `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
 | `PAYMENT_HUB_ACL_URL`, `CORE_ACL_URL` | localhost:8092, localhost:8091 | the two anti-corruption layers |
 | `SERVICE_TOKEN_URI`, `PAYMENTS_SVC_CLIENT_ID`, `PAYMENTS_SVC_CLIENT_SECRET` | empty, `payments-svc`, empty | client-credentials sign-in for the ACL and iam calls; the client holds `svc:payment-hub-acl.read/write`, `svc:core-acl.read/write`, `svc:iam.step-up.consume` and `svc:on-behalf` |
@@ -129,3 +130,11 @@ unknown one. The service client `payments-svc` needs the scope `svc:customer.rea
 
 Sample, as Satish (C-1001) through the BFF: `POST /v1/payments/proxy-registrations` with
 `{"proxyType":"MOBILE","proxyValue":"+6591234567","accountId":"100-200001-1","stepUpToken":"<from verify>"}`.
+
+## Bank caps with four-eyes (#299)
+
+The bank caps a payment type (and optionally a channel) in two steps. Operator one proposes a daily and a per-payment cap with `POST /api/v1/bank-limit-changes`. A different operator approves with `POST /api/v1/bank-limit-changes/{changeId}:approve` or refuses with `:reject`; both need `Idempotency-Key` and `If-Match` (the ETag from the proposal; a stale value gets 412). The same operator cannot decide their own change (422 `FOUR_EYES_REQUIRED`). Nothing applies until approval.
+
+An approved cap is stored in `pay_bank_limit_cap` and read on the next limit reservation: it can only lower the limit the rule set gives. A reservation names its channel (`MOBILE` or `WEB`, set by the payment BFF from the sign-in client, never by the customer): the cap for that channel and the cap for `ALL` both apply and the stricter wins. A reservation without a channel fails closed: every cap of the payment type applies, the strictest channel cap as well as `ALL`. A cap or reservation for a channel that is not `ALL` or in `payments.limit-channels` (default `MOBILE,WEB`) is refused with 422. The daily counter is shared across channels, so a web payment uses up the mobile daily cap too. The reservation event carries the channel and the daily limit that applied. A payment over it is refused with the limit and what is left today. `GET /api/v1/bank-limit-caps` lists the caps in force.
+
+Every proposal, approval and rejection writes an append-only row in `pay_control_audit` (kind `BANK_LIMIT_CAP`, both users named) and emits `payments.control.limit-cap-{proposed,approved,rejected}.v1`. Until the back office (M5), operators use the API with two operator tokens (scopes `svc:payments.write` and `svc:payments.read`, distinct `sub`).

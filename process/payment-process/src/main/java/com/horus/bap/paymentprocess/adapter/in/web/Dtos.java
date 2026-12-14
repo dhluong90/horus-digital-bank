@@ -36,7 +36,8 @@ final class Dtos {
     }
 
     record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
-                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId, String proxyLookupId, String qrPayload) {
+                          MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId, String proxyLookupId, String qrPayload,
+                          String channel) {
         /** The scanned QR payload is personal data and never printed. */
         @Override
         public String toString() {

@@ -104,13 +104,14 @@ class PaymentController {
             throw ProblemException.validation("instructedAmount.amountMinor", "must be greater than zero");
         }
         String customer = who.customerId();
+        String channel = limitChannel(b.channel());
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
         ExternalCreditor creditorAccount = creditor(b.creditorAccount());
         Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
-                fingerprint(b, remittance, creditorAccount), 202, Accepted.class,
+                fingerprint(b, remittance, creditorAccount) + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), who.deviceId()))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -118,6 +119,24 @@ class PaymentController {
         }
         return builder.body(r.body());
     }
+
+    /**
+     * The channel the payment came in on, for the bank's channel caps. The payment BFF derives it from the client of the customer's
+     * token and sends it; a customer never names it (the BFF has no such field). It must be MOBILE or WEB. It is optional on the wire
+     * so services deploy independently; payments treats a missing channel as the strictest channel cap.
+     */
+    static String limitChannel(String channel) {
+        if (channel == null || channel.isBlank()) {
+            return null;
+        }
+        String c = channel.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!LIMIT_CHANNELS.contains(c)) {
+            throw ProblemException.validation("channel", "must be MOBILE or WEB");
+        }
+        return c;
+    }
+
+    private static final java.util.Set<String> LIMIT_CHANNELS = java.util.Set.of("MOBILE", "WEB");
 
     /** Checks 4 to 7 of ADR-0011. The headers are read only to refuse a disagreement; they never name the caller. */
     private Verified verifyStartToken(Jwt token, HttpServletRequest request) {

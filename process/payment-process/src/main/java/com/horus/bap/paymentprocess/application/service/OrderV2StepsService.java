@@ -120,8 +120,8 @@ public class OrderV2StepsService implements OrderV2Steps {
 
     @Override
     public Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId,
-                                            Money amount, Money dailyLimit) {
-        return switch (orders.reserveLimit(tenantId, key, partyId, paymentType, paymentId, amount, dailyLimit)) {
+                                            Money amount, Money dailyLimit, String channel) {
+        return switch (orders.reserveLimit(tenantId, key, partyId, paymentType, paymentId, amount, dailyLimit, channel)) {
             case Reserved r -> result("RESERVED", "", "", Map.of("reservationId", r.reservationId()));
             case Exceeded e -> result("EXCEEDED", e.reasonCode(), e.reasonMessage(), Map.of("reservationId", ""));
         };

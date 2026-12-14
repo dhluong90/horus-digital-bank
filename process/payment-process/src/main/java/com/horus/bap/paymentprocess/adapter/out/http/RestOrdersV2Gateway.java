@@ -162,7 +162,7 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
 
     @Override
     public Reservation reserveLimit(String tenantId, String key, String partyId, String limitType, String paymentId, Money amount,
-                                    Money limit) {
+                                    Money limit, String channel) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("partyId", partyId);
         body.put("limitType", limitType);
@@ -170,6 +170,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         body.put("reservationKey", "pay:" + paymentId);
         body.put("amount", MoneyDto.of(amount));
         body.put("limit", MoneyDto.of(limit));
+        if (channel != null && !channel.isBlank()) {
+            body.put("channel", channel);
+        }
         try {
             ReservationReply r = HttpSupport.call("payments", () -> client.post().uri("/api/v1/limit-reservations")
                     .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key)).body(body).retrieve()

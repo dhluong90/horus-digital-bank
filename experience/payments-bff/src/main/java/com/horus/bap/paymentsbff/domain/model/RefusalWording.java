@@ -39,7 +39,7 @@ public final class RefusalWording {
     public static final String DECLINED = "PAYMENT_DECLINED";
 
     /** Codes the BFF raises itself, with its own text; they pass the create-payment refusal unchanged. */
-    private static final Set<String> BFF_OWNED = Set.of("STEP_UP_RATE_LIMITED", "STEP_UP_UNAVAILABLE", "PAYMENT_TYPE_UNSUPPORTED");
+    private static final Set<String> BFF_OWNED = Set.of("STEP_UP_RATE_LIMITED", "STEP_UP_UNAVAILABLE", "PAYMENT_TYPE_UNSUPPORTED", "CHANNEL_NOT_ALLOWED");
 
     /** Codes the create-payment contract lists, each with the BFF's own fixed text: the code is kept, the upstream text never is. */
     private static final Map<String, String> CONTRACT = Map.of(

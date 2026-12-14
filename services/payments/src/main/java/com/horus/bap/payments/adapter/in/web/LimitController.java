@@ -65,14 +65,14 @@ class LimitController {
         String fingerprint = String.join("|", "reserveLimit", b.partyId(), b.limitType(), reservationKey,
             b.amount().currency(), String.valueOf(b.amount().amountMinor()),
             b.limit().currency(), String.valueOf(b.limit().amountMinor()),
-            String.valueOf(b.businessDate()), expiresAt.toString());
+            String.valueOf(b.businessDate()), expiresAt.toString(), String.valueOf(b.channel()));
         Result<LimitReservationDto> res = idempotent.execute(
             caller.tenantId(), "reserveLimit", key, fingerprint, 201, LimitReservationDto.class,
             () -> LimitReservationDto.of(limits.reserve(new Reserve(
                 caller.tenantId(), reservationKey, b.paymentId(), b.partyId(), b.limitType(), b.businessDate(),
                 Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
                 Money.ofMinor(b.limit().currency(), b.limit().amountMinor()),
-                expiresAt, Correlation.current()))));
+                expiresAt, Correlation.current(), isBlank(b.channel()) ? null : b.channel().trim()))));
         return answer(res);
     }
 

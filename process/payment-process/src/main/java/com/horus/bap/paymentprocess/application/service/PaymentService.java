@@ -66,7 +66,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         }
         created = created.withDevice(c.deviceId());
         cases.insert(created);
-        String instanceId = launcher.start(created);
+        String instanceId = launcher.start(created, c.channel());
         cases.setInstanceId(c.tenantId(), created.paymentId(), instanceId);
         return created;
     }

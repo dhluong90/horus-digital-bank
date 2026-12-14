@@ -39,10 +39,11 @@ class TokenExchangeOnStartTest {
     private HttpServer process;
     private final List<String> exchangeForms = new ArrayList<>();
     private final List<String> processCalls = new ArrayList<>();
+    private final List<String> processBodies = new ArrayList<>();
 
     @BeforeEach
     void satishIsSignedIn() {
-        var jwt = Jwt.withTokenValue("satish-access-token").header("alg", "none").claim("sub", "u-satish").build();
+        var jwt = Jwt.withTokenValue("satish-access-token").header("alg", "none").claim("sub", "u-satish").claim("azp", "customer-pwa").build();
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
     }
 
@@ -78,6 +79,7 @@ class TokenExchangeOnStartTest {
     private RestPaymentProcess adapter(String tokenUri) throws IOException {
         process = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         process.createContext("/", ex -> {
+            processBodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             processCalls.add(ex.getRequestMethod() + " " + ex.getRequestURI() + " auth=" + ex.getRequestHeaders().getFirst("Authorization")
                     + " customer=" + ex.getRequestHeaders().getFirst("X-Customer-Id") + " tenant=" + ex.getRequestHeaders().getFirst("X-Tenant-Id"));
             reply(ex, 202, "{\"paymentId\":\"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"status\":\"PENDING\"}");
@@ -90,7 +92,8 @@ class TokenExchangeOnStartTest {
         var exchange = new KeycloakTokenExchange(RestClient.builder().requestFactory(factory).build(), json, tokenUri, "payments-bff-svc",
                 "demo-secret", "payment-process", "svc:payment.start tenant");
         return new RestPaymentProcess(RestClient.builder().baseUrl("http://localhost:" + process.getAddress().getPort()).build(), json,
-                new ServiceTokenProvider(null, "payments-bff-svc", null, RestClient.builder(), Clock.systemUTC()), exchange, 2);
+                new ServiceTokenProvider(null, "payments-bff-svc", null, RestClient.builder(), Clock.systemUTC()), exchange, 2,
+                java.util.Map.of("customer-pwa", "WEB", "customer-mobile", "MOBILE"));
     }
 
     @Test
@@ -102,6 +105,35 @@ class TokenExchangeOnStartTest {
         assertThat(processCalls).containsExactly("POST /process/v1/payments auth=Bearer exchanged-60s customer=null tenant=null");
         assertThat(exchangeForms.getFirst()).contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange",
                 "subject_token=satish-access-token", "audience=payment-process", "scope=svc%3Apayment.start+tenant");
+    }
+
+    private static void signedInOn(String client) {
+        var jwt = Jwt.withTokenValue("satish-access-token").header("alg", "none").claim("sub", "u-satish").claim("azp", client).build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
+    }
+
+    @Test
+    void theChannelIsDerivedFromTheClientOfTheCustomerTokenAndSentOnEveryStart() throws IOException {
+        var adapter = adapter(keycloakAnswering(200, "{\"access_token\":\"exchanged-60s\",\"expires_in\":60}"));
+        // Satish signs in with the web app: WEB. The same customer on the mobile app: MOBILE.
+        adapter.start("bank-a", "C-1001", "k-w", TRANSFER);
+        signedInOn("customer-mobile");
+        adapter.start("bank-a", "C-1001", "k-m", TRANSFER);
+
+        assertThat(processBodies.get(0)).contains("\"channel\":\"WEB\"");
+        assertThat(processBodies.get(1)).contains("\"channel\":\"MOBILE\"");
+    }
+
+    @Test
+    void aClientWithNoChannelCannotStartAPaymentAndNothingIsCalled() throws IOException {
+        var adapter = adapter(keycloakAnswering(200, "{\"access_token\":\"exchanged-60s\",\"expires_in\":60}"));
+        signedInOn("some-other-client");
+        assertThatThrownBy(() -> adapter.start("bank-a", "C-1001", "k-x", TRANSFER)).isInstanceOfSatisfying(Refused.class, e -> {
+            assertThat(e.status()).isEqualTo(403);
+            assertThat(e.code()).isEqualTo("CHANNEL_NOT_ALLOWED");
+        });
+        assertThat(processCalls).isEmpty();
+        assertThat(exchangeForms).isEmpty();
     }
 
     @Test

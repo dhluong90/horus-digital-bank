@@ -655,6 +655,39 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "customer-mobile",
+      "name": "Customer mobile app (channel MOBILE; the bank's MOBILE caps apply by this client, #299)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "com.horus.bank.mobile:/oauth2redirect"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "com.horus.bank.mobile:/oauth2redirect"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "email",
+        "roles",
+        "tenant",
+        "bff-audience",
+        "accounts:read",
+        "activity:read",
+        "payees:read",
+        "payees:write",
+        "payments:read",
+        "payments:write",
+        "payment-controls:write"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "customer-bff",
       "name": "customer-bff server-side sign-in (POC direct grant)",
       "enabled": true,
