@@ -37,12 +37,12 @@ class PaymentProcessContractTest {
         return new RestPaymentProcess(RestClient.builder().baseUrl("http://localhost:" + port).requestFactory(factory).build(),
                 JsonMapper.builder().build(),
                 new com.horus.bap.commons.web.ServiceTokenProvider(null, "payments-bff-svc", null, RestClient.builder(), java.time.Clock.systemUTC()),
-                customerToken -> "exchanged-token-for-" + customerToken, 2);
+                customerToken -> "exchanged-token-for-" + customerToken, 2, java.util.Map.of("customer-pwa", "WEB"));
     }
 
     @org.junit.jupiter.api.BeforeEach
     void satishIsSignedIn() {
-        var jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("satish-access-token").header("alg", "none").claim("sub", "u-satish").build();
+        var jwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("satish-access-token").header("alg", "none").claim("sub", "u-satish").claim("azp", "customer-pwa").build();
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(jwt));
     }

@@ -21,7 +21,7 @@ public interface OrderV2Steps {
 
     /** @return outcome RESERVED with reservationId, or EXCEEDED with reasonCode and reasonMessage */
     Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId, Money amount,
-                                     Money dailyLimit);
+                                     Money dailyLimit, String channel);
 
     void releaseLimit(String tenantId, String key, String paymentId);
 

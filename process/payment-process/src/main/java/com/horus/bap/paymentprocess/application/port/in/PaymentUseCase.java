@@ -12,7 +12,7 @@ public interface PaymentUseCase {
      */
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
-                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload) {
+                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel) {
 
         /** The scanned QR payload is personal data and never printed. */
         @Override

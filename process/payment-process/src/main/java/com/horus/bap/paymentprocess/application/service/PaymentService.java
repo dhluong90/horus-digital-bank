@@ -65,7 +65,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
             throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
         }
         cases.insert(created);
-        String instanceId = launcher.start(created);
+        String instanceId = launcher.start(created, c.channel());
         cases.setInstanceId(c.tenantId(), created.paymentId(), instanceId);
         return created;
     }

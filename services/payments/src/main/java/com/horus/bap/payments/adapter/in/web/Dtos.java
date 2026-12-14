@@ -4,6 +4,8 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
+import com.horus.bap.payments.domain.model.BankLimitCap;
+import com.horus.bap.payments.domain.model.BankLimitChange;
 import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlEvaluation;
@@ -81,6 +83,37 @@ final class Dtos {
     record BlockListDto(List<BlockDto> data) {
     }
 
+    record ProposeBankLimitChangeRequest(String limitType, String channel, MoneyDto dailyLimit, MoneyDto perPaymentLimit,
+                                         String reason) {
+    }
+
+    record RejectBankLimitChangeRequest(String reason) {
+    }
+
+    record BankLimitChangeDto(String changeId, String limitType, String channel, MoneyDto dailyLimit,
+                              MoneyDto perPaymentLimit, String status, String reason, String proposedBy, Instant proposedAt,
+                              String decidedBy, Instant decidedAt, String decisionReason, long version) {
+        static BankLimitChangeDto of(BankLimitChange c) {
+            return new BankLimitChangeDto(c.changeId(), c.limitType(), c.channel(), MoneyDto.of(c.dailyLimit()),
+                MoneyDto.of(c.perPaymentLimit()), c.status().name(), c.reason(), c.proposedBy(), c.proposedAt(),
+                c.decidedBy(), c.decidedAt(), c.decisionReason(), c.version());
+        }
+    }
+
+    record BankLimitChangeListDto(List<BankLimitChangeDto> data) {
+    }
+
+    record BankLimitCapDto(String limitType, String channel, MoneyDto dailyLimit, MoneyDto perPaymentLimit, String changeId,
+                           String approvedBy, Instant approvedAt) {
+        static BankLimitCapDto of(BankLimitCap c) {
+            return new BankLimitCapDto(c.limitType(), c.channel(), MoneyDto.of(c.dailyLimit()),
+                MoneyDto.of(c.perPaymentLimit()), c.changeId(), c.approvedBy(), c.approvedAt());
+        }
+    }
+
+    record BankLimitCapListDto(List<BankLimitCapDto> data) {
+    }
+
     record ControlsDto(String partyId, boolean killSwitch, String killSwitchReason, Instant killSwitchActivatedAt,
                        boolean blocked, boolean allowed, String reasonCode, String reasonMessage,
                        List<BlockDto> activeBlocks, long version, Instant updatedAt) {
@@ -109,7 +142,7 @@ final class Dtos {
     }
 
     record ReserveLimitRequest(String partyId, String limitType, MoneyDto amount, MoneyDto limit, String paymentId,
-                               LocalDate businessDate, String reservationKey, Long ttlSeconds, Instant expiresAt) {
+                               LocalDate businessDate, String reservationKey, Long ttlSeconds, Instant expiresAt, String channel) {
     }
 
     record ReleaseLimitByKeyRequest(String reservationKey) {

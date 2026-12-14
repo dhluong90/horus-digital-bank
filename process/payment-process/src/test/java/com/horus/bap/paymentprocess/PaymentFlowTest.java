@@ -145,6 +145,21 @@ class PaymentFlowTest {
     }
 
     @Test
+    void theChannelOfTheStartRequestReachesTheLimitReservationAndAnUnknownOneIsRefused() throws Exception {
+        // Given Satish pays SGD 200.00 from the mobile app: the payment BFF names the channel on the start request
+        MvcResult accepted = start("k-chan", body(20_000, FakeDownstreams.SAVINGS).replaceFirst("\\}$", ",\"channel\":\"mobile\"}"));
+        assertThat(accepted.getResponse().getStatus()).isEqualTo(202);
+        String id = json.readTree(accepted.getResponse().getContentAsString()).get("paymentId").asString();
+        awaitFinished(id);
+        // Then the limit reservation sent MOBILE, so payments applies the MOBILE cap together with the ALL cap
+        assertThat(downstream.limitChannels).containsExactly("MOBILE");
+
+        // and a channel that is not MOBILE or WEB is refused before any payment is made
+        MvcResult refused = start("k-chan-bad", body(20_000, FakeDownstreams.SAVINGS).replaceFirst("\\}$", ",\"channel\":\"ATM\"}"));
+        assertThat(refused.getResponse().getStatus()).isEqualTo(422);
+    }
+
+    @Test
     void aTransferWithinTheLimitCompletes() throws Exception {
         MvcResult accepted = start("k-200", body(20_000, FakeDownstreams.SAVINGS));
         assertThat(accepted.getResponse().getStatus()).isEqualTo(202);

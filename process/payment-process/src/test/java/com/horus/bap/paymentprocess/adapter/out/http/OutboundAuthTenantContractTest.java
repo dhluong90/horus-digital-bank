@@ -25,7 +25,7 @@ import org.springframework.web.client.RestClient;
 /** Verifies every outbound HTTP call from step handlers and gateways carries a client-credentials token and instance X-Tenant-Id (W84b). */
 class OutboundAuthTenantContractTest {
 
-    record CapturedCall(String path, String auth, String tenant, String customer, String idempotencyKey) {
+    record CapturedCall(String path, String auth, String tenant, String customer, String idempotencyKey, String body) {
     }
 
     @Test
@@ -43,8 +43,9 @@ class OutboundAuthTenantContractTest {
         com.sun.net.httpserver.HttpHandler api = exchange -> {
             var h = exchange.getRequestHeaders();
             String path = exchange.getRequestURI().getPath();
+            String requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             captured.add(new CapturedCall(path, h.getFirst("Authorization"), h.getFirst("X-Tenant-Id"),
-                    h.getFirst("X-Customer-Id"), h.getFirst("Idempotency-Key")));
+                    h.getFirst("X-Customer-Id"), h.getFirst("Idempotency-Key"), requestBody));
             String reply;
             if (path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
                 reply = "{\"accountId\":\"acc_B1\",\"partyId\":\"C-2001\",\"currency\":\"SGD\",\"status\":\"ACTIVE\","
@@ -128,8 +129,18 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "reserve-limit", "pmt_1", "job-3", "att-3", "tok-3", 1, Instant.now(),
                     Map.of("paymentId", "pmt_1", "customerId", "C-2001", "paymentType", "OWN_TRANSFER", "limitType", "OWN_TRANSFER",
                             "currency", "SGD", "amountMinor", 20000L,
-                            "dailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor("SGD", 20_000_000L))));
+                            "dailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor("SGD", 20_000_000L),
+                            "limitChannel", "MOBILE")));
 
+            // An instance started by the previous release runs its own definition version, which has no limitChannel input: the
+            // reservation then carries no channel and payments checks every cap of the payment type (fail closed).
+            OrderV2ProcessSteps.reserveLimit(steps).execute(new AdapterCall(
+                    "bank-b", "inst-0", "reserve-limit", "pmt_0", "job-3b", "att-3b", "tok-3b", 1, Instant.now(),
+                    Map.of("paymentId", "pmt_0", "customerId", "C-2001", "paymentType", "OWN_TRANSFER", "limitType", "OWN_TRANSFER",
+                            "currency", "SGD", "amountMinor", 20000L,
+                            "dailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor("SGD", 20_000_000L))));
+            assertThat(captured).filteredOn(c -> "/api/v1/limit-reservations".equals(c.path())).last()
+                    .satisfies(c -> assertThat(c.body()).doesNotContain("channel"));
             OrderV2ProcessSteps.authorise(steps).execute(new AdapterCall(
                     "bank-b", "inst-1", "authorise-order", "pmt_1", "job-4", "att-4", "tok-4", 1, Instant.now(),
                     Map.of("paymentId", "pmt_1", "limitReservationId", "lim_01JD00000000000000000000L1")));
@@ -149,7 +160,7 @@ class OutboundAuthTenantContractTest {
             // The payee-facts call names the payer: customer answers only for the payee of the party in X-Customer-Id.
             assertThat(customers.payeeFacts("bank-b", "C-2001", "pye_1")).isPresent();
 
-            assertThat(captured).hasSize(15);
+            assertThat(captured).hasSize(16);
             assertThat(captured).allSatisfy(c -> assertThat(c.auth()).isEqualTo("Bearer svc-token-xyz"));
             assertThat(captured).allSatisfy(c -> assertThat(c.tenant()).isEqualTo("bank-b"));
             // Ownership is read from the core's account facts at payments (D-080), with the service's own identity only.
@@ -157,8 +168,11 @@ class OutboundAuthTenantContractTest {
             assertThat(captured.get(0).customer()).isNull();
             assertThat(captured.get(6).path()).endsWith("/payment-facts");
             assertThat(captured.get(7).path()).isEqualTo("/api/v2/payment-orders");
-            assertThat(captured.get(14).path()).isEqualTo("/api/v1/payees/pye_1/facts");
-            assertThat(captured.get(14).customer()).isEqualTo("C-2001");
+            assertThat(captured.get(15).path()).isEqualTo("/api/v1/payees/pye_1/facts");
+            assertThat(captured.get(15).customer()).isEqualTo("C-2001");
+            // The limit reservation names the channel, so payments applies the bank's MOBILE cap and its ALL cap (D-108).
+            assertThat(captured).filteredOn(c -> "/api/v1/limit-reservations".equals(c.path())).first()
+                    .satisfies(c -> assertThat(c.body()).contains("\"channel\":\"MOBILE\""));
             assertThat(List.of(5, 7, 8, 9, 10, 11)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);

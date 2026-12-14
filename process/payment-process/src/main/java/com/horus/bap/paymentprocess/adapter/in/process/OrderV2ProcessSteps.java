@@ -160,7 +160,7 @@ public final class OrderV2ProcessSteps {
             }
             String limitType = text(in, "limitType") == null ? text(in, "paymentType") : text(in, "limitType");
             return AdapterResult.completed(steps.reserveLimit(tenantId(call), key(call, "reserve-limit", paymentId), text(in, "customerId"),
-                    limitType, paymentId, Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), limit));
+                    limitType, paymentId, Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), limit, text(in, "limitChannel")));
         });
     }
 
