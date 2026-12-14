@@ -32,9 +32,11 @@ public class LimitService implements LimitUseCase, OrderLimits {
     private final Clock clock;
     private final ZoneId businessZone;
     private final Supplier<String> ids;
+    private final LimitChannels channels;
 
     public LimitService(LimitStore store, BankLimitStore bankCaps, EventPublisher events, Clock clock, ZoneId businessZone,
-                        Supplier<String> ids) {
+                        Supplier<String> ids, LimitChannels channels) {
+        this.channels = channels;
         this.store = store;
         this.bankCaps = bankCaps;
         this.events = events;
@@ -46,6 +48,7 @@ public class LimitService implements LimitUseCase, OrderLimits {
     @Override
     public ReservationView reserve(Reserve c) {
         Instant now = clock.instant();
+        String channel = c.channel() == null || c.channel().isBlank() ? null : channels.requireKnown(c.channel());
         LocalDate businessDate = c.businessDate() != null ? c.businessDate() : now.atZone(businessZone).toLocalDate();
         String currency = c.amount().currency().getCurrencyCode();
         if (!c.amount().currency().equals(c.limit().currency())) {
@@ -62,11 +65,12 @@ public class LimitService implements LimitUseCase, OrderLimits {
         counter = expireForCounter(counter, now, c.correlationId());
         // The bank's approved cap, when there is one, can only lower what the rule set allows; the next payment sees it.
         Money dailyLimit = c.limit();
-        for (BankLimitCap cap : bankCaps.findApplicableCaps(c.tenantId(), c.limitType(), c.channel())) {
+        for (BankLimitCap cap : bankCaps.findApplicableCaps(c.tenantId(), c.limitType(), channel)) {
             if (!cap.dailyLimit().currency().equals(c.amount().currency())) {
-                continue;
+                throw new IllegalArgumentException("the bank cap for " + c.limitType() + " is in " + cap.dailyLimit().currency()
+                    + ", not " + c.amount().currency());
             }
-            // The channel cap and the ALL cap both apply; the stricter of each wins.
+            // The channel cap and the ALL cap both apply; the stricter of each wins. Without a channel every cap applies.
             if (c.amount().compareTo(cap.perPaymentLimit()) > 0) {
                 throw new LimitExceeded("This payment is over the " + display(cap.perPaymentLimit())
                     + " limit for a single payment of this type.");
@@ -104,8 +108,12 @@ public class LimitService implements LimitUseCase, OrderLimits {
             null
         );
         store.insertReservation(reservation);
+        // The audit can show which channel and which daily limit applied to this reservation.
+        Map<String, Object> reserved = eventPayload(reservation, updated.reserved());
+        reserved.put("channel", channel == null ? "NONE" : channel);
+        reserved.put("appliedDailyLimit", Map.of("currency", dailyLimit.currency().getCurrencyCode(), "amountMinor", dailyLimit.minorUnits()));
         events.limitChanged("payments.limit.reserved.v1", reservation.tenantId(), reservation.reservationId(),
-            c.correlationId(), eventPayload(reservation, updated.reserved()));
+            c.correlationId(), reserved);
         return new ReservationView(reservation, updated.reserved());
     }
 

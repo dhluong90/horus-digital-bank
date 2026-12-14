@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -1102,6 +1102,7 @@ components:
       properties:
         controlKind:
           type: string
+          description: The kind of control. The list will grow; consumers must tolerate values they do not know (D-107).
           enum:
           - KILL_SWITCH
           - OPERATOR_BLOCK
@@ -1159,6 +1160,7 @@ components:
           type: string
         type:
           type: string
+          description: The event type. The list will grow; consumers must tolerate types they do not know (D-107).
           enum:
           - payments.control.kill-switch-activated.v1
           - payments.control.kill-switch-lifted.v1
@@ -1214,6 +1216,11 @@ components:
         limit:
           $ref: '#/components/schemas/Money'
         reservedTotal:
+          $ref: '#/components/schemas/Money'
+        channel:
+          type: string
+          description: On `payments.limit.reserved.v1`, the channel the reservation named (`MOBILE`, `WEB` or `NONE`). `NONE` was checked against the strictest channel cap and the ALL cap.
+        appliedDailyLimit:
           $ref: '#/components/schemas/Money'
         expiresAt:
           type: string

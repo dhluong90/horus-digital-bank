@@ -16,6 +16,7 @@ request:
       amountMinor: 20000
     remittanceInformation:
       unstructured: Top up savings
+    channel: WEB
   matchers:
     headers:
       - key: Content-Type

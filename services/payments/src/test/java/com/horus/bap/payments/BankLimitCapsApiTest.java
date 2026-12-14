@@ -280,11 +280,43 @@ class BankLimitCapsApiTest {
         // Given the bank caps PayNow on mobile at SGD 250.00 a payment and has no cap for web
         approvedCap("MOBILE", "m", 100_000, 25_000);
 
-        // Then SGD 300.00 on mobile is refused, the same on web passes, and a caller with no channel sees ALL caps only
+        // Then SGD 300.00 on mobile is refused and the same on web passes
         payNowOn("MOBILE", "s1", 30_000).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("LIMIT_EXCEEDED"));
         payNowOn("WEB", "s2", 30_000).andExpect(status().isCreated());
-        payNow("s3", 30_000).andExpect(status().isCreated());
+    }
+
+    @Test
+    void aReservationWithNoChannelIsCheckedAgainstTheStrictestChannelCapAndTheAllCap() throws Exception {
+        // Given a MOBILE cap of SGD 250.00 a payment and a WEB cap of SGD 400.00 a payment
+        approvedCap("MOBILE", "m", 100_000, 25_000);
+        approvedCap("WEB", "w", 100_000, 40_000);
+
+        // Then a caller that names no channel is held to SGD 250.00, so it can never be the looser path
+        payNow("s1", 30_000).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("LIMIT_EXCEEDED"));
+        payNow("s2", 25_000).andExpect(status().isCreated());
+        // and the web channel keeps its own, looser cap
+        payNowOn("WEB", "s3", 30_000).andExpect(status().isCreated());
+    }
+
+    @Test
+    void aCapForAnUnknownChannelIsRefusedAndSoIsAReservationOnOne() throws Exception {
+        mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", "typo").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"limitType":"SG_P2P","channel":"MOBLE","dailyLimit":{"currency":"SGD","amountMinor":100000},
+                                 "perPaymentLimit":{"currency":"SGD","amountMinor":25000},"reason":"Typo"}"""))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        payNowOn("ATM", "s1", 10_000).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void theReservationEventNamesTheChannelAndTheDailyLimitThatApplied() throws Exception {
+        approvedCap("MOBILE", "m", 50_000, 25_000);
+        payNowOn("MOBILE", "s1", 10_000).andExpect(status().isCreated());
+        var data = jdbc.sql("SELECT payload->'data'->>'channel' AS channel, (payload->'data'->'appliedDailyLimit'->>'amountMinor')::bigint AS applied "
+                + "FROM pay_outbox WHERE event_type = 'payments.limit.reserved.v1'").query().singleRow();
+        assertThat(data.get("channel")).isEqualTo("MOBILE");
+        assertThat(data.get("applied")).isEqualTo(50_000L);
     }
 
     @Test

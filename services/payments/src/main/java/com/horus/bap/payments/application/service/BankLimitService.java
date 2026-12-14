@@ -28,7 +28,11 @@ public class BankLimitService implements BankLimitUseCase {
     private final Clock clock;
     private final Supplier<String> ids;
 
-    public BankLimitService(BankLimitStore store, ControlStore audit, EventPublisher events, Clock clock, Supplier<String> ids) {
+    private final LimitChannels channels;
+
+    public BankLimitService(BankLimitStore store, ControlStore audit, EventPublisher events, Clock clock, Supplier<String> ids,
+                            LimitChannels channels) {
+        this.channels = channels;
         this.store = store;
         this.audit = audit;
         this.events = events;
@@ -39,7 +43,7 @@ public class BankLimitService implements BankLimitUseCase {
     @Override
     public BankLimitChange propose(Propose c) {
         Instant now = clock.instant();
-        BankLimitChange change = BankLimitChange.propose(c.tenantId(), "bcc_" + ids.get(), c.limitType(), c.channel(),
+        BankLimitChange change = BankLimitChange.propose(c.tenantId(), "bcc_" + ids.get(), c.limitType(), channels.requireKnown(c.channel()),
             c.dailyLimit(), c.perPaymentLimit(), c.reason(), c.actor(), now);
         store.insertChange(change);
         record(change, "BANK_LIMIT_PROPOSED", c.actor(), change.reason(), now);

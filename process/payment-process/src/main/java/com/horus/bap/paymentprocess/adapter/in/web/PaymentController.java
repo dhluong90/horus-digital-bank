@@ -104,7 +104,7 @@ class PaymentController {
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
         ExternalCreditor creditorAccount = creditor(b.creditorAccount());
         Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
-                fingerprint(b, remittance, creditorAccount) + "#channel=" + channel, 202, Accepted.class,
+                fingerprint(b, remittance, creditorAccount) + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel))));
@@ -117,8 +117,9 @@ class PaymentController {
     }
 
     /**
-     * The channel the payment came in on, for the bank's channel caps. Only the payment BFF holds {@code svc:payment.start}, so
-     * the value is the BFF's, not a customer's; it must still be one of the known channels. Absent means no channel.
+     * The channel the payment came in on, for the bank's channel caps. The payment BFF derives it from the client of the customer's
+     * token and sends it; a customer never names it (the BFF has no such field). It must be MOBILE or WEB. It is optional on the wire
+     * so services deploy independently; payments treats a missing channel as the strictest channel cap.
      */
     static String limitChannel(String channel) {
         if (channel == null || channel.isBlank()) {

@@ -24,7 +24,8 @@ public interface BankLimitStore {
 
     /**
      * The caps that govern a payment: the one for its channel and the one for every channel, both when both exist. A caller
-     * without a channel gets the ALL cap only.
+     * without a channel gets every cap of the payment type, the channel caps as well as ALL, so leaving the channel out can never
+     * be the looser path (fail closed).
      */
     List<BankLimitCap> findApplicableCaps(String tenantId, String limitType, String channel);
 }

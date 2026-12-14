@@ -30,7 +30,7 @@ horus:
     jwks-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/horus-bank/protocol/openid-connect/certs}
     # Customer tokens only: the audience and client of the customer sign-in. A service token is refused here (#48).
     audience: ${OIDC_AUDIENCE:customer-bff}
-    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff,customer-mobile}
   session:
     # The cookie the edge passes through and both BFFs read. Redis keys are <key-prefix><session id>.
     cookie-name: ${SESSION_COOKIE_NAME:hb_session}
