@@ -1,80 +1,76 @@
 # M1 acceptance record: Transfers, Pay Anyone in Singapore (#298)
 
-Run on 11 Dec 2026 (UTC) by Tín (QA) against `main` at `c99ebd0`. Real stack: `make demo` (all images rebuilt from this commit, volumes dropped, Keycloak recreated with the #446 realm), every call through the edge on `localhost:8080` with the customer session cookie. No stand-in. For the cross-customer checks a second Keycloak user, `rohan` (C-1002), was created by hand through the admin API (the demo realm holds only `satish`).
+Final run on 14 Dec 2026 (UTC) by Tín (QA) against `main` at `48366b3` (#455 token exchange on submit, PR #468, merged) plus this branch. Real stack: `docker compose down -v`, `make demo` (every image rebuilt, volumes dropped, Keycloak recreated from the realm with `rohan`), every customer call through the edge on `localhost:8080` with the session cookie of the user named. The hub refusals in rows 10 and 10a start the payment on `payment-process` with an exchanged token and script the simulated hub with the `acl-demo` client, as `tools/demo-m0.sh` does.
 
-Result of the 11 Dec run: 9 pass, 4 fail (defects open), 1 pending a decision, 2 not verified or not run. The re-run of 12 Dec at the end of this file supersedes it: no failures, no open defects.
+**Result: 26 of 26 checks pass (22 from the M1 record, 4 new for #455), 0 fail, 0 defects open.** Three gaps are stated below and are not covered by this result.
 
-| # | Criterion | Result | Evidence |
-|---|---|---|---|
-| 1 | Stack healthy, smoke | Pass | `make demo`: `SMOKE PASSED`; `tools/demo-m0.sh` 4 of 4 OK (settled, rejected AC04, lost status, pending PDNG) |
-| 2 | `GET /v1/payments/fast-participants` returns 200 (was 503 on the stale stack) | Pass | `200`, rows `CITISGSG`, ... |
-| 3 | Pay anyone, other bank (FAST account, S$120.00 to DBS 0123456789) | Pass | `pmt_01M9KJAG5PV518GY3TRJT254ZV` COMPLETED, type `SG_FAST_ACCOUNT` |
-| 4 | Pay anyone, own-bank account: name shown | Pending masking fix | `GET .../own-bank-accounts/100-300001-5/holder-name` returns the full name `Rohan Nair`. Product owner decided today (#370) it must be masked; fix is in a separate PR. Not a pass, no defect opened |
-| 5 | Pay anyone, own-bank account: the payment | Fail (#450) | `POST /v1/payments` creditor `100-300001-5` / `HORUSSGSG` returns `422 VALIDATION_FAILED: accountNumber may contain letters and digits only` |
-| 6 | Idempotent replay | Pass | same `Idempotency-Key` and body returned the same `paymentId`, no second payment |
-| 7 | Saved payees: add (step-up), replay, rename, delete, list | Pass | add `201 newPayee=true`, replay same payee id, rename `200`, delete `200`, gone from list |
-| 8 | Saved payees: first payment needs step-up, later ones do not, keyed by payee | Fail (#453, #452) | payment with `payeeId` of a new payee: `REJECTED CONTROL_OUTCOME_MISSING` (`pmt_01M9KK4GYAEBMK379F4TC04V2Y`, `pmt_01M9KKM6R0V8CTCPMTN6V83SRS`), never `PENDING_AUTH`. Without `payeeId` an S$30 payment completes with no step-up. `newPayee` stays `true` after payments |
-| 9 | Payee changes write an audit event | Not verified | `payments.pay_control_audit` is empty (it holds control events only); the payee audit lives in `customer`, not inspected in this run |
-| 10 | Name check, hub refusal BE01: customer sees `NAME_MISMATCH` and its wording | Fail (#451) | `pmt_01M9KM5YX9F4RP7NSV81GZMZP8` read at the edge: `REJECTED`, `reasonCode BE01`, "The receiving bank or the payment hub refused the payment." Expected `NAME_MISMATCH` and "The name does not match the account. No money moved. Check the name and try again." |
-| 11 | S$1,000 step-up demo | Pass | `pmt_01M9KM41RAZ0N4GCTADNRGCPN8`: reads `PENDING, PENDING_AUTH x7` over 16 s (no `PENDING` after `PENDING_AUTH`, no cancel); step-up verified with the demo code, sign `202`, then `COMPLETED` |
-| 12 | PayNow proxy pay (+6591112222, S$25.00, name check first) | Pass | `tools/demo-pay-proxy-qr.sh`: `OK: 1 proxy pmt_01M9KJ6B3VFZVRGWZ86Q274P3J ... COMPLETED`; order type `SG_P2P` |
-| 13 | PayNow registration: link | Fail (#452) | as shipped `POST /v1/payments/proxy-registrations` returns `503 SERVICE_UNAVAILABLE`; payments log "customer service unavailable (customer ownership check failed)". Diagnostic only: with `CUSTOMER_URL` added by a compose override it returns `201`, another customer's lookup shows `S***** K****`, a repeat gives `409 PROXY_ALREADY_REGISTERED` |
-| 14 | PayNow registration: remove | Fail (#452) | no registration can exist as shipped. With the override: `DELETE` returns `204`, the list is empty |
-| 15 | QR demo: fixed-amount SGQR, amount-mismatch refusal, SGQR label | Pass | `OK: 2 QR pmt_01M9KJ6E9WK459KGGPHXZDXHY7 ... COMPLETED, status shows SGQR`; `OK: 3 QR amount mismatch pmt_01M9KJ6HFEZZ7EED9ZHG7YGPKP REJECTED QR_AMOUNT_MISMATCH, nothing sent` |
-| 16 | Cross-customer: foreign payment id, lookupId, payee | Pass | Rohan reads Satish's `pmt_01M9KJ6B3VFZVRGWZ86Q274P3J`: 404, same as an unknown id; confirms Satish's `pxl_...`: `404 PROXY_LOOKUP_NOT_FOUND`; pays with it: `REJECTED PROXY_LOOKUP_MISMATCH`; reads or deletes Satish's payee: `404 PAYEE_NOT_FOUND`; step-up on Satish's payment: 404 |
-| 17 | customer-web against the real BFF (one PayNow, one QR payment) | Not run | the app's Playwright suite runs against `e2e/mock-edge.mjs`; no real-stack browser run was made within this run's budget |
-| 18 | Elapsed days for M1 (red-team kill criterion) | Not recorded here | belongs to Tiến and Mai |
-
-## Notes
-- `tools/demo-step-up.sh` step 2 (expiry) needs the stack started with `STEP_UP_TIMEOUT=PT20S`; on the default 5 minutes it reports `PENDING_AUTH` after its wait. That is the documented usage, not a defect. The payment later ended `EXPIRED`.
-- The edge limits sign-in, payment creation and step-up submissions (5 a minute); the probes were paced to stay under them. The customer's daily limit is S$3,000, which test volume exhausted once (`LIMIT_EXCEEDED`); the stack was reset before the step-up run in row 11.
-
-## Open defects
-| Issue | Defect |
-|---|---|
-| #450 | Payments: Own-Bank Account Number Rejected on Pay |
-| #451 | Payments: NAME_MISMATCH Shown as BE01 to the Customer |
-| #452 | Deploy: Payments Container Has No CUSTOMER_URL |
-| #453 | Payees: First Payment to a Saved Payee Is Rejected |
-
-## Re-run 12 Dec
-
-Run on 12 Dec 2026 (UTC) by Tín (QA) against `main` at `4ae1e9a` (fixes #458 to #462 merged) plus this branch. Real stack: `docker compose down -v`, `make demo` (every image rebuilt, volumes dropped, Keycloak recreated from the realm with `rohan`), all calls through the edge on `localhost:8080` with the session cookie of the user named. Only the hub refusals in rows 10 to 12 need the simulator control API (`acl-demo` client), which is how `tools/demo-m0.sh` scripts the hub; the payments were started through the process API as the channel's service client so the end-to-end id is known, and read back at the edge.
-
-Result: 22 of 22 checks pass, 0 defects opened.
+## Final run, 14 Dec
 
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
-| 1 | Stack healthy, smoke | Pass | `make demo`: `SMOKE PASSED`; `tools/demo-m0.sh` 4 of 4 OK (`pmt_01M9KVT0FAEZDASKQQSZZMYBMW` COMPLETED, AC04 REJECTED, lost status COMPLETED, PDNG COMPLETED) |
-| 2 | `GET /v1/payments/fast-participants` | Pass | `200`, 8 banks (`CITISGSG` ... `UOVBSGSG`) |
-| 3 | Pay anyone, other bank (S$120.00, DBS 0123456789) | Pass | `pmt_01M9KVWG96NXQCT74MX8SPM1K3` COMPLETED, `SG_FAST_ACCOUNT` |
-| 6 | Idempotent replay | Pass | same `Idempotency-Key`: both calls returned `pmt_01M9KVWG96NXQCT74MX8SPM1K3` |
-| 7 | Saved payees: add, replay, rename, delete, list | Pass | add `201 newPayee=true`; replay same key and token `201`, same `payeeId` `pye_01M9KWW098288GKTANZ0FNTDVQ`; rename `200`; delete `200`; list no longer shows the deleted payee |
-| 11 | S$1,000 step-up | Pass | `pmt_01M9KWW0BRWPT7C3PY9TC71VGJ`: `PENDING_AUTH` x5, verify, sign `202`, `COMPLETED` |
-| 12 | PayNow proxy pay (+6591112222, S$25.00) | Pass | `tools/demo-pay-proxy-qr.sh`: `OK: 1 proxy pmt_01M9KVVFQPKYMEXYAJATP3WA92 ... COMPLETED` |
-| 15 | QR demo: fixed amount, mismatch refusal, SGQR label | Pass | `OK: 2 QR pmt_01M9KVVJYM1T4M8XS7ZX0PX0WJ ... COMPLETED, status shows SGQR`; `OK: 3 QR amount mismatch pmt_01M9KVVP47R9FDKEYH9EPJEWEW REJECTED QR_AMOUNT_MISMATCH` |
-| 16 | Cross-customer | Pass | rohan reads satish's payment `pmt_01M9KWW0BRWPT7C3PY9TC71VGJ`: `404`, same as an unknown id; step-up on it `404`; satish's payee `404 PAYEE_NOT_FOUND`; rohan's payee list shows only his own (`SP Services Ltd`); confirms satish's `pxl_01M9KWY5Z29R1ZK9NGMG6SM8AH` `404`; pays with it `REJECTED PROXY_LOOKUP_MISMATCH` |
-| 4/5 | #450 own-bank pay to `100-300001-5` | Pass | `pmt_01M9KVWD2RSCEFYEKX8BGXB2YQ` COMPLETED, type `SG_FAST_ACCOUNT`, creditor `100-300001-5` / `HORUSSGSG` |
-| 10 | #451 NAME_MISMATCH wording | Pass | `pmt_01M9KVYBY9DZYR3PSDE2EJ7PH1` (hub BE01): `REJECTED`, `reasonCode NAME_MISMATCH`, "The name does not match the account. No money moved. Check the name and try again." |
-| 13 | #452 PayNow link | Pass | step-up `PROXY_REGISTER`, `POST /v1/payments/proxy-registrations` `201`, `maskedProxy ****4567`, `maskedName S***** K****`, `registrationId ppr_01M9KW5E91F9AC4XAMFMEK62ZT` |
-| 13 | #452 link again | Pass | `409 PROXY_ALREADY_REGISTERED` |
-| 14 | #452 remove | Pass | `DELETE` `204`, list `{"registrations":[]}` |
-| 8 | #453 first payment to a new payee, S$30 | Pass | `pmt_01M9KVZECSV3JG3J9HTAFFZ53E`: `PENDING_AUTH` x8, sign `202`, `COMPLETED`; payee `newPayee` now `false`; the next S$30 to it `pmt_01M9KVZYMM8EQPC9CBTHHZXNMW` COMPLETED with no step-up |
-| 4 | Name check returns a masked name | Pass | `GET .../own-bank-accounts/100-300001-5/holder-name`: `200`, `Cache-Control: no-store`, `{"holderName":"Rohan N***"}` |
-| 10a | Sensitive hub refusal reaches the client generically | Pass | the simulated hub can refuse with `FRAD` (`pmt_01M9KVYPB31YP924JJPXX315TT`), `RR04` (`pmt_01M9KVYRGBB8TD9HVE74N5MS1A`) and an unlisted code `MS03` (`pmt_01M9KVYYT41KFTXV88TXNY52P6`): each `REJECTED`, `reasonCode PAYMENT_DECLINED`, "The payment could not be completed. No money moved. Please contact us if you need help." No hub code or text in the answer |
-| 10b | Over-limit payment wording | Pass | S$5,000 `pmt_01M9KWH4ZM2NAPY5D5H8692CMD`: `REJECTED LIMIT_EXCEEDED`, "This payment is over your limit. No money moved. Lower the amount or change your limit in Settings." |
-| 10c | rohan uses satish's `payeeId` | Pass | satish's payee `pye_01M9KW20NF3ENVF8H6TZF0HW15`: rohan's S$30 payment with it ends `PENDING_AUTH` (`pmt_01M9KW24TB810KHGNZQ1ZVQV60`); after satish's first payment cleared the payee (`newPayee=false`) rohan's second payment `pmt_01M9KW2ZNWVWK8RAJHHE65YZHB` still `PENDING_AUTH`. Step-up never skipped; his read of the payee is `404` |
-| 9 | Payee changes write an audit event | Pass | `customer.cus_payee_audit` for payee `pye_01M9KVZA3PXC7MBH7VS9VWV8ZS`: `ADDED` (PASSKEY, sup_ ref), `FIRST_PAYMENT_RECORDED`, `RENAMED` ("from 11 to 10 characters", no name stored), `DELETED` (PASSKEY), actor `C-1001`. Outbox events `customer.payee.added.v1` x2, `renamed.v1` x1, `deleted.v1` x1 |
-| 17 | customer-web against the real BFF | Pass | the edge serves the app built from this code; Playwright (chromium, 1440x900) signed in as satish at `http://localhost:8080`: PayNow ID `+65 9111 2222`, name `T** W** M***`, `POST /v1/payments` `202`, final "Sent" screen S$25.00 (`SETTLED` in `pay_order`); QR (Kopi Corner payload of `tools/demo-pay-proxy-qr.sh`): name `KOPI CORNER PTE LTD`, `202`, final "Sent" screen S$12.50 (`SETTLED`). Neither asked for step-up (under the threshold) |
-| 7b | Contract test, fresh stubs | Pass | `mvn -q install -DskipTests` in `process/payment-process`, then `mvn -q -Dtest=PaymentProcessContractTest verify` in `experience/payments-bff`: exit 0, `Tests run: 11, Failures: 0, Errors: 0`; `aPaymentMadeFromAScannedQrReadsBackAsSgqr` passes. Note: `tail -8` shows only WireMock log lines, the verdict is in `target/surefire-reports` |
+| 1 | Stack healthy, smoke | Pass | `make demo` ended `SMOKE PASSED` (exit 0). `tools/demo-m0.sh`: `OK: 1 settled pmt_01M9TECTGRCDTDT3VC3C5M4X49 COMPLETED, hub ACSC`; `OK: 2 rejected ... REJECTED CREDITOR_ACCOUNT_CLOSED (AC04)`; `OK: 3 lost ... COMPLETED by a status query after 26 s`; `OK: 4 pending ... COMPLETED after PDNG then ACCP` |
+| 2 | `GET /v1/payments/fast-participants` | Pass | `200`, 8 banks (`CITISGSG` to `UOVBSGSG`) |
+| 3 | Pay anyone, other bank (S$120.00, DBS 0123456789) | Pass | `pmt_01M9TEYRSF5B6T20M93EGV950F` `COMPLETED`, `SG_FAST_ACCOUNT`, `amountMinor 12000` |
+| 4 | Own-bank name check is masked | Pass | `GET /v1/payments/own-bank-accounts/100-300001-5/holder-name`: `200`, `Cache-Control: no-store`, `{"holderName":"Rohan N***"}` |
+| 5 | Pay anyone, own-bank account (#450) | Pass | `pmt_01M9TEZAKXXKPEKMP559HWEJC4` to `100-300001-5` / `HORUSSGSG`: `COMPLETED`, `SG_FAST_ACCOUNT` |
+| 6 | Idempotent replay | Pass | same `Idempotency-Key` and body: `pmt_01M9TEYRSF5B6T20M93EGV950F` both times, no second payment |
+| 7 | Saved payees: add, replay, rename, delete, list | Pass | add `201 newPayee=true` (`pye_01M9TF10MD07FJG4FRFQHHHCC4`); replay same key and token `201`, same `payeeId`; rename `200`; delete `200`; the list no longer shows it |
+| 7b | Contract test, fresh stubs | Pass | `mvn -q install -DskipTests` in `process/payment-process`, then `mvn -Dtest=PaymentProcessContractTest verify` in `experience/payments-bff`: `Tests run: 11, Failures: 0, Errors: 0`, `BUILD SUCCESS` |
+| 8 | First payment to a new payee needs step-up, the next does not (#453) | Pass | `pmt_01M9TFJ1KTGJ12NRH6MP0B6RJ8` S$30: `PENDING_AUTH`, sign `202`, `COMPLETED`; `newPayee` then `false`; next S$30 `pmt_01M9TFM2GQ5AR87BGP8E19K9Y3` `COMPLETED` with no step-up |
+| 9 | Payee changes write an audit event | Pass | `customer.cus_payee_audit` for `pye_01M9TF10MD07FJG4FRFQHHHCC4`: `ADDED`, `RENAMED` ("from 8 to 10 characters", no name stored), `DELETED`, all `PASSKEY`, actor `C-1001`, `sup_` reference. For `pye_01M9TFG4Z8PV6NNWX86VSNWCPW`: `ADDED`, `FIRST_PAYMENT_RECORDED`. Outbox: `customer.payee.added.v1`, `renamed.v1`, `deleted.v1` once each |
+| 10 | Name check, hub refusal BE01 shows `NAME_MISMATCH` (#451) | Pass | `pmt_01M9TEZRPSAZ0APMXJ7NRBH1NN`: `REJECTED NAME_MISMATCH`, "The name does not match the account. No money moved. Check the name and try again." |
+| 10a | Sensitive or unlisted hub refusal reaches the client generically | Pass | `FRAD` `pmt_01M9TEZZ0SC77MYE2CFV6FE0EY`, `RR04` `pmt_01M9TF059ZJ6HDRJMM02DAZQ6D`, unlisted `MS03` `pmt_01M9TF0BJMJGXB5SCWY1BXR4Z5`: each `REJECTED PAYMENT_DECLINED`, "The payment could not be completed. No money moved. Please contact us if you need help." No hub code in the answer |
+| 10b | Over-limit wording | Pass | S$5,000 `pmt_01M9TEZQJ8PVV4S3G42HWSMXKD`: `REJECTED LIMIT_EXCEEDED`, "This payment is over your limit. No money moved. Lower the amount or change your limit in Settings." |
+| 10c | A second customer using a saved payee id still needs step-up | Pass | rohan pays S$30 with satish's `payeeId` after satish's first payment cleared `newPayee`: `pmt_01M9TFM5MP4JRFB50AT9EYCE76` is `PENDING_AUTH`; his read of the payee is `404 PAYEE_NOT_FOUND` |
+| 11 | S$1,000 step-up | Pass | `tools/demo-step-up.sh`: `OK: 1 confirmed pmt_01M9TEJHPS5P300DC3V100TJ2Y S$1,000.00 signed with Face ID and sent, COMPLETED`; `OK: 2 expired pmt_01M9TEJQA6XW6WC7GNP3PVCYWW not confirmed in time, REJECTED STEP_UP_EXPIRED, nothing sent` |
+| 12 | PayNow proxy pay (+6591112222, S$25.00) | Pass | `tools/demo-pay-proxy-qr.sh`: `OK: 1 proxy pmt_01M9TEG39N1CX2MBG44VE8J1G7 S$25.00 to the PayNow mobile number, COMPLETED` |
+| 13 | PayNow registration: link, link again (#452) | Pass | step-up `PROXY_REGISTER`, `POST /v1/payments/proxy-registrations` `201`, `maskedProxy ****4567`, `maskedName S***** K****`, `ppr_01M9TFN15SEZGT3GB2X4RAW3PK`; again `409 PROXY_ALREADY_REGISTERED` |
+| 14 | PayNow registration: remove | Pass | `DELETE` `204`, list `{"registrations":[]}` |
+| 15 | QR: fixed amount, mismatch refusal, SGQR label | Pass | `OK: 2 QR pmt_01M9TEG6FHDYFWZ6B210MTZCDJ ... COMPLETED, status shows SGQR`; `OK: 3 QR amount mismatch pmt_01M9TEG9P4SFT2ANHXDTG0D3DX REJECTED QR_AMOUNT_MISMATCH, nothing sent` |
+| 16 | Cross-customer | Pass | rohan reads satish's `pmt_01M9TF5SDNDRPGYH6322PFKX77`: `404`, same as an unknown id; step-up challenge on it `404 PAYMENT_NOT_FOUND`; satish's payee `404 PAYEE_NOT_FOUND`; rohan's list shows only his own payees; confirms satish's `pxl_01M9TFNYQ8G81HYDXAWCG5BCSZ` `404 PROXY_LOOKUP_NOT_FOUND`; pays with it `REJECTED PROXY_LOOKUP_MISMATCH` |
+| 17 | customer-web against the real BFF | Pass | Playwright (chromium, 1440x900) signed in as satish at `http://localhost:8080`. PayNow ID `+65 9111 2222`: name `T** W** M***`, `POST /v1/payments` `202`, final screen "Sent S$25.00" (`pay_order` `SETTLED`, `SG_P2P`). QR (Kopi Corner payload of `tools/demo-pay-proxy-qr.sh`): name `KOPI CORNER PTE LTD`, `202`, final screen "Sent S$12.50" (`SETTLED`). Neither asked for step-up (under the threshold) |
+| 18 | #455 payment submit uses the exchanged token | Pass | every payment started at the edge above (rows 3, 5, 8, 12, 15, 17) completed, and the BFF's own service token (`payments-bff-svc`, with or without `svc:payment.start`, with `X-Customer-Id: C-1001`) is refused on `POST /process/v1/payments`: `403 TOKEN_NOT_ALLOWED` and `403 FORBIDDEN`. So the BFF can start a payment only through exchange. Decoded exchanged token: `aud payment-process`, `azp payments-bff-svc`, `customer_id C-1001`, `tenant_id bank-a`, `exp - iat 60` |
+| 19 | #455 a header mismatch is refused | Pass | exchanged token for satish with `X-Customer-Id: C-1002`: `403 CALLER_MISMATCH`. The same token form with `X-Customer-Id: C-1001`: `202` |
+| 20 | #455 jti replay is refused | Pass | an exchanged token used once for `pmt_01M9TFPPB6374QX5X4A8TBC6S6` (`202`), presented again: `401 TOKEN_INVALID`. `tools/smoke.sh` step 7 also passed in `make demo` |
+| 21 | #455 the exchanged token gets 403 on the engine routes | Pass | `POST /api/bpm/processes/v1/instances` `403`, `GET /api/bpm/processes/v1/instances` `403`, `POST /bpm/processes/v1/instances` `403`. `TokenSeparationTest`: `Tests run: 13, Failures: 0, Errors: 0` |
 
-Screenshots (1440x900, taken after the payment settled):
+Counting: rows 1 to 17 (with 7b, 10a, 10b, 10c) are the 22 checks of the earlier record, row 13 counting as two (link, link again). Rows 18 to 21 are the four #455 criteria. Total 26, all pass.
+
+Screenshots (1440x900, taken about nine seconds after the payment was sent, refreshed in this run):
 - `docs/acceptance/m1-screens/paynow-id-sent-1440x900.png`
 - `docs/acceptance/m1-screens/qr-sent-1440x900.png`
 
-### Notes from the re-run
-- Row 18 (elapsed days) still belongs to Tiến and Mai.
-- Limits met while testing, all by design: the edge allows 5 sign-ins, payments and step-up submissions a minute (`429 RATE_LIMITED`), and iam allows 10 new step-up challenges per customer in 15 minutes (`429 STEP_UP_RATE_LIMITED`). A retry inside the window is refused again; the probes were paced around it.
-- An earlier repeated PayNow link in this run answered `422 IDEMPOTENCY_KEY_REUSE_MISMATCH` once; it came from a shell helper that reused request keys across calls and did not reproduce with unique keys (`409 PROXY_ALREADY_REGISTERED`, above). Not opened as a defect.
-- Deleting satish's payee as rohan with a made-up step-up token answers `422` (token checked first), a read answers `404`. No data is shown either way.
-- Single tenant only (`bank-a`); cross-tenant isolation was not exercised here.
+## Known gaps
+
+These are not covered by the pass count. They are stated so that the acceptance is informed.
+
+1. **Cross-tenant isolation was not exercised.** The stack seeds one tenant (`bank-a`). Customer-to-customer isolation inside the tenant is tested (rows 10c, 16); a second tenant's data never being visible to the first is not. It needs a second seeded tenant and belongs to the first multi-tenant profile.
+2. **Elapsed-day behaviour was not tested.** Business-date rollover, daily limit reset at `resetsAt`, and anything that depends on the clock moving past a day were not run. The step-up expiry was run (row 11), a day change was not.
+3. **#456 header reads remain.** Reads and the listed state-changing calls still name the customer in `X-Customer-Id` and `X-Tenant-Id` with `svc:on-behalf` (ADR-0011). Only the payment start was moved to token exchange. See THREAT-MODEL R-01 below.
+4. Elapsed days for M1 (the red-team kill criterion) is not recorded here; it belongs to Tiến and Mai.
+
+## For Luong's acceptance: THREAT-MODEL R-01
+
+Customer named in headers on reads and some writes (until #456). Status in `docs/THREAT-MODEL.md`: for Luong's acceptance, decision D-100.
+
+- Closed in this milestone: the payment start takes the customer from an exchanged, single-use token (60 seconds, audience `payment-process`) and refuses a header that disagrees (rows 18 to 21).
+- Still open: a holder of a BFF service credential (`svc:on-behalf`) can read, or change through the listed calls, data of any customer of the tenants the client may act for. An exchanged token also inherits `svc:on-behalf`, `svc:payment.read`, `svc:payment.step-up` and `svc:payment.creditor.read` for its 60 seconds (visible in the decoded scope above), so it works on those reads and on the step-up write.
+- Closes with #456. It must be finished before any bank pilot and any customer demo outside HORUS.
+- The decision for Luong: accept R-01 until #456, as recorded in D-100, or require #456 before M1 is accepted.
+
+## Notes
+- The edge allows 5 sign-ins, payments and step-up submissions a minute (`429 RATE_LIMITED`), and iam 10 new step-up challenges per customer in 15 minutes. One sign-in and one payee-sign call answered `429` during this run when probes went too fast; they were repeated after the window. By design, not defects.
+- A first attempt at row 8 ended `REJECTED` because the step-up sign was throttled and the payment waited past the five-minute window. The repeat with the sign inside the window passed (row 8 above).
+- `tools/demo-step-up.sh` step 2 waited 330 s on the default five-minute window and passed.
+- One probe in row 19 reused an `endToEndId`, so its second payment ended `FAILED DUPLICATE_PAYMENT`. That is a property of the probe, which is why the end-to-end id is checked.
+- The customer-web Playwright suite (`make e2e`) runs against a stand-in edge by default; the real-stack run in row 17 was a purpose-written script against `localhost:8080`, not that suite.
+
+## History
+
+### Run of 11 Dec (superseded)
+
+Against `main` at `c99ebd0`: 9 pass, 4 fail (#450 to #453), 1 pending a decision, 2 not verified or not run. Defects #450 (own-bank account number rejected), #451 (`NAME_MISMATCH` shown as BE01), #452 (payments container without `CUSTOMER_URL`), #453 (first payment to a saved payee rejected) were fixed in #458 to #462 and re-verified on 12 Dec and again above.
+
+### Run of 12 Dec (superseded)
+
+Against `main` at `4ae1e9a`: 22 of 22 pass, same checks as above. Superseded by this run, which adds the #455 criteria and runs on `main` at `48366b3`.
