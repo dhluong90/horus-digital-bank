@@ -16,3 +16,20 @@ export function MoneyDisplay({ money, className }: { money: MoneyValue; classNam
     </span>
   );
 }
+
+/** Money inside a line of text or a button: the symbol is set apart and smaller so "S$" never reads as a doubled sign.
+ *  Assistive tech reads the plain formatted string. */
+export function MoneyInline({ money }: { money: MoneyValue }) {
+  const p = moneyParts(money);
+  return (
+    <>
+      <span className="sr-only">{formatMoney(money)}</span>
+      <span aria-hidden="true">
+        {p.negative ? '−' : ''}
+        <small className="sym">{p.symbol}</small>
+        {p.whole}
+        {p.fraction ? `.${p.fraction}` : ''}
+      </span>
+    </>
+  );
+}

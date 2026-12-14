@@ -59,3 +59,8 @@ export function untilParts(later: Date, from: Date): { hours: number; minutes: n
   const total = Math.ceil(ms / 60_000);
   return { hours: Math.floor(total / 60), minutes: total % 60 };
 }
+
+/** "14 Dec, 8:42 pm": an instant from the server, in the bank's time zone. */
+export function formatInstant(iso: string): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(iso));
+}

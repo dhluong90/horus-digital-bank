@@ -103,6 +103,14 @@ services:
       <<: *health
       start_period: 3s
 
+  fraud-mock:
+    build:
+      context: ../libs/adapter-sdk/mock-servers/fraud
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:9093/health"]
+      <<: *health
+      start_period: 3s
+
   customer:
     <<: *service
     build:
@@ -178,6 +186,8 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       ACL_CORE_BACKEND: simulated
       ACL_SIMULATOR_CONTROL_ENABLED: "true"
+      # The simulated hub's link client (#373) may call the core simulator, next to the payments service and the demo scripts.
+      OIDC_ALLOWED_CLIENTS: payments-svc,acl-demo,payment-hub-acl-link
       SPRING_PROFILES_ACTIVE: simulator
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
@@ -203,6 +213,13 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       ACL_PAYMENT_HUB_BACKEND: simulated
       ACL_SIMULATOR_CONTROL_ENABLED: "true"
+      # One set of books with the simulated core (#348, #373): the hub checks and moves the balance core-acl shows.
+      # Simulator-only and for this laptop demo; no bank profile sets it. The client holds svc:core-acl.simulate only.
+      ACL_SIMULATOR_CORE_LINK_ENABLED: "true"
+      ACL_SIMULATOR_CORE_LINK_BASE_URL: http://core-acl:8091
+      ACL_SIMULATOR_CORE_LINK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
+      ACL_SIMULATOR_CORE_LINK_CLIENT_ID: payment-hub-acl-link
+      ACL_SIMULATOR_CORE_LINK_CLIENT_SECRET: ${ACL_LINK_CLIENT_SECRET:-horus-acl-link-demo}
       SPRING_PROFILES_ACTIVE: simulator
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
@@ -211,6 +228,7 @@ services:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }
       keycloak: { condition: service_healthy }
+      core-acl: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8092/actuator/health/readiness"]
       <<: *health
@@ -241,6 +259,9 @@ services:
       HUB_EVENTS_CONSUMER_ENABLED: "true"
       # holds.pattern of profiles/bank-a/profile.yaml: A, the hub checks the funds.
       PAYMENTS_HOLD_PATTERN: A
+      # features.moneyLock and moneyLock.unlockWaitHours of profiles/bank-a/profile.yaml (D-102): a lien in the core, unlock after 48 hours.
+      PAYMENTS_MONEY_LOCK_ENABLED: "true"
+      PAYMENTS_MONEY_LOCK_UNLOCK_WAIT: PT48H
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }

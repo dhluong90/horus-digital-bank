@@ -13,6 +13,7 @@ const SGT_MS = 8 * 3_600_000;
 const nextSgMidnight = () => new Date(Math.floor((Date.now() + SGT_MS) / DAY_MS) * DAY_MS + DAY_MS - SGT_MS).toISOString();
 const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const EDGE = 'http://127.0.0.1';
+const sgdText = (minor) => `S$${(minor / 100).toLocaleString('en-SG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const ulid = () => randomBytes(13).toString('hex').toUpperCase().slice(0, 26);
 
 let accounts;
@@ -38,6 +39,10 @@ const lookups = new Map();
 let registrations = [];
 const HOLDERS = { 1003000015: 'Rohan N***' };
 let payees = [];
+// Money Lock (#308): the stand-in holds the locks and computes Available the way payments does (balance less the active locks).
+const UNLOCK_WAIT_HOURS = 48;
+let moneyLocks = [];
+let releasedLocks = [];
 const challenges = new Map();
 const tokens = new Set();
 const stepUpPaid = new Set();
@@ -57,6 +62,8 @@ function reset() {
     { payeeId: 'pye_03', name: 'Ben Lim', proxyType: 'MOBILE', proxyValue: '+6587654321', thirdParty: true, addedAt: '2026-12-02T09:00:00Z', newPayee: false },
     { payeeId: 'pye_02', name: 'Siti Rahman', accountId: '1234567890', bankCode: 'OCBCSGSG', thirdParty: true, addedAt: '2026-12-10T09:00:00Z', newPayee: true },
   ];
+  moneyLocks = [];
+  releasedLocks = [];
   lookups.clear();
   registrations = [];
   challenges.clear();
@@ -68,9 +75,10 @@ function reset() {
 }
 reset();
 
-const problem = (res, status, code, title, extra = {}) => {
+// `detail` is the BFF's own sentence for a refusal (RefusalWording); the app shows it as given.
+const problem = (res, status, code, title, extra = {}, detail) => {
   res.writeHead(status, { 'Content-Type': 'application/problem+json', ...extra });
-  res.end(JSON.stringify({ type: 'about:blank', title, status, code, correlationId: ulid() }));
+  res.end(JSON.stringify({ type: 'about:blank', title, status, code, ...(detail ? { detail } : {}), correlationId: ulid() }));
 };
 const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -107,6 +115,13 @@ createServer(async (req, res) => {
   const url = new URL(req.url, EDGE);
   const path = url.pathname;
   if (req.method === 'POST' && path === '/__reset') { reset(); return json(res, 204, {}); }
+  if (req.method === 'POST' && path === '/__release-locks') {
+    // The wait ended: the lock is gone and its amount is available again.
+    for (const l of moneyLocks.filter((x) => x.status === 'UNLOCKING')) accounts.find((a) => a.accountId === l.accountId).availableBalance.amountMinor += l.amount.amountMinor;
+    releasedLocks.push(...moneyLocks.filter((x) => x.status === 'UNLOCKING').map((x) => ({ ...x, status: 'RELEASED' })));
+    moneyLocks = moneyLocks.filter((x) => x.status !== 'UNLOCKING');
+    return json(res, 204, {});
+  }
   if (req.method === 'POST' && path === '/v1/sessions') {
     const b = await body(req);
     if (b.username === 'satish' && b.password === 'Satish-demo-1') {
@@ -168,6 +183,8 @@ createServer(async (req, res) => {
       if (usedToday + b.amount.amountMinor > DAILY_LIMIT) {
         const limit = { daily: sgd(DAILY_LIMIT), usedToday: sgd(usedToday), remaining: sgd(DAILY_LIMIT - usedToday), resetsAt: nextSgMidnight() };
         Object.assign(p, { status: 'REJECTED', reasonCode: 'LIMIT_EXCEEDED', reasonMessage: "This payment would take today's total above your daily limit.", limit });
+      } else if (from && to && b.amount.amountMinor > from.availableBalance.amountMinor && b.amount.amountMinor <= from.balance.amountMinor) {
+        Object.assign(p, { status: 'REJECTED', reasonCode: 'FUNDS_LOCKED', reasonMessage: 'This payment needs money you have locked. No money moved. Lower the amount or unlock the money first.' });
       } else if (from && to && b.amount.amountMinor > from.balance.amountMinor) {
         Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Your account does not have enough for this.' });
       } else if (from && to) {
@@ -234,6 +251,61 @@ createServer(async (req, res) => {
     registrations = registrations.filter((r) => r.registrationId !== rm[1]);
     res.writeHead(204);
     return res.end();
+  }
+  // Money Lock (#308): the routes of payments-bff, with its own refusal wording in `detail`.
+  const lockView = (l) => {
+    const a = accounts.find((x) => x.accountId === l.accountId);
+    return { ...l, balance: { ...a.balance }, availableBalance: { ...a.availableBalance } };
+  };
+  if (path === '/v1/payments/money-locks' && req.method === 'GET') {
+    // Pages as the BFF does: limit (default 20) and an opaque cursor, here the offset.
+    const limit = Number(url.searchParams.get('limit') ?? 20);
+    const from = Number(url.searchParams.get('cursor') ?? 0);
+    const page = moneyLocks.slice(from, from + limit).map(lockView);
+    return json(res, 200, { locks: page, ...(from + limit < moneyLocks.length ? { nextCursor: String(from + limit) } : {}) }, { 'Cache-Control': 'no-store' });
+  }
+  if (path === '/v1/payments/money-locks/availability' && req.method === 'GET') {
+    const a = accounts.find((x) => x.accountId === url.searchParams.get('accountId'));
+    if (!a) return problem(res, 404, 'ACCOUNT_NOT_FOUND', 'Not found', {}, 'There is no such account for you.');
+    return json(res, 200, { accountId: a.accountId, balance: { ...a.balance }, availableBalance: { ...a.availableBalance } }, { 'Cache-Control': 'no-store' });
+  }
+  if (path === '/v1/payments/money-locks/policy' && req.method === 'GET') return json(res, 200, { unlockWaitHours: UNLOCK_WAIT_HOURS });
+  const one = path.match(/^\/v1\/payments\/money-locks\/(lck_[\w-]+)$/);
+  if (one && req.method === 'GET') {
+    const l = [...moneyLocks, ...releasedLocks].find((x) => x.lockId === one[1]);
+    if (!l) return problem(res, 404, 'MONEY_LOCK_NOT_FOUND', 'Not found', {}, 'There is no such Money Lock for you.');
+    return json(res, 200, l, { 'Cache-Control': 'no-store' });
+  }
+  if (path === '/v1/payments/money-locks' && req.method === 'POST') {
+    const b = await body(req);
+    const a = accounts.find((x) => x.accountId === b.accountId);
+    if (!a) return problem(res, 404, 'ACCOUNT_NOT_FOUND', 'Not found');
+    if (moneyLocks.some((l) => l.accountId === a.accountId)) return problem(res, 409, 'MONEY_LOCK_ALREADY_ON', 'Already on', {}, 'Money Lock is already on for this account.');
+    if (b.amount.amountMinor > a.availableBalance.amountMinor) return problem(res, 422, 'MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE', 'Too much', {}, 'That is more than you have available. Nothing was locked. Choose a smaller amount.');
+    const lock = { lockId: `lck_${ulid()}${ulid().slice(0, 4)}`, accountId: a.accountId, amount: b.amount, status: 'LOCKED', lockedAt: new Date().toISOString() };
+    moneyLocks.push(lock);
+    a.availableBalance.amountMinor -= b.amount.amountMinor;
+    return json(res, 201, lockView(lock), { Location: `/v1/payments/money-locks/${lock.lockId}` });
+  }
+  const mlm = path.match(/^\/v1\/payments\/money-locks\/(lck_[\w-]+):(request-unlock|cancel-unlock)$/);
+  if (mlm && req.method === 'POST') {
+    const lock = moneyLocks.find((l) => l.lockId === mlm[1]);
+    if (!lock) return problem(res, 404, 'MONEY_LOCK_NOT_FOUND', 'Not found', {}, 'There is no such Money Lock for you.');
+    if (mlm[2] === 'request-unlock') {
+      const b = await body(req);
+      if (!b.stepUpToken) return problem(res, 422, 'STEP_UP_REQUIRED', 'Step-up required');
+      if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+      tokens.delete(b.stepUpToken);
+      if (lock.status !== 'LOCKED') return problem(res, 409, 'MONEY_LOCK_STATE_CONFLICT', 'Conflict', {}, 'This Money Lock has changed. Open Money Lock to see where it stands.');
+      const at = Date.now();
+      Object.assign(lock, { status: 'UNLOCKING', unlockRequestedAt: new Date(at).toISOString(), unlockAt: new Date(at + UNLOCK_WAIT_HOURS * 3_600_000).toISOString() });
+    } else {
+      if (lock.status !== 'UNLOCKING') return problem(res, 409, 'MONEY_LOCK_STATE_CONFLICT', 'Conflict', {}, 'This Money Lock has changed. Open Money Lock to see where it stands.');
+      lock.status = 'LOCKED';
+      delete lock.unlockAt;
+      delete lock.unlockRequestedAt;
+    }
+    return json(res, 200, lockView(lock));
   }
   if (path === '/v1/payments/payees' && req.method === 'GET') return json(res, 200, { data: payees });
   const guard = () => {

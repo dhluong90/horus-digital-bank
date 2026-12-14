@@ -915,6 +915,37 @@
         "svc:core-acl.simulate"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "payment-hub-acl-link",
+      "name": "Simulated hub: shares the simulated core's balance (service token, demo only, #373)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${ACL_LINK_CLIENT_SECRET:horus-acl-link-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "svc:core-acl.simulate"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "users": [

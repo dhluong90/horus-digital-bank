@@ -12,13 +12,14 @@ import type { Payee } from './api/types';
 import { PayProxy } from './features/paynow/PayProxy';
 import { Receive } from './features/paynow/Receive';
 import { ComingSoon } from './features/placeholders/ComingSoon';
+import { MoneyLock } from './features/moneylock/MoneyLock';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock';
 
 export function App() {
   const home = useHome();
@@ -59,13 +60,16 @@ function Signed() {
   };
 
   if (overlay === 'transfer' && accounts.length >= 2) {
-    return <TransferFlow accounts={accounts} onExit={close} />;
+    return <TransferFlow accounts={accounts} onExit={close} onOpenMoneyLock={() => setOverlay('moneylock')} />;
   }
   if (overlay === 'account' && accounts.length >= 1) {
     return <PayAccount accounts={accounts} payee={payTarget} onExit={close} />;
   }
   if ((overlay === 'paynow' || overlay === 'qr') && accounts.length >= 1) {
     return <PayProxy mode={overlay === 'qr' ? 'qr' : 'proxy'} accounts={accounts} payee={payTarget} onExit={close} />;
+  }
+  if (overlay === 'moneylock' && accounts.length >= 1) {
+    return <MoneyLock accounts={accounts} onExit={close} />;
   }
   if (overlay === 'receive' && accounts.length >= 1) {
     return <Receive accounts={accounts} onExit={close} />;
@@ -117,6 +121,16 @@ function Signed() {
               <span className="tx">
                 <b>{t('pay.receive')}</b>
                 <span>{t('pay.receive.sub')}</span>
+              </span>
+              <Icon name="chev" />
+            </button>
+            <button type="button" className="vst" onClick={() => setOverlay('moneylock')} style={{ marginTop: 12 }}>
+              <span className="tile">
+                <Icon name="lock" />
+              </span>
+              <span className="tx">
+                <b>{t('ml.title')}</b>
+                <span>{t('ml.profile.sub')}</span>
               </span>
               <Icon name="chev" />
             </button>
