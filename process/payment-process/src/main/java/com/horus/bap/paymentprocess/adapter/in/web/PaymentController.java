@@ -21,6 +21,7 @@ import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorRefDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpAccepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.StepUpCommand;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
+import com.horus.bap.paymentprocess.application.port.in.DuplicateAnswers;
 import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
@@ -44,8 +45,11 @@ class PaymentController {
     private final IdempotentExecutor idempotent;
     private final StepUpTokens stepUps;
     private final StartTokenPolicy startTokens;
+    private final DuplicateAnswers duplicates;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens) {
+    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
+                      DuplicateAnswers duplicates) {
+        this.duplicates = duplicates;
         this.payments = payments;
         this.idempotent = idempotent;
         this.stepUps = stepUps;
@@ -70,6 +74,32 @@ class PaymentController {
                 });
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + paymentId);
+        if (r.replay()) {
+            builder.header("Idempotency-Replayed", "true");
+        }
+        return builder.body(r.body());
+    }
+
+    /**
+     * The customer's answer to the repeat warning (#303): true sends the payment on, false ends it without sending anything. The customer
+     * comes from the token. An answer is delivered once; a second one, or one after the time to answer, is {@code 409}.
+     */
+    @PostMapping("/{paymentId}/duplicate-answer")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.duplicate-answer')")
+    ResponseEntity<Dtos.DuplicateAnswerAccepted> duplicateAnswer(@RequestHeader("Idempotency-Key") String key,
+                                                                 @PathVariable String paymentId,
+                                                                 @RequestBody Dtos.DuplicateAnswerCommand b) {
+        if (b == null || b.confirmed() == null) {
+            throw ProblemException.validation("confirmed", "is required");
+        }
+        Caller caller = Caller.current();
+        String customer = caller.requireCustomer();
+        Result<Dtos.DuplicateAnswerAccepted> r = idempotent.execute(caller.tenantId(), "duplicateAnswer:" + customer + ":" + paymentId,
+                key, "confirmed=" + b.confirmed(), 202, Dtos.DuplicateAnswerAccepted.class, () -> {
+                    duplicates.submit(caller.tenantId(), customer, paymentId, b.confirmed(), "duplicate:" + paymentId + ":" + key);
+                    return new Dtos.DuplicateAnswerAccepted(paymentId);
+                });
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status()).header("Location", "/process/v1/payments/" + paymentId);
         if (r.replay()) {
             builder.header("Idempotency-Replayed", "true");
         }
@@ -195,6 +225,8 @@ class PaymentController {
                 && stepUps.awaitingConfirmation(caller.tenantId(), paymentId);
         var requirement = awaiting ? stepUps.requirement(caller.tenantId(), paymentId).map(r -> new Dtos.AuthenticationDto(r.kind(), r.reasonCode()))
                 .orElse(null) : null;
-        return CaseDto.of(found, awaiting, requirement);
+        var duplicate = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING && !awaiting
+                ? duplicates.waiting(caller.tenantId(), paymentId).map(Dtos.DuplicateDto::of).orElse(null) : null;
+        return CaseDto.of(found, awaiting, requirement, duplicate);
     }
 }

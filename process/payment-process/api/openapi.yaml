@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.3.2
+  version: 0.4.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -221,6 +221,60 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+  /process/v1/payments/{paymentId}/duplicate-answer:
+    post:
+      operationId: answerDuplicateWarning
+      tags:
+      - payments
+      summary: Answer the repeat-payment warning of a payment that waits for it
+      description: 'A payment that repeats an earlier one of the same customer (same account, payee, amount and type inside the bank window of
+        `payment-process.duplicate.window`) stays `PENDING` and its case shows `duplicate` with the customer''s own earlier payment. `confirmed: true`
+        sends the payment on; `confirmed: false` ends it `REJECTED` with `DUPLICATE_DECLINED`. If no answer comes within
+        `payment-process.duplicate.answer-timeout` it ends `REJECTED` with `DUPLICATE_NOT_CONFIRMED`. Nothing is sent and no limit is reserved
+        before the answer. The customer comes from the token; another customer''s payment answers `404`. An answer to a payment that is not waiting
+        (already answered, ended or never flagged) is `409`. A replay with the same key answers the stored result.
+
+        Authentication: token of the customer with `svc:payment.duplicate-answer`.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DuplicateAnswerCommand'
+      responses:
+        '202':
+          description: Delivered to the waiting process.
+          headers:
+            Location:
+              description: URL of the payment case, `GET /process/v1/payments/{paymentId}`
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DuplicateAnswerAccepted'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_NOT_WAITING
   /process/v1/payments/{paymentId}/step-up:
     post:
       operationId: sendStepUpToken
@@ -404,6 +458,42 @@ components:
           maxLength: 200
           writeOnly: true
           description: The one-time token iam gave the customer after "Confirm it's you" (ADR-0010).
+    DuplicateAnswerCommand:
+      type: object
+      required:
+      - confirmed
+      properties:
+        confirmed:
+          type: boolean
+          description: true sends the payment, false ends it without sending.
+    DuplicateAnswerAccepted:
+      type: object
+      required:
+      - paymentId
+      properties:
+        paymentId:
+          type: string
+    DuplicateWarning:
+      type: object
+      description: Present only while the payment is PENDING and waits for the answer to the repeat warning (#303). Holds the customer's own earlier payment only.
+      required:
+      - earlier
+      properties:
+        earlier:
+          type: object
+          required:
+          - payeeNameMasked
+          - amount
+          - createdAt
+          properties:
+            payeeNameMasked:
+              type: string
+              description: The payee name masked as the server returns it, for example `Ben L***`.
+            amount:
+              $ref: '#/components/schemas/Money'
+            createdAt:
+              type: string
+              format: date-time
     StepUpAccepted:
       type: object
       required:
@@ -614,6 +704,7 @@ components:
               type: string
         reasonCode:
           type: string
+          description: Why a REJECTED case ended. New values may appear; the repeat warning adds `DUPLICATE_DECLINED` and `DUPLICATE_NOT_CONFIRMED`.
         reasonMessage:
           type: string
         limitDecision:
@@ -634,6 +725,8 @@ components:
           description: Present and true when the payment was made from a scanned SGQR (#441); the channel shows it as SGQR.
         authentication:
           $ref: '#/components/schemas/Authentication'
+        duplicate:
+          $ref: '#/components/schemas/DuplicateWarning'
     Authentication:
       type: object
       description: >-

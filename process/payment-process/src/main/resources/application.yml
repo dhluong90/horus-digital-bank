@@ -131,6 +131,15 @@ payment-process:
     token-prefix: ${STEP_UP_TOKEN_PREFIX:sut_}
     # How long prc_step_up_requirement rows are kept; every insert deletes older rows.
     requirement-retention: ${STEP_UP_REQUIREMENT_RETENTION:P90D}
+  duplicate:
+    # Repeat-payment warning (#303, DBK-F-045; rule set pay-duplicate-check). Mirrors the bank profile: enabled is features.duplicateCheck, window is
+    # duplicateCheck.windowMinutes, answer-timeout is duplicateCheck.answerSeconds. A payment that repeats an earlier one of the same customer, from the same
+    # account, to the same payee, for the same amount and type inside the window waits for the customer's second confirmation; with no answer in
+    # answer-timeout it ends without being sent. Our choice, not a regulated figure. Per bank: payment-process.duplicate.tenants.<tenantId>.<any of the above>.
+    enabled: ${DUPLICATE_CHECK_ENABLED:true}
+    window: ${DUPLICATE_WINDOW:PT10M}
+    answer-timeout: ${DUPLICATE_ANSWER_TIMEOUT:PT5M}
+    prompt-retention: ${DUPLICATE_PROMPT_RETENTION:P90D}
   events:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
     topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}

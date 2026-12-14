@@ -97,6 +97,10 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
   -d '{"stepUpToken":"sut_..."}'
 ```
 
+## Repeat-payment lookup (#303)
+
+`GET /api/v2/payment-orders/{paymentId}/duplicate?windowSeconds=N` tells the payment process whether the same customer already sent the same payee, amount and type from the same debtor account in the last N seconds. The tenant comes from the token and the customer from the stored order; another user's payment is never matched or shown. Only the customer's own earlier order summary is returned (masked payee, amount, createdAt). Orders in `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED` and `UNKNOWN` count. A PayNow proxy payee is compared by its real value. Ceiling: `payments.duplicate-check.max-window` (default `P1D`); the window itself is the bank-profile value sent by the process.
+
 ## Proxy and QR lookup controls
 
 - **Lookup budget.** Every lookup with a `partyId` spends one unit of that party's budget, counted per tenant in PostgreSQL (`pay_proxy_lookup_budget`, one atomic upsert per attempt, committed on its own so a lookup that then fails still counts). A replacement store is a `ProxyLookupBudget` bean.

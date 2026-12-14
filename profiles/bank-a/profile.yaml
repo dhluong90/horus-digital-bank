@@ -33,6 +33,7 @@ ruleSets:
   limits: pay-limits
   screening: pay-screening
   stepUp: pay-step-up
+  duplicateCheck: pay-duplicate-check
   notification: pay-notification
 paymentTypes:
   SG_INTERNAL_OWN:   { family: payment-order, serviceLevel: ONUS, creditorKinds: [ACCOUNT], disabledStages: [pay-screening-v1], schedule: RECURRING }
@@ -56,6 +57,7 @@ serviceLevels:   # ADR-0008: the hub chooses the scheme; replaces rails
   INSTANT:   { enabled: true, currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 }, hours: always, statusQuery: true, hubStatusTimeout: PT20S, resolutionDeadline: PT30M }
   XB_PAYNOW: { enabled: true, currencies: [SGD], hours: always, statusQuery: true, hubStatusTimeout: PT60S, resolutionDeadline: PT60M }
   SWIFT:     { enabled: true, currencies: [SGD, USD], hours: sg-banking, statusQuery: true, hubStatusTimeout: P2D, resolutionDeadline: P5D }
+duplicateCheck: { windowMinutes: 10, answerSeconds: 300 }   # D-103, #303: same payee, amount and type inside the window waits for a second confirmation
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
 holds:           # D-080: thin register in payments; no ledger
   pattern: A     # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait

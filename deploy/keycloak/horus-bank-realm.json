@@ -310,6 +310,27 @@
       ]
     },
     {
+      "name": "svc:payment.duplicate-answer",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#303). Answers the repeat-payment warning of the customer's own payment that waits for it.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-process",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-process",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payment.read",
       "protocol": "openid-connect",
       "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
@@ -741,6 +762,7 @@
         "profile",
         "roles",
         "svc:payment.step-up",
+        "svc:payment.duplicate-answer",
         "svc:payment.read",
         "svc:payment.creditor.read",
         "svc:customer.read",
