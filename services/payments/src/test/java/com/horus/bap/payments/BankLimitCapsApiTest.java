@@ -256,4 +256,46 @@ class BankLimitCapsApiTest {
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
+
+    private void approvedCap(String channel, String key, long dailyMinor, long perPaymentMinor) throws Exception {
+        String body = mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", "p-" + key)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"limitType":"SG_P2P","channel":"%s","dailyLimit":{"currency":"SGD","amountMinor":%d},
+                                 "perPaymentLimit":{"currency":"SGD","amountMinor":%d},"reason":"Scam wave on mobile"}"""
+                                .formatted(channel, dailyMinor, perPaymentMinor)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        approve(com.jayway.jsonpath.JsonPath.read(body, "$.changeId"), CHECKER, "a-" + key, "\"1\"").andExpect(status().isOk());
+    }
+
+    private ResultActions payNowOn(String channel, String key, long amountMinor) throws Exception {
+        return mvc.perform(post("/api/v1/limit-reservations").with(MAKER).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"partyId":"%s","limitType":"SG_P2P","paymentId":"pmt_%s","reservationKey":"rk-%s","channel":"%s",
+                         "amount":{"currency":"SGD","amountMinor":%d},"limit":{"currency":"SGD","amountMinor":500000},
+                         "ttlSeconds":900}""".formatted(SATISH, key, key, channel, amountMinor)));
+    }
+
+    @Test
+    void aMobileCapRefusesAMobilePaymentAndNotAWebOne() throws Exception {
+        // Given the bank caps PayNow on mobile at SGD 250.00 a payment and has no cap for web
+        approvedCap("MOBILE", "m", 100_000, 25_000);
+
+        // Then SGD 300.00 on mobile is refused, the same on web passes, and a caller with no channel sees ALL caps only
+        payNowOn("MOBILE", "s1", 30_000).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("LIMIT_EXCEEDED"));
+        payNowOn("WEB", "s2", 30_000).andExpect(status().isCreated());
+        payNow("s3", 30_000).andExpect(status().isCreated());
+    }
+
+    @Test
+    void theChannelCapAndTheAllCapBothApplyAndTheStricterWins() throws Exception {
+        // Given an ALL cap of SGD 200.00 a payment and a MOBILE cap of SGD 400.00 a payment
+        approvedCap("ALL", "all", 100_000, 20_000);
+        approvedCap("MOBILE", "mob", 100_000, 40_000);
+
+        // Then SGD 300.00 is refused on mobile too, because the ALL cap is stricter
+        payNowOn("MOBILE", "s1", 30_000).andExpect(status().isUnprocessableEntity());
+        payNowOn("WEB", "s2", 30_000).andExpect(status().isUnprocessableEntity());
+        payNowOn("MOBILE", "s3", 20_000).andExpect(status().isCreated());
+    }
 }

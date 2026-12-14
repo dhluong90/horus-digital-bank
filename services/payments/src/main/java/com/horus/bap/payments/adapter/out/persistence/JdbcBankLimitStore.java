@@ -96,15 +96,13 @@ public class JdbcBankLimitStore implements BankLimitStore {
     }
 
     @Override
-    public Optional<BankLimitCap> findCap(String tenantId, String limitType, String channel) {
+    public List<BankLimitCap> findApplicableCaps(String tenantId, String limitType, String channel) {
         String ch = channel == null || channel.isBlank() ? BankLimitCap.ALL_CHANNELS : channel.trim().toUpperCase();
         return jdbc.sql("""
             SELECT * FROM pay_bank_limit_cap
              WHERE tenant_id = ? AND limit_type = ? AND channel IN (?, 'ALL')
-             ORDER BY (channel = 'ALL') ASC
-             LIMIT 1
             """)
-            .params(tenantId, limitType, ch).query(JdbcBankLimitStore::mapCap).optional();
+            .params(tenantId, limitType, ch).query(JdbcBankLimitStore::mapCap).list();
     }
 
     private static BankLimitChange mapChange(ResultSet rs, int row) throws SQLException {

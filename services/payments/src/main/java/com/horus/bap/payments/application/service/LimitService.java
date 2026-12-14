@@ -62,15 +62,17 @@ public class LimitService implements LimitUseCase, OrderLimits {
         counter = expireForCounter(counter, now, c.correlationId());
         // The bank's approved cap, when there is one, can only lower what the rule set allows; the next payment sees it.
         Money dailyLimit = c.limit();
-        Optional<BankLimitCap> cap = bankCaps.findCap(c.tenantId(), c.limitType(), c.channel())
-            .filter(k -> k.dailyLimit().currency().equals(c.amount().currency()));
-        if (cap.isPresent()) {
-            if (c.amount().compareTo(cap.get().perPaymentLimit()) > 0) {
-                throw new LimitExceeded("This payment is over the " + display(cap.get().perPaymentLimit())
+        for (BankLimitCap cap : bankCaps.findApplicableCaps(c.tenantId(), c.limitType(), c.channel())) {
+            if (!cap.dailyLimit().currency().equals(c.amount().currency())) {
+                continue;
+            }
+            // The channel cap and the ALL cap both apply; the stricter of each wins.
+            if (c.amount().compareTo(cap.perPaymentLimit()) > 0) {
+                throw new LimitExceeded("This payment is over the " + display(cap.perPaymentLimit())
                     + " limit for a single payment of this type.");
             }
-            if (cap.get().dailyLimit().compareTo(dailyLimit) < 0) {
-                dailyLimit = cap.get().dailyLimit();
+            if (cap.dailyLimit().compareTo(dailyLimit) < 0) {
+                dailyLimit = cap.dailyLimit();
             }
         }
         if (!counter.canReserve(c.amount(), dailyLimit)) {

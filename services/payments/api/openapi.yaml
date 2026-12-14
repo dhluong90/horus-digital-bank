@@ -3170,7 +3170,10 @@ components:
       - LIFTED
     ControlKind:
       type: string
-      enum:
+      description: >-
+        The kind of control an audit row records. The list will grow, so clients must tolerate values they do not
+        know and show them as plain text.
+      x-extensible-enum:
       - KILL_SWITCH
       - OPERATOR_BLOCK
       - BANK_LIMIT_CAP
