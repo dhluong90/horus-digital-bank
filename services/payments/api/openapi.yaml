@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.9.0
+  version: 0.10.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -26,6 +26,8 @@ tags:
   description: Immediate operator payment blocks with lapse expiry, four-eyes approval, and lift.
 - name: bank-limit-caps
   description: Bank-set caps per payment type and channel; a change is proposed by one operator and approved by a second before it applies.
+- name: kill-switch
+  description: Kill switch per payment type for every customer; a change is proposed by one operator and approved by a second. Operator session only.
 - name: limit-counters
   description: Atomic per-type daily limit counters, reservations, and release by key.
 - name: proxy-lookups
@@ -335,6 +337,10 @@ paths:
         `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
         `PROXY_LOOKUP_MISMATCH`, `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`); a `qrPayload` that does not decode answers
         `422 QR_PAYLOAD_INVALID`, and one whose proxy type is not in the method's `resolveWith` map `422 QR_PROXY_TYPE_UNSUPPORTED`.
+        A new order is refused with `422 PAYMENT_TYPE_SUSPENDED` while an operator has the payment type switched off, `422 DIGITAL_PAYMENTS_FROZEN`
+        while the customer froze payments, and `422 PAYMENT_BLOCKED` while an operator block applies (#305). The refusal fails closed: when the
+        controls cannot be read the answer is `503 PAYMENT_CONTROLS_UNAVAILABLE` and no order exists. An order that already exists is never
+        changed by a switch or a block.
       security:
       - oidc:
         - payments:write
@@ -375,10 +381,16 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_TYPE_UNKNOWN
       - PAYMENT_TYPE_INACTIVE
+      - PAYMENT_TYPE_SUSPENDED
+      - DIGITAL_PAYMENTS_FROZEN
+      - PAYMENT_BLOCKED
+      - PAYMENT_CONTROLS_UNAVAILABLE
       - CREDITOR_KIND_NOT_ALLOWED
       - PAYMENT_METHOD_NOT_ALLOWED
       - SCHEDULE_NOT_ALLOWED
@@ -1635,6 +1647,250 @@ paths:
         '403':
           $ref: '#/components/responses/Problem403'
       x-horus-error-codes: []
+  /api/v1/kill-switch-changes:
+    get:
+      operationId: listKillSwitchChanges
+      tags:
+      - kill-switch
+      summary: List proposed kill switch changes
+      description: Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session only.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/KillSwitchChangeStatus'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Kill switch changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchChangeList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes: []
+    post:
+      operationId: proposeKillSwitchChange
+      tags:
+      - kill-switch
+      summary: Propose switching a payment type off or on
+      description: >-
+        The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator
+        approves it. Operator session only: a customer, exchanged or service token is refused with 403. Emits
+        `payments.control.type-switch-proposed.v1` and writes an audit entry.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeKillSwitchChangeRequest'
+      responses:
+        '201':
+          description: Change proposed and waiting for a second operator.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchChange'
+        '200':
+          description: Idempotent replay of a previously proposed change.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_TYPE_UNKNOWN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/kill-switch-changes/{changeId}:
+    get:
+      operationId: getKillSwitchChange
+      tags:
+      - kill-switch
+      summary: Read a proposed kill switch change
+      description: Returns one change with who proposed and who decided it. Operator session only.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/KillSwitchChangeId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Kill switch change.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - KILL_SWITCH_CHANGE_NOT_FOUND
+  /api/v1/kill-switch-changes/{changeId}:approve:
+    post:
+      operationId: approveKillSwitchChange
+      tags:
+      - kill-switch
+      summary: Approve a proposed kill switch change
+      description: >-
+        A second operator approves the change; it applies to the next new order. The proposer cannot approve their own change.
+        Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/KillSwitchChangeId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Approved change; the switch is in force.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - KILL_SWITCH_CHANGE_NOT_FOUND
+      - KILL_SWITCH_CHANGE_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/kill-switch-changes/{changeId}:reject:
+    post:
+      operationId: rejectKillSwitchChange
+      tags:
+      - kill-switch
+      summary: Reject a proposed kill switch change
+      description: A second operator rejects the change with a reason. The current state stays in force. Operator session only.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/KillSwitchChangeId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectKillSwitchChangeRequest'
+      responses:
+        '200':
+          description: Rejected change.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - KILL_SWITCH_CHANGE_NOT_FOUND
+      - KILL_SWITCH_CHANGE_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/kill-switches:
+    get:
+      operationId: listKillSwitches
+      tags:
+      - kill-switch
+      summary: List the kill switches in force
+      description: Lists the payment types that were ever switched and whether each is off now. Operator session only.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Kill switches.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes: []
   /api/v1/payment-control-audits:
     get:
       operationId: listControlAudits
@@ -2848,6 +3104,14 @@ components:
       schema:
         type: string
         pattern: ^bcc_[0-9A-Z]{26}$
+    KillSwitchChangeId:
+      name: changeId
+      in: path
+      required: true
+      description: Kill switch change id, ksc_-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^ksc_[0-9A-Z]{26}$
     IfMatch:
       name: If-Match
       in: header
@@ -3504,6 +3768,115 @@ components:
         version:
           type: integer
           format: int64
+    KillSwitchChangeStatus:
+      type: string
+      description: Where a proposed change stands. A closed state machine, like BankLimitChangeStatus.
+      enum:
+      - PENDING_APPROVAL
+      - APPROVED
+      - REJECTED
+    ProposeKillSwitchChangeRequest:
+      type: object
+      required:
+      - paymentType
+      - killSwitch
+      - reason
+      properties:
+        paymentType:
+          type: string
+          description: A payment type code from the bank profile.
+        killSwitch:
+          type: boolean
+          description: true switches the type off for every customer; false switches it back on.
+        reason:
+          type: string
+    RejectKillSwitchChangeRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+    KillSwitchChange:
+      type: object
+      required:
+      - changeId
+      - paymentType
+      - killSwitch
+      - status
+      - reason
+      - proposedBy
+      - proposedAt
+      - version
+      properties:
+        changeId:
+          type: string
+        paymentType:
+          type: string
+        killSwitch:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/KillSwitchChangeStatus'
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        proposedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+        decisionReason:
+          type: string
+        version:
+          type: integer
+          format: int64
+    KillSwitchChangeList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitchChange'
+    KillSwitch:
+      type: object
+      required:
+      - paymentType
+      - killSwitch
+      - reason
+      - changeId
+      - approvedBy
+      - approvedAt
+      properties:
+        paymentType:
+          type: string
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+        changeId:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
+    KillSwitchList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitch'
     BankLimitChangeList:
       type: object
       required:

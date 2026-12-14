@@ -14,7 +14,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payments database | PostgreSQL connection |
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
-| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc` | token audience and the clients (`azp`) that may call |
+| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc,payments-operator` | token audience and the clients (`azp`) that may call |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
@@ -142,3 +142,17 @@ The bank caps a payment type (and optionally a channel) in two steps. Operator o
 An approved cap is stored in `pay_bank_limit_cap` and read on the next limit reservation: it can only lower the limit the rule set gives. A reservation names its channel (`MOBILE` or `WEB`, set by the payment BFF from the sign-in client, never by the customer): the cap for that channel and the cap for `ALL` both apply and the stricter wins. A reservation without a channel fails closed: every cap of the payment type applies, the strictest channel cap as well as `ALL`. A cap or reservation for a channel that is not `ALL` or in `payments.limit-channels` (default `MOBILE,WEB`) is refused with 422. The daily counter is shared across channels, so a web payment uses up the mobile daily cap too. The reservation event carries the channel and the daily limit that applied. A payment over it is refused with the limit and what is left today. `GET /api/v1/bank-limit-caps` lists the caps in force.
 
 Every proposal, approval and rejection writes an append-only row in `pay_control_audit` (kind `BANK_LIMIT_CAP`, both users named) and emits `payments.control.limit-cap-{proposed,approved,rejected}.v1`. Until the back office (M5), operators use the API with two operator tokens (scopes `svc:payments.write` and `svc:payments.read`, distinct `sub`).
+
+## Kill switch and operator block (#305, D-101)
+- **Kill switch per payment type.** `POST /api/v1/kill-switch-changes` proposes switching a payment type off or back on (maker); `POST /api/v1/kill-switch-changes/{changeId}:approve` and `:reject` decide it (checker, never the proposer: `422 FOUR_EYES_REQUIRED`). `GET /api/v1/kill-switches` lists the state and `GET /api/v1/kill-switch-changes` the requests. A decision needs `If-Match` (the version, `412` when stale) and an `Idempotency-Key`.
+- **Operator block per customer.** The existing block endpoints (`/api/v1/payment-blocks`, with `:approve` and `:lift`) and `GET /api/v1/payment-control-audits` are operator-only from this change.
+- **Refusal.** While a type is off, a customer is frozen, or an effective block applies, a new order is refused at creation with `422` `PAYMENT_TYPE_SUSPENDED`, `DIGITAL_PAYMENTS_FROZEN` or `PAYMENT_BLOCKED` and a plain message; no order is stored. Orders already created or at the hub are not touched. If the control tables cannot be read the service fails closed: `503 PAYMENT_CONTROLS_UNAVAILABLE`, no order.
+- **Operator session only.** The write and read endpoints above need an operator token: no `customer_id` claim, `azp` in `payments.operator.clients`, the role `payments.operator.role` in `realm_access.roles`, a user subject (not a service account). Customer, exchanged and service tokens get `403`.
+- **Audit.** Every proposal, approval, rejection and lift is a row in `pay_control_audit` with the actor; the table blocks UPDATE, DELETE and TRUNCATE.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PAYMENTS_OPERATOR_ROLE` | `payments-operator` | role an operator token must carry (`payments.operator.role`) |
+| `PAYMENTS_OPERATOR_CLIENTS` | `payments-operator` | clients (`azp`) that count as operator sessions (`payments.operator.clients`) |
+
+Keycloak (`deploy/keycloak/horus-bank-realm.json`) seeds the role, the client `payments-operator` and two operators, `op-maker` and `op-checker`. Passwords and the client secret come from the environment (`OPERATOR_MAKER_PASSWORD`, `OPERATOR_CHECKER_PASSWORD`, `PAYMENTS_OPERATOR_CLIENT_SECRET`); the realm file only holds demo defaults. Add `payments-operator` to `OIDC_ALLOWED_CLIENTS`.

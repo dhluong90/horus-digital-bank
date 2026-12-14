@@ -17,10 +17,10 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
 
     private static final String BASE = "/api/v2/payment-orders";
 
-    /** The 422 codes of payments that refuse a proxy or QR order; the order does not exist then. */
+    /** The 422 codes of payments that refuse an order at creation (QR, proxy, kill switch, freeze, block); the order does not exist then. */
     static final java.util.Set<String> PROXY_REFUSALS = java.util.Set.of("QR_AMOUNT_MISMATCH", "QR_REFERENCE_MISMATCH", "QR_EXPIRED",
             "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
-            "PROXY_LOOKUP_NOT_FOUND");
+            "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED");
     static final String REFUSED = "REFUSED";
 
     private final RestClient client;
@@ -92,15 +92,12 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         }
         body.put("uetr", o.uetr());
         body.put("endToEndId", o.endToEndId());
-        if (o.proxyLookupId() == null) {
-            return post(BASE, tenantId, key, body);
-        }
         try {
             return post(BASE, tenantId, key, body);
         } catch (RestClientResponseException e) {
             Problem p = problem(e);
             if (e.getStatusCode().value() == 422 && p != null && p.code() != null && PROXY_REFUSALS.contains(p.code())) {
-                // A refusal of the order itself (the QR or its name check); nothing exists in payments, so the process ends the case REJECTED.
+                // A refusal of the order itself (the QR, its name check, or a kill switch, freeze or block, #305); nothing exists in payments, so the process ends the case REJECTED.
                 return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), p.code(), null, null);
             }
             throw e;
@@ -122,6 +119,16 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     @Override
     public Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage) {
         return post(BASE + "/" + paymentId + ":reject", tenantId, key, Map.of("reasonCode", reasonCode, "reasonMessage", reasonMessage));
+    }
+
+    @Override
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+        return post(BASE + "/" + paymentId + ":hold-for-review", tenantId, key, Map.of("reviewCaseId", reviewCaseId));
+    }
+
+    @Override
+    public Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
+        return post(BASE + "/" + paymentId + ":block", tenantId, key, Map.of("reasonCode", reasonCode, "reviewCaseId", reviewCaseId));
     }
 
     @Override

@@ -7,6 +7,7 @@ import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
+import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningStatus;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -19,7 +20,8 @@ import java.util.Optional;
  * idempotent on the key, and records every call except the reads of the hub wait.
  */
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway,
-        com.horus.bap.paymentprocess.application.port.out.DuplicateLookup {
+        com.horus.bap.paymentprocess.application.port.out.DuplicateLookup,
+        com.horus.bap.paymentprocess.application.port.out.ScreeningPort {
 
     /** What the simulated hub does with a submitted order. */
     enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
@@ -52,6 +54,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        screeningAnswer = ScreeningStatus.CLEAR;
+        screeningDown = false;
+        screened.clear();
         limitChannels.clear();
         hubSubmissions.clear();
         byKey.clear();
@@ -223,6 +228,40 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         V2 o = order(paymentId);
         o.status = "REJECTED";
         o.reasonCode = reasonCode;
+        return view(paymentId, o);
+    }
+
+    /** What the screening answers (#305); clear unless a test says otherwise. Not in {@code calls}, so the exact call lists stay as they are. */
+    volatile ScreeningStatus screeningAnswer = ScreeningStatus.CLEAR;
+    volatile boolean screeningDown;
+    final List<String> screened = new ArrayList<>();
+
+    @Override
+    public ScreeningDecision screen(String tenantId, String idempotencyKey, ScreeningRequest request) {
+        synchronized (this) {
+            screened.add(request.counterpartyName());
+        }
+        if (screeningDown) {
+            throw new IllegalStateException("screening is down");
+        }
+        return new ScreeningDecision(screeningAnswer, "scr-1", null, 0, Instant.now(), null, null);
+    }
+
+    @Override
+    public synchronized OrdersV2Gateway.Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+        calls.add("holdForReview");
+        V2 o = order(paymentId);
+        o.status = "PENDING_REVIEW";
+        return view(paymentId, o);
+    }
+
+    @Override
+    public synchronized OrdersV2Gateway.Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
+        calls.add("blockOrder");
+        orderAmount.remove(paymentId);
+        V2 o = order(paymentId);
+        o.status = "BLOCKED";
+        o.reasonCode = "PAYMENT_BLOCKED";
         return view(paymentId, o);
     }
 

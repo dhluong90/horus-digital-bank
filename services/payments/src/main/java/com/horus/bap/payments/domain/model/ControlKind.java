@@ -4,5 +4,6 @@ package com.horus.bap.payments.domain.model;
 public enum ControlKind {
     KILL_SWITCH,
     OPERATOR_BLOCK,
-    BANK_LIMIT_CAP
+    BANK_LIMIT_CAP,
+    PAYMENT_TYPE_SWITCH
 }
