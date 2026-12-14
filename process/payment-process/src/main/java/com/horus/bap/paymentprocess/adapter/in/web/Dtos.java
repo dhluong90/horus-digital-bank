@@ -72,6 +72,16 @@ final class Dtos {
         }
     }
 
+    /**
+     * Present on a case read only while the payment is held for a call-back (#304, D-105): when the bank will call and when it cancels the
+     * payment if it has not reached the customer. Nothing says why: no score, signal or reason.
+     */
+    record HoldDto(Instant callBackBy, Instant holdExpiresAt) {
+        static HoldDto of(com.horus.bap.paymentprocess.application.port.out.CallBackHoldGateway.Hold h) {
+            return new HoldDto(h.callBackBy(), h.holdExpiresAt());
+        }
+    }
+
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
     record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId) {
         @Override
@@ -116,7 +126,7 @@ final class Dtos {
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                   AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate) {
+                   AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate, HoldDto hold) {
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }
@@ -127,6 +137,11 @@ final class Dtos {
 
         /** A pending case whose order waits for the customer's step-up shows as PENDING_AUTH; a finished case never does. */
         static CaseDto of(PaymentCase c, boolean awaitingConfirmation, AuthenticationDto authentication, DuplicateDto duplicate) {
+            return of(c, awaitingConfirmation, authentication, duplicate, null);
+        }
+
+        static CaseDto of(PaymentCase c, boolean awaitingConfirmation, AuthenticationDto authentication, DuplicateDto duplicate,
+                          HoldDto hold) {
             CreditorAccountView other = CreditorAccountView.of(c);
             String status = awaitingConfirmation && c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                     ? "PENDING_AUTH" : c.status().name();
@@ -134,7 +149,8 @@ final class Dtos {
                     other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
                     c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE,
                     status.equals("PENDING_AUTH") ? authentication : null, "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
-                    c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? duplicate : null);
+                    c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? duplicate : null,
+                    c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? hold : null);
         }
     }
 }

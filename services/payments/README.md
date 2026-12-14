@@ -102,6 +102,15 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
 
 `GET /api/v2/payment-orders/{paymentId}/duplicate` tells the payment process whether the same customer already sent the same payee, amount and type from the same debtor account inside the bank's window. Dedicated scope `svc:payments.duplicate-check`, held by `payment-process-svc` only; a customer token or `payments-bff-svc` gets `403`. The tenant comes from the token and the customer from the stored order; another user's payment is never matched or shown. Only the customer's own earlier order summary is returned (masked payee, amount, createdAt). Orders in `INITIATED`, `VALIDATED` (so two identical payments sent at once cannot both pass), `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED` and `UNKNOWN` count. A PayNow proxy payee is compared by its real value. The window is `payments.duplicate-check.window` (env `PAYMENTS_DUPLICATE_WINDOW`, default `PT10M`, between `PT1S` and `P1D`), mirroring the profile's `duplicateCheck.windowMinutes`; the caller cannot set it.
 
+## Call-back holds (#304, D-105)
+
+A payment the process scores for a call-back is held at `POST /api/v1/callback-holds` (scope `svc:payments.write`, held by `payment-process-svc`). The hold keeps the limit reservation: it is pinned, so the expiry sweep never frees it. Until it ends the payment is neither sent nor released.
+
+- Operators use `GET /api/v1/callback-holds`, `GET /api/v1/callback-holds/{paymentId}`, `POST ...:release` and `POST ...:cancel` (D-101). They need `svc:payments.callback-ops`, held only by the `payments-operator` client; no BFF or service client has it. Release and cancel take an `Idempotency-Key`; cancel needs a reason. The actor is the token subject. A hold that is no longer `HELD`, or is past its time, answers `409 CALLBACK_HOLD_STATE_CONFLICT`. The operator users are seeded by #307.
+- `POST ...:settle` (process) reads the hold and expires it when `holdExpiresAt` has passed, with the actor `system:hold-expiry`. The sweep `CallBackHoldExpiryJob` does the same for holds nobody asks about (`payments.callback-hold.expiry-sweep`, default on; `payments.callback-hold.batch`, default 50).
+- Cancel and expiry cancel the payment and release the reservation in the same transaction. Every hold, release, cancel and expiry is written to `pay_callback_hold_audit` with the actor; the table blocks UPDATE, DELETE and TRUNCATE.
+- The customer-facing state (`HoldState`) carries only the status and the two times; the score and signals are in the operator's `HoldDetail` and are never sent to the process or a customer channel. Event `payments.callback-hold.<status>.v1` carries no score or signal either.
+
 ## Proxy and QR lookup controls
 
 - **Lookup budget.** Every lookup with a `partyId` spends one unit of that party's budget, counted per tenant in PostgreSQL (`pay_proxy_lookup_budget`, one atomic upsert per attempt, committed on its own so a lookup that then fails still counts). A replacement store is a `ProxyLookupBudget` bean.

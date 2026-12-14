@@ -226,6 +226,27 @@
       ]
     },
     {
+      "name": "svc:payments.callback-ops",
+      "protocol": "openid-connect",
+      "description": "Operator scope (#304, D-101). Lists, reads, releases and cancels call-back holds. Held by the payments-operator client only, never by a BFF or customer client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.duplicate-check",
       "protocol": "openid-connect",
       "description": "Service token scope (#303). Reads whether an order repeats an earlier payment of the same customer. Held by payment-process-svc only, never by a BFF client.",
@@ -884,6 +905,35 @@
         "svc:iam.read",
         "svc:iam.write",
         "svc:on-behalf"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "payments-operator",
+      "name": "Operator calls to payments (call-back hold release and cancel, D-101)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "bank-a",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "svc:payments.callback-ops"
       ],
       "optionalClientScopes": []
     },

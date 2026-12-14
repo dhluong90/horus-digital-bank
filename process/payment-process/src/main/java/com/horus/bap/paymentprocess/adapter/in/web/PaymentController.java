@@ -48,9 +48,12 @@ class PaymentController {
     private final StartTokenPolicy startTokens;
     private final DuplicateAnswers duplicates;
     private final NewDeviceProperties newDevice;
+    private final com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds;
 
     PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
-                      NewDeviceProperties newDevice, DuplicateAnswers duplicates) {
+                      NewDeviceProperties newDevice, DuplicateAnswers duplicates,
+                      com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds) {
+        this.holds = holds;
         this.duplicates = duplicates;
         this.newDevice = newDevice;
         this.payments = payments;
@@ -249,6 +252,8 @@ class PaymentController {
                 .orElse(null) : null;
         var duplicate = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING && !awaiting
                 ? duplicates.waiting(caller.tenantId(), paymentId).map(Dtos.DuplicateDto::of).orElse(null) : null;
-        return CaseDto.of(found, awaiting, requirement, duplicate);
+        var hold = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
+                ? holds.find(caller.tenantId(), paymentId).filter(h -> "HELD".equals(h.status())).map(Dtos.HoldDto::of).orElse(null) : null;
+        return CaseDto.of(found, awaiting, requirement, duplicate, hold);
     }
 }

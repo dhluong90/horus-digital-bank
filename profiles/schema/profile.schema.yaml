@@ -99,6 +99,54 @@ properties:
         pattern: '^[0-9]+\.[0-9]{2}$'
         default: '200.00'
         description: Most the customer may pay in total during the period, as an amount with two decimals. Our choice; MAS sets no figure.
+  scam:
+    type: object
+    description: Scam score cut-offs of pay-scam-outcome; the feature itself is features.scamSignals (D-103, #304). Our first cut-offs [ASSUMPTION], tuned on the M2 test set before any bank pilot. tools/apply-profile.sh --emit-env writes the payment-process environment from these values.
+    additionalProperties: false
+    properties:
+      warnScore:
+        type: integer
+        minimum: 0
+        maximum: 100
+        default: 40
+        description: Points (0 to 100) from which the payment is asked to be confirmed again with step-up. Not above holdScore.
+      holdScore:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 70
+        description: Points (0 to 100) from which the payment is held for a call-back.
+  scamHold:
+    type: object
+    description: The call-back hold (D-105, #304). Our choice, not regulated. The customer is shown only the two times, never why.
+    additionalProperties: false
+    properties:
+      callBackHours:
+        type: integer
+        minimum: 1
+        default: 4
+        description: Hours of call time after the hold by which the bank will call; a hold made outside the call hours counts from the next opening.
+      expiryHours:
+        type: integer
+        minimum: 1
+        default: 24
+        description: Hours after the hold at which an unanswered hold cancels the payment and releases the limit reservation. Not below callBackHours.
+      callHoursStart:
+        type: integer
+        minimum: 0
+        maximum: 23
+        default: 8
+        description: Whole hour the call hours open, local time of timezone (8 is 08:00).
+      callHoursEnd:
+        type: integer
+        minimum: 1
+        maximum: 24
+        default: 21
+        description: Whole hour the call hours close (21 is 21:00). After callHoursStart.
+      timezone:
+        type: string
+        default: Asia/Singapore
+        description: IANA zone of the call hours.
   moneyLock:
     type: object
     description: Money Lock settings; the feature itself is features.moneyLock (D-102, D-103).

@@ -69,6 +69,17 @@ class OrderErrors {
         return problems.problem(ProblemException.conflict("BANK_LIMIT_CHANGE_STATE_CONFLICT", e.getMessage()), r);
     }
 
+    @ExceptionHandler(com.horus.bap.payments.application.service.CallBackHoldNotFound.class)
+    ResponseEntity<ProblemBody> callBackHoldNotFound(com.horus.bap.payments.application.service.CallBackHoldNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("CALLBACK_HOLD_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(com.horus.bap.payments.application.service.CallBackHoldStateConflict.class)
+    ResponseEntity<ProblemBody> callBackHoldStateConflict(com.horus.bap.payments.application.service.CallBackHoldStateConflict e,
+                                                          HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("CALLBACK_HOLD_STATE_CONFLICT", e.getMessage()), r);
+    }
+
     @ExceptionHandler(FourEyesViolation.class)
     ResponseEntity<ProblemBody> fourEyes(FourEyesViolation e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("FOUR_EYES_REQUIRED", "Four-eyes approval required", e.getMessage()), r);

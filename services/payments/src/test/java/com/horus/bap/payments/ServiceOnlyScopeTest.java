@@ -59,4 +59,21 @@ class ServiceOnlyScopeTest {
         }
         assertThat(holders).containsExactly("payment-process-svc");
     }
+
+    /** #304 (D-101): release and cancel of a call-back hold are for the operator client only; no BFF, customer or service client may hold the scope. */
+    @Test
+    void onlyTheOperatorClientHoldsTheCallBackOpsScope() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.callback-ops")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payments-operator");
+    }
 }

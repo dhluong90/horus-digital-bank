@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.9.0
+  version: 0.10.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -26,6 +26,8 @@ tags:
   description: Immediate operator payment blocks with lapse expiry, four-eyes approval, and lift.
 - name: bank-limit-caps
   description: Bank-set caps per payment type and channel; a change is proposed by one operator and approved by a second before it applies.
+- name: callback-holds
+  description: A payment held for a bank call-back (D-105, #304). payment-process opens and settles a hold; an operator releases or cancels it by API (D-101).
 - name: limit-counters
   description: Atomic per-type daily limit counters, reservations, and release by key.
 - name: proxy-lookups
@@ -1635,6 +1637,254 @@ paths:
         '403':
           $ref: '#/components/responses/Problem403'
       x-horus-error-codes: []
+  /api/v1/callback-holds:
+    post:
+      operationId: openCallBackHold
+      tags:
+      - callback-holds
+      summary: Hold a payment for a call-back
+      description: 'Called by `payment-process` when the scam score reaches the bank''s hold cut-off. Records the hold, pins the limit reservation so the expiry sweep never frees it, writes the HELD audit row and emits `payments.callback-hold.held.v1`.
+        `callBackBy` is when the bank will call; `holdExpiresAt` is when the payment is cancelled and the reservation released if the customer was not reached (D-105). Both are computed by the caller from the bank profile. Opening a hold for a payment that already has one returns the existing hold.
+        The score and signals are kept for the operator only and are never in an event or a customer-facing answer.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenCallBackHoldRequest'
+      responses:
+        '200':
+          description: A replay with the same key; the stored answer.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHoldState'
+        '201':
+          description: The hold, new or the existing one of this payment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHoldState'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+    get:
+      operationId: listCallBackHolds
+      tags:
+      - callback-holds
+      summary: List call-back holds (operator)
+      description: 'For the operator who makes the call: who, how much, what scored, the two times, oldest first. Needs `payments:callback-ops`, held by no BFF client (D-101). Never returned to a customer channel.
+
+        '
+      security:
+      - oidc:
+        - payments:callback-ops
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CallBackHoldStatus'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Holds of the caller's tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHoldList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/callback-holds/{paymentId}:
+    get:
+      operationId: getCallBackHold
+      tags:
+      - callback-holds
+      summary: Read one call-back hold (operator)
+      description: The hold of one payment with its audit-relevant facts. Needs `payments:callback-ops`.
+      security:
+      - oidc:
+        - payments:callback-ops
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHold'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - CALLBACK_HOLD_NOT_FOUND
+  /api/v1/callback-holds/{paymentId}:settle:
+    post:
+      operationId: settleCallBackHold
+      tags:
+      - callback-holds
+      summary: Read the state of a hold, expiring it when its time has passed
+      description: 'Called by `payment-process` on each beat of the hold wait. A HELD hold past `holdExpiresAt` ends EXPIRED here: the limit reservation is released, the audit row names the system as the actor and `payments.callback-hold.expired.v1` is emitted. Calling it again returns the same state.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The hold as it stands.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHoldState'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - CALLBACK_HOLD_NOT_FOUND
+  /api/v1/callback-holds/{paymentId}:release:
+    post:
+      operationId: releaseCallBackHold
+      tags:
+      - callback-holds
+      summary: Release a held payment (operator)
+      description: 'The operator reached the customer and the payment may go on. The limit reservation stays; payment-process sees RELEASED on its next beat. Audited with the operator''s id; emits `payments.callback-hold.released.v1`. A hold that is no longer HELD, or is past its expiry, answers 409. A replay with the same key returns the stored answer.
+
+        '
+      security:
+      - oidc:
+        - payments:callback-ops
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallBackHoldDecision'
+      responses:
+        '200':
+          description: The released hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHold'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - CALLBACK_HOLD_NOT_FOUND
+      - CALLBACK_HOLD_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/callback-holds/{paymentId}:cancel:
+    post:
+      operationId: cancelCallBackHold
+      tags:
+      - callback-holds
+      summary: Cancel a held payment (operator)
+      description: 'The operator ends the payment: the limit reservation is released in the same transaction, payment-process rejects the order on its next beat and nothing is sent. A reason is required. Audited with the operator''s id; emits `payments.callback-hold.cancelled.v1`. A hold that is no longer HELD answers 409.
+
+        '
+      security:
+      - oidc:
+        - payments:callback-ops
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CallBackHoldDecision'
+      responses:
+        '200':
+          description: The cancelled hold.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallBackHold'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - CALLBACK_HOLD_NOT_FOUND
+      - CALLBACK_HOLD_STATE_CONFLICT
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
   /api/v1/payment-control-audits:
     get:
       operationId: listControlAudits
@@ -2769,6 +3019,7 @@ components:
             payments:read: Read payments and their status
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
+            payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
     MoneyLockId:
@@ -3461,6 +3712,137 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+    CallBackHoldStatus:
+      type: string
+      description: HELD until released, cancelled or expired. A client tolerates a value it does not know.
+      x-extensible-enum:
+      - HELD
+      - RELEASED
+      - CANCELLED
+      - EXPIRED
+    OpenCallBackHoldRequest:
+      type: object
+      required:
+      - paymentId
+      - partyId
+      - amount
+      - score
+      - callBackBy
+      - holdExpiresAt
+      properties:
+        paymentId:
+          type: string
+          pattern: ^pmt_[0-9A-Z]{26}$
+        partyId:
+          type: string
+        reservationId:
+          type: string
+          description: The limit reservation the hold keeps; pinned so the expiry sweep never frees it.
+        amount:
+          $ref: '#/components/schemas/Money'
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        signals:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 64
+        callBackBy:
+          type: string
+          format: date-time
+        holdExpiresAt:
+          type: string
+          format: date-time
+    CallBackHoldState:
+      type: object
+      description: What payment-process needs. No score and no signal.
+      required:
+      - paymentId
+      - status
+      - heldAt
+      - callBackBy
+      - holdExpiresAt
+      properties:
+        paymentId:
+          type: string
+        status:
+          $ref: '#/components/schemas/CallBackHoldStatus'
+        heldAt:
+          type: string
+          format: date-time
+        callBackBy:
+          type: string
+          format: date-time
+        holdExpiresAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+    CallBackHold:
+      type: object
+      description: What an operator sees to make the call. Never returned to a customer channel.
+      required:
+      - paymentId
+      - partyId
+      - amount
+      - score
+      - signals
+      - status
+      - heldAt
+      - callBackBy
+      - holdExpiresAt
+      properties:
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        score:
+          type: integer
+        signals:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/CallBackHoldStatus'
+        heldAt:
+          type: string
+          format: date-time
+        callBackBy:
+          type: string
+          format: date-time
+        holdExpiresAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+          description: The operator's id, or `system:hold-expiry` for an expiry.
+        decisionReason:
+          type: string
+    CallBackHoldList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CallBackHold'
+    CallBackHoldDecision:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: Required to cancel; optional to release.
     BankLimitChange:
       type: object
       required:

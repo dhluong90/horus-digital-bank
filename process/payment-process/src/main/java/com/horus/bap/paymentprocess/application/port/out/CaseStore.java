@@ -24,4 +24,10 @@ public interface CaseStore {
      */
     Money liveTotalSince(String tenantId, String customerId, String currency, Instant since, Collection<String> exemptTypes,
                          String excludePaymentId);
+
+    /**
+     * How many payments the customer started since {@code since}, whatever became of them, without the case {@code excludePaymentId} and
+     * without the {@code exemptTypes}. The velocity signal of the scam rules (#304).
+     */
+    int countSince(String tenantId, String customerId, Instant since, Collection<String> exemptTypes, String excludePaymentId);
 }

@@ -133,13 +133,17 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("posting", Map.of());
         vars.put("notify", Map.of());
         // pay-step-up inputs (#409). Payee newness comes from the customer record (#453), so a payment to a saved payee that was never paid
-        // with step-up is asked for step-up here, as payments (:authorise) will require. The scam hint comes from an anti-scam stage that
-        // is not built yet (source: issue #415) and stays neutral.
+        // with step-up is asked for step-up here, as payments (:authorise) will require. The scam hint comes from the scam stage (#304):
+        // scamDecision.scamHint, NONE until pay-scam-outcome has run.
         vars.put("amount", io.github.dhluong90.bpm.expr.api.Money.ofMinor(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()));
         vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
                 && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
+        vars.put("scamFacts", Map.of());
+        vars.put("scamSignals", Map.of());
+        vars.put("scamDecision", Map.of("scamHint", "NONE"));
+        vars.put("holdState", Map.of());
         // The device the customer pays from (the verified token named it) and the cooling-off result (#302).
         vars.put("deviceId", c.deviceId() == null ? "" : c.deviceId());
         vars.put("coolingFacts", Map.of());
