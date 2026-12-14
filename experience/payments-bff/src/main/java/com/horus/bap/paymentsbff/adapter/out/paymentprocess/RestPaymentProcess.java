@@ -67,7 +67,13 @@ public class RestPaymentProcess implements PaymentProcess {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
-                MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr) {
+                MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
+                AuthenticationDto authentication) {
+    }
+
+    /** What the process says the waiting customer is asked for; the reason is generic and is not passed on. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record AuthenticationDto(String kind) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -140,7 +146,8 @@ public class RestPaymentProcess implements PaymentProcess {
             return Optional.of(new PaymentStatus(c.paymentId(), state(c.status()), typeOf(c), c.debtorAccountId(), c.creditorAccountId(),
                     Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()),
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
-                    c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt()));
+                    c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt(),
+                    PaymentStatus.authKindOf(state(c.status()), c.authentication() == null ? null : c.authentication().kind())));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

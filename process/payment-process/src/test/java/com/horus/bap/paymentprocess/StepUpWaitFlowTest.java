@@ -81,6 +81,7 @@ class StepUpWaitFlowTest {
     @Autowired CaseStore cases;
     @Autowired ProcessEngine engine;
     @Autowired JdbcClient jdbc;
+    @Autowired com.horus.bap.paymentprocess.application.port.out.StepUpRequirements requirements;
 
     private PaymentProcessDrain processes;
 
@@ -195,9 +196,33 @@ class StepUpWaitFlowTest {
         JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse()
                 .getContentAsString());
         assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+        // S$1,000.00 asks for step-up only, with the one generic reason (#301); the answer names no threshold or rule.
+        assertThat(waiting.get("authentication").get("kind").asString()).isEqualTo("STEP_UP");
+        assertThat(waiting.get("authentication").get("reasonCode").asString()).isEqualTo("CONFIRMATION_REQUIRED");
+        assertThat(waiting.get("authentication").size()).isEqualTo(2);
 
         assertThat(sendTokenWhenWaiting(id, "t-state", "sut_valid_faceid")).isEqualTo(202);
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
+    /** #301: Satish pays S$3,000.00 to Lim Mei Ling at DBS. The case asks for signing and shows the amount and masked payee that are signed. */
+    @Test
+    void aPaymentOfS3000AsksForSigningOverTheAmountAndPayeeAndEndsCompletedOnceSigned() throws Exception {
+        String id = startPayment("k-3000-sign", 300_000);
+        await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
+                .until(() -> downstream.calls.contains("requestAuthorisation"));
+
+        JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+        assertThat(waiting.get("authentication").get("kind").asString()).isEqualTo("SIGNING");
+        assertThat(waiting.get("authentication").get("reasonCode").asString()).isEqualTo("CONFIRMATION_REQUIRED");
+        assertThat(waiting.get("instructedAmount").get("amountMinor").asLong()).isEqualTo(300_000);
+        assertThat(waiting.toString()).doesNotContain("Lim Mei Ling", "0123456789");
+
+        assertThat(sendTokenWhenWaiting(id, "t-3000", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.calls).containsOnlyOnce("sign").doesNotContain("expire", "releaseLimit", "rejectOrder");
     }
 
     @Test
@@ -394,5 +419,18 @@ class StepUpWaitFlowTest {
         assertThat(sendTokenWhenWaiting(id, "t-rest-ok", "sut_valid_atrest")).isEqualTo(202);
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(tablesHolding("sut_valid_atrest")).isEmpty();
+    }
+
+    /** Retention (#301): an insert deletes requirement rows older than the retention window and keeps the recent ones. */
+    @Test
+    void aNewRequirementDeletesRowsOlderThanTheRetentionWindow() {
+        var old = java.sql.Timestamp.from(java.time.Instant.now().minus(Duration.ofDays(400)));
+        jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'old', 'SIGNING', 'CONFIRMATION_REQUIRED', :c)")
+                .param("c", old).update();
+        jdbc.sql("INSERT INTO prc_step_up_requirement (tenant_id, payment_id, auth_kind, reason_code, created_at) VALUES ('t-ret', 'recent', 'STEP_UP', 'CONFIRMATION_REQUIRED', now())").update();
+        requirements.record("t-ret", "new", new com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement("SIGNING", "CONFIRMATION_REQUIRED"));
+        assertThat(requirements.find("t-ret", "old")).isEmpty();
+        assertThat(requirements.find("t-ret", "recent")).isPresent();
+        assertThat(requirements.find("t-ret", "new")).isPresent();
     }
 }

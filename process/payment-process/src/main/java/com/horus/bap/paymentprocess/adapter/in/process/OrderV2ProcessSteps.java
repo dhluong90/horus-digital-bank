@@ -185,7 +185,8 @@ public final class OrderV2ProcessSteps {
     public static ServiceAdapter requestAuthorisation(StepUpSteps steps) {
         return new Remote("payments.requestAuthorisation", call -> {
             String paymentId = text(call.inputs(), "paymentId");
-            return AdapterResult.completed(steps.requestAuthorisation(tenantId(call), key(call, "request-auth", paymentId), paymentId));
+            return AdapterResult.completed(steps.requestAuthorisation(tenantId(call), key(call, "request-auth", paymentId), paymentId,
+                    text(call.inputs(), "authKind"), text(call.inputs(), "reasonCode")));
         });
     }
 

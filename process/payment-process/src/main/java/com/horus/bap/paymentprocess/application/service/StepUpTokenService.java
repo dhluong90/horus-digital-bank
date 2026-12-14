@@ -6,6 +6,7 @@ import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableEx
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
 import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator;
 import com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator.CorrelationOutcome;
+import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
 import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
 import java.time.Clock;
 import java.time.Duration;
@@ -28,9 +29,11 @@ public class StepUpTokenService implements StepUpTokens {
     private final StepUpTokenVault vault;
     private final Clock clock;
     private final Duration keep;
+    private final StepUpRequirements requirements;
 
     public StepUpTokenService(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator, String tokenPrefix,
-                              StepUpTokenVault vault, Clock clock, Duration keep) {
+                              StepUpTokenVault vault, Clock clock, Duration keep, StepUpRequirements requirements) {
+        this.requirements = requirements;
         this.vault = vault;
         this.clock = clock;
         this.keep = keep;
@@ -79,6 +82,11 @@ public class StepUpTokenService implements StepUpTokens {
         } catch (RuntimeException e) { // a status read never fails because payments does not answer
             return false;
         }
+    }
+
+    @Override
+    public java.util.Optional<StepUpRequirements.Requirement> requirement(String tenantId, String paymentId) {
+        return requirements.find(tenantId, paymentId);
     }
 
     private static StepUpRefusal notPending() {

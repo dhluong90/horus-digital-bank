@@ -99,10 +99,15 @@ final class Dtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Status(String paymentId, String status, String type, String fromAccountId, String toAccountId, MoneyDto amount,
                   String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                  Instant completedAt) {
+                  Instant completedAt, Authentication authentication) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
-                    s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt());
+                    s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt(),
+                    s.authKind() == null ? null : new Authentication(s.authKind()));
         }
+    }
+
+    /** What a PENDING_AUTH payment asks of the customer (#301). SIGNING shows the amount and payee of this same status; the reason is never sent. */
+    record Authentication(String kind) {
     }
 }

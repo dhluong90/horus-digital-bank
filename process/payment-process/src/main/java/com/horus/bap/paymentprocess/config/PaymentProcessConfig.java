@@ -41,6 +41,7 @@ import com.horus.bap.paymentprocess.application.service.EligibilityService;
 import com.horus.bap.paymentprocess.application.service.NotifyService;
 import com.horus.bap.paymentprocess.application.service.OrderEventCorrelator;
 import com.horus.bap.paymentprocess.application.service.OrderV2StepsService;
+import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
 import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
 import com.horus.bap.paymentprocess.application.service.StepUpStepsService;
 import com.horus.bap.paymentprocess.application.port.in.StepUpSteps;
@@ -207,14 +208,20 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    StepUpSteps stepUpSteps(OrdersV2Gateway orders, StepUpWaitProperties wait, Clock clock, StepUpTokenVault vault) {
-        return new StepUpStepsService(orders, wait::windowFor, clock, wait.maxRefusedSigns(), vault);
+    StepUpSteps stepUpSteps(OrdersV2Gateway orders, StepUpWaitProperties wait, Clock clock, StepUpTokenVault vault,
+                            StepUpRequirements requirements) {
+        return new StepUpStepsService(orders, wait::windowFor, clock, wait.maxRefusedSigns(), vault, requirements);
     }
 
     @Bean
     StepUpTokens stepUpTokens(CaseStore cases, OrdersV2Gateway orders, ProcessMessageCorrelator correlator,
-                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock) {
-        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX);
+                              StepUpWaitProperties stepUp, StepUpTokenVault vault, Clock clock, StepUpRequirements requirements) {
+        return new StepUpTokenService(cases, orders, correlator, stepUp.tokenPrefix(), vault, clock, StepUpWaitProperties.MAX, requirements);
+    }
+
+    @Bean
+    StepUpRequirements stepUpRequirements(JdbcClient jdbc, Clock clock, StepUpWaitProperties stepUp) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcStepUpRequirements(jdbc, clock, stepUp.requirementRetention());
     }
 
     @Bean

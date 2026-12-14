@@ -211,6 +211,8 @@ class PaymentController {
         var found = payments.get(caller.tenantId(), caller.customerId(), paymentId);
         boolean awaiting = found.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                 && stepUps.awaitingConfirmation(caller.tenantId(), paymentId);
-        return CaseDto.of(found, awaiting);
+        var requirement = awaiting ? stepUps.requirement(caller.tenantId(), paymentId).map(r -> new Dtos.AuthenticationDto(r.kind(), r.reasonCode()))
+                .orElse(null) : null;
+        return CaseDto.of(found, awaiting, requirement);
     }
 }

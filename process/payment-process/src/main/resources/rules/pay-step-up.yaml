@@ -1,10 +1,10 @@
 schemaVersion: 1
 ruleSet: pay-step-up
-description: Extra authentication trigger rules by payment type, amount, payee newness, and scam hint (W30)
+description: Decides none, step-up or signing from payment type, amount, payee age and scam hint (W30, #301). Thresholds are values of this rule set, changed through maker-checker per bank. Reasons shown to the customer are generic (An, design review).
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, SG_INTERNAL_OWN, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT; any other value (for example SG_INTERNAL_THIRD_PARTY, SG_BILL, SG_XB_PAYNOW, SG_SWIFT_OUT) takes the catch-all rows" }
   - { name: amount, type: money, description: "Instructed payment amount" }
   - { name: payeeNew, type: boolean, description: "Whether payee has not been paid before" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
@@ -13,63 +13,104 @@ inputs:
 outputs:
   - { name: outcome, type: string }
   - { name: authMethod, type: string }
-  - { name: reasonCode, type: string }
+  - { name: authKind, type: string, description: "NONE, STEP_UP or SIGNING: which sheet the customer sees" }
+  - { name: reasonCode, type: string, description: "Customer-facing and generic: CONFIRMATION_REQUIRED or OK. The row that matched is in the decision log, never in the answer." }
   - { name: reasonMessage, type: string }
 
 rules:
   - id: SU-OWN-TRANSFER-SKIP
-    when: { paymentType: "== 'OWN_TRANSFER'" }
+    when: { paymentType: "in ['OWN_TRANSFER', 'SG_INTERNAL_OWN']" }
     then:
       outcome: "'NOT_REQUIRED'"
       authMethod: "'NONE'"
+      authKind: "'NONE'"
       reasonCode: "'OK'"
-      reasonMessage: "'Own-account transfer does not require step-up authentication.'"
+      reasonMessage: "'No confirmation is needed.'"
+  - id: SU-SIGN-FAST-P2P-BILL
+    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
+    then:
+      outcome: "'SIGNING_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      authKind: "'SIGNING'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
+  - id: SU-SIGN-UNLISTED
+    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
+    then:
+      outcome: "'SIGNING_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      authKind: "'SIGNING'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
+  - id: SU-SIGN-INTERNAL
+    when: { paymentType: "== 'INTERNAL_TRANSFER'", amount: ">= 10000 SGD" }
+    then:
+      outcome: "'SIGNING_REQUIRED'"
+      authMethod: "'PASSKEY'"
+      authKind: "'SIGNING'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-SCAM-HINT
     when: { scamHint: "!= 'NONE'" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
       authMethod: "'PASSKEY'"
-      reasonCode: "'SCAM_HINT'"
-      reasonMessage: "'Step-up authentication required due to risk signal.'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-NEW-PAYEE-FLAG
     when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", payeeNew: "== true" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
       authMethod: "'PASSKEY'"
-      reasonCode: "'NEW_PAYEE'"
-      reasonMessage: "'Step-up authentication required for a new payee.'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-NEW-PAYEE-AGE
     when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
       authMethod: "'PASSKEY'"
-      reasonCode: "'NEW_PAYEE'"
-      reasonMessage: "'Step-up authentication required within 24 hours of adding payee.'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-P2P-FAST-THRESHOLD
     when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: ">= 1000 SGD" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
       authMethod: "'PASSKEY'"
-      reasonCode: "'AMOUNT_THRESHOLD'"
-      reasonMessage: "'Step-up authentication required for transfers of SGD 1,000 or more.'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-BILL-THRESHOLD
     when: { paymentType: "== 'BILL_PAYMENT'", amount: ">= 1000 SGD" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
       authMethod: "'PASSKEY'"
-      reasonCode: "'AMOUNT_THRESHOLD'"
-      reasonMessage: "'Step-up authentication required for bill payments of SGD 1,000 or more.'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-INTERNAL-HIGH-AMOUNT
     when: { paymentType: "== 'INTERNAL_TRANSFER'", amount: ">= 5000 SGD" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
       authMethod: "'PASSKEY'"
-      reasonCode: "'AMOUNT_THRESHOLD'"
-      reasonMessage: "'Step-up authentication required for high-value internal transfers.'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
+  - id: SU-STEP-UP-UNLISTED
+    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
+    then:
+      outcome: "'STEP_UP_REQUIRED'"
+      authKind: "'STEP_UP'"
+      authMethod: "'PASSKEY'"
+      reasonCode: "'CONFIRMATION_REQUIRED'"
+      reasonMessage: "'Please confirm to continue.'"
   - id: SU-DEFAULT-NOT-REQUIRED
     when: {}
     then:
       outcome: "'NOT_REQUIRED'"
       authMethod: "'NONE'"
+      authKind: "'NONE'"
       reasonCode: "'OK'"
-      reasonMessage: "'Step-up authentication is not required.'"
+      reasonMessage: "'No confirmation is needed.'"

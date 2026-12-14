@@ -6,6 +6,8 @@ import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Done;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Outcome;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refused;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refusal;
+import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements;
+import com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement;
 import com.horus.bap.paymentprocess.application.port.out.StepUpTokenVault;
 import java.time.Clock;
 import java.time.Duration;
@@ -16,6 +18,8 @@ import java.util.Map;
 /** Step-up wait of the payment order: request, sign with the customer's token, expire (#409). */
 public class StepUpStepsService implements StepUpSteps {
 
+    /** The one reason the customer ever sees for a confirmation; the rule row that asked stays in the decision log. */
+    public static final String GENERIC_REASON = "CONFIRMATION_REQUIRED";
     public static final String STEP_UP_EXPIRED = "STEP_UP_EXPIRED";
     /** Payments has no state for "too many guesses"; the order is expired, with this reason in the case. */
     public static final String STEP_UP_ATTEMPTS_EXCEEDED = "STEP_UP_ATTEMPTS_EXCEEDED";
@@ -31,9 +35,12 @@ public class StepUpStepsService implements StepUpSteps {
     private final Clock clock;
     private final int maxRefusedSigns;
     private final StepUpTokenVault vault;
+    private final StepUpRequirements requirements;
 
-    public StepUpStepsService(OrdersV2Gateway orders, Windows windows, Clock clock, int maxRefusedSigns, StepUpTokenVault vault) {
+    public StepUpStepsService(OrdersV2Gateway orders, Windows windows, Clock clock, int maxRefusedSigns, StepUpTokenVault vault,
+                              StepUpRequirements requirements) {
         this.vault = vault;
+        this.requirements = requirements;
         this.orders = orders;
         this.windows = windows;
         this.clock = clock;
@@ -41,8 +48,12 @@ public class StepUpStepsService implements StepUpSteps {
     }
 
     @Override
-    public Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId) {
+    public Map<String, Object> requestAuthorisation(String tenantId, String key, String paymentId, String authKind, String reasonCode) {
         Outcome outcome = orders.requestAuthorisation(tenantId, key, paymentId);
+        if (outcome instanceof Done) {
+            String kind = Requirement.SIGNING.equals(authKind) ? Requirement.SIGNING : Requirement.STEP_UP;
+            requirements.record(tenantId, paymentId, new Requirement(kind, reasonCode == null || reasonCode.isBlank() ? GENERIC_REASON : reasonCode));
+        }
         Map<String, Object> out = result(outcome, "REQUESTED");
         out.put("waitingSince", clock.instant().toString());
         out.put("validUntil", outcome instanceof Done d && d.order().validUntil() != null ? d.order().validUntil().toString() : "");

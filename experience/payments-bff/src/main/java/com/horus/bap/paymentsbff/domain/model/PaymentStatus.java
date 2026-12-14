@@ -9,7 +9,29 @@ import java.time.Instant;
  */
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                            Instant completedAt) {
+                            Instant completedAt, String authKind) {
+
+    public static final String STEP_UP = "STEP_UP";
+    public static final String SIGNING = "SIGNING";
+
+    /** A status that carries no confirmation request. */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, null);
+    }
+
+    /**
+     * The sheet to show while PENDING_AUTH: SIGNING when the process said so, STEP_UP for anything else it names (so a kind added
+     * later never breaks the app), nothing when the payment is not waiting for the customer.
+     */
+    public static String authKindOf(State status, String processKind) {
+        if (status != State.PENDING_AUTH || processKind == null) {
+            return null;
+        }
+        return SIGNING.equals(processKind) ? SIGNING : STEP_UP;
+    }
 
     /** How the daily limit stood when a payment was declined: set only for REJECTED with LIMIT_EXCEEDED. */
     public record LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt) {
