@@ -29,4 +29,10 @@ public interface LimitStore {
         String tenantId, String partyId, String limitType, LocalDate businessDate, String currency, Instant now);
 
     void updateReservation(LimitReservation reservation);
+
+    /** Unpinned RESERVED reservations of every tenant whose expiry has passed by the database clock, oldest first. */
+    List<LimitReservation> findDueForSweep(int limit);
+
+    /** The reservation under a row lock, only while it is still unpinned, RESERVED and past its expiry by the database clock. */
+    Optional<LimitReservation> findDueForUpdate(String tenantId, String reservationId);
 }

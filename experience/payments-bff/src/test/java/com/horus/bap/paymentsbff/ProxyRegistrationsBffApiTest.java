@@ -98,6 +98,36 @@ class ProxyRegistrationsBffApiTest {
     }
 
     @Test
+    void refusedRegistrationAttemptsCountAgainstTheLimit() throws Exception {
+        when(payments.register(eq("bank-a"), eq("C-3009"), any(), any(), any(), any(), any()))
+                .thenThrow(new PaymentProcess.Refused(422, "STEP_UP_INVALID", "x"));
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/v1/payments/proxy-registrations").with(customer("C-3009")).header("Idempotency-Key", "k-x" + i)
+                    .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isUnprocessableContent());
+        }
+        mvc.perform(post("/v1/payments/proxy-registrations").with(customer("C-3009")).header("Idempotency-Key", "k-x5")
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("STEP_UP_RATE_LIMITED"));
+    }
+
+    @Test
+    void replaysOfTheSameRegistrationKeyDoNotSpendTheBudget() throws Exception {
+        when(payments.register(eq("bank-a"), eq("C-3010"), any(), any(), any(), any(), any())).thenReturn(new Registered(SATISH, true));
+        for (int i = 0; i < 10; i++) {
+            mvc.perform(post("/v1/payments/proxy-registrations").with(customer("C-3010")).header("Idempotency-Key", "k-same")
+                    .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isOk());
+        }
+        when(payments.register(eq("bank-a"), eq("C-3010"), any(), any(), any(), any(), any())).thenReturn(new Registered(SATISH, false));
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/v1/payments/proxy-registrations").with(customer("C-3010")).header("Idempotency-Key", "k-f" + i)
+                    .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isCreated());
+        }
+        mvc.perform(post("/v1/payments/proxy-registrations").with(customer("C-3010")).header("Idempotency-Key", "k-f5")
+                        .contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
     void tokenSubmissionsAreLimitedPerCustomerAndAnUnreachablePaymentsServiceIs503() throws Exception {
         when(payments.register(eq("bank-a"), eq("C-3001"), any(), any(), any(), any(), any())).thenReturn(new Registered(SATISH, false));
         for (int i = 0; i < 5; i++) {

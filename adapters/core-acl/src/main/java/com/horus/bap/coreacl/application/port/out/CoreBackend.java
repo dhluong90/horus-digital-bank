@@ -3,6 +3,9 @@ package com.horus.bap.coreacl.application.port.out;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
+import com.horus.bap.coreacl.domain.model.Lien;
+import com.horus.bap.coreacl.domain.model.PlaceLien;
+import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +26,43 @@ public interface CoreBackend {
     List<Hold> findHolds(String tenantId, String reference, int limit);
 
     ReleaseOutcome release(String tenantId, String holdId);
+
+    LienPlaceOutcome placeLien(String tenantId, String key, PlaceLien request);
+
+    /** Liens of the tenant, newest first; a null filter matches all. */
+    List<Lien> findLiens(String tenantId, String accountId, String reference, int limit);
+
+    LienReleaseOutcome releaseLien(String tenantId, String lienId, ReleaseRestriction satisfied);
+
+    sealed interface LienPlaceOutcome {
+    }
+
+    record LienPlaced(Lien lien) implements LienPlaceOutcome {
+    }
+
+    /** CORE_INSUFFICIENT_FUNDS, CORE_ACCOUNT_RESTRICTED or CORE_CURRENCY_MISMATCH. */
+    record LienRefused(String code, String detail) implements LienPlaceOutcome {
+    }
+
+    record LienAccountUnknown() implements LienPlaceOutcome {
+    }
+
+    sealed interface LienReleaseOutcome {
+    }
+
+    record LienReleased(Lien lien, boolean alreadyReleased) implements LienReleaseOutcome {
+    }
+
+    /** The release did not name the restriction the lien carries. */
+    record RestrictionNotMet(Lien lien) implements LienReleaseOutcome {
+    }
+
+    /** The lien has expired and cannot be released. */
+    record LienNotReleasable(Lien lien) implements LienReleaseOutcome {
+    }
+
+    record LienUnknown() implements LienReleaseOutcome {
+    }
 
     sealed interface PlaceOutcome {
     }

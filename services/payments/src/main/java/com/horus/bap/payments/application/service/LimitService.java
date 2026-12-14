@@ -167,6 +167,35 @@ public class LimitService implements LimitUseCase, OrderLimits {
         return new ReleaseResult(next.reservationKey(), next.reservationId(), next.status().name(), updated.reserved());
     }
 
+    /**
+     * Expires one reservation that is past its expiry by the database clock and not pinned, and gives its amount back to the
+     * counter. Locks the counter first and the reservation second, like {@link #reserve}. Run it inside a transaction.
+     *
+     * @return true when this call expired it; false when it was already settled, pinned, released or not yet due
+     */
+    public boolean expireDue(String tenantId, String reservationId, String correlationId) {
+        Instant now = clock.instant();
+        LimitReservation seen = store.findReservation(tenantId, reservationId).orElse(null);
+        if (seen == null) {
+            return false;
+        }
+        String currency = seen.amount().currency().getCurrencyCode();
+        store.ensureCounter(tenantId, seen.partyId(), seen.limitType(), seen.businessDate(), currency, now);
+        LimitCounter counter = store.findCounterForUpdate(tenantId, seen.partyId(), seen.limitType(), seen.businessDate(), currency)
+            .orElseThrow();
+        LimitReservation due = store.findDueForUpdate(tenantId, reservationId).orElse(null);
+        if (due == null) {
+            return false;
+        }
+        LimitReservation marked = due.expire(now);
+        LimitCounter updated = counter.subtract(due.amount(), now);
+        store.updateReservation(marked);
+        store.updateCounter(updated);
+        events.limitChanged("payments.limit.expired.v1", marked.tenantId(), marked.reservationId(), correlationId,
+            eventPayload(marked, updated.reserved()));
+        return true;
+    }
+
     // ---- the order's outcome ends the reservation (B1 of #282), in the transaction of the order's state change ---------
 
     @Override

@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -35,6 +35,8 @@ channels:
         $ref: '#/components/messages/LimitChanged'
       ProxyRegistrationChanged:
         $ref: '#/components/messages/ProxyRegistrationChanged'
+      MoneyLockChanged:
+        $ref: '#/components/messages/MoneyLockChanged'
       OrderValidated:
         $ref: '#/components/messages/OrderValidated'
       OrderSigned:
@@ -189,6 +191,13 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeProxyRegistrationChanged'
+    MoneyLockChanged:
+      name: payments.money-lock.changed.v1
+      title: A customer's Money Lock changed
+      summary: Published on every state change of a Money Lock (payments.money-lock.locked.v1, .unlock-requested.v1, .unlock-cancelled.v1, .released.v1); the same transaction writes the append-only audit row. Consumed by the notification flow, which alerts the customer when an unlock is requested and when it completes (D-102)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMoneyLockChanged'
     OrderValidated:
       name: payments.order.validated.v1
       title: Eligibility and validation passed
@@ -1283,6 +1292,95 @@ components:
           enum:
           - ACTIVE
           - REMOVED
+    MoneyLockEvent:
+      type: object
+      required:
+      - lockId
+      - partyId
+      - accountId
+      - amount
+      - status
+      properties:
+        lockId:
+          type: string
+        partyId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          type: object
+          required:
+          - currency
+          - amountMinor
+          properties:
+            currency:
+              type: string
+            amountMinor:
+              type: integer
+              format: int64
+        status:
+          type: string
+          enum:
+          - LOCKED
+          - UNLOCKING
+          - RELEASED
+        unlockAt:
+          type: string
+          format: date-time
+          description: Set on unlock-requested; the time the funds are freed.
+        authorisationRef:
+          type: string
+          description: The iam challenge id of the step-up that approved the unlock; on unlock-requested and released.
+        releasedBy:
+          type: string
+          enum:
+          - WAIT_ELAPSED
+          - CORE
+          description: On released, who freed the lien; CORE is a release inside the bank's core, reconciled here.
+    EnvelopeMoneyLockChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.money-lock.locked.v1
+          - payments.money-lock.unlock-requested.v1
+          - payments.money-lock.unlock-cancelled.v1
+          - payments.money-lock.released.v1
+        subject:
+          type: string
+          description: The lockId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MoneyLockEvent'
     EnvelopeProxyRegistrationChanged:
       type: object
       required:

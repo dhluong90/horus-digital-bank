@@ -8,7 +8,12 @@ import com.horus.bap.coreacl.application.port.in.CoreUseCase;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase.HoldAnswer;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
 import com.horus.bap.coreacl.domain.model.Hold;
+import com.horus.bap.coreacl.application.port.in.CoreUseCase.LienAnswer;
+import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
+import com.horus.bap.coreacl.domain.model.PlaceLien;
+import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -31,8 +36,10 @@ class CoreController {
     private static final Pattern CURRENCY = Pattern.compile("^[A-Z]{3}$");
 
     private final CoreUseCase core;
+    private final Clock clock;
 
-    CoreController(CoreUseCase core) {
+    CoreController(CoreUseCase core, Clock clock) {
+        this.clock = clock;
         this.core = core;
     }
 
@@ -44,11 +51,12 @@ class CoreController {
 
     record CoreAccountDto(String accountId, String customerId, String productCode, String currency, String status,
                           List<String> restrictions, MoneyDto balance, MoneyDto availableBalance, LocalDate businessDate,
-                          String holderName) {
+                          String holderName, List<CoreLienDto> liens) {
         static CoreAccountDto of(CoreAccount a) {
             return new CoreAccountDto(a.accountId(), a.customerId(), a.productCode(), a.currency(), a.status(), a.restrictions(),
                     MoneyDto.of(a.balance()),
-                    MoneyDto.of(a.availableBalance()), a.businessDate(), a.holderName());
+                    MoneyDto.of(a.availableBalance()), a.businessDate(), a.holderName(),
+                    a.liens().stream().map(CoreLienDto::of).toList());
         }
     }
 
@@ -61,6 +69,25 @@ class CoreController {
             return new CoreHoldDto(h.holdId(), h.accountId(), MoneyDto.of(h.amount()), h.reference(), h.requestKey(),
                     h.status().name(), h.placedAt(), h.expiresAt(), h.releasedAt());
         }
+    }
+
+    record CoreLienRequestDto(String accountId, MoneyDto amount, String reference, String reason, String releaseRestriction,
+                              Instant expiresAt) {
+    }
+
+    record CoreLienReleaseDto(String satisfiedRestriction) {
+    }
+
+    record CoreLienDto(String lienId, String accountId, MoneyDto amount, String reference, String reason,
+                       String releaseRestriction, String requestKey, String status, Instant placedAt, Instant expiresAt,
+                       Instant releasedAt) {
+        static CoreLienDto of(Lien l) {
+            return new CoreLienDto(l.lienId(), l.accountId(), MoneyDto.of(l.amount()), l.reference(), l.reason(),
+                    l.releaseRestriction().name(), l.requestKey(), l.status().name(), l.placedAt(), l.expiresAt(), l.releasedAt());
+        }
+    }
+
+    record CoreLienListDto(List<CoreLienDto> data) {
     }
 
     record CoreHoldListDto(List<CoreHoldDto> data) {
@@ -117,5 +144,77 @@ class CoreController {
     ResponseEntity<CoreHoldDto> release(@PathVariable String holdId, @RequestHeader("Idempotency-Key") String key) {
         HoldAnswer answer = core.release(Caller.current().tenantId(), key, holdId);
         return ResponseEntity.ok().header("Idempotency-Replayed", String.valueOf(answer.replayed())).body(CoreHoldDto.of(answer.hold()));
+    }
+
+    private static final Pattern REASON = Pattern.compile("^[A-Z][A-Z0-9_]{0,31}$");
+
+    @PostMapping("/core/v1/liens")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.write')")
+    ResponseEntity<CoreLienDto> placeLien(@RequestHeader("Idempotency-Key") String key, @RequestBody CoreLienRequestDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (body == null || body.accountId() == null || body.accountId().isBlank() || body.accountId().length() > 34) {
+            v.add(new ProblemBody.Violation("accountId", "INVALID", "is required, at most 34 characters"));
+        }
+        if (body == null || body.amount() == null || body.amount().currency() == null || !CURRENCY.matcher(body.amount().currency()).matches()
+                || body.amount().amountMinor() == null || body.amount().amountMinor() <= 0) {
+            v.add(new ProblemBody.Violation("amount", "INVALID", "currency is ISO 4217 and amountMinor is greater than zero"));
+        }
+        if (body == null || body.reference() == null || body.reference().isBlank() || body.reference().length() > 64) {
+            v.add(new ProblemBody.Violation("reference", "INVALID", "is required, at most 64 characters"));
+        }
+        if (body == null || body.reason() == null || !REASON.matcher(body.reason()).matches()) {
+            v.add(new ProblemBody.Violation("reason", "INVALID", "is required, upper case code of at most 32 characters"));
+        }
+        ReleaseRestriction restriction = null;
+        try {
+            restriction = body == null || body.releaseRestriction() == null ? null : ReleaseRestriction.valueOf(body.releaseRestriction());
+        } catch (IllegalArgumentException e) {
+            // reported below
+        }
+        if (restriction == null) {
+            v.add(new ProblemBody.Violation("releaseRestriction", "INVALID", "must be STEP_UP, BRANCH or CORE_OPERATOR"));
+        }
+        if (body != null && body.expiresAt() != null && !body.expiresAt().isAfter(clock.instant())) {
+            v.add(new ProblemBody.Violation("expiresAt", "INVALID", "must be in the future"));
+        }
+        if (key.length() > 128) {
+            v.add(new ProblemBody.Violation("Idempotency-Key", "INVALID", "at most 128 characters"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(422, "VALIDATION_FAILED", "Validation failed", "The request does not match the contract.", v);
+        }
+        PlaceLien request = new PlaceLien(body.accountId(), Money.ofMinor(body.amount().currency(), body.amount().amountMinor()),
+                body.reference(), body.reason(), restriction, body.expiresAt());
+        LienAnswer answer = core.placeLien(Caller.current().tenantId(), Caller.current().subject(), key, request);
+        return ResponseEntity.status(answer.status())
+                .header("Idempotency-Replayed", String.valueOf(answer.replayed()))
+                .body(CoreLienDto.of(answer.lien()));
+    }
+
+    @GetMapping("/core/v1/liens")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
+    CoreLienListDto findLiens(@RequestParam(required = false) String accountId, @RequestParam(required = false) String reference,
+                              @RequestParam(defaultValue = "20") int limit) {
+        if ((accountId == null && reference == null) || (accountId != null && (accountId.isBlank() || accountId.length() > 34))
+                || (reference != null && (reference.isBlank() || reference.length() > 64)) || limit < 1 || limit > 50) {
+            throw new ProblemException(422, "VALIDATION_FAILED", "Validation failed",
+                    "Give accountId or reference (or both); limit is 1 to 50.");
+        }
+        return new CoreLienListDto(core.findLiens(Caller.current().tenantId(), accountId, reference, limit).stream()
+                .map(CoreLienDto::of).toList());
+    }
+
+    @PostMapping("/core/v1/liens/{lienId}:release")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.write')")
+    ResponseEntity<CoreLienDto> releaseLien(@PathVariable String lienId, @RequestHeader("Idempotency-Key") String key,
+                                            @RequestBody CoreLienReleaseDto body) {
+        ReleaseRestriction satisfied;
+        try {
+            satisfied = ReleaseRestriction.valueOf(body.satisfiedRestriction());
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw ProblemException.validation("satisfiedRestriction", "must be STEP_UP, BRANCH or CORE_OPERATOR");
+        }
+        LienAnswer answer = core.releaseLien(Caller.current().tenantId(), Caller.current().subject(), key, lienId, satisfied);
+        return ResponseEntity.ok().header("Idempotency-Replayed", String.valueOf(answer.replayed())).body(CoreLienDto.of(answer.lien()));
     }
 }
