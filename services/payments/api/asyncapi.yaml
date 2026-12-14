@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -37,6 +37,8 @@ channels:
         $ref: '#/components/messages/ProxyRegistrationChanged'
       MoneyLockChanged:
         $ref: '#/components/messages/MoneyLockChanged'
+      CustomerLimitChanged:
+        $ref: '#/components/messages/CustomerLimitChanged'
       OrderValidated:
         $ref: '#/components/messages/OrderValidated'
       OrderSigned:
@@ -198,6 +200,13 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeMoneyLockChanged'
+    CustomerLimitChanged:
+      name: payments.customer-limit.changed.v1
+      title: A customer changed their own daily limit
+      summary: Published on every change of a customer's own limit (payments.customer-limit.lowered.v1, .raise-requested.v1, .raise-applied.v1, .raise-cancelled.v1); the same transaction writes the append-only audit row. Consumed by the notification flow, which alerts the customer to every change (D-104, #300)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeCustomerLimitChanged'
     OrderValidated:
       name: payments.order.validated.v1
       title: Eligibility and validation passed
@@ -1344,6 +1353,88 @@ components:
           - WAIT_ELAPSED
           - CORE
           description: On released, who freed the lien; CORE is a release inside the bank's core, reconciled here.
+    CustomerLimitEvent:
+      type: object
+      description: >-
+        `limit` is the new limit; on raise-requested the limit asked for, on raise-cancelled the raise that was dropped. `previousLimit` is
+        the limit in force before the change; on raise-requested and raise-cancelled it is the limit that stays.
+      required:
+      - partyId
+      - limitType
+      - limit
+      properties:
+        partyId:
+          type: string
+        limitType:
+          type: string
+          description: The payment type, the limitType of the limit rule set.
+        limit:
+          $ref: '#/components/schemas/CustomerLimitMoney'
+        previousLimit:
+          $ref: '#/components/schemas/CustomerLimitMoney'
+        effectiveAt:
+          type: string
+          format: date-time
+          description: On raise-requested, when the higher limit starts to count.
+        authorisationRef:
+          type: string
+          description: The iam challenge id of the step-up that approved the raise; on raise-requested.
+    CustomerLimitMoney:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+        amountMinor:
+          type: integer
+          format: int64
+    EnvelopeCustomerLimitChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.customer-limit.lowered.v1
+          - payments.customer-limit.raise-requested.v1
+          - payments.customer-limit.raise-applied.v1
+          - payments.customer-limit.raise-cancelled.v1
+          description: Consumers must tolerate values added later.
+        subject:
+          type: string
+          description: The partyId and limitType, partyId:limitType
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/CustomerLimitEvent'
     EnvelopeMoneyLockChanged:
       type: object
       required:

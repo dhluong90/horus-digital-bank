@@ -86,4 +86,16 @@ class UpstreamErrorsTest {
         assertThat(e.code()).isEqualTo("ACCOUNT_NAME_UNAVAILABLE");
         assertThat(e.getMessage()).doesNotContain("CLOSED").doesNotContain("100-300009-0");
     }
+
+    @Test
+    void theLimitCodesKeepTheirStatusAndGetFixedWordingWithNoBankFigure() {
+        String[][] cases = {{"LIMIT_ABOVE_BANK_MAXIMUM", "422"}, {"LIMIT_TYPE_UNKNOWN", "404"}, {"LIMIT_CHANGED", "409"},
+            {"LIMIT_NO_RAISE_WAITING", "409"}, {"STEP_UP_REQUIRED", "422"}};
+        for (String[] c : cases) {
+            var e = (Refused) UpstreamErrors.of(upstream(Integer.parseInt(c[1]), c[0], "The most you can set is SGD 3,000.00", new HttpHeaders()), json);
+            assertThat(e.code()).isEqualTo(c[0]);
+            assertThat(e.status()).isEqualTo(Integer.parseInt(c[1]));
+            assertThat(e.getMessage()).doesNotContain("3,000");
+        }
+    }
 }
