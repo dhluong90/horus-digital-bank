@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.5.0
+  version: 0.6.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -23,6 +23,8 @@ tags:
   description: Check who a proxy or QR belongs to, and list the banks.
 - name: proxy-registrations
   description: Receive with PayNow. The customer links their own mobile number or NRIC to one of their accounts, and removes it.
+- name: limits
+  description: My limits. The customer sets their own daily limit per payment type below the bank's maximum, and raises it with a step-up and a wait.
 - name: money-locks
   description: Money Lock. The customer locks part of their own money, asks to unlock it with a step-up and keeps it locked.
 - name: payees
@@ -464,6 +466,153 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PROXY_REGISTRATION_NOT_FOUND
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/limits:
+    get:
+      operationId: listCustomerLimits
+      tags:
+      - limits
+      summary: My daily limits and what I have used today
+      description: 'Screens 04 and 10. One entry per payment type: `limit` is my limit in force (absent until I set one), `bankMaximum` the most I
+        can set, `used` what I have spent or reserved today, and `pendingLimit` with `pendingEffectiveAt` a higher limit that is waiting and does
+        not count yet. Every figure and instant is payments'' own; the app never adds or compares. With the feature off for the bank the answer is
+        `404 FEATURE_NOT_ENABLED`.
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLimitList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - SERVICE_UNAVAILABLE
+  /v1/payments/limits/{limitType}:set:
+    post:
+      operationId: setCustomerLimit
+      tags:
+      - limits
+      summary: Set my daily limit for one payment type
+      description: 'Screens 05 to 09. A limit at or below the one in force applies at once and needs no step-up. A higher one is a raise: start a
+        step-up with `POST /v1/payments/step-ups` (action `CUSTOMER_LIMIT_RAISE`, binding `limitType`, `currency` and `amountMinor` of the
+        requested limit), verify it, and send the one-time `stepUpToken` here. Without one the answer is `422 STEP_UP_REQUIRED` and nothing
+        changes. A confirmed raise comes back as `pendingLimit` and `pendingEffectiveAt`; until then payments are checked against the lower
+        limit. More than the bank maximum answers `422 LIMIT_ABOVE_BANK_MAXIMUM`. A payment is always checked against the lowest of my limit and
+        the bank''s caps. Token submissions share the per-customer limit of payment signing (`429 STEP_UP_RATE_LIMITED`). The customer is the
+        signed-in one; no body field names one. Repeat with the same `Idempotency-Key` to get the original answer.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CustomerLimitType'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetCustomerLimitRequest'
+      responses:
+        '200':
+          description: The limit after the change; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLimit'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - FEATURE_NOT_ENABLED
+      - LIMIT_TYPE_UNKNOWN
+      - LIMIT_ABOVE_BANK_MAXIMUM
+      - LIMIT_CHANGED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_RATE_LIMITED
+      - STEP_UP_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/limits/{limitType}:cancel-raise:
+    post:
+      operationId: cancelCustomerLimitRaise
+      tags:
+      - limits
+      summary: Keep my lower limit
+      description: 'Screens 09 and 10. Drops a higher limit that is still waiting; the lower limit stays and no step-up is needed. With none
+        waiting the answer is `409 LIMIT_NO_RAISE_WAITING`. Repeat with the same `Idempotency-Key` to get the original answer.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CustomerLimitType'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The limit without the raise; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLimit'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - LIMIT_TYPE_UNKNOWN
+      - LIMIT_NO_RAISE_WAITING
+      - LIMIT_CHANGED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
   /v1/payments/money-locks:
@@ -1470,6 +1619,14 @@ components:
             payments:read: Read payments and their status
             payments:write: Create payments and drive their order and ledger steps
   parameters:
+    CustomerLimitType:
+      name: limitType
+      in: path
+      required: true
+      description: The payment type of the limit, as listed by `GET /v1/payments/limits`, for example SG_P2P.
+      schema:
+        type: string
+        pattern: ^[A-Z][A-Z0-9_]{1,39}$
     PaymentId:
       name: paymentId
       in: path
@@ -2176,6 +2333,66 @@ components:
           description: The customer's own open account.
         amount:
           $ref: '#/components/schemas/Money'
+    SetCustomerLimitRequest:
+      type: object
+      required:
+      - limit
+      properties:
+        limit:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The one-time token from `POST /v1/payments/step-ups/{challengeId}/verify`; needed only to raise the limit.
+    CustomerLimit:
+      type: object
+      required:
+      - limitType
+      - currency
+      properties:
+        limitType:
+          type: string
+          example: SG_P2P
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        bankMaximum:
+          $ref: '#/components/schemas/Money'
+        limit:
+          $ref: '#/components/schemas/Money'
+        used:
+          $ref: '#/components/schemas/Money'
+        pendingLimit:
+          $ref: '#/components/schemas/Money'
+        pendingRequestedAt:
+          type: string
+          format: date-time
+        pendingEffectiveAt:
+          type: string
+          format: date-time
+          description: When the higher limit starts to count; set with `pendingLimit`.
+      example:
+        limitType: SG_P2P
+        currency: SGD
+        bankMaximum:
+          currency: SGD
+          amountMinor: 200000
+        limit:
+          currency: SGD
+          amountMinor: 20000
+        used:
+          currency: SGD
+          amountMinor: 0
+    CustomerLimitList:
+      type: object
+      required:
+      - limits
+      properties:
+        limits:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerLimit'
     MoneyLockUnlockRequest:
       type: object
       required:

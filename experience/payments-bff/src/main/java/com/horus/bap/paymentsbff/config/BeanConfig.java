@@ -141,6 +141,19 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.out.CustomerLimitsGateway customerLimitsGateway(ProcessProperties props, ObjectMapper json,
+                                                                                                ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestCustomerLimitsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.CustomerLimitsUseCase customerLimitsUseCase(
+            com.horus.bap.paymentsbff.application.port.out.CustomerLimitsGateway gateway,
+            com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
+        return new com.horus.bap.paymentsbff.application.service.CustomerLimitsService(gateway, limiter);
+    }
+
+    @Bean
     PaymentUpdates paymentUpdates() {
         return new PaymentUpdateHub();
     }

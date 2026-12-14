@@ -37,6 +37,12 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | PT48H | `moneyLock.unlockWaitHours` of the bank profile: the wait between a proved unlock request and the release (D-102; our choice, not a MAS rule) |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_ACTION` | `MONEY_LOCK_UNLOCK` | the iam step-up action an unlock consumes; iam must list it in its `actions` (binding lockId, accountId, currency, amountMinor) |
 | `PAYMENTS_MONEY_LOCK_INITIAL_DELAY`, `_RELEASE_INTERVAL`, `_RELEASE_BATCH`, `_RELEASE_LEASE` | PT30S, PT10S, 20, PT2M | how long after start-up the release job (and the PLACING sweep) first runs, how often it runs, how many locks one run claims, and how long a replica owns a claimed lock |
+| `PAYMENTS_CUSTOMER_LIMITS_ENABLED` | false | `features.customerLimits` of the bank profile (#300). Off answers `404 FEATURE_NOT_ENABLED` on the customer-limit routes and runs no apply job; limits already set stay in force for payments |
+| `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAST,BILL_PAYMENT` | the `limitType` values of the `pay-limits` rule set a customer can set a limit for; any other type is `404 LIMIT_TYPE_UNKNOWN` |
+| `PAYMENTS_CUSTOMER_LIMITS_CURRENCY` | `SGD` | currency of customer limits; it must match the currency of the bank caps |
+| `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | PT24H | `customerLimits.raiseWaitHours` of the bank profile: the wait between a confirmed raise and the day it counts (D-104; our choice, not a regulated figure) |
+| `PAYMENTS_CUSTOMER_LIMITS_RAISE_ACTION` | `CUSTOMER_LIMIT_RAISE` | the iam step-up action a raise consumes; iam must list it in its `actions` (binding limitType, currency, amountMinor) |
+| `PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY`, `_APPLY_INTERVAL`, `_APPLY_BATCH` | PT30S, PT1M, 50 | when the apply job first runs, how often, and how many raises one run applies |
 | `PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the sweep that gives the daily limit back for reservations past their expiry that never reached the hub (pinned, in-flight ones are never touched) |
 
 A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
@@ -156,3 +162,16 @@ Every proposal, approval and rejection writes an append-only row in `pay_control
 | `PAYMENTS_OPERATOR_CLIENTS` | `payments-operator` | clients (`azp`) that count as operator sessions (`payments.operator.clients`) |
 
 Keycloak (`deploy/keycloak/horus-bank-realm.json`) seeds the role, the client `payments-operator` and two operators, `op-maker` and `op-checker`. Passwords and the client secret come from the environment (`OPERATOR_MAKER_PASSWORD`, `OPERATOR_CHECKER_PASSWORD`, `PAYMENTS_OPERATOR_CLIENT_SECRET`); the realm file only holds demo defaults. Add `payments-operator` to `OIDC_ALLOWED_CLIENTS`.
+||||||| 14bd8b7
+
+## Customer-set lower limits (#300, D-104, D-108)
+
+A customer sets their own daily limit per payment type. It comes on top of the rule set and the bank's ALL and channel caps and can only lower them: `reserveLimit` takes the lowest of the three, so Satish lowering his PayNow limit (`SG_P2P`) to SGD 200.00 means a SGD 250.00 payment is refused with the limit and what is left.
+
+- `GET /api/v1/customer-limits` lists each offered type with `limit`, `bankMaximum` (the strictest bank cap over every channel), `used` today and a waiting `pendingLimit`.
+- `POST /api/v1/customer-limits/{limitType}:set` applies a value at or below the limit in force at once; above the bank maximum it is `422 LIMIT_ABOVE_BANK_MAXIMUM`. A higher value is a raise: it needs a `stepUpToken` (spent once at iam with `CUSTOMER_LIMIT_RAISE`, never stored) and is held as `pendingLimit` until `pendingEffectiveAt` (the request plus the wait). Until then the lower limit holds; once the wait has elapsed by the database clock the next payment counts the new limit, and the apply job records it (audit `RAISE_APPLIED`).
+- `POST /api/v1/customer-limits/{limitType}:cancel-raise` keeps the lower limit; no step-up.
+- Every change writes `pay_customer_limit_audit` (append-only) and an outbox event `payments.customer-limit.<lowered|raise-requested|raise-applied|raise-cancelled>.v1` in one transaction. The notification flow turns the event into the customer's alert.
+- The customer comes from `X-Customer-Id` (service token with `svc:on-behalf`), never from a body. Every table and query carries the tenant.
+
+Known limits of this slice: where no bank cap exists for a type, payments does not know the rule-set limit, so a first value is accepted as a lowering (the lowest-of rule keeps it harmless). Blocking a raise during the new-device cooling-off (#302, D-104) is a follow-up and is not built here.

@@ -4,6 +4,7 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.LimitUseCase;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.BankLimitStore;
+import com.horus.bap.payments.application.port.out.CustomerLimitStore;
 import com.horus.bap.payments.application.port.out.LimitStore;
 import com.horus.bap.payments.domain.model.BankLimitCap;
 import com.horus.bap.payments.domain.model.LimitCounter;
@@ -28,14 +29,16 @@ public class LimitService implements LimitUseCase, OrderLimits {
 
     private final LimitStore store;
     private final BankLimitStore bankCaps;
+    private final CustomerLimitStore customerLimits;
     private final EventPublisher events;
     private final Clock clock;
     private final ZoneId businessZone;
     private final Supplier<String> ids;
     private final LimitChannels channels;
 
-    public LimitService(LimitStore store, BankLimitStore bankCaps, EventPublisher events, Clock clock, ZoneId businessZone,
-                        Supplier<String> ids, LimitChannels channels) {
+    public LimitService(LimitStore store, BankLimitStore bankCaps, CustomerLimitStore customerLimits, EventPublisher events, Clock clock,
+                        ZoneId businessZone, Supplier<String> ids, LimitChannels channels) {
+        this.customerLimits = customerLimits;
         this.channels = channels;
         this.store = store;
         this.bankCaps = bankCaps;
@@ -77,6 +80,17 @@ public class LimitService implements LimitUseCase, OrderLimits {
             }
             if (cap.dailyLimit().compareTo(dailyLimit) < 0) {
                 dailyLimit = cap.dailyLimit();
+            }
+        }
+        // The customer's own limit (#300) comes on top and can only lower: a raise still waiting does not count.
+        Money customerLimit = customerLimits.find(c.tenantId(), c.partyId(), c.limitType()).map(l -> l.effective()).orElse(null);
+        if (customerLimit != null) {
+            if (!customerLimit.currency().equals(c.amount().currency())) {
+                throw new IllegalArgumentException("the customer limit for " + c.limitType() + " is in " + customerLimit.currency()
+                    + ", not " + c.amount().currency());
+            }
+            if (customerLimit.compareTo(dailyLimit) < 0) {
+                dailyLimit = customerLimit;
             }
         }
         if (!counter.canReserve(c.amount(), dailyLimit)) {

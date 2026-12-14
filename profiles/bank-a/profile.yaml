@@ -21,6 +21,7 @@ features:
   coolingOff: true
   scamSignals: true
   moneyLock: true
+  customerLimits: true
   amlMonitoringFeed: true
   inboundReturns: true
   recalls: true
@@ -64,6 +65,7 @@ newDevice:       # D-103, D-104 (#302): after a device is bound, a new payee and
   coolingOffHours: 12     # regulatory floor (SRF, 12 h after a security token is activated); a bank may set it higher, never lower
   maxTotalSgd: "200.00"   # our choice, MAS sets no figure: most the customer may pay in total during the period
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
+customerLimits: { raiseWaitHours: 24 }   # D-104, #300: a customer lowers their own limit at once; raising it needs a step-up, then this wait
 holds:           # D-080: thin register in payments; no ledger
   pattern: A     # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait
   expiry: { instant: PT24H }
