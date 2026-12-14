@@ -88,22 +88,29 @@ final class Dtos {
         }
     }
 
+    /** What a payment in PENDING_AUTH asks of the customer: STEP_UP, or SIGNING over the amount and payee the case shows (#301). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record AuthenticationDto(String kind, String reasonCode) {
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
-                   LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr) {
+                   LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
+                   AuthenticationDto authentication) {
         static CaseDto of(PaymentCase c) {
-            return of(c, false);
+            return of(c, false, null);
         }
 
         /** A pending case whose order waits for the customer's step-up shows as PENDING_AUTH; a finished case never does. */
-        static CaseDto of(PaymentCase c, boolean awaitingConfirmation) {
+        static CaseDto of(PaymentCase c, boolean awaitingConfirmation, AuthenticationDto authentication) {
             CreditorAccountView other = CreditorAccountView.of(c);
             String status = awaitingConfirmation && c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING
                     ? "PENDING_AUTH" : c.status().name();
             return new CaseDto(c.paymentId(), status, c.paymentType(), c.debtorAccountId(),
                     other == null ? c.creditorAccountId() : null, other, MoneyDto.of(c.amount()), c.remittanceInformation() == null ? null : new Remittance(c.remittanceInformation()),
-                    c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE);
+                    c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE,
+                    status.equals("PENDING_AUTH") ? authentication : null);
         }
     }
 }

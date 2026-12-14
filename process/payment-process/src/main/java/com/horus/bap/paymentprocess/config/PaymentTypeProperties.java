@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -28,6 +29,25 @@ public record PaymentTypeProperties(@NotEmpty Map<String, @Valid PaymentType> pa
      * @param creditor   {@code OWN_ACCOUNT} (an account of the payer here) or {@code OTHER_BANK_ACCOUNT}
      */
     public record PaymentType(@NotBlank String methodKind, @NotNull CreditorKind creditor) {
+    }
+
+    /**
+     * The types {@code pay-step-up} rule SU-OWN-TRANSFER-SKIP lets through without confirmation because they only move money
+     * between the customer's own accounts. The rule skips on the type name, so each must be mapped to {@code OWN_ACCOUNT}.
+     */
+    public static final Set<String> OWN_ACCOUNT_ONLY_TYPES = Set.of("OWN_TRANSFER", "SG_INTERNAL_OWN");
+
+    /** Fails at boot when a type that skips step-up could pay anyone but the customer's own account. */
+    public PaymentTypeProperties {
+        if (paymentTypes != null) {
+            for (String code : OWN_ACCOUNT_ONLY_TYPES) {
+                PaymentType t = paymentTypes.get(code);
+                if (t != null && t.creditor() != CreditorKind.OWN_ACCOUNT) {
+                    throw new IllegalStateException("Payment type " + code + " skips step-up and must map to creditor OWN_ACCOUNT, not "
+                            + t.creditor());
+                }
+            }
+        }
     }
 
     public PaymentTypeCatalog catalog() {

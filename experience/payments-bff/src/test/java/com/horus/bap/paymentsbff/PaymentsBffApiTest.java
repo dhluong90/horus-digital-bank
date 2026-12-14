@@ -110,6 +110,24 @@ class PaymentsBffApiTest {
                 .andExpect(jsonPath("$.status").value("PENDING_AUTH")).andExpect(header().string("Retry-After", "1"));
     }
 
+    /** #301: S$3,000.00 asks for signing; the app gets the kind only, the amount and payee it signs are the status's own, and no reason. */
+    @Test
+    void aPaymentOfS3000WaitingForConfirmationAsksForSigningAndNeverSaysWhy() throws Exception {
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING_AUTH, "SG_FAST_ACCOUNT", E, S,
+                Money.ofMinor("SGD", 300000), null, null, null, null, Instant.parse("2026-12-11T09:12:44Z"), null, PaymentStatus.SIGNING)));
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.authentication.kind").value("SIGNING")).andExpect(jsonPath("$.amount.amountMinor").value(300000))
+                .andExpect(jsonPath("$.authentication.reasonCode").doesNotExist()).andExpect(jsonPath("$.reasonCode").doesNotExist());
+    }
+
+    @Test
+    void aKindTheAppDoesNotKnowReadsAsStepUpAndAFinishedPaymentCarriesNone() {
+        assertThat(PaymentStatus.authKindOf(State.PENDING_AUTH, "SOMETHING_NEW")).isEqualTo(PaymentStatus.STEP_UP);
+        assertThat(PaymentStatus.authKindOf(State.PENDING_AUTH, "SIGNING")).isEqualTo(PaymentStatus.SIGNING);
+        assertThat(PaymentStatus.authKindOf(State.COMPLETED, "SIGNING")).isNull();
+        assertThat(PaymentStatus.authKindOf(State.PENDING_AUTH, null)).isNull();
+    }
+
     @Test
     void aPendingPaymentAsksThePollerToWaitAndARejectedOneCarriesItsReason() throws Exception {
         when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.PENDING, "OWN_TRANSFER", E, S,

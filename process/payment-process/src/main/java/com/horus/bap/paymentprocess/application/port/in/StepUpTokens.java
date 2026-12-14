@@ -21,4 +21,7 @@ public interface StepUpTokens {
      * the case then reads as PENDING and the next read tells.
      */
     boolean awaitingConfirmation(String tenantId, String paymentId);
+
+    /** What the waiting customer is asked for: step-up or signing, with the generic reason code. Empty when nothing was recorded. */
+    java.util.Optional<com.horus.bap.paymentprocess.application.port.out.StepUpRequirements.Requirement> requirement(String tenantId, String paymentId);
 }

@@ -138,6 +138,8 @@
     <bpmn:serviceTask id="request-auth" name="Ask the customer to confirm" horus:mode="remote" horus:handler="payments.requestAuthorisation" horus:resultVariable="stepUp">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="authKind" value="${instance.stepUpRule.authKind}"/>
+        <horus:input name="reasonCode" value="${instance.stepUpRule.reasonCode}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="request-gw" name="Waiting for the customer?" default="request-default-repair"/>
@@ -391,6 +393,9 @@
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="stepup-needed" sourceRef="stepup-gw" targetRef="request-auth">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'STEP_UP_REQUIRED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="stepup-signing" sourceRef="stepup-gw" targetRef="request-auth">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'SIGNING_REQUIRED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="stepup-default-repair" sourceRef="stepup-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-request-gw" sourceRef="request-auth" targetRef="request-gw"/>

@@ -103,14 +103,14 @@ payments:
       OWN_TRANSFER: { service-level: INSTANT }
       INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD" }
       SG_INTERNAL_OWN: { service-level: INSTANT }
-      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT }
+      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD" }
       SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD" }
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_BILL: { service-level: INSTANT }
+      SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD" }
       BILL_PAYMENT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_XB_PAYNOW: { service-level: XB_PAYNOW }
-      SG_SWIFT_OUT: { service-level: SWIFT }
+      SG_XB_PAYNOW: { service-level: XB_PAYNOW, signature-required-from: "3000.00 SGD" }
+      SG_SWIFT_OUT: { service-level: SWIFT, signature-required-from: "3000.00 SGD" }
     # hubSubmission.validUntil of the profile (D-083).
     valid-until:
       INSTANT: ${PAYMENTS_VALID_UNTIL_INSTANT:PT15M}
