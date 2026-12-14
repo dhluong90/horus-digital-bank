@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.in.process;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import io.github.dhluong90.bpm.process.spi.HandlerResult;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
@@ -49,6 +50,46 @@ public final class PaymentProcessSteps {
             out.put("reasonCode", text(call.inputs(), "reasonCode"));
             out.put("reasonMessage", text(call.inputs(), "reasonMessage"));
             return HandlerResult.completed(out);
+        });
+    }
+
+    /**
+     * The facts the {@code pay-cooling-off} rule set reads (#302). A payment with no saved payee is to a new payee: nothing says the
+     * customer has paid it before.
+     */
+    public static ServiceTaskHandler coolingOffFacts(CoolingOffSteps steps) {
+        return new Local("case.coolingOffFacts", call -> {
+            Map<String, Object> in = call.inputs();
+            boolean newPayee = text(in, "payeeId") == null || Boolean.TRUE.equals(in.get("payeeNew"));
+            CoolingOffSteps.Facts f = steps.facts(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"),
+                    text(in, "deviceId"), text(in, "paymentType"), newPayee,
+                    Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("enabled", f.enabled());
+            out.put("deviceAgeHours", f.deviceAgeHours());
+            out.put("coolingOffHours", f.coolingOffHours());
+            out.put("ownAccount", f.ownAccount());
+            out.put("newPayee", f.newPayee());
+            out.put("totalDuring", io.github.dhluong90.bpm.expr.api.Money.ofMinor(f.totalDuring().currency().getCurrencyCode(),
+                    f.totalDuring().minorUnits()));
+            out.put("maxTotal", io.github.dhluong90.bpm.expr.api.Money.ofMinor(f.maxTotal().currency().getCurrencyCode(),
+                    f.maxTotal().minorUnits()));
+            // An absent value reaches the process as an empty string (the engine treats null as missing).
+            out.put("opensAt", f.opensAt() == null ? "" : f.opensAt().toString());
+            return HandlerResult.completed(out);
+        });
+    }
+
+    /** Keeps the end of the cooling-off on the case the rule set refused. */
+    public static ServiceTaskHandler recordOpensAt(CoolingOffSteps steps) {
+        return new Local("case.recordOpensAt", call -> {
+            // The tenant is checked first, whatever the inputs hold.
+            String tenant = serviceTenantId(call);
+            String opensAt = text(call.inputs(), "opensAt");
+            if (opensAt != null) {
+                steps.recordOpensAt(tenant, text(call.inputs(), "paymentId"), java.time.Instant.parse(opensAt));
+            }
+            return HandlerResult.completed(Map.of());
         });
     }
 

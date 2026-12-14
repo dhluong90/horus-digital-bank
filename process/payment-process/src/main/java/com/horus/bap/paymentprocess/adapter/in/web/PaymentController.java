@@ -8,6 +8,7 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.commons.web.TokenValidators;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy;
+import com.horus.bap.paymentprocess.config.NewDeviceProperties;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Facts;
 import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Verified;
 import jakarta.servlet.http.HttpServletRequest;
@@ -44,8 +45,11 @@ class PaymentController {
     private final IdempotentExecutor idempotent;
     private final StepUpTokens stepUps;
     private final StartTokenPolicy startTokens;
+    private final NewDeviceProperties newDevice;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens) {
+    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
+                      NewDeviceProperties newDevice) {
+        this.newDevice = newDevice;
         this.payments = payments;
         this.idempotent = idempotent;
         this.stepUps = stepUps;
@@ -107,7 +111,7 @@ class PaymentController {
                 fingerprint(b, remittance, creditorAccount) + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -140,7 +144,7 @@ class PaymentController {
             return startTokens.verify(new Facts(token.getId(), token.getSubject(), token.getClaimAsString(TokenValidators.AUTHORIZED_PARTY),
                     token.getClaimAsString(Caller.TENANT_CLAIM), token.getClaimAsString(Caller.CUSTOMER_CLAIM), token.getIssuedAt(),
                     token.getExpiresAt(), request.getHeader(ServiceTokenProvider.TENANT_HEADER),
-                    request.getHeader(ServiceTokenProvider.CUSTOMER_HEADER)));
+                    request.getHeader(ServiceTokenProvider.CUSTOMER_HEADER), token.getClaimAsString(newDevice.deviceClaim())));
         } catch (StartTokenPolicy.Refused e) {
             // One generic wording per status; the precise reason is in the audit only.
             throw e.status() == 401 ? new ProblemException(401, e.code(), "Unauthorized", "The token is not valid for this call.")

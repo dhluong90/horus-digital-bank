@@ -140,6 +140,10 @@ public class EngineProcessLauncher implements ProcessLauncher {
                 && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
         vars.put("payeeAgeHours", 100000);
         vars.put("scamHint", "NONE");
+        // The device the customer pays from (the verified token named it) and the cooling-off result (#302).
+        vars.put("deviceId", c.deviceId() == null ? "" : c.deviceId());
+        vars.put("coolingFacts", Map.of());
+        vars.put("coolingOff", Map.of());
         vars.put("auth", Map.of());
         vars.put("stepExpire", Map.of());
         vars.put("stepSign", Map.of());

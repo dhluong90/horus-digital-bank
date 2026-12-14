@@ -46,7 +46,7 @@ j_mock_screening() { (cd libs/adapter-sdk/mock-servers/screening && node --test)
 j_mock_fraud() { (cd libs/adapter-sdk/mock-servers/fraud && node --test); }
 j_compose()   { docker compose -f deploy/compose.yml config -q; }
 j_contracts() { api/check-contracts.sh "$base"; }
-j_profile()   { tools/apply-profile.sh --check profiles/bank-a/profile.yaml; }
+j_profile()   { tools/apply-profile.sh --check profiles/bank-a/profile.yaml && tools/test-apply-profile-env.sh; }
 
 job java           "java mvn curl jq" j_java
 job mock-core      "node"             j_mock_core

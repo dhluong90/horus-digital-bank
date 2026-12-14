@@ -34,4 +34,16 @@ class StatusDtoTest {
         assertThat(s.reasonCode()).isEqualTo("FUNDS_LOCKED");
         assertThat(s.reasonMessage()).startsWith("This payment needs money you have locked.").doesNotContain("LIN-1");
     }
+
+    /** #302: the refusal keeps its code and fixed words, and carries the one time payments open again; no other refusal carries it. */
+    @Test
+    void CO_302_aCoolingOffRefusalCarriesWhenPaymentsOpenAgain() {
+        Instant opens = Instant.parse("2026-12-13T00:42:00Z");
+        Dtos.Status s = Dtos.Status.of(new PaymentStatus("pmt_1", PaymentStatus.State.REJECTED, "SG_FAST_ACCOUNT", "a", "b",
+                Money.ofMinor("SGD", 50_000), null, "COOLING_OFF_ACTIVE", "any upstream text", null, Instant.now(), null, null, opens));
+        assertThat(s.reasonCode()).isEqualTo("COOLING_OFF_ACTIVE");
+        assertThat(s.reasonMessage()).startsWith("Nothing was sent.").doesNotContain("upstream");
+        assertThat(s.opensAt()).isEqualTo(opens);
+        assertThat(of("LIMIT_EXCEEDED", "x").opensAt()).isNull();
+    }
 }

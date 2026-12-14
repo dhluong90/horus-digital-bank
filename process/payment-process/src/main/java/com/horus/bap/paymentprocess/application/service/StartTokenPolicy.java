@@ -14,10 +14,19 @@ public class StartTokenPolicy {
 
     /** What the token and the request say. Headers are null when absent. */
     public record Facts(String jti, String subject, String azp, String tenantId, String customerId, Instant issuedAt, Instant expiresAt,
-                        String tenantHeader, String customerHeader) {
+                        String tenantHeader, String customerHeader, String deviceId) {
+
+        public Facts(String jti, String subject, String azp, String tenantId, String customerId, Instant issuedAt, Instant expiresAt,
+                     String tenantHeader, String customerHeader) {
+            this(jti, subject, azp, tenantId, customerId, issuedAt, expiresAt, tenantHeader, customerHeader, null);
+        }
     }
 
-    public record Verified(String tenantId, String customerId) {
+    public record Verified(String tenantId, String customerId, String deviceId) {
+
+        public Verified(String tenantId, String customerId) {
+            this(tenantId, customerId, null);
+        }
     }
 
     /** A refusal. {@code status} is 401 for a token that cannot be trusted, 403 for a trusted token that may not do this. */
@@ -72,7 +81,7 @@ public class StartTokenPolicy {
         if (!register.consume(f.tenantId(), f.jti(), f.expiresAt().plus(retentionSkew))) {
             throw refuse(f, 401, "TOKEN_INVALID", "TOKEN_REPLAYED");
         }
-        return new Verified(f.tenantId(), f.customerId());
+        return new Verified(f.tenantId(), f.customerId(), f.deviceId());
     }
 
     private Refused refuse(Facts f, int status, String code, String reason) {

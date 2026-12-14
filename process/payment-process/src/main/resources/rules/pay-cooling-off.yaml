@@ -1,6 +1,6 @@
 schemaVersion: 1
 ruleSet: pay-cooling-off
-description: Anti-scam cooling-off window and new-payee cap rules by payment type, device age, and payee age (W20)
+description: Anti-scam cooling-off after a new device (#302, D-103, D-104) and the new-payee cap (M1). The period, the total and the payee-new fact are inputs the service reads from the bank profile (newDevice.coolingOffHours, newDevice.maxTotalSgd), so no figure of the new-device rule lives in a row.
 hitPolicy: first
 
 inputs:
@@ -8,6 +8,11 @@ inputs:
   - { name: deviceAgeHours, type: integer, description: "Hours elapsed since current device binding activation" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
   - { name: amount, type: money, description: "Instructed payment amount" }
+  - { name: ownAccount, type: boolean, description: "True when the payment goes to one of the customer's own accounts; exempt from cooling-off" }
+  - { name: coolingOffHours, type: integer, description: "Profile newDevice.coolingOffHours: hours after a device is bound that third-party payments are restricted. Never below the 12 hour SRF floor" }
+  - { name: newPayee, type: boolean, description: "True when the payee is not a saved payee already paid with step-up (a typed account or proxy counts as new)" }
+  - { name: totalDuring, type: money, description: "What the customer has sent or has pending since the device was bound, this payment included" }
+  - { name: maxTotal, type: money, description: "Profile newDevice.maxTotalSgd: most the customer may pay in total during the cooling-off" }
 
 outputs:
   - { name: outcome, type: string }
@@ -17,29 +22,29 @@ outputs:
   - { name: stepUpHint, type: string }
 
 rules:
-  - id: CO-OWN-TRANSFER-ALLOW
-    when: { paymentType: "== 'OWN_TRANSFER'" }
+  - id: CO-OWN-ACCOUNT-ALLOW
+    when: { ownAccount: "== true" }
     then:
       outcome: "'ALLOW'"
       reasonCode: "'OK'"
-      reasonMessage: "'Own-account transfers are exempt from cooling-off limits.'"
+      reasonMessage: "'Payments to your own accounts are exempt from cooling-off limits.'"
       coolingOffCap: "200000 SGD"
       stepUpHint: "'NONE'"
-  - id: CO-NEW-DEVICE-HIGH-RISK-BLOCK
-    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: "> 1000 SGD" }
+  - id: CO-NEW-DEVICE-NEW-PAYEE-BLOCK
+    when: { deviceAgeHours: "< coolingOffHours", newPayee: "== true" }
     then:
       outcome: "'BLOCK'"
       reasonCode: "'COOLING_OFF_ACTIVE'"
-      reasonMessage: "'Payments above SGD 1,000 are blocked during the 12-hour cooling-off period after device activation.'"
-      coolingOffCap: "1000 SGD"
+      reasonMessage: "'Payments to a new payee are not open yet after a new device was set up.'"
+      coolingOffCap: "maxTotal"
       stepUpHint: "'NEW_DEVICE'"
-  - id: CO-NEW-DEVICE-COOLING-STEP-UP
-    when: { deviceAgeHours: "< 12", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT', 'INTERNAL_TRANSFER']" }
+  - id: CO-NEW-DEVICE-TOTAL-BLOCK
+    when: { deviceAgeHours: "< coolingOffHours", totalDuring: "> maxTotal" }
     then:
-      outcome: "'STEP_UP'"
-      reasonCode: "'COOLING_OFF_STEP_UP'"
-      reasonMessage: "'Step-up authentication is required during the 12-hour cooling-off period.'"
-      coolingOffCap: "1000 SGD"
+      outcome: "'BLOCK'"
+      reasonCode: "'COOLING_OFF_ACTIVE'"
+      reasonMessage: "'Payments above the cooling-off total are not open yet after a new device was set up.'"
+      coolingOffCap: "maxTotal"
       stepUpHint: "'NEW_DEVICE'"
   - id: CO-NEW-PAYEE-CAP-EXCEEDED
     when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: "> 5000 SGD" }
