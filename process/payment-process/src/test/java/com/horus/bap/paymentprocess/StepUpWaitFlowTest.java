@@ -96,14 +96,14 @@ class StepUpWaitFlowTest {
     }
 
     static RequestPostProcessor satish() {
-        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
-                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+        return ExchangedTokens.jwt("bank-a", "C-1001").authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
                 new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
     }
 
     static RequestPostProcessor rohan() {
-        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1002")).authorities(
-                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+        return ExchangedTokens.jwt("bank-a", "C-1002").authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
                 new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
     }
 
@@ -164,6 +164,26 @@ class StepUpWaitFlowTest {
                 "authorise", "submitToHub", "sendAlert").containsOnlyOnce("submitToHub", "sign")
                 .doesNotContain("expire", "releaseLimit", "rejectOrder");
         assertThat(downstream.signedWith).containsExactly("sut_valid_faceid");
+    }
+
+    /** ADR-0011: the exchanged token carries no step-up claim and the start reads none. A token that claims a strong sign-in changes nothing. */
+    @Test
+    void aTokenClaimingAStrongSignInDoesNotSkipTheStepUpOfS1000() throws Exception {
+        RequestPostProcessor claimsStrongSignIn = request -> ExchangedTokens.jwt("bank-a", "C-1001",
+                        j -> j.claim("acr", "2").claim("amr", java.util.List.of("pwd", "otp")).claim("auth_time", java.time.Instant.now().getEpochSecond()))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+                        new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL")).postProcessRequest(request);
+        MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(claimsStrongSignIn).header("Idempotency-Key", "k-acr")
+                .contentType(MediaType.APPLICATION_JSON).content(toDbs(100_000))).andReturn());
+        assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(202);
+        String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+        await("order " + id + " in PENDING_AUTH").atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
+                .until(() -> downstream.calls.contains("requestAuthorisation"));
+
+        JsonNode waiting = json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString());
+        assertThat(waiting.get("status").asString()).isEqualTo("PENDING_AUTH");
+        assertThat(sendTokenWhenWaiting(id, "t-acr", "sut_valid_faceid")).isEqualTo(202);
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
     }
 
     @Test

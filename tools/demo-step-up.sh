@@ -27,14 +27,16 @@ pay() { # key -> paymentId
 }
 status() { api "$edge/v1/payments/$1"; }
 await() { # paymentId seconds -> final status
-  for _ in $(seq 1 "$2"); do
-    s="$(status "$1")"; [[ "$(echo "$s" | jq -r .status)" != PENDING ]] && { echo "$s"; return; }; sleep 1
+  for _ in $(seq 1 $(( ($2 + 1) / 2 ))); do
+    s="$(status "$1")"; [[ "$(echo "$s" | jq -r .status)" != PENDING && "$(echo "$s" | jq -r .status)" != PENDING_AUTH ]] && { echo "$s"; return; }; sleep 2
   done
   fail "payment $1 still pending after $2 s"
 }
 
 # 1. Confirmed with Face ID.
 id="$(pay "su-$run-a")"; [[ "$id" == pmt_* ]] || fail "payment not accepted"
+# Wait for the payment to ask for the confirmation first, so the commands below do not burn the edge's commands-per-minute limit on 409s.
+for _ in $(seq 1 30); do [[ "$(status "$id" | jq -r .status)" == PENDING_AUTH ]] && break; sleep 1; done
 challenge="$(api -H "Idempotency-Key: su-$run-c" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\"}}" \
   "$edge/v1/payments/step-ups" | jq -r .challengeId)"
 [[ "$challenge" == sup_* ]] || fail "no step-up challenge"

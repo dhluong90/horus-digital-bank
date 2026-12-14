@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class})
+@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class})
 class BeanConfig {
 
     @Bean
@@ -56,8 +56,19 @@ class BeanConfig {
     }
 
     @Bean
-    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
-        return new RestPaymentProcess(client(props.url(), props), json, tokens);
+    com.horus.bap.paymentsbff.application.port.out.TokenExchange tokenExchange(ProcessProperties props, TokenExchangeProperties exchange, ObjectMapper json) {
+        // No retry and no cache (ADR-0011): one try, 1 s to connect, 2 s to answer.
+        var factory = new JdkClientHttpRequestFactory(java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1)
+                .connectTimeout(exchange.connectTimeout()).build());
+        factory.setReadTimeout(exchange.readTimeout());
+        return new com.horus.bap.paymentsbff.adapter.out.keycloak.KeycloakTokenExchange(RestClient.builder().requestFactory(factory).build(), json,
+                props.tokenUri(), props.clientId(), props.clientSecret(), exchange.audience(), exchange.scope());
+    }
+
+    @Bean
+    PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens,
+                                  com.horus.bap.paymentsbff.application.port.out.TokenExchange exchange, TokenExchangeProperties exchangeProps) {
+        return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds());
     }
 
     @Bean

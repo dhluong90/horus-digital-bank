@@ -5,6 +5,14 @@ import com.horus.bap.commons.web.Caller;
 import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.commons.web.TokenValidators;
+import com.horus.bap.paymentprocess.application.service.StartTokenPolicy;
+import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Facts;
+import com.horus.bap.paymentprocess.application.service.StartTokenPolicy.Verified;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.Accepted;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CaseDto;
 import com.horus.bap.paymentprocess.adapter.in.web.Dtos.CreditorAccount;
@@ -35,16 +43,18 @@ class PaymentController {
     private final PaymentUseCase payments;
     private final IdempotentExecutor idempotent;
     private final StepUpTokens stepUps;
+    private final StartTokenPolicy startTokens;
 
-    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps) {
+    PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens) {
         this.payments = payments;
         this.idempotent = idempotent;
         this.stepUps = stepUps;
+        this.startTokens = startTokens;
     }
 
     /** The customer's one-time step-up token for a payment waiting in PENDING_AUTH. The process hands it to payments. */
     @PostMapping("/{paymentId}/step-up")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment.step-up')")
     ResponseEntity<StepUpAccepted> stepUp(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
                                           @RequestBody StepUpCommand b) {
         if (b == null || b.stepUpToken() == null || b.stepUpToken().isBlank()) {
@@ -78,7 +88,10 @@ class PaymentController {
 
     @PostMapping
     @PreAuthorize("hasAuthority('SCOPE_svc:payment.start')")
-    ResponseEntity<Accepted> start(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentCommand b) {
+    ResponseEntity<Accepted> start(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentCommand b,
+                                   @AuthenticationPrincipal Jwt token, HttpServletRequest request) {
+        // First: the customer and tenant come from the exchanged token (ADR-0011); the token is single use even if the body is bad.
+        Verified who = verifyStartToken(token, request);
         if (b == null || b.paymentType() == null || b.debtorAccountId() == null || b.instructedAmount() == null
                 || b.instructedAmount().currency() == null) {
             throw ProblemException.validation("body", "paymentType, debtorAccountId and instructedAmount are required");
@@ -86,14 +99,13 @@ class PaymentController {
         if (b.instructedAmount().amountMinor() <= 0) {
             throw ProblemException.validation("instructedAmount.amountMinor", "must be greater than zero");
         }
-        Caller caller = Caller.current();
-        String customer = caller.requireCustomer();
+        String customer = who.customerId();
         String channel = limitChannel(b.channel());
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
         ExternalCreditor creditorAccount = creditor(b.creditorAccount());
-        Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key,
+        Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
                 fingerprint(b, remittance, creditorAccount) + "#channel=" + channel, 202, Accepted.class,
-                () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
+                () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
                         Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
@@ -120,6 +132,20 @@ class PaymentController {
     }
 
     private static final java.util.Set<String> LIMIT_CHANNELS = java.util.Set.of("MOBILE", "WEB");
+
+    /** Checks 4 to 7 of ADR-0011. The headers are read only to refuse a disagreement; they never name the caller. */
+    private Verified verifyStartToken(Jwt token, HttpServletRequest request) {
+        try {
+            return startTokens.verify(new Facts(token.getId(), token.getSubject(), token.getClaimAsString(TokenValidators.AUTHORIZED_PARTY),
+                    token.getClaimAsString(Caller.TENANT_CLAIM), token.getClaimAsString(Caller.CUSTOMER_CLAIM), token.getIssuedAt(),
+                    token.getExpiresAt(), request.getHeader(ServiceTokenProvider.TENANT_HEADER),
+                    request.getHeader(ServiceTokenProvider.CUSTOMER_HEADER)));
+        } catch (StartTokenPolicy.Refused e) {
+            // One generic wording per status; the precise reason is in the audit only.
+            throw e.status() == 401 ? new ProblemException(401, e.code(), "Unauthorized", "The token is not valid for this call.")
+                    : new ProblemException(403, e.code(), "Forbidden", "The token does not allow this call.");
+        }
+    }
 
     /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
     private static ExternalCreditor creditor(CreditorAccount to) {

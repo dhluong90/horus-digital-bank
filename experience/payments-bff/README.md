@@ -1,6 +1,6 @@
 # payments-bff
 
-Backend for the payments journey. Port 8085. No database. Maps the channel form (`OWN_TRANSFER`) to the `payment-process` command with this service's own client-credentials token (`payments-bff-svc`) and `Idempotency-Key`, naming the customer in `X-Customer-Id` and `X-Tenant-Id`; the customer's token is never forwarded, and pushes finished payments to the app.
+Backend for the payments journey. Port 8085. No database. Maps the channel form (`OWN_TRANSFER`) to the `payment-process` command and `Idempotency-Key`, and pushes finished payments to the app. `POST /v1/payments` exchanges the customer's access token (RFC 8693, ADR-0011) for a token of at most 60 seconds for `payment-process` and calls it with that token only; the customer's own token is never forwarded. The other calls (reads, step-up) still use this service's client-credentials token (`payments-bff-svc`) with the customer in `X-Customer-Id` and `X-Tenant-Id` until #456.
 
 - `POST /v1/payments` answers 202, also on an idempotent replay (with `Idempotency-Replayed: true`).
 - `GET /v1/payments/{id}` polls; `Retry-After` while PENDING or PENDING_AUTH. `status: PENDING_AUTH` means the payment waits for "Confirm it's you"; the app reacts to it and sends the token (#439).
@@ -36,3 +36,5 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payments-bff`, `customer-pwa,customer-bff` | customer tokens only; a service token is refused |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payments-bff-svc`, empty | client-credentials sign-in for the calls to payment-process and iam |
 | `SESSION_COOKIE_NAME` | hb_session | cookie name |
+| `payments-bff.token-exchange.audience`, `.scope` | `payment-process`, `svc:payment.start tenant` | what the start call asks Keycloak for. `tenant` puts the customer id and tenant in the token |
+| `payments-bff.token-exchange.connect-timeout`, `.read-timeout`, `.retry-after-seconds` | 1s, 2s, 2 | no retry and no cache; a refusal is `502`, a slow or unreachable Keycloak is `503` with `Retry-After`. `SERVICES_CLIENT_SECRET` is the client secret of the exchange too (client `payments-bff-svc` needs `standard.token.exchange.enabled`) |
