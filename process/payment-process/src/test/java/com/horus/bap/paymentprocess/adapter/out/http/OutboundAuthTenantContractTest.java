@@ -25,7 +25,7 @@ import org.springframework.web.client.RestClient;
 /** Verifies every outbound HTTP call from step handlers and gateways carries a client-credentials token and instance X-Tenant-Id (W84b). */
 class OutboundAuthTenantContractTest {
 
-    record CapturedCall(String path, String auth, String tenant, String customer, String idempotencyKey) {
+    record CapturedCall(String path, String auth, String tenant, String customer, String idempotencyKey, String body) {
     }
 
     @Test
@@ -43,8 +43,9 @@ class OutboundAuthTenantContractTest {
         com.sun.net.httpserver.HttpHandler api = exchange -> {
             var h = exchange.getRequestHeaders();
             String path = exchange.getRequestURI().getPath();
+            String requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             captured.add(new CapturedCall(path, h.getFirst("Authorization"), h.getFirst("X-Tenant-Id"),
-                    h.getFirst("X-Customer-Id"), h.getFirst("Idempotency-Key")));
+                    h.getFirst("X-Customer-Id"), h.getFirst("Idempotency-Key"), requestBody));
             String reply;
             if (path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
                 reply = "{\"accountId\":\"acc_B1\",\"partyId\":\"C-2001\",\"currency\":\"SGD\",\"status\":\"ACTIVE\","
@@ -128,7 +129,8 @@ class OutboundAuthTenantContractTest {
                     "bank-b", "inst-1", "reserve-limit", "pmt_1", "job-3", "att-3", "tok-3", 1, Instant.now(),
                     Map.of("paymentId", "pmt_1", "customerId", "C-2001", "paymentType", "OWN_TRANSFER", "limitType", "OWN_TRANSFER",
                             "currency", "SGD", "amountMinor", 20000L,
-                            "dailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor("SGD", 20_000_000L))));
+                            "dailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor("SGD", 20_000_000L),
+                            "limitChannel", "MOBILE")));
 
             OrderV2ProcessSteps.authorise(steps).execute(new AdapterCall(
                     "bank-b", "inst-1", "authorise-order", "pmt_1", "job-4", "att-4", "tok-4", 1, Instant.now(),
@@ -159,6 +161,9 @@ class OutboundAuthTenantContractTest {
             assertThat(captured.get(7).path()).isEqualTo("/api/v2/payment-orders");
             assertThat(captured.get(14).path()).isEqualTo("/api/v1/payees/pye_1/facts");
             assertThat(captured.get(14).customer()).isEqualTo("C-2001");
+            // The limit reservation names the channel, so payments applies the bank's MOBILE cap and its ALL cap (D-108).
+            assertThat(captured).filteredOn(c -> "/api/v1/limit-reservations".equals(c.path())).singleElement()
+                    .satisfies(c -> assertThat(c.body()).contains("\"channel\":\"MOBILE\""));
             assertThat(List.of(5, 7, 8, 9, 10, 11)).allSatisfy(i -> assertThat(captured.get(i).idempotencyKey()).isNotBlank());
         } finally {
             server.stop(0);

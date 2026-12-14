@@ -74,6 +74,11 @@ public class EngineProcessLauncher implements ProcessLauncher {
 
     @Override
     public String start(PaymentCase c) {
+        return start(c, null);
+    }
+
+    @Override
+    public String start(PaymentCase c, String limitChannel) {
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("tenantId", c.tenantId());
         vars.put("paymentId", c.paymentId());
@@ -93,6 +98,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("endToEndId", c.endToEndId() == null ? "" : c.endToEndId());
         vars.put("uetr", c.uetr());
         vars.put("channel", "PWA");
+        vars.put("limitChannel", limitChannel == null ? "" : limitChannel);
         vars.put("tenantProfileVersion", c.profileVersion());
         vars.put("occurrence", 1);
         vars.put("stageEnabled", true);

@@ -88,13 +88,14 @@ class PaymentController {
         }
         Caller caller = Caller.current();
         String customer = caller.requireCustomer();
+        String channel = limitChannel(b.channel());
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
         ExternalCreditor creditorAccount = creditor(b.creditorAccount());
         Result<Accepted> r = idempotent.execute(caller.tenantId(), "startPayment:" + customer, key,
-                fingerprint(b, remittance, creditorAccount), 202, Accepted.class,
+                fingerprint(b, remittance, creditorAccount) + "#channel=" + channel, 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(caller.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload()))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -102,6 +103,23 @@ class PaymentController {
         }
         return builder.body(r.body());
     }
+
+    /**
+     * The channel the payment came in on, for the bank's channel caps. Only the payment BFF holds {@code svc:payment.start}, so
+     * the value is the BFF's, not a customer's; it must still be one of the known channels. Absent means no channel.
+     */
+    static String limitChannel(String channel) {
+        if (channel == null || channel.isBlank()) {
+            return null;
+        }
+        String c = channel.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!LIMIT_CHANNELS.contains(c)) {
+            throw ProblemException.validation("channel", "must be MOBILE or WEB");
+        }
+        return c;
+    }
+
+    private static final java.util.Set<String> LIMIT_CHANNELS = java.util.Set.of("MOBILE", "WEB");
 
     /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
     private static ExternalCreditor creditor(CreditorAccount to) {

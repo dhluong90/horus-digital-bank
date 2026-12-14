@@ -128,7 +128,7 @@ public interface OrdersV2Gateway {
     Outcome markStatusUnknown(String tenantId, String key, String paymentId);
 
     Reservation reserveLimit(String tenantId, String key, String partyId, String limitType, String paymentId, Money amount,
-                             Money limit);
+                             Money limit, String channel);
 
     /** Releases the reservation of the payment, if any; releasing twice changes nothing. */
     void releaseLimit(String tenantId, String key, String reservationKey);

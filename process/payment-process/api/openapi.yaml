@@ -500,6 +500,12 @@ components:
           minLength: 1
           maxLength: 1024
           description: The scanned SGQR payload (`SG_P2P` only). Personal data; never logged and never returned. It must be the payload the lookup was made from.
+        channel:
+          type: string
+          enum:
+          - MOBILE
+          - WEB
+          description: The channel the payment was made on, sent by the payment BFF (the only holder of `svc:payment.start`). The bank's channel cap and its ALL cap both apply, the stricter wins; without it only the ALL cap applies.
     PaymentCaseAccepted:
       type: object
       required:

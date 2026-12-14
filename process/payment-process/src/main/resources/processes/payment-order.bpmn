@@ -120,6 +120,7 @@
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
+        <horus:input name="limitChannel" value="${instance.limitChannel}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="reserve-gw" name="Limit reserved?" default="reserve-default-repair"/>
