@@ -14,7 +14,8 @@ final class OperatorTokens {
     }
 
     private static final SimpleGrantedAuthority[] SCOPES = {
-        new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read")};
+        new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"),
+        new SimpleGrantedAuthority("SCOPE_payments:operator")};
 
     /** A person who signed in as an operator through the operator client. */
     static RequestPostProcessor operator(String tenant, String subject) {

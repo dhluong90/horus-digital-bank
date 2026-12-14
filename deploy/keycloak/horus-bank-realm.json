@@ -653,6 +653,27 @@
           }
         }
       ]
+    },
+    {
+      "name": "payments:operator",
+      "protocol": "openid-connect",
+      "description": "Operator scope of the payments operator API (#305, D-101). A person signs in with it; the service still checks the operator role and client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -1038,8 +1059,7 @@
         "profile",
         "roles",
         "tenant",
-        "svc:payments.read",
-        "svc:payments.write"
+        "payments:operator"
       ],
       "optionalClientScopes": []
     }

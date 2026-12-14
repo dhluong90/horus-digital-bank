@@ -46,7 +46,7 @@ class KillSwitchController {
     }
 
     @PostMapping("/kill-switch-changes")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write') and @operatorSession.allows(authentication)")
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator') and @operatorSession.allows(authentication)")
     ResponseEntity<KillSwitchChangeDto> propose(
         @RequestHeader("Idempotency-Key") String key,
         @RequestBody ProposeKillSwitchChangeRequest b
@@ -71,21 +71,21 @@ class KillSwitchController {
     }
 
     @GetMapping("/kill-switch-changes")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     KillSwitchChangeListDto list(@RequestParam(required = false) KillSwitchChangeStatus status) {
         return new KillSwitchChangeListDto(switches.list(Caller.current().tenantId(), status).stream()
             .map(KillSwitchChangeDto::of).toList());
     }
 
     @GetMapping("/kill-switch-changes/{changeId}")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     ResponseEntity<KillSwitchChangeDto> get(@PathVariable String changeId) {
         KillSwitchChangeDto dto = KillSwitchChangeDto.of(switches.get(Caller.current().tenantId(), changeId));
         return ResponseEntity.ok().eTag(etag(dto.version())).body(dto);
     }
 
     @PostMapping("/kill-switch-changes/{changeId}:approve")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     ResponseEntity<KillSwitchChangeDto> approve(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -102,7 +102,7 @@ class KillSwitchController {
     }
 
     @PostMapping("/kill-switch-changes/{changeId}:reject")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     ResponseEntity<KillSwitchChangeDto> reject(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -123,7 +123,7 @@ class KillSwitchController {
     }
 
     @GetMapping("/kill-switches")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')" + OPERATOR)
+    @PreAuthorize("hasAuthority('SCOPE_payments:operator')" + OPERATOR)
     TypeKillSwitchListDto inForce() {
         return new TypeKillSwitchListDto(switches.switches(Caller.current().tenantId()).stream().map(TypeKillSwitchDto::of).toList());
     }

@@ -1203,7 +1203,7 @@ paths:
       description: Lists operator payment blocks for the tenant, optionally filtered by partyId.
       security:
       - oidc:
-        - payments:read
+        - payments:operator
       parameters:
       - name: partyId
         in: query
@@ -1230,7 +1230,7 @@ paths:
       description: Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
       security:
       - oidc:
-        - payments:write
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1285,7 +1285,7 @@ paths:
       description: Returns an operator payment block by id within the caller's tenant.
       security:
       - oidc:
-        - payments:read
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1317,7 +1317,7 @@ paths:
       description: Approves a pending block by a second operator so it remains active beyond the initial lapse window.
       security:
       - oidc:
-        - payments:write
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1365,7 +1365,7 @@ paths:
       description: Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
       security:
       - oidc:
-        - payments:write
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1656,7 +1656,7 @@ paths:
       description: Lists the changes of the caller's tenant, newest first; filter by status to see what waits for a second operator. Operator session only.
       security:
       - oidc:
-        - payments:read
+        - payments:operator
       parameters:
       - name: status
         in: query
@@ -1687,7 +1687,7 @@ paths:
         `payments.control.type-switch-proposed.v1` and writes an audit entry.
       security:
       - oidc:
-        - payments:write
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1740,7 +1740,7 @@ paths:
       description: Returns one change with who proposed and who decided it. Operator session only.
       security:
       - oidc:
-        - payments:read
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/KillSwitchChangeId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1774,7 +1774,7 @@ paths:
         Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
       security:
       - oidc:
-        - payments:write
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/KillSwitchChangeId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1822,7 +1822,7 @@ paths:
       description: A second operator rejects the change with a reason. The current state stays in force. Operator session only.
       security:
       - oidc:
-        - payments:write
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/KillSwitchChangeId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1876,7 +1876,7 @@ paths:
       description: Lists the payment types that were ever switched and whether each is off now. Operator session only.
       security:
       - oidc:
-        - payments:read
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -1900,7 +1900,7 @@ paths:
       description: Returns control audit entries ordered newest-first for the caller's tenant.
       security:
       - oidc:
-        - payments:read
+        - payments:operator
       parameters:
       - name: partyId
         in: query
@@ -3025,6 +3025,7 @@ components:
             payments:read: Read payments and their status
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
+            payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
     MoneyLockId:
