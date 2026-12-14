@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,7 +75,7 @@ class DuplicateCheckApiTest {
     }
 
     static RequestPostProcessor service(String tenant) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        return jwt().jwt(j -> j.claim("tenant_id", tenant)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.duplicate-check"));
     }
 
     /** One order row. {@code creditor} is the stored creditor JSON; {@code key} is the creditor_account_id the service derives. */
@@ -175,7 +176,7 @@ class DuplicateCheckApiTest {
     @Test
     void anEarlierOrderThatNeverMovedMoneyOrIsStillWaitingDoesNotCount() throws Exception {
         int n = 0;
-        for (String state : new String[] {"INITIATED", "PENDING_AUTH", "REJECTED", "EXPIRED", "BLOCKED", "FAILED"}) {
+        for (String state : new String[] {"PENDING_AUTH", "REJECTED", "EXPIRED", "BLOCKED", "FAILED"}) {
             benLimToday("pmt_01JD00000000000000000000S" + n++, "C-1001", EVERYDAY, 25_000, state, Instant.now().minus(2, ChronoUnit.MINUTES));
         }
         thisPayment();
@@ -218,6 +219,33 @@ class DuplicateCheckApiTest {
         check("bank-a", EARLIER_ID).andExpect(jsonPath("$.duplicate").value(false));
     }
 
+    /** Two identical payments sent at once with different keys: checked in parallel, exactly one is held. */
+    @Test
+    void twoIdenticalPaymentsCheckedAtTheSameTimeHoldExactlyOne() throws Exception {
+        String a = "pmt_01JD0000000000000000000PA1";
+        String b = "pmt_01JD0000000000000000000PA2";
+        Instant at = Instant.now();
+        benLimToday(a, "C-1001", EVERYDAY, 25_000, "INITIATED", at);
+        benLimToday(b, "C-1001", EVERYDAY, 25_000, "INITIATED", at); // same millisecond: the payment id breaks the tie
+        for (int round = 0; round < 20; round++) {
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                var start = new java.util.concurrent.CountDownLatch(1);
+                var fa = pool.submit(() -> { start.await(); return flagged(a); });
+                var fb = pool.submit(() -> { start.await(); return flagged(b); });
+                start.countDown();
+                assertThat(List.of(fa.get(), fb.get())).as("round " + round).containsExactlyInAnyOrder(true, false);
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    private boolean flagged(String id) throws Exception {
+        return mvc.perform(get("/api/v2/payment-orders/" + id + "/duplicate").with(service("bank-a"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString().contains("\"duplicate\":true");
+    }
+
     /** #303 review: the endpoint serves service tokens only, so customer A cannot ask about customer B's payment, nor their own. */
     @Test
     void aCustomerTokenCannotQueryAnyPaymentNotEvenAnotherCustomers() throws Exception {
@@ -229,6 +257,15 @@ class DuplicateCheckApiTest {
         mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(customerA)).andExpect(status().isForbidden());
         mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(jwt().jwt(j -> j.claim("tenant_id", "bank-a"))))
                 .andExpect(status().isForbidden());
+    }
+
+    /** payments-bff-svc holds svc:payments.read and svc:payments.write but not the dedicated scope. */
+    @Test
+    void aBffServiceTokenWithOnlyTheGeneralPaymentsScopesIsRefused() throws Exception {
+        thisPayment();
+        var bff = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+        mvc.perform(get("/api/v2/payment-orders/" + NOW_ID + "/duplicate").with(bff)).andExpect(status().isForbidden());
     }
 
     @Test

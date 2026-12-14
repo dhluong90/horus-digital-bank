@@ -22,8 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v2/payment-orders/{paymentId}/duplicate")
 class DuplicateCheckController {
 
-    /** Service tokens only: the caller is the payment process, never a customer, so no customer can ask about another's payment. */
-    private static final String READ = "hasAuthority('SCOPE_svc:payments.read')";
+    /** Dedicated scope held by payment-process only: the caller is the payment process, never a customer, so no customer can ask about another's payment. */
+    private static final String READ = "hasAuthority('SCOPE_svc:payments.duplicate-check')";
     private static final Pattern PAYMENT_ID = Pattern.compile("^pmt_[0-9A-Z]{26}$");
 
     private final DuplicateCheckUseCase duplicates;

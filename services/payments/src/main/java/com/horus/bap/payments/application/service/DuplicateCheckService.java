@@ -14,11 +14,11 @@ import java.util.stream.Stream;
 public class DuplicateCheckService implements DuplicateCheckUseCase {
 
     /**
-     * Orders that count as "a payment the customer made": validated (so two identical payments sent at once cannot both pass; the later
-     * one is held), authorised or on their way. An order that waits for the customer, or ended without money moving, is not a payment
+     * Orders that count as "a payment the customer made": just created or validated (so two identical payments sent at once cannot both pass: orders are ordered by creation time and
+     * payment id, each sees only the ones before it, so exactly the later one is held), authorised or on their way. An order that waits for the customer, or ended without money moving, is not a payment
      * the customer could be repeating.
      */
-    static final List<String> COUNTED = Stream.of(OrderStateV2.VALIDATED, OrderStateV2.AUTHORISED, OrderStateV2.ROUTED, OrderStateV2.SENT, OrderStateV2.SETTLED,
+    static final List<String> COUNTED = Stream.of(OrderStateV2.INITIATED, OrderStateV2.VALIDATED, OrderStateV2.AUTHORISED, OrderStateV2.ROUTED, OrderStateV2.SENT, OrderStateV2.SETTLED,
             OrderStateV2.UNKNOWN).map(Enum::name).toList();
 
     private final OrderV2Store orders;

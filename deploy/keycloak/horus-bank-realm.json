@@ -226,6 +226,27 @@
       ]
     },
     {
+      "name": "svc:payments.duplicate-check",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#303). Reads whether an order repeats an earlier payment of the same customer. Held by payment-process-svc only, never by a BFF client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.write",
       "protocol": "openid-connect",
       "description": "Service token scope (#48). Held by service clients only; the audience limits it to one downstream service.",
@@ -855,6 +876,7 @@
         "roles",
         "svc:payments.read",
         "svc:payments.write",
+        "svc:payments.duplicate-check",
         "svc:ledger.read",
         "svc:ledger.write",
         "svc:customer.read",

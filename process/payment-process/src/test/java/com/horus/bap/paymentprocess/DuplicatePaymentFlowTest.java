@@ -219,6 +219,8 @@ class DuplicatePaymentFlowTest {
                 .param("p", id).update()).hasMessageContaining("append-only");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("DELETE FROM prc_duplicate_audit WHERE payment_id = :p")
                 .param("p", id).update()).hasMessageContaining("append-only");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("TRUNCATE prc_duplicate_audit").update())
+                .hasMessageContaining("append-only");
     }
 
     @Test

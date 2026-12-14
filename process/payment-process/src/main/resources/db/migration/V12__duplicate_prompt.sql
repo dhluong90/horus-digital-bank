@@ -36,3 +36,7 @@ BEGIN
 END $$;
 CREATE TRIGGER prc_duplicate_audit_no_change BEFORE UPDATE OR DELETE ON prc_duplicate_audit
     FOR EACH ROW EXECUTE FUNCTION prc_duplicate_audit_append_only();
+
+-- TRUNCATE skips row triggers, so it is blocked by a statement trigger of its own.
+CREATE TRIGGER prc_duplicate_audit_no_truncate BEFORE TRUNCATE ON prc_duplicate_audit
+    FOR EACH STATEMENT EXECUTE FUNCTION prc_duplicate_audit_append_only();
