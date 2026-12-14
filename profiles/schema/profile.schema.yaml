@@ -42,6 +42,7 @@ properties:
       coolingOff: { type: boolean, default: false }
       scamSignals: { type: boolean, default: false }
       moneyLock: { type: boolean, default: false, description: Needs a core lien with a release restriction (ADR-0008 capability matrix). }
+      customerLimits: { type: boolean, default: false, description: Customers can set their own lower daily limits (D-104, #300). }
       amlMonitoringFeed: { type: boolean, default: false }
       inboundReturns: { type: boolean, default: false }
       recalls: { type: boolean, default: false }
@@ -157,6 +158,16 @@ properties:
         minimum: 1
         default: 48
         description: Hours between a customer's proved unlock request and the release of the lien. Our choice, not a MAS rule; the customer can cancel during the wait with no step-up.
+  customerLimits:
+    type: object
+    description: Customer-set lower limits; the feature itself is features.customerLimits (D-104, #300).
+    additionalProperties: false
+    properties:
+      raiseWaitHours:
+        type: integer
+        minimum: 1
+        default: 24
+        description: Hours between a confirmed raise of a customer's own limit and the day it counts; until then the lower limit holds. Our choice, not a regulated figure.
   holds:
     type: object
     description: Thin hold register in payments (D-080).

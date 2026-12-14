@@ -54,6 +54,10 @@ public final class UpstreamErrors {
                     RefusalWording.contractWording("MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE").orElseThrow())),
             Map.entry("MONEY_LOCK_NOT_FOUND", new Known(404, "MONEY_LOCK_NOT_FOUND", RefusalWording.contractWording("MONEY_LOCK_NOT_FOUND").orElseThrow())),
             Map.entry("MONEY_LOCK_STATE_CONFLICT", new Known(409, "MONEY_LOCK_STATE_CONFLICT", RefusalWording.contractWording("MONEY_LOCK_STATE_CONFLICT").orElseThrow())),
+            Map.entry("LIMIT_ABOVE_BANK_MAXIMUM", new Known(422, "LIMIT_ABOVE_BANK_MAXIMUM", RefusalWording.contractWording("LIMIT_ABOVE_BANK_MAXIMUM").orElseThrow())),
+            Map.entry("LIMIT_TYPE_UNKNOWN", new Known(404, "LIMIT_TYPE_UNKNOWN", RefusalWording.contractWording("LIMIT_TYPE_UNKNOWN").orElseThrow())),
+            Map.entry("LIMIT_CHANGED", new Known(409, "LIMIT_CHANGED", RefusalWording.contractWording("LIMIT_CHANGED").orElseThrow())),
+            Map.entry("LIMIT_NO_RAISE_WAITING", new Known(409, "LIMIT_NO_RAISE_WAITING", RefusalWording.contractWording("LIMIT_NO_RAISE_WAITING").orElseThrow())),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
 

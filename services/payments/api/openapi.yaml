@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.10.0
+  version: 0.11.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -36,6 +36,8 @@ tags:
   description: A customer's own PayNow proxies (mobile number, NRIC) linked to their accounts in the scheme directory, through the hub (#295).
 - name: money-locks
   description: A customer's voluntary Money Lock, a lien in the bank's core through core-acl; unlocked by step-up and a profile wait (D-102, #306).
+- name: customer-limits
+  description: A customer's own lower daily limit per payment type, on top of the bank's caps; raising it needs step-up and a wait (D-104, #300).
 - name: fast-participants
   description: 'Deprecated: scheme participants belong to the bank''s payment hub (ADR-0008).'
 - name: billers
@@ -2431,6 +2433,149 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/customer-limits:
+    get:
+      operationId: listCustomerLimits
+      tags:
+      - customer-limits
+      summary: List my daily limits with what is used today
+      description: >-
+        One entry per payment type a customer can limit (`payments.customer-limits.limit-types`, the `limitType` of the limit rule set), in
+        type order. `bankMaximum` is the strictest of the bank's caps for the type over every channel, the most the customer can set; it is
+        absent when the bank has set none here. `limit` is the customer's limit in force and absent until they set one; a raise that is
+        waiting is shown in `pendingLimit` and `pendingEffectiveAt` and does not count until then. `used` is what is reserved or paid today.
+        The customer is the one the calling service acts for (`X-Customer-Id` with `svc:on-behalf`); no body field names it. With the
+        feature off the answer is `404 FEATURE_NOT_ENABLED`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's limits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLimitList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - CUSTOMER_MISSING
+  /api/v1/customer-limits/{limitType}:set:
+    post:
+      operationId: setCustomerLimit
+      tags:
+      - customer-limits
+      summary: Set my daily limit for one payment type
+      description: >-
+        At or below the limit now in force (the customer's own, else any value up to the bank maximum) the limit applies at once and needs no
+        step-up. Above it, it is a raise: the customer's one-time `stepUpToken` is spent here at iam `consumeStepUp` with the action
+        `CUSTOMER_LIMIT_RAISE` and the binding limitType, currency and amountMinor of the requested limit; it is not stored. Without a
+        token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is `503 STEP_UP_UNAVAILABLE`
+        and nothing changes. A confirmed raise is held as `pendingLimit` and starts at `pendingEffectiveAt`, the request time plus the
+        profile wait `limits.raiseWaitHours` (default 24); until then payments are checked against the lower limit. A value above the
+        bank maximum is `422 LIMIT_ABOVE_BANK_MAXIMUM` and changes nothing. A payment is always checked against the lowest of the rule set,
+        the bank's ALL and channel caps and this limit. A value at or below the limit in force also drops a raise that is waiting. A replay
+        with the same key answers the first result. Emits `payments.customer-limit.lowered.v1` or `payments.customer-limit.raise-requested.v1`
+        (the alert to the customer), and writes an audit row in the same transaction.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CustomerLimitType'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetCustomerLimitRequest'
+      responses:
+        '200':
+          description: The limit after the change; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLimit'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503StepUp'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - FEATURE_NOT_ENABLED
+      - LIMIT_TYPE_UNKNOWN
+      - LIMIT_ABOVE_BANK_MAXIMUM
+      - LIMIT_CHANGED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/customer-limits/{limitType}:cancel-raise:
+    post:
+      operationId: cancelCustomerLimitRaise
+      tags:
+      - customer-limits
+      summary: Keep my lower limit
+      description: >-
+        Drops a raise that is still waiting; the lower limit stays and no step-up is needed because the change makes the account safer. When
+        no raise is waiting the answer is `409 LIMIT_NO_RAISE_WAITING`. A replay with the same key answers the first result. Emits
+        `payments.customer-limit.raise-cancelled.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CustomerLimitType'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The limit without the raise; also the answer to a replay.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerLimit'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - FEATURE_NOT_ENABLED
+      - LIMIT_TYPE_UNKNOWN
+      - LIMIT_NO_RAISE_WAITING
+      - LIMIT_CHANGED
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
   /api/v1/money-locks:
     post:
       operationId: lockFunds
@@ -3022,6 +3167,15 @@ components:
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
+    CustomerLimitType:
+      name: limitType
+      in: path
+      required: true
+      description: The payment type, the `limitType` of the limit rule set, for example SG_P2P.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 40
     MoneyLockId:
       name: lockId
       in: path
@@ -5134,6 +5288,75 @@ components:
           $ref: '#/components/schemas/Money'
         availableBalance:
           $ref: '#/components/schemas/Money'
+    SetCustomerLimitRequest:
+      type: object
+      required:
+      - limit
+      properties:
+        limit:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: The customer's one-time token from iam `verifyStepUp`; needed only to raise the limit; spent here and not stored.
+      example:
+        limit:
+          currency: SGD
+          amountMinor: 20000
+    CustomerLimit:
+      type: object
+      required:
+      - limitType
+      - currency
+      properties:
+        limitType:
+          type: string
+          example: SG_P2P
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        bankMaximum:
+          $ref: '#/components/schemas/Money'
+        limit:
+          $ref: '#/components/schemas/Money'
+        used:
+          $ref: '#/components/schemas/Money'
+        pendingLimit:
+          $ref: '#/components/schemas/Money'
+        pendingRequestedAt:
+          type: string
+          format: date-time
+        pendingEffectiveAt:
+          type: string
+          format: date-time
+          description: When the higher limit starts to count; set with `pendingLimit`.
+      example:
+        limitType: SG_P2P
+        currency: SGD
+        bankMaximum:
+          currency: SGD
+          amountMinor: 200000
+        limit:
+          currency: SGD
+          amountMinor: 20000
+        used:
+          currency: SGD
+          amountMinor: 0
+        pendingLimit:
+          currency: SGD
+          amountMinor: 300000
+        pendingRequestedAt: '2026-12-15T09:00:00Z'
+        pendingEffectiveAt: '2026-12-16T09:00:00Z'
+    CustomerLimitList:
+      type: object
+      required:
+      - limits
+      properties:
+        limits:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerLimit'
     MoneyLockPolicy:
       type: object
       required:

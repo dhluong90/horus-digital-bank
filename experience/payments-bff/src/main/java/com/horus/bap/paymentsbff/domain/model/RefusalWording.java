@@ -31,7 +31,11 @@ public final class RefusalWording {
             Map.entry("STEP_UP_EXPIRED", "The confirmation timed out. No money moved. Start the payment again."),
             Map.entry("STEP_UP_ATTEMPTS_EXCEEDED", "Too many wrong confirmations. No money moved. Start the payment again."),
             Map.entry("CREDITOR_ACCOUNT_CLOSED", "The payment could not reach that account. No money moved. Check the details with the person you are paying."),
-            Map.entry("CREDITOR_ACCOUNT_INVALID", "The receiving account details are not valid. No money moved. Check the account number and try again."));
+            Map.entry("CREDITOR_ACCOUNT_INVALID", "The receiving account details are not valid. No money moved. Check the account number and try again."),
+            Map.entry("LIMIT_ABOVE_BANK_MAXIMUM", "That is more than the bank allows. Nothing was changed. Choose a lower limit."),
+            Map.entry("LIMIT_TYPE_UNKNOWN", "There is no limit for this type of payment."),
+            Map.entry("LIMIT_CHANGED", "Your limit changed. Open Limits to see where it stands."),
+            Map.entry("LIMIT_NO_RAISE_WAITING", "There is no higher limit waiting to start."));
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
@@ -43,16 +47,20 @@ public final class RefusalWording {
     private static final Set<String> BFF_OWNED = Set.of("STEP_UP_RATE_LIMITED", "STEP_UP_UNAVAILABLE", "PAYMENT_TYPE_UNSUPPORTED", "CHANNEL_NOT_ALLOWED");
 
     /** Codes the create-payment contract lists, each with the BFF's own fixed text: the code is kept, the upstream text never is. */
-    private static final Map<String, String> CONTRACT = Map.of(
-            "ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again.",
-            "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again.",
-            "IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again.",
-            "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.",
-            "FEATURE_NOT_ENABLED", "Money Lock is not available for you.",
-            "MONEY_LOCK_ALREADY_ON", "Money Lock is already on for this account.",
-            "MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "That is more than you have available. Nothing was locked. Choose a smaller amount.",
-            "MONEY_LOCK_NOT_FOUND", "There is no such Money Lock for you.",
-            "MONEY_LOCK_STATE_CONFLICT", "This Money Lock has changed. Open Money Lock to see where it stands.");
+    private static final Map<String, String> CONTRACT = Map.ofEntries(
+            Map.entry("ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again."),
+            Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again."),
+            Map.entry("IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again."),
+            Map.entry("SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly."),
+            Map.entry("FEATURE_NOT_ENABLED", "Money Lock is not available for you."),
+            Map.entry("MONEY_LOCK_ALREADY_ON", "Money Lock is already on for this account."),
+            Map.entry("MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "That is more than you have available. Nothing was locked. Choose a smaller amount."),
+            Map.entry("MONEY_LOCK_NOT_FOUND", "There is no such Money Lock for you."),
+            Map.entry("MONEY_LOCK_STATE_CONFLICT", "This Money Lock has changed. Open Money Lock to see where it stands."),
+            Map.entry("LIMIT_ABOVE_BANK_MAXIMUM", "That is more than the bank allows. Nothing was changed. Choose a lower limit."),
+            Map.entry("LIMIT_TYPE_UNKNOWN", "There is no limit for this type of payment."),
+            Map.entry("LIMIT_CHANGED", "Your limit changed. Open Limits to see where it stands."),
+            Map.entry("LIMIT_NO_RAISE_WAITING", "There is no higher limit waiting to start."));
 
     /** Every other error code the channel contract lists. The BFF raises these itself or maps them from upstream with its own text. */
     private static final Set<String> CHANNEL = Set.of(
