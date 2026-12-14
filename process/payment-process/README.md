@@ -69,6 +69,7 @@ Demo: `STEP_UP_TIMEOUT=PT20S make demo`, then `STEP_UP_WAIT=60 tools/demo-step-u
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payment-process`, `payments-bff-svc` | the audience and calling clients (`azp`) this service accepts; a customer token has neither, so `/process/**` and `/api/bpm/**` refuse it |
+| `START_TOKEN_ALLOWED_AZP`, `START_TOKEN_MAX_LIFETIME`, `START_TOKEN_RETENTION_SKEW` | `payments-bff-svc`, PT120S, PT120S (retention skew, at least 120 s) | `POST /process/v1/payments` takes only a token the payments BFF exchanged for the customer's (ADR-0011): customer and tenant from its claims, a single-use `jti`, lifetime (`exp - iat`) at most the ceiling. `X-Customer-Id` and `X-Tenant-Id` are not read and a disagreeing value is refused. Refusals are audited in `prc_start_token_refusal` |
 | `STEP_UP_MAX_REFUSED` | 3 | refused tokens one order accepts before it expires |
 | `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
@@ -80,6 +81,8 @@ Demo: `STEP_UP_TIMEOUT=PT20S make demo`, then `STEP_UP_WAIT=60 tools/demo-step-u
 The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resources/rules/pay-limits.yaml`; change it through the rule engine, not in code.
 
 ## Sample
+
+`$TOKEN` is a token exchanged for the customer's (see `tools/demo-m0.sh`, function `exchanged`): audience `payment-process`, scope `svc:payment.start`, valid 60 seconds, usable once.
 
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: k1' -H 'Content-Type: application/json' \

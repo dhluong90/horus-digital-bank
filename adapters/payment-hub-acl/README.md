@@ -54,7 +54,7 @@ The backend is chosen by the bank profile (`acl.paymentHub.backend`). The only b
 
 The `simulated` hub's defaults (status push, honours `validUntil`, consumes holds), its PayNow proxy directory and its time zone are in `acl.payment-hub.simulated.*` in `application.yml`.
 
-**Simulator switches refuse to start outside a simulator run.** `ACL_SIMULATOR_CONTROL_ENABLED` or `ACL_SIMULATOR_CORE_LINK_ENABLED` may be `true` only when the backend is `simulated` **and** the Spring profile `simulator` is active (`SPRING_PROFILES_ACTIVE=simulator`). Otherwise the service fails at startup with a message naming the switch (`SimulatorGuard`). The control API controller and the core link also carry `@Profile("simulator")`. `deploy/compose.yml` sets the profile for the laptop demo; no bank deploy should.
+**Simulator switches refuse to start outside a simulator run.** `ACL_SIMULATOR_CONTROL_ENABLED` or `ACL_SIMULATOR_CORE_LINK_ENABLED` may be `true` only when the backend is `simulated` **and** the Spring profile `simulator` is active (`SPRING_PROFILES_ACTIVE=simulator`). Otherwise the service fails at startup with a message naming the switch (`SimulatorGuard`). The control API controller and the core link also carry `@Profile("simulator")`. `deploy/compose.yml` sets the profile for the laptop demo and turns the core link on for this service only, with the realm client `payment-hub-acl-link` (scope `svc:core-acl.simulate` only; its secret is `ACL_LINK_CLIENT_SECRET`, demo default in compose); no bank deploy should. `tools/demo-acl.sh` step 6 shows a settled payment and its return in the balance `core-acl` reports.
 
 Scopes: `svc:payment-hub-acl.read`, `svc:payment-hub-acl.write` (contract), `svc:payment-hub-acl.simulate` (control API).
 

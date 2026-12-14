@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.adapter.out.paymentprocess;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymentsbff.application.port.out.TokenExchange;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
@@ -16,7 +17,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.ObjectMapper;
 
-/** Calls payment-process with this service's token and the customer in a verified header. Its codes are mapped to the channel's codes; no retry (T-08). */
+/** Calls payment-process: the start with a token exchanged for the customer's (ADR-0011), the reads with this service's token and the customer in a verified header (until #456). Its codes are mapped to the channel's codes; no retry (T-08). */
 public class RestPaymentProcess implements PaymentProcess {
 
     private static final String OWN = "OWN_TRANSFER";
@@ -29,11 +30,15 @@ public class RestPaymentProcess implements PaymentProcess {
     private final RestClient client;
     private final ObjectMapper json;
     private final ServiceTokenProvider tokens;
+    private final TokenExchange exchange;
+    private final int exchangeRetryAfterSeconds;
 
-    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens) {
+    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds) {
         this.client = client;
         this.json = json;
         this.tokens = tokens;
+        this.exchange = exchange;
+        this.exchangeRetryAfterSeconds = exchangeRetryAfterSeconds;
     }
 
     record MoneyDto(String currency, long amountMinor) {
@@ -94,8 +99,10 @@ public class RestPaymentProcess implements PaymentProcess {
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
                 proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null);
+        String exchanged = exchangedToken();
         try {
-            var response = client.post().uri("/process/v1/payments").headers(h -> tokens.apply(h, tenantId, customerId))
+            // The start call carries the exchanged token only: no service token and no on-behalf headers (ADR-0011).
+            var response = client.post().uri("/process/v1/payments").headers(h -> h.setBearerAuth(exchanged))
                     .header("Idempotency-Key", idempotencyKey).body(body).retrieve().toEntity(Accepted.class);
             Accepted a = response.getBody();
             boolean replay = "true".equals(response.getHeaders().getFirst("Idempotency-Replayed"));
@@ -105,6 +112,30 @@ public class RestPaymentProcess implements PaymentProcess {
         } catch (ResourceAccessException e) {
             throw new Unavailable("payment-process unreachable", e);
         }
+    }
+
+    /**
+     * The customer's own token, exchanged for a short-lived one for payment-process. Made before the call, and a failure stops it:
+     * a refusal is 502 and an identity provider that is down is 503 with Retry-After. Never a fall back to the service token.
+     */
+    private String exchangedToken() {
+        try {
+            return exchange.exchange(customerToken());
+        } catch (TokenExchange.Refused e) {
+            throw new Refused(502, "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.");
+        } catch (TokenExchange.Unavailable e) {
+            throw new Refused(503, "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.",
+                    exchangeRetryAfterSeconds);
+        }
+    }
+
+    /** The access token of the signed-in customer, as the resource server validated it. Only the exchange gets it. */
+    private static String customerToken() {
+        if (org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication()
+                instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
+            return jwt.getToken().getTokenValue();
+        }
+        throw new TokenExchange.Refused("no_customer_token");
     }
 
     @Override

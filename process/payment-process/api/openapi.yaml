@@ -35,10 +35,18 @@ paths:
 
         The business key is `(tenant, paymentType, Idempotency-Key)`: a replay returns the original answer.
 
+        Authentication (ADR-0011): the call takes only a token the payments BFF exchanged for the customer''s own (RFC 8693), for the audience
+        `payment-process`, scope `svc:payment.start`, `azp` `payments-bff-svc`, valid at most 60 seconds. The customer and tenant are the claims
+        `customer_id` and `tenant_id`; `X-Customer-Id` and `X-Tenant-Id` are not read, and a header that differs from the token is refused `403`
+        `CALLER_MISMATCH`. The token''s `jti` is single use: a second use is refused `401` `TOKEN_INVALID`, also under a new `Idempotency-Key`.
+        A service token (client credentials) has no `customer_id` and is refused `403` `TOKEN_NOT_ALLOWED`, even when it holds the optional
+        scope. No step-up claim travels in the token; whether the customer must confirm is decided by the process rules.
+        Every refusal is audited with the reason (never the token).
+
         '
       security:
-      - oidc:
-        - payments:write
+      - exchangedCustomerToken:
+        - svc:payment.start
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -119,6 +127,9 @@ paths:
       - SAME_ACCOUNT
       - CURRENCY_MISMATCH
       - PAYMENT_TYPE_INACTIVE
+      - TOKEN_INVALID
+      - TOKEN_NOT_ALLOWED
+      - CALLER_MISMATCH
   /process/v1/payments/{paymentId}:
     get:
       operationId: getPaymentCase
@@ -223,6 +234,9 @@ paths:
         (`payment-process.step-up.timeout`, 5 minutes by default) ends, when the order expires with `STEP_UP_EXPIRED`. That refusal is not
         returned by this call; the case shows it through its status. The token is never logged and is not echoed.
 
+        Authentication: a service token of `payments-bff-svc` with `svc:payment.step-up`, the customer in `X-Customer-Id` and `X-Tenant-Id`.
+        This is one of the calls that still name the customer in headers; #456 moves it to token exchange.
+
         '
       security:
       - oidc:
@@ -271,6 +285,16 @@ paths:
       - IDEMPOTENCY_IN_FLIGHT
 components:
   securitySchemes:
+    exchangedCustomerToken:
+      type: oauth2
+      description: 'A Keycloak token exchanged (RFC 8693, grant `urn:ietf:params:oauth:grant-type:token-exchange`) by payments-bff-svc for the customer''s
+        access token. Audience `payment-process`, lifetime 60 seconds, a `jti` that works once. Customer and tenant are its claims `customer_id` and
+        `tenant_id` (ADR-0011). OpenAPI cannot describe the exchange grant, so the flow below is the nearest form.'
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
+          scopes:
+            svc:payment.start: Start a payment. Optional scope of payments-bff-svc, asked for by the exchange only
     oidc:
       type: oauth2
       description: Keycloak realm horus-bank (AP-16). Scopes are checked on every operation.

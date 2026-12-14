@@ -48,6 +48,12 @@ public final class UpstreamErrors {
             Map.entry("STEP_UP_INVALID", new Known(422, "STEP_UP_INVALID", "That confirmation does not match this change. Confirm it's you again.")),
             Map.entry("PAYEE_EXISTS", new Known(409, "PAYEE_EXISTS", "This payee is already in your list.")),
             Map.entry("PAYEE_LIMIT_REACHED", new Known(409, "PAYEE_LIMIT_REACHED", "Your payee list is full. Delete one first.")),
+            Map.entry("FEATURE_NOT_ENABLED", new Known(404, "FEATURE_NOT_ENABLED", RefusalWording.contractWording("FEATURE_NOT_ENABLED").orElseThrow())),
+            Map.entry("MONEY_LOCK_ALREADY_ON", new Known(409, "MONEY_LOCK_ALREADY_ON", RefusalWording.contractWording("MONEY_LOCK_ALREADY_ON").orElseThrow())),
+            Map.entry("MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", new Known(422, "MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE",
+                    RefusalWording.contractWording("MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE").orElseThrow())),
+            Map.entry("MONEY_LOCK_NOT_FOUND", new Known(404, "MONEY_LOCK_NOT_FOUND", RefusalWording.contractWording("MONEY_LOCK_NOT_FOUND").orElseThrow())),
+            Map.entry("MONEY_LOCK_STATE_CONFLICT", new Known(409, "MONEY_LOCK_STATE_CONFLICT", RefusalWording.contractWording("MONEY_LOCK_STATE_CONFLICT").orElseThrow())),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
 

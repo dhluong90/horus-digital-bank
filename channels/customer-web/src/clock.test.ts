@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atHourToday, timeOfDay, untilParts, wallClock } from './clock';
+import { atHourToday, formatInstant, timeOfDay, untilParts, wallClock } from './clock';
 
 const sg = (hhmm: string) => new Date(`2026-11-27T${hhmm}:00+08:00`);
 
@@ -23,5 +23,10 @@ describe('clock', () => {
   it('counts down to the reset in whole minutes, never below zero', () => {
     expect(untilParts(new Date('2026-11-27T16:00:00Z'), sg('14:19'))).toEqual({ hours: 9, minutes: 41 });
     expect(untilParts(sg('10:00'), sg('11:00'))).toEqual({ hours: 0, minutes: 0 });
+  });
+
+  it('formats a server instant in Singapore time', () => {
+    expect(formatInstant('2026-12-14T12:42:00Z')).toBe('14 Dec, 8:42 pm');
+    expect(formatInstant('2026-12-14T16:30:00Z')).toBe('15 Dec, 12:30 am');
   });
 });

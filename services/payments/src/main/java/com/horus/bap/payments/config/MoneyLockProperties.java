@@ -16,6 +16,7 @@ import org.springframework.validation.annotation.Validated;
  * @param enabled         the {@code moneyLock} feature flag; off answers 404 FEATURE_NOT_ENABLED and runs no release job
  * @param unlockWait      the wait between a proved unlock request and the release; default 48 hours, our choice and not a MAS rule
  * @param unlockAction    the iam step-up action an unlock spends; its binding is lockId, accountId, currency and amountMinor
+ * @param initialDelay    wait after start-up before the first release and PLACING-sweep run
  * @param releaseInterval how often the release job looks for locks whose wait has elapsed
  * @param releaseBatch    most locks one run claims
  * @param releaseLease    how long one replica owns a lock it claimed before another replica may claim it
@@ -26,6 +27,7 @@ import org.springframework.validation.annotation.Validated;
 public record MoneyLockProperties(@DefaultValue("false") boolean enabled,
                                   @NotNull @DefaultValue("PT48H") Duration unlockWait,
                                   @NotBlank @DefaultValue("MONEY_LOCK_UNLOCK") String unlockAction,
+                                  @NotNull @DefaultValue("PT30S") Duration initialDelay,
                                   @NotNull @DefaultValue("PT10S") Duration releaseInterval,
                                   @Min(1) @Max(500) @DefaultValue("20") int releaseBatch,
                                   @NotNull @DefaultValue("PT2M") Duration releaseLease,

@@ -111,9 +111,11 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    CoreHolds coreHolds(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
-        return new RestCoreHolds(RestClient.builder(), p.core().url(), p.core().connectTimeout(), p.core().readTimeout(),
-                aclTokenProvider);
+    CoreHolds coreHolds(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, CoreAccounts accounts,
+                        com.horus.bap.payments.application.port.out.CoreLiens liens) {
+        return new com.horus.bap.payments.adapter.out.acl.LienAwareCoreHolds(
+                new RestCoreHolds(RestClient.builder(), p.core().url(), p.core().connectTimeout(), p.core().readTimeout(), aclTokenProvider),
+                accounts, liens);
     }
 
     @Bean
