@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- payment-order: one payment on Payment Order v2 (#274, ADR-0008), with reusable subprocesses (W06a).
-     Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> validate-order -> [repeat warning] -> check-limit -> reserve-limit
+     Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> validate-order -> check-cooling-off (new device, #302)
+           -> [repeat warning] -> check-limit -> reserve-limit
            -> check-step-up (pay-step-up) -> [request-auth -> wait for the customer's token or the window -> sign-order]
            -> authorise-order -> pay-hub-submit-v1 -> finish-completed after notify.
      Step-up (#409, ADR-0010): when pay-step-up requires it, payments moves the order to PENDING_AUTH and the process waits for
@@ -167,6 +168,45 @@
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="DUPLICATE_NOT_CONFIRMED"/>
         <horus:input name="reasonMessage" value="The repeat payment was not confirmed in time. Nothing was sent."/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="cooling-facts" name="Read the device and the total since it was bound" horus:handler="case.coolingOffFacts" horus:resultVariable="coolingFacts">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="deviceId" value="${instance.deviceId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="payeeId" value="${instance.payeeId}"/>
+        <horus:input name="payeeNew" value="${instance.payeeNew}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="check-cooling-off" name="Is the new-device cooling-off in force?" horus:ruleSet="pay-cooling-off" horus:resultVariable="coolingOff">
+      <bpmn:extensionElements>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="deviceAgeHours" value="${instance.coolingFacts.deviceAgeHours}"/>
+        <horus:input name="coolingOffHours" value="${instance.coolingFacts.coolingOffHours}"/>
+        <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
+        <horus:input name="amount" value="${instance.amount}"/>
+        <horus:input name="ownAccount" value="${instance.coolingFacts.ownAccount}"/>
+        <horus:input name="newPayee" value="${instance.coolingFacts.newPayee}"/>
+        <horus:input name="totalDuring" value="${instance.coolingFacts.totalDuring}"/>
+        <horus:input name="maxTotal" value="${instance.coolingFacts.maxTotal}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="cooling-gw" name="Cooling-off allows it?" default="cooling-default-repair"/>
+    <bpmn:serviceTask id="record-cooling" name="Keep when payments open again" horus:handler="case.recordOpensAt">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="opensAt" value="${instance.coolingFacts.opensAt}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-cooling" name="Reject order (new-device cooling-off)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="${instance.coolingOff.reasonCode}"/>
+        <horus:input name="reasonMessage" value="${instance.coolingOff.reasonMessage}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -448,8 +488,7 @@
 
     <bpmn:sequenceFlow id="f-check-rec" sourceRef="check-limit" targetRef="record-limit"/>
     <bpmn:sequenceFlow id="f-rec-limit-gw" sourceRef="record-limit" targetRef="limit-gw"/>
-    <bpmn:sequenceFlow id="f-validated-find-dup" sourceRef="validate-order" targetRef="find-duplicate"/>
-    <bpmn:sequenceFlow id="f-find-dup-rule" sourceRef="find-duplicate" targetRef="check-duplicate"/>
+        <bpmn:sequenceFlow id="f-find-dup-rule" sourceRef="find-duplicate" targetRef="check-duplicate"/>
     <bpmn:sequenceFlow id="f-dup-rule-gw" sourceRef="check-duplicate" targetRef="dup-gw"/>
     <bpmn:sequenceFlow id="dup-proceed" sourceRef="dup-gw" targetRef="check-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">dupRule.outcome == 'PROCEED'</bpmn:conditionExpression>
@@ -476,6 +515,18 @@
     <bpmn:sequenceFlow id="f-dup-expired-reject" sourceRef="close-dup-expired" targetRef="reject-duplicate-expired"/>
     <bpmn:sequenceFlow id="f-rej-dup-declined" sourceRef="reject-duplicate-declined" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-rej-dup-expired" sourceRef="reject-duplicate-expired" targetRef="call-notify-rejected"/>
+    <bpmn:sequenceFlow id="f-validated-cooling" sourceRef="validate-order" targetRef="cooling-facts"/>
+    <bpmn:sequenceFlow id="f-cooling-facts-rule" sourceRef="cooling-facts" targetRef="check-cooling-off"/>
+    <bpmn:sequenceFlow id="f-cooling-gw" sourceRef="check-cooling-off" targetRef="cooling-gw"/>
+    <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="find-duplicate">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome in ['ALLOW', 'STEP_UP']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="cooling-block" sourceRef="cooling-gw" targetRef="record-cooling">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome == 'BLOCK'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="cooling-default-repair" sourceRef="cooling-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-record-cooling" sourceRef="record-cooling" targetRef="reject-cooling"/>
+    <bpmn:sequenceFlow id="f-rej-cooling" sourceRef="reject-cooling" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="limit-allow" sourceRef="limit-gw" targetRef="reserve-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limit.outcome == 'ALLOW'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>

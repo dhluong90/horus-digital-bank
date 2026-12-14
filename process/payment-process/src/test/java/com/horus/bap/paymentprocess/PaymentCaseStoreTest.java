@@ -87,4 +87,43 @@ class PaymentCaseStoreTest {
         assertThat(reread.reserve()).containsEntry("status", "CAPTURED").containsEntry("holdId", "hold-99")
                 .containsEntry("journalId", "jrnl-99");
     }
+
+    private static PaymentCase thirdParty(String tenant, String id, String customer, String type, long minor, Instant at) {
+        return PaymentCase.open(tenant, id, customer, type, "acc-1", "0123456789", "DBSSSGSG", "Lim Mei Ling",
+                Money.ofMinor("SGD", minor), null, "e2e-" + id, "uetr-" + id, at);
+    }
+
+    /** #302: the total since the device was bound counts pending and completed cases of this customer and tenant, not rejected or own-account ones. */
+    @Test
+    void CO_302_liveTotalSinceCountsOnlyTheCustomersLiveThirdPartyPaymentsInTheWindow() {
+        Instant bound = Instant.parse("2026-12-12T06:00:00Z");
+        cases.insert(thirdParty("bank-a", "co_before", "cust-co", "SG_FAST_ACCOUNT", 90_000, bound.minusSeconds(60)));
+        cases.insert(thirdParty("bank-a", "co_live", "cust-co", "SG_FAST_ACCOUNT", 15_000, bound.plusSeconds(60)));
+        cases.insert(thirdParty("bank-a", "co_done", "cust-co", "SG_FAST_ACCOUNT", 2_500, bound.plusSeconds(120)));
+        cases.update(cases.find("bank-a", "co_done").orElseThrow().completed("h", "j", bound.plusSeconds(130)));
+        cases.insert(thirdParty("bank-a", "co_rejected", "cust-co", "SG_FAST_ACCOUNT", 40_000, bound.plusSeconds(180)));
+        cases.update(cases.find("bank-a", "co_rejected").orElseThrow().rejected("LIMIT_EXCEEDED", "x", bound.plusSeconds(190)));
+        cases.insert(thirdParty("bank-a", "co_own", "cust-co", "INTERNAL_TRANSFER", 70_000, bound.plusSeconds(240)));
+        cases.insert(thirdParty("bank-a", "co_other_customer", "cust-other", "SG_FAST_ACCOUNT", 11_000, bound.plusSeconds(60)));
+        cases.insert(thirdParty("bank-b", "co_other_tenant", "cust-co", "SG_FAST_ACCOUNT", 12_000, bound.plusSeconds(60)));
+        cases.insert(thirdParty("bank-a", "co_this", "cust-co", "SG_FAST_ACCOUNT", 99_999, bound.plusSeconds(300)));
+
+        Money total = cases.liveTotalSince("bank-a", "cust-co", "SGD", bound, java.util.Set.of("INTERNAL_TRANSFER"), "co_this");
+
+        assertThat(total).isEqualTo(Money.ofMinor("SGD", 17_500));
+    }
+
+    @Test
+    void CO_302_theCaseKeepsTheDeviceAndWhenPaymentsOpenAgain() {
+        Instant now = Instant.parse("2026-12-12T08:42:00Z");
+        PaymentCase c = thirdParty("bank-a", "co_opens", "cust-co", "SG_FAST_ACCOUNT", 50_000, now).withDevice("dev_new");
+        cases.insert(c);
+        Instant opens = now.plusSeconds(36_000);
+        cases.update(cases.find("bank-a", "co_opens").orElseThrow().withOpensAt(opens).rejected("COOLING_OFF_ACTIVE", "x", now));
+
+        PaymentCase back = cases.find("bank-a", "co_opens").orElseThrow();
+        assertThat(back.deviceId()).isEqualTo("dev_new");
+        assertThat(back.opensAt()).isEqualTo(opens);
+        assertThat(back.reasonCode()).isEqualTo("COOLING_OFF_ACTIVE");
+    }
 }

@@ -7,8 +7,12 @@ default_profile="${repo_root}/profiles/bank-a/profile.yaml"
 usage() {
   cat >&2 <<'EOF'
 Usage: tools/apply-profile.sh --check [<profile.yaml>]
+       tools/apply-profile.sh --emit-env [<profile.yaml>]
 
-Validates a bank profile bundle before applying it.
+--check     validates a bank profile bundle before applying it.
+--emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
+            (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR). Append it to the
+            payment-process environment file or pass it to the container.
 Defaults to profiles/bank-a/profile.yaml when <profile.yaml> is omitted.
 EOF
 }
@@ -18,8 +22,8 @@ profile_path=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --check)
-      mode="check"
+    --check|--emit-env)
+      mode="${1#--}"
       shift
       if [[ $# -gt 0 && "$1" != -* ]]; then
         profile_path="$1"
@@ -38,7 +42,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$mode" != "check" ]]; then
+if [[ "$mode" != "check" && "$mode" != "emit-env" ]]; then
   usage
   exit 2
 fi
@@ -57,7 +61,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-python3 - "$profile_path" <<'PY'
+python3 - "$profile_path" "$mode" <<'PY'
 import re
 import sys
 
@@ -453,6 +457,25 @@ for code, spec in method_defs.items():
             config_violations.append(
                 f"{where}: RESOLVE_WITH_PROXY_TYPE_MISMATCH '{target}' resolves proxyType {target_spec.get('proxyType')}, not {proxy_type}")
 
+# D-103, D-104 (#302): the new-device cooling-off. The one regulatory floor is the SRF minimum of 12 hours after a digital security
+# token is activated; a bank may set it higher, never lower. The total is a money string with two decimals, never a float.
+NEW_DEVICE_FLOOR_HOURS = 12
+try:
+    new_device = block_section("newDevice")
+except Unparsed as err:
+    config_violations.append(f"newDevice: PROFILE_UNPARSED {err}")
+    new_device = {}
+if new_device:
+    hours = str(new_device.get("coolingOffHours", NEW_DEVICE_FLOOR_HOURS)).strip()
+    if not re.fullmatch(r"[0-9]+", hours):
+        config_violations.append("newDevice.coolingOffHours: COOLING_OFF_HOURS_INVALID must be a whole number of hours")
+    elif int(hours) < NEW_DEVICE_FLOOR_HOURS:
+        config_violations.append(
+            f"newDevice.coolingOffHours: BELOW_REGULATORY_FLOOR {hours} is below the {NEW_DEVICE_FLOOR_HOURS} hour SRF minimum after a security token is activated")
+    total = str(new_device.get("maxTotalSgd", "0.00")).strip().strip('"').strip("'")
+    if not re.fullmatch(r"[0-9]+\.[0-9]{2}", total):
+        config_violations.append("newDevice.maxTotalSgd: MAX_TOTAL_INVALID must be an amount with two decimals, for example 200.00")
+
 failed = False
 if config_violations:
     print(f"ERROR: Profile '{profile_path}' failed payment type configuration validation (ADR-0009):", file=sys.stderr)
@@ -472,5 +495,13 @@ if acl_violations:
 if failed:
     sys.exit(1)
 
-print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
+if sys.argv[2] == "emit-env":
+    # #302: the profile drives the runtime. Hours are whole; the total is a two-decimal string turned into minor units without floats.
+    features_text = entries("features").get("coolingOff", "false").strip().lower()
+    major, minor = (str(new_device.get("maxTotalSgd", "0.00")).strip().strip('"').strip("'")).split(".")
+    print(f"NEW_DEVICE_COOLING_OFF_ENABLED={'true' if features_text == 'true' else 'false'}")
+    print(f"NEW_DEVICE_COOLING_OFF_HOURS={int(str(new_device.get('coolingOffHours', NEW_DEVICE_FLOOR_HOURS)).strip())}")
+    print(f"NEW_DEVICE_MAX_TOTAL_MINOR={int(major) * 100 + int(minor)}")
+else:
+    print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
 PY

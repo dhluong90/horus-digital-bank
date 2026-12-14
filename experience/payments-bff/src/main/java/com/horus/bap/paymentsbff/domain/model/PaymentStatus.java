@@ -9,7 +9,15 @@ import java.time.Instant;
  */
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                            Instant completedAt, String authKind) {
+                            Instant completedAt, String authKind, Instant opensAt) {
+
+    /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, null);
+    }
 
     public static final String STEP_UP = "STEP_UP";
     public static final String SIGNING = "SIGNING";

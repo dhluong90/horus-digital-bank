@@ -1,6 +1,9 @@
 package com.horus.bap.paymentprocess.application.port.out;
 
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
+import com.horus.bap.commons.money.Money;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
 
 public interface CaseStore {
@@ -13,4 +16,12 @@ public interface CaseStore {
     void update(PaymentCase paymentCase);
 
     void setInstanceId(String tenantId, String paymentId, String instanceId);
+
+    /**
+     * What the customer has sent or has pending in {@code currency} since {@code since}, without the case {@code excludePaymentId} and
+     * without the {@code exemptTypes} (payments to the customer's own accounts). Rejected cases do not count. Another case that is
+     * written at the same moment counts too, so two payments started together cannot both slip under a total (#302).
+     */
+    Money liveTotalSince(String tenantId, String customerId, String currency, Instant since, Collection<String> exemptTypes,
+                         String excludePaymentId);
 }

@@ -35,4 +35,10 @@ public final class PaymentTypeCatalog {
     public Optional<Settings> find(String paymentType) {
         return paymentType == null ? Optional.empty() : Optional.ofNullable(types.get(paymentType));
     }
+
+    /** The types that pay one of the customer's own accounts; their money stays with the customer. */
+    public java.util.Set<String> ownAccountTypes() {
+        return types.entrySet().stream().filter(e -> e.getValue().creditor() == CreditorKind.OWN_ACCOUNT)
+                .map(Map.Entry::getKey).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
 }

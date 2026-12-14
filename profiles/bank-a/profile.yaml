@@ -1,7 +1,7 @@
 # Bank profile for bank-a (Singapore). Schema: profiles/schema/profile.schema.yaml (ADR-0009).
 # One Payment Order for every payment method: a type is configuration, every method is a plug-in.
 profile: bank-a
-version: 4
+version: 5
 market: SG
 currency: SGD
 timeZone: Asia/Singapore
@@ -58,6 +58,11 @@ serviceLevels:   # ADR-0008: the hub chooses the scheme; replaces rails
   XB_PAYNOW: { enabled: true, currencies: [SGD], hours: always, statusQuery: true, hubStatusTimeout: PT60S, resolutionDeadline: PT60M }
   SWIFT:     { enabled: true, currencies: [SGD, USD], hours: sg-banking, statusQuery: true, hubStatusTimeout: P2D, resolutionDeadline: P5D }
 duplicateCheck: { windowMinutes: 10, answerSeconds: 300 }   # D-103, #303: same payee, amount and type inside the window waits for a second confirmation
+newDevice:       # D-103, D-104 (#302): after a device is bound, a new payee and a total above this are refused until the period ends.
+                 # tools/apply-profile.sh --emit-env turns these into the payment-process environment. Keep the runtime flag OFF outside the demo
+                 # until the Keycloak device_id mapper with an iam ownership check ships and payee, limit and alert changes have cooling-off checks.
+  coolingOffHours: 12     # regulatory floor (SRF, 12 h after a security token is activated); a bank may set it higher, never lower
+  maxTotalSgd: "200.00"   # our choice, MAS sets no figure: most the customer may pay in total during the period
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
 holds:           # D-080: thin register in payments; no ledger
   pattern: A     # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait
