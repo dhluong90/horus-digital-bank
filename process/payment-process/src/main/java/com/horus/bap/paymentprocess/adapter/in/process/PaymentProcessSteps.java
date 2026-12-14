@@ -83,9 +83,11 @@ public final class PaymentProcessSteps {
     /** Keeps the end of the cooling-off on the case the rule set refused. */
     public static ServiceTaskHandler recordOpensAt(CoolingOffSteps steps) {
         return new Local("case.recordOpensAt", call -> {
+            // The tenant is checked first, whatever the inputs hold.
+            String tenant = serviceTenantId(call);
             String opensAt = text(call.inputs(), "opensAt");
             if (opensAt != null) {
-                steps.recordOpensAt(serviceTenantId(call), text(call.inputs(), "paymentId"), java.time.Instant.parse(opensAt));
+                steps.recordOpensAt(tenant, text(call.inputs(), "paymentId"), java.time.Instant.parse(opensAt));
             }
             return HandlerResult.completed(Map.of());
         });
