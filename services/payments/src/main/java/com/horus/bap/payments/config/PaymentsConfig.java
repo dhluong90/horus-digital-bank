@@ -105,9 +105,10 @@ class PaymentsConfig {
     }
 
     @Bean
-    LimitService limitUseCase(LimitStore store, BankLimitStore bankCaps, EventPublisher events, Clock clock,
-                              PaymentsProperties props, com.horus.bap.payments.application.service.LimitChannels channels) {
-        return new LimitService(store, bankCaps, events, clock, ZoneId.of(props.businessZone()), Ulid::next, channels);
+    LimitService limitUseCase(LimitStore store, BankLimitStore bankCaps,
+                              com.horus.bap.payments.application.port.out.CustomerLimitStore customerLimits, EventPublisher events,
+                              Clock clock, PaymentsProperties props, com.horus.bap.payments.application.service.LimitChannels channels) {
+        return new LimitService(store, bankCaps, customerLimits, events, clock, ZoneId.of(props.businessZone()), Ulid::next, channels);
     }
 
     @Bean

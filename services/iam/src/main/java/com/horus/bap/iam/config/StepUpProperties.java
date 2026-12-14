@@ -38,7 +38,7 @@ public record StepUpProperties(
         @DefaultValue("24h") Duration lockoutWindow,
         @DefaultValue("3") @Min(1) int maxLockedChallenges,
         @NotBlank @Size(min = 32) String bindingKey,
-        @DefaultValue({"PAYMENT_ORDER_SIGN", "PAYEE_ADD", "PAYEE_RENAME", "PAYEE_DELETE", "PROXY_REGISTER", "PROXY_REMOVE", "MONEY_LOCK_UNLOCK"}) @NotEmpty List<String> actions,
+        @DefaultValue({"PAYMENT_ORDER_SIGN", "PAYEE_ADD", "PAYEE_RENAME", "PAYEE_DELETE", "PROXY_REGISTER", "PROXY_REMOVE", "MONEY_LOCK_UNLOCK", "CUSTOMER_LIMIT_RAISE"}) @NotEmpty List<String> actions,
         @DefaultValue({"PASSKEY", "SMS_OTP"}) @NotEmpty List<String> methods,
         @DefaultValue @Valid Simulated simulated) {
 

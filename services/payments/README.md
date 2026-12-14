@@ -37,6 +37,12 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | PT48H | `moneyLock.unlockWaitHours` of the bank profile: the wait between a proved unlock request and the release (D-102; our choice, not a MAS rule) |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_ACTION` | `MONEY_LOCK_UNLOCK` | the iam step-up action an unlock consumes; iam must list it in its `actions` (binding lockId, accountId, currency, amountMinor) |
 | `PAYMENTS_MONEY_LOCK_INITIAL_DELAY`, `_RELEASE_INTERVAL`, `_RELEASE_BATCH`, `_RELEASE_LEASE` | PT30S, PT10S, 20, PT2M | how long after start-up the release job (and the PLACING sweep) first runs, how often it runs, how many locks one run claims, and how long a replica owns a claimed lock |
+| `PAYMENTS_CUSTOMER_LIMITS_ENABLED` | false | `features.customerLimits` of the bank profile (#300). Off answers `404 FEATURE_NOT_ENABLED` on the customer-limit routes and runs no apply job; limits already set stay in force for payments |
+| `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAST,BILL_PAYMENT` | the `limitType` values of the `pay-limits` rule set a customer can set a limit for; any other type is `404 LIMIT_TYPE_UNKNOWN` |
+| `PAYMENTS_CUSTOMER_LIMITS_CURRENCY` | `SGD` | currency of customer limits; it must match the currency of the bank caps |
+| `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | PT24H | `customerLimits.raiseWaitHours` of the bank profile: the wait between a confirmed raise and the day it counts (D-104; our choice, not a regulated figure) |
+| `PAYMENTS_CUSTOMER_LIMITS_RAISE_ACTION` | `CUSTOMER_LIMIT_RAISE` | the iam step-up action a raise consumes; iam must list it in its `actions` (binding limitType, currency, amountMinor) |
+| `PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY`, `_APPLY_INTERVAL`, `_APPLY_BATCH` | PT30S, PT1M, 50 | when the apply job first runs, how often, and how many raises one run applies |
 | `PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the sweep that gives the daily limit back for reservations past their expiry that never reached the hub (pinned, in-flight ones are never touched) |
 
 A v2 order's daily limit reservation is pinned when the order is handed to the hub, so the 30-minute reservation TTL
@@ -142,3 +148,15 @@ The bank caps a payment type (and optionally a channel) in two steps. Operator o
 An approved cap is stored in `pay_bank_limit_cap` and read on the next limit reservation: it can only lower the limit the rule set gives. A reservation names its channel (`MOBILE` or `WEB`, set by the payment BFF from the sign-in client, never by the customer): the cap for that channel and the cap for `ALL` both apply and the stricter wins. A reservation without a channel fails closed: every cap of the payment type applies, the strictest channel cap as well as `ALL`. A cap or reservation for a channel that is not `ALL` or in `payments.limit-channels` (default `MOBILE,WEB`) is refused with 422. The daily counter is shared across channels, so a web payment uses up the mobile daily cap too. The reservation event carries the channel and the daily limit that applied. A payment over it is refused with the limit and what is left today. `GET /api/v1/bank-limit-caps` lists the caps in force.
 
 Every proposal, approval and rejection writes an append-only row in `pay_control_audit` (kind `BANK_LIMIT_CAP`, both users named) and emits `payments.control.limit-cap-{proposed,approved,rejected}.v1`. Until the back office (M5), operators use the API with two operator tokens (scopes `svc:payments.write` and `svc:payments.read`, distinct `sub`).
+
+## Customer-set lower limits (#300, D-104, D-108)
+
+A customer sets their own daily limit per payment type. It comes on top of the rule set and the bank's ALL and channel caps and can only lower them: `reserveLimit` takes the lowest of the three, so Satish lowering his PayNow limit (`SG_P2P`) to SGD 200.00 means a SGD 250.00 payment is refused with the limit and what is left.
+
+- `GET /api/v1/customer-limits` lists each offered type with `limit`, `bankMaximum` (the strictest bank cap over every channel), `used` today and a waiting `pendingLimit`.
+- `POST /api/v1/customer-limits/{limitType}:set` applies a value at or below the limit in force at once; above the bank maximum it is `422 LIMIT_ABOVE_BANK_MAXIMUM`. A higher value is a raise: it needs a `stepUpToken` (spent once at iam with `CUSTOMER_LIMIT_RAISE`, never stored) and is held as `pendingLimit` until `pendingEffectiveAt` (the request plus the wait). Until then the lower limit holds; once the wait has elapsed by the database clock the next payment counts the new limit, and the apply job records it (audit `RAISE_APPLIED`).
+- `POST /api/v1/customer-limits/{limitType}:cancel-raise` keeps the lower limit; no step-up.
+- Every change writes `pay_customer_limit_audit` (append-only) and an outbox event `payments.customer-limit.<lowered|raise-requested|raise-applied|raise-cancelled>.v1` in one transaction. The notification flow turns the event into the customer's alert.
+- The customer comes from `X-Customer-Id` (service token with `svc:on-behalf`), never from a body. Every table and query carries the tenant.
+
+Known limits of this slice: where no bank cap exists for a type, payments does not know the rule-set limit, so a first value is accepted as a lowering (the lowest-of rule keeps it harmless). Blocking a raise during the new-device cooling-off (#302, D-104) is a follow-up and is not built here.

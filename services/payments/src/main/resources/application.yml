@@ -65,6 +65,17 @@ payments:
     release-batch: ${PAYMENTS_MONEY_LOCK_RELEASE_BATCH:20}
     release-lease: ${PAYMENTS_MONEY_LOCK_RELEASE_LEASE:PT2M}
     placing-stale-after: ${PAYMENTS_MONEY_LOCK_PLACING_STALE_AFTER:PT5M}
+  # Customer-set lower limits (#300, D-104). enabled mirrors the profile feature customerLimits; raise-wait mirrors limits.raiseWaitHours
+  # (24 hours, our choice, not a regulated figure). limit-types are the limitType values of the pay-limits rule set a customer can limit.
+  customer-limits:
+    enabled: ${PAYMENTS_CUSTOMER_LIMITS_ENABLED:false}
+    limit-types: ${PAYMENTS_CUSTOMER_LIMITS_TYPES:SG_P2P,SG_FAST,BILL_PAYMENT}
+    currency: ${PAYMENTS_CUSTOMER_LIMITS_CURRENCY:SGD}
+    raise-wait: ${PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT:PT24H}
+    raise-action: ${PAYMENTS_CUSTOMER_LIMITS_RAISE_ACTION:CUSTOMER_LIMIT_RAISE}
+    initial-delay: ${PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY:PT30S}
+    apply-interval: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_INTERVAL:PT1M}
+    apply-batch: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_BATCH:50}
   # Expiry sweep of daily-limit reservations (#160): gives the limit back for reservations that expired and never reached the hub.
   limits:
     expiry-sweep:

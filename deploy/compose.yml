@@ -262,6 +262,9 @@ services:
       # features.moneyLock and moneyLock.unlockWaitHours of profiles/bank-a/profile.yaml (D-102): a lien in the core, unlock after 48 hours.
       PAYMENTS_MONEY_LOCK_ENABLED: "true"
       PAYMENTS_MONEY_LOCK_UNLOCK_WAIT: PT48H
+      # features.customerLimits and customerLimits.raiseWaitHours of profiles/bank-a/profile.yaml (D-104, #300).
+      PAYMENTS_CUSTOMER_LIMITS_ENABLED: "true"
+      PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT: PT24H
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }
