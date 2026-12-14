@@ -57,6 +57,18 @@ class OrderErrors {
         return problems.problem(ProblemException.conflict("BLOCK_STATE_CONFLICT", e.getMessage()), r);
     }
 
+    @ExceptionHandler(com.horus.bap.payments.application.service.BankLimitChangeNotFound.class)
+    ResponseEntity<ProblemBody> bankLimitChangeNotFound(com.horus.bap.payments.application.service.BankLimitChangeNotFound e,
+                                                        HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("BANK_LIMIT_CHANGE_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(com.horus.bap.payments.application.service.BankLimitChangeStateConflict.class)
+    ResponseEntity<ProblemBody> bankLimitChangeStateConflict(
+            com.horus.bap.payments.application.service.BankLimitChangeStateConflict e, HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("BANK_LIMIT_CHANGE_STATE_CONFLICT", e.getMessage()), r);
+    }
+
     @ExceptionHandler(FourEyesViolation.class)
     ResponseEntity<ProblemBody> fourEyes(FourEyesViolation e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("FOUR_EYES_REQUIRED", "Four-eyes approval required", e.getMessage()), r);

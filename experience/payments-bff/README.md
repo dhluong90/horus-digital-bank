@@ -33,7 +33,8 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 | `REDIS_HOST`, `REDIS_PORT` | localhost, 6379 | session store (read only) |
 | `KAFKA_BOOTSTRAP` | localhost:9092 | order events |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | local Keycloak | token validation |
-| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payments-bff`, `customer-pwa,customer-bff` | customer tokens only; a service token is refused |
+| `payments-bff.channels.by-client` | `customer-pwa: WEB, customer-bff: WEB, customer-mobile: MOBILE` | The channel of each sign-in client, read from the `azp` of the customer's token and sent on every start. Never taken from the request. A client that is not listed gets 403 `CHANNEL_NOT_ALLOWED`. The bank's channel caps in payments apply by it |
+| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | `payments-bff`, `customer-pwa,customer-bff,customer-mobile` | customer tokens only; a service token is refused |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payments-bff-svc`, empty | client-credentials sign-in for the calls to payment-process and iam |
 | `SESSION_COOKIE_NAME` | hb_session | cookie name |
 | `payments-bff.token-exchange.audience`, `.scope` | `payment-process`, `svc:payment.start tenant` | what the start call asks Keycloak for. `tenant` puts the customer id and tenant in the token |

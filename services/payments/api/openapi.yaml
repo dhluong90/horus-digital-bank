@@ -24,6 +24,8 @@ tags:
   description: Per-party kill switch, payment control evaluation, and control audit entries.
 - name: payment-blocks
   description: Immediate operator payment blocks with lapse expiry, four-eyes approval, and lift.
+- name: bank-limit-caps
+  description: Bank-set caps per payment type and channel; a change is proposed by one operator and approved by a second before it applies.
 - name: limit-counters
   description: Atomic per-type daily limit counters, reservations, and release by key.
 - name: proxy-lookups
@@ -1395,6 +1397,244 @@ paths:
       - PRECONDITION_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/bank-limit-changes:
+    get:
+      operationId: listBankLimitChanges
+      tags:
+      - bank-limit-caps
+      summary: List proposed bank cap changes
+      description: Lists cap changes of the caller's tenant, newest first; filter by status to see what waits for a second operator.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BankLimitChangeStatus'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Cap changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitChangeList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes: []
+    post:
+      operationId: proposeBankLimitChange
+      tags:
+      - bank-limit-caps
+      summary: Propose a new bank cap for a payment type
+      description: The maker proposes a daily and per-payment cap. Nothing changes until a different operator approves it.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeBankLimitChangeRequest'
+      responses:
+        '201':
+          description: Change proposed and waiting for a second operator.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitChange'
+        '200':
+          description: Idempotent replay of a previously proposed change.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/bank-limit-changes/{changeId}:
+    get:
+      operationId: getBankLimitChange
+      tags:
+      - bank-limit-caps
+      summary: Read a proposed bank cap change
+      description: Returns one cap change with who proposed and who decided it.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/ChangeId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Cap change.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - BANK_LIMIT_CHANGE_NOT_FOUND
+  /api/v1/bank-limit-changes/{changeId}:approve:
+    post:
+      operationId: approveBankLimitChange
+      tags:
+      - bank-limit-caps
+      summary: Approve a proposed bank cap change
+      description: A second operator approves the change. The cap applies to the next payment. The proposer cannot approve their own change.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/ChangeId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Approved change; the cap is in force.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - BANK_LIMIT_CHANGE_NOT_FOUND
+      - BANK_LIMIT_CHANGE_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/bank-limit-changes/{changeId}:reject:
+    post:
+      operationId: rejectBankLimitChange
+      tags:
+      - bank-limit-caps
+      summary: Reject a proposed bank cap change
+      description: A second operator rejects the change with a reason. The current cap stays in force.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/ChangeId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectBankLimitChangeRequest'
+      responses:
+        '200':
+          description: Rejected change.
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitChange'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+      x-horus-error-codes:
+      - BANK_LIMIT_CHANGE_NOT_FOUND
+      - BANK_LIMIT_CHANGE_STATE_CONFLICT
+      - VERSION_CONFLICT
+      - PRECONDITION_REQUIRED
+      - FOUR_EYES_REQUIRED
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/bank-limit-caps:
+    get:
+      operationId: listBankLimitCaps
+      tags:
+      - bank-limit-caps
+      summary: List the bank caps in force
+      description: Lists the approved caps. A payment type with no approved cap is limited only by its rule set.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Approved caps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankLimitCapList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes: []
   /api/v1/payment-control-audits:
     get:
       operationId: listControlAudits
@@ -2600,6 +2840,14 @@ components:
       description: Registered biller code.
       schema:
         type: string
+    ChangeId:
+      name: changeId
+      in: path
+      required: true
+      description: Bank cap change id, bcc_-prefixed ULID.
+      schema:
+        type: string
+        pattern: ^bcc_[0-9A-Z]{26}$
     IfMatch:
       name: If-Match
       in: header
@@ -2990,9 +3238,13 @@ components:
       - LIFTED
     ControlKind:
       type: string
-      enum:
+      description: >-
+        The kind of control an audit row records. The list will grow, so clients must tolerate values they do not
+        know and show them as plain text.
+      x-extensible-enum:
       - KILL_SWITCH
       - OPERATOR_BLOCK
+      - BANK_LIMIT_CAP
     UpdateKillSwitchRequest:
       type: object
       required:
@@ -3168,6 +3420,133 @@ components:
       - EXPIRED
       - CONSUMED
       - NOOP
+    BankLimitChangeStatus:
+      type: string
+      enum:
+      - PENDING_APPROVAL
+      - APPROVED
+      - REJECTED
+    ProposeBankLimitChangeRequest:
+      type: object
+      required:
+      - limitType
+      - dailyLimit
+      - perPaymentLimit
+      - reason
+      properties:
+        limitType:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: The payment type bucket the cap applies to, as named by the limit rule set (for example SG_P2P).
+        channel:
+          type: string
+          minLength: 1
+          maxLength: 20
+          description: Channel the cap applies to; omit or ALL for every channel.
+        dailyLimit:
+          $ref: '#/components/schemas/Money'
+        perPaymentLimit:
+          $ref: '#/components/schemas/Money'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+    RejectBankLimitChangeRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+    BankLimitChange:
+      type: object
+      required:
+      - changeId
+      - limitType
+      - channel
+      - dailyLimit
+      - perPaymentLimit
+      - status
+      - reason
+      - proposedBy
+      - proposedAt
+      - version
+      properties:
+        changeId:
+          type: string
+        limitType:
+          type: string
+        channel:
+          type: string
+        dailyLimit:
+          $ref: '#/components/schemas/Money'
+        perPaymentLimit:
+          $ref: '#/components/schemas/Money'
+        status:
+          $ref: '#/components/schemas/BankLimitChangeStatus'
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        proposedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+        decisionReason:
+          type: string
+        version:
+          type: integer
+          format: int64
+    BankLimitChangeList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankLimitChange'
+    BankLimitCap:
+      type: object
+      required:
+      - limitType
+      - channel
+      - dailyLimit
+      - perPaymentLimit
+      - approvedBy
+      - approvedAt
+      properties:
+        limitType:
+          type: string
+        channel:
+          type: string
+        dailyLimit:
+          $ref: '#/components/schemas/Money'
+        perPaymentLimit:
+          $ref: '#/components/schemas/Money'
+        changeId:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
+    BankLimitCapList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankLimitCap'
     ReserveLimitRequest:
       type: object
       required:
@@ -3180,6 +3559,9 @@ components:
           type: string
         limitType:
           type: string
+        channel:
+          type: string
+          description: Channel of the payment; lets a bank cap set for one channel apply. Omit when unknown.
         paymentId:
           type: string
         businessDate:

@@ -58,7 +58,7 @@ class StepKeyTest {
 
             @Override
             public Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId,
-                                                    Money amount, Money dailyLimit) {
+                                                    Money amount, Money dailyLimit, String channel) {
                 throw new UnsupportedOperationException();
             }
 

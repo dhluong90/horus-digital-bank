@@ -3,5 +3,6 @@ package com.horus.bap.payments.domain.model;
 /** Kind of payment control subject recorded in control audit entries. */
 public enum ControlKind {
     KILL_SWITCH,
-    OPERATOR_BLOCK
+    OPERATOR_BLOCK,
+    BANK_LIMIT_CAP
 }

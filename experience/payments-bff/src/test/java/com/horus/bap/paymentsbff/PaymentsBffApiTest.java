@@ -82,6 +82,17 @@ class PaymentsBffApiTest {
     }
 
     @Test
+    void aChannelSentByTheAppIsIgnoredBecauseTheBffDerivesItFromTheSignInClient() throws Exception {
+        when(process.start(any(), any(), eq("key-c"), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-c").contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY.replaceFirst("\\}$", ",\"channel\":\"WEB\"}")))
+                .andExpect(status().isAccepted());
+        // The command the port receives has no channel field to carry the app's value; RestPaymentProcess adds the derived one.
+        org.assertj.core.api.Assertions.assertThat(PaymentProcess.Start.class.getRecordComponents())
+                .extracting(java.lang.reflect.RecordComponent::getName).doesNotContain("channel");
+    }
+
+    @Test
     void aReplayIsAnswered202WithTheReplayHeader() throws Exception {
         when(process.start(any(), any(), eq("key-1"), any())).thenReturn(new Started(PMT, State.COMPLETED, true));
         mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "key-1").contentType(MediaType.APPLICATION_JSON).content(BODY))

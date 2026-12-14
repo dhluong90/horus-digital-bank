@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.4.0
+  version: 0.5.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -614,6 +614,12 @@ components:
           minLength: 1
           maxLength: 1024
           description: The scanned SGQR payload (`SG_P2P` only). Personal data; never logged and never returned. It must be the payload the lookup was made from.
+        channel:
+          type: string
+          enum:
+          - MOBILE
+          - WEB
+          description: The channel the payment was made on, `MOBILE` or `WEB`. The payment BFF derives it from the client of the customer's token and always sends it; a customer never names it. The bank's channel cap and its ALL cap both apply, the stricter wins. Optional on the wire so services deploy independently; without it payments applies the strictest channel cap as well as the ALL cap (fail closed).
     PaymentCaseAccepted:
       type: object
       required:

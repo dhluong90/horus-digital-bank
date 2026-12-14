@@ -52,6 +52,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        limitChannels.clear();
         hubSubmissions.clear();
         byKey.clear();
         orderAmount.clear();
@@ -355,10 +356,14 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return new Done(view(paymentId, o));
     }
 
+    /** The channel each limit reservation carried, in order; empty text when none. */
+    public final java.util.List<String> limitChannels = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     @Override
     public synchronized Reservation reserveLimit(String tenantId, String key, String partyId, String limitType, String paymentId,
-                                                 Money amount, Money limit) {
+                                                 Money amount, Money limit, String channel) {
         calls.add("reserveLimit");
+        limitChannels.add(channel == null ? "" : channel);
         return limitExceeded ? new Exceeded("LIMIT_EXCEEDED", "Daily limit reached") : new Reserved("lim_" + paymentId.substring(4));
     }
 

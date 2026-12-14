@@ -57,4 +57,4 @@ edge:
     queries-per-minute: ${EDGE_QUERIES_PER_MINUTE:60}
   # A bearer token must be meant for the BFFs and come from a customer sign-in client (#48).
   audience: ${OIDC_AUDIENCE:customer-bff}
-  allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff}
+  allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff,customer-mobile}

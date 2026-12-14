@@ -42,7 +42,7 @@ class SecurityConfig {
     ReactiveJwtDecoder edgeJwtDecoder(@Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
                                       @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
                                       @Value("${edge.audience:customer-bff}") String audience,
-                                      @Value("${edge.allowed-clients:customer-pwa,customer-bff}") List<String> clients) {
+                                      @Value("${edge.allowed-clients:customer-pwa,customer-bff,customer-mobile}") List<String> clients) {
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwkSetUri).build();
         decoder.setJwtValidator(tokenValidator(issuer, audience, clients));
         return decoder;

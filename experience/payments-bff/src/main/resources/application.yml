@@ -38,12 +38,19 @@ horus:
     jwks-uri: ${OIDC_JWKS_URI:http://localhost:8180/realms/horus-bank/protocol/openid-connect/certs}
     # Customer tokens only: the audience and client of the customer sign-in. A service token is refused here (#48).
     audience: ${OIDC_AUDIENCE:payments-bff}
-    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff}
+    allowed-clients: ${OIDC_ALLOWED_CLIENTS:customer-pwa,customer-bff,customer-mobile}
   session:
     # Read-only here: customer-bff writes the session, this service only reads it.
     cookie-name: ${SESSION_COOKIE_NAME:hb_session}
 
 payments-bff:
+  channels:
+    # The channel of each sign-in client, from the azp of the customer's token. The channel is never taken from the request.
+    # A client that is not listed cannot start a payment. The bank's MOBILE and WEB caps in payments apply by this value.
+    by-client:
+      customer-pwa: WEB
+      customer-bff: WEB
+      customer-mobile: MOBILE
   step-up-rate-limit:
     # Token submissions one customer may make; a refused token leaves the order waiting, so this bounds guessing.
     max-requests: ${STEP_UP_RATE_MAX:5}

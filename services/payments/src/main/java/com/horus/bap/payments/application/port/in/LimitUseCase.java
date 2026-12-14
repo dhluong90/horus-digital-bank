@@ -19,8 +19,15 @@ public interface LimitUseCase {
         Money amount,
         Money limit,
         Instant expiresAt,
-        String correlationId
-    ) {}
+        String correlationId,
+        String channel
+    ) {
+        public Reserve(String tenantId, String reservationKey, String paymentId, String partyId, String limitType,
+                       LocalDate businessDate, Money amount, Money limit, Instant expiresAt, String correlationId) {
+            this(tenantId, reservationKey, paymentId, partyId, limitType, businessDate, amount, limit, expiresAt,
+                correlationId, null);
+        }
+    }
 
     record ReleaseByKey(
         String tenantId,

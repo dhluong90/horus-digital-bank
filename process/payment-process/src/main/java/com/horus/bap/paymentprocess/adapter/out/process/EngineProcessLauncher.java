@@ -74,6 +74,20 @@ public class EngineProcessLauncher implements ProcessLauncher {
 
     @Override
     public String start(PaymentCase c) {
+        return start(c, null);
+    }
+
+    @Override
+    public String start(PaymentCase c, String limitChannel) {
+        return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(variables(c, limitChannel))
+                .withIdempotencyKey("pay:" + c.paymentId())).id();
+    }
+
+    /**
+     * The process variables of a new payment. {@code channel} is the customer-facing channel the rules read (today PWA);
+     * {@code limitChannel} is the channel of the bank's caps (MOBILE or WEB, empty when the sender named none).
+     */
+    public Map<String, Object> variables(PaymentCase c, String limitChannel) {
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("tenantId", c.tenantId());
         vars.put("paymentId", c.paymentId());
@@ -93,6 +107,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("endToEndId", c.endToEndId() == null ? "" : c.endToEndId());
         vars.put("uetr", c.uetr());
         vars.put("channel", "PWA");
+        vars.put("limitChannel", limitChannel == null ? "" : limitChannel);
         vars.put("tenantProfileVersion", c.profileVersion());
         vars.put("occurrence", 1);
         vars.put("stageEnabled", true);
@@ -129,8 +144,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("stepExpire", Map.of());
         vars.put("stepSign", Map.of());
         vars.put("signRefusal", Map.of("count", 0, "exhausted", false));
-        return engine.start(StartRequest.of(DEFINITION_KEY).withBusinessKey(c.paymentId()).withVariables(vars)
-                .withIdempotencyKey("pay:" + c.paymentId())).id();
+        return vars;
     }
 
     private static String postingScheme(String paymentType) {

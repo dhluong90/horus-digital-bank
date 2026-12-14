@@ -32,8 +32,11 @@ public class RestPaymentProcess implements PaymentProcess {
     private final ServiceTokenProvider tokens;
     private final TokenExchange exchange;
     private final int exchangeRetryAfterSeconds;
+    private final Map<String, String> channelByClient;
 
-    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds) {
+    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
+                              Map<String, String> channelByClient) {
+        this.channelByClient = Map.copyOf(channelByClient);
         this.client = client;
         this.json = json;
         this.tokens = tokens;
@@ -53,7 +56,7 @@ public class RestPaymentProcess implements PaymentProcess {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                    MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
-                   String proxyLookupId, String qrPayload) {
+                   String proxyLookupId, String qrPayload, String channel) {
         /** The scanned QR payload is personal data; it is never printed. */
         @Override
         public String toString() {
@@ -98,7 +101,7 @@ public class RestPaymentProcess implements PaymentProcess {
         Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
-                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null);
+                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient());
         String exchanged = exchangedToken();
         try {
             // The start call carries the exchanged token only: no service token and no on-behalf headers (ADR-0011).
@@ -127,6 +130,25 @@ public class RestPaymentProcess implements PaymentProcess {
             throw new Refused(503, "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.",
                     exchangeRetryAfterSeconds);
         }
+    }
+
+    /**
+     * The channel the customer signed in on, from the client of the verified token ({@code azp}, else {@code client_id}) and the
+     * configured map. Never from the request, so a customer cannot pick the laxer cap. A client with no channel is refused: nothing is sent.
+     */
+    private String channelOfSignedInClient() {
+        if (org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication()
+                instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
+            String client = jwt.getToken().getClaimAsString("azp");
+            if (client == null) {
+                client = jwt.getToken().getClaimAsString("client_id");
+            }
+            String channel = client == null ? null : channelByClient.get(client);
+            if (channel != null) {
+                return channel;
+            }
+        }
+        throw new Refused(403, "CHANNEL_NOT_ALLOWED", "This app is not allowed to make payments.");
     }
 
     /** The access token of the signed-in customer, as the resource server validated it. Only the exchange gets it. */
