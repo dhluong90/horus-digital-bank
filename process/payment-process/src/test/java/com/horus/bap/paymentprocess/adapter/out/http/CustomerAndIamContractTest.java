@@ -72,6 +72,7 @@ class CustomerAndIamContractTest {
 
         PayeeDto payee = client(customerPort).get()
                 .uri("/api/v1/payees/{payeeId}/facts", "pye_01JD0000000000000000000003")
+                .header("X-Customer-Id", "C-1001")
                 .retrieve()
                 .body(PayeeDto.class);
         assertThat(payee).isNotNull();

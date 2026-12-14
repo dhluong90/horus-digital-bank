@@ -171,6 +171,32 @@ public class JdbcLimitStore implements LimitStore {
             .update();
     }
 
+    @Override
+    public List<LimitReservation> findDueForSweep(int limit) {
+        return jdbc.sql("""
+            SELECT * FROM pay_limit_reservation
+             WHERE status = 'RESERVED' AND pinned_at IS NULL AND expires_at <= now()
+             ORDER BY expires_at
+             LIMIT ?
+            """)
+            .param(limit)
+            .query(JdbcLimitStore::mapReservation)
+            .list();
+    }
+
+    @Override
+    public Optional<LimitReservation> findDueForUpdate(String tenantId, String reservationId) {
+        return jdbc.sql("""
+            SELECT * FROM pay_limit_reservation
+             WHERE tenant_id = ? AND reservation_id = ?
+               AND status = 'RESERVED' AND pinned_at IS NULL AND expires_at <= now()
+             FOR UPDATE
+            """)
+            .params(tenantId, reservationId)
+            .query(JdbcLimitStore::mapReservation)
+            .optional();
+    }
+
     private static LimitCounter mapCounter(ResultSet rs, int n) throws SQLException {
         String ccy = rs.getString("currency").trim();
         return new LimitCounter(

@@ -144,7 +144,7 @@ class SkeletonAcceptanceTest {
     }
 
     private static RequestPostProcessor satish() {
-        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
+        return ExchangedTokens.jwt("bank-a", "C-1001").authorities(
                 new SimpleGrantedAuthority("SCOPE_svc:payment.start"),
                 new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
                 new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));

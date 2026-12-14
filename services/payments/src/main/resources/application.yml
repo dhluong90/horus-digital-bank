@@ -51,6 +51,24 @@ horus:
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
 
 payments:
+  # Money Lock (#306, D-102). enabled mirrors the profile feature moneyLock; unlock-wait mirrors moneyLock.unlockWaitHours (48 hours,
+  # our choice, not a MAS rule).
+  money-lock:
+    enabled: ${PAYMENTS_MONEY_LOCK_ENABLED:false}
+    unlock-wait: ${PAYMENTS_MONEY_LOCK_UNLOCK_WAIT:PT48H}
+    unlock-action: ${PAYMENTS_MONEY_LOCK_UNLOCK_ACTION:MONEY_LOCK_UNLOCK}
+    initial-delay: ${PAYMENTS_MONEY_LOCK_INITIAL_DELAY:PT30S}
+    release-interval: ${PAYMENTS_MONEY_LOCK_RELEASE_INTERVAL:PT10S}
+    release-batch: ${PAYMENTS_MONEY_LOCK_RELEASE_BATCH:20}
+    release-lease: ${PAYMENTS_MONEY_LOCK_RELEASE_LEASE:PT2M}
+    placing-stale-after: ${PAYMENTS_MONEY_LOCK_PLACING_STALE_AFTER:PT5M}
+  # Expiry sweep of daily-limit reservations (#160): gives the limit back for reservations that expired and never reached the hub.
+  limits:
+    expiry-sweep:
+      enabled: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED:true}
+      interval: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_INTERVAL:PT30S}
+      initial-delay: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_INITIAL_DELAY:PT30S}
+      batch: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_BATCH:100}
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
   proxy-lookup:
     # How long a proxy or QR lookup stays usable; at most PT24H (contract cap).

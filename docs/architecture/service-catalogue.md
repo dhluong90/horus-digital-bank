@@ -38,7 +38,7 @@ A **service** here is a deployable with its own container image, Helm chart, sem
 
 ## 2. Catalogue
 
-Paths follow [AP-03](api-design-principles.md): `/v1` at a BFF, `/process/v1` at Process, `/api/v1` at a System domain service, `/hub/v1` and `/core/v1` at the ACLs, `/screening/v1` and `/notify/v1` at adapters (`/rail/v1` is withdrawn by ADR-0008). Topics follow D-031: one topic per producer, `<service>.events.v1`.
+Paths follow [AP-03](api-design-principles.md): `/v1` at a BFF, `/process/v1` at Process, `/api/v1` at a System domain service, `/hub/v1` and `/core/v1` at the ACLs, `/screening/v1`, `/fraud/v1` and `/notify/v1` at adapters (`/rail/v1` is withdrawn by ADR-0008). Topics follow D-031: one topic per producer, `<service>.events.v1`.
 
 ### 2.1 Edge
 

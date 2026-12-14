@@ -6,6 +6,7 @@ _Status: proposed with the `core-acl` and `payment-hub-acl` contracts, 9 Dec 202
 |---|---|---|
 | `core-acl` (`/core/v1`) | [`api/core-acl.yaml`](../api/core-acl.yaml) | `payments` only |
 | `payment-hub-acl` (`/hub/v1`) | [`api/payment-hub-acl.yaml`](../api/payment-hub-acl.yaml) | `payments` only |
+| `fraud-adapter` (`/fraud/v1`, W102b, #203) | [`api/fraud-adapter.yaml`](../api/fraud-adapter.yaml) | `payment-process` only (`FraudPort`, `pay-scam-signals`, #304); internal, never relayed to a customer path |
 | `payment-hub-acl` events (`payment-hub-acl.events.v1`) | [`api/events/payment-hub-acl.yaml`](../api/events/payment-hub-acl.yaml) | `payments` only |
 
 ## 1. Canonical reason codes
@@ -59,7 +60,7 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 | 6 | Holds or earmark API | core | Leaves the funds check to the hub (pattern A) | Channel hold for approval-pending and future-dated orders (pattern B) | Yes |
 | 6a | Hub consumes a channel hold (`holdReference` on the submission) | hub | Says so on the acknowledgement, on the status query answer and on the `accepted` and `pending` events (`holdConsumedByHub: false`, #277); `payments` then releases the channel hold once the hub accepts the order (`ACCP`), so the customer is not earmarked twice | Pattern B for that hub, if its funds check counts our hold against the same order [VERIFY per bank] | Yes; a "cannot consume" mode is a control setting |
 | 7 | Hold query by reference | core | Keeps the hold reference in the `payments` register and never retries a place blind; a `504` goes to repair | Pattern B | Yes |
-| 8 | Money Lock lien with a release restriction | core | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) | Yes (later operation) |
+| 8 | Money Lock lien with a release restriction (`/core/v1/liens`: place, release, list; #347) | core | None; a lien cannot be emulated in the channel | Money Lock (DBK-F-050) | Yes; a lien lowers available balance, is listed on the account apart from holds, is released only by naming its restriction (`STEP_UP`, `BRANCH`, `CORE_OPERATOR`), and the core refuses a debit from locked funds (`CORE_FUNDS_LOCKED`) |
 | 9 | Reason codes | hub, core | Maps vendor codes in a backend table (section 1); unknown codes become `UNMAPPED` and are logged | None | ISO 20022 codes, mapped by the same table |
 | 10 | Recall request | hub | None | Recall (DBK-F-052) | Yes; accepted and rejected answers are control settings |
 | 11 | Proxy lookup and registration (register, list and remove a customer's own MOBILE, NRIC or UEN) | hub | None | PayNow by proxy, cross-border proxy payments; PayNow registration (DBK #295) | Yes; a live directory per tenant, seeded with MOBILE, UEN and NRIC entries at other banks; registration and removal change what lookups answer, and a control call renames an entry (#346) |
@@ -73,3 +74,14 @@ The `simulated` backends serve exactly the contracts above. A separate control A
 - With it on, the simulated hub does the funds check of pattern A against the simulated core's available balance (balance less holds and liens), refusing with `AM04` when it is short.
 - It books a payment that reaches `ACSC` as a debit keyed by the hub reference, and a return or an inbound credit as a credit keyed by its own reference. Each is booked once.
 - The link uses the core simulator's control API (`adapters/core-acl/api/simulator-control.yaml`, scope `svc:core-acl.simulate`) and never a shared database. Each ACL still serves only its own contract, and the `/core/v1` contract keeps `payments` as its only consumer.
+
+## 4. `fraud-adapter` (`/fraud/v1`, v0.1.0, #203)
+
+`payment-process` calls it through `FraudPort` for the payee-risk and mule-list inputs of `pay-scam-signals` (#304).
+- `POST /fraud/v1/mule-checks` answers `listed` and the list name. `POST /fraud/v1/payee-risk-assessments` answers a raw score from 0 to 100, the signal codes behind it and `muleListed`. Both are idempotent on `Idempotency-Key`; a replay returns the first answer, a changed body on the same key is `422`.
+- **No leaks.** The cut-offs (`scam.warnScore`, `scam.holdScore`, D-103) are profile values applied by `payment-process`; the adapter carries none, and returns no band or rule detail. The score, signals and list name are server-side facts: `payments-bff`, the app and every customer path never relay them, and a held payment shows only the neutral call-back wording (D-105). Responses carry `Cache-Control: no-store`.
+- **Mock.** `fraud-mock` (port 9093, `libs/adapter-sdk/mock-servers/fraud`) is seeded for the M2 demo: account `8888000001` and `8888000002`, mobile `+6591110001` and UEN `201900001MULE` are mule-listed (score 95); `7777000001` is reported by other banks (60); `6666000001` is a new account (35); a payee starting `5555` with SGD 10,000.00 or more adds 30. Everything else scores 5. Its control API (`/control/reset`, `/control/mode`, `/control/mule-list`) is for tests and demos only.
+- **Tenant.** The tenant comes from the access token, never from a request field. One deployment serves one bank, so no request or response carries a tenant id.
+- **Which endpoint.** `pay-scam-signals` (#304) calls `mule-checks` for the `mule listed` input and the list name, and `payee-risk-assessments` for the score and signals. `muleListed` on the risk result repeats the list answer so one call is enough when only the score path is used.
+- **Open codes and versioning (0.1.0).** `RiskSignal` and `PayeeScheme` are open strings (`^[A-Z][A-Z0-9_]*$`); the known values sit in `x-extensible-enum`. A consumer treats an unknown signal as a generic signal and an unknown scheme as given, and never fails on either; the score still drives the decision. Changes are additive only: a new signal code or payee scheme is a minor version; removing or renaming a field or code is a new major version.
+- **No body logging.** A real adapter must not log request or response bodies. `NRIC` is an allowed payee scheme, so a body can hold a national ID; send it only where the bank's data-sharing basis allows it.
