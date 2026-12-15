@@ -59,7 +59,7 @@ tools/demo-m2.sh              # fresh stack, run every check, leave the stack up
 M2_DOWN=1 tools/demo-m2.sh    # and bring the stack down at the end
 ```
 
-Needs Docker with Compose v2, JDK 25, Maven, Node 22, curl, jq, openssl, python3. The script exits non-zero while any check fails. It takes about 16 minutes: the edge allows five payments a minute, and the script waits when it answers `429`.
+Needs Docker with Compose v2, JDK 25, Maven, Node 22, curl, jq, openssl, python3. The script exits non-zero while any check fails. It takes 15 to 20 minutes: the edge allows five payments a minute, and the script waits when it answers `429`.
 
 ## Full output of the run
 
