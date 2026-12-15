@@ -33,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 class CallBackHoldController {
 
     private static final String PROCESS = "hasAuthority('SCOPE_svc:payments.write')";
-    private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.callback-ops')";
+    private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.callback-ops') and @operatorSession.allows(authentication)";
     private static final int MAX_LIST = 200;
     private static final int MAX_REASON = 500;
 
@@ -159,7 +159,7 @@ class CallBackHoldController {
         String actor = actorOf(caller);
         Result<HoldDetail> res = idempotent.execute(caller.tenantId(), operation, key, operation + "|" + paymentId + "|" + reason, 200,
                 HoldDetail.class, () -> {
-                    Decide c = new Decide(caller.tenantId(), paymentId, reason, actor, Correlation.current());
+                    Decide c = new Decide(caller.tenantId(), paymentId, reason, actor, caller.customerId(), Correlation.current());
                     return HoldDetail.of(reasonRequired ? holds.cancel(c) : holds.release(c));
                 });
         return answer(res);

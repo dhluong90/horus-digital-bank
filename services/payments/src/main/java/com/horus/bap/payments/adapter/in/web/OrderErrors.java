@@ -80,6 +80,12 @@ class OrderErrors {
         return problems.problem(ProblemException.conflict("CALLBACK_HOLD_STATE_CONFLICT", e.getMessage()), r);
     }
 
+    @ExceptionHandler(com.horus.bap.payments.application.service.CallBackHoldSelfDecision.class)
+    ResponseEntity<ProblemBody> callBackHoldSelfDecision(com.horus.bap.payments.application.service.CallBackHoldSelfDecision e,
+                                                         HttpServletRequest r) {
+        return problems.problem(new ProblemException(403, "OPERATOR_IS_PARTY", "Forbidden", e.getMessage()), r);
+    }
+
     @ExceptionHandler(FourEyesViolation.class)
     ResponseEntity<ProblemBody> fourEyes(FourEyesViolation e, HttpServletRequest r) {
         return problems.problem(ProblemException.unprocessable("FOUR_EYES_REQUIRED", "Four-eyes approval required", e.getMessage()), r);

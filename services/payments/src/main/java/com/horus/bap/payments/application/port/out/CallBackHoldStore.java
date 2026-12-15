@@ -22,5 +22,8 @@ public interface CallBackHoldStore {
     List<CallBackHold> findDue(Instant now, int limit);
 
     /** Writes the decision and its audit row together; false when the hold was no longer HELD. */
+    /** The database clock: the one clock every replica of the service agrees on, used to tell whether a hold is past its time. */
+    Instant now();
+
     boolean decide(CallBackHold decided, String actor, String detail);
 }

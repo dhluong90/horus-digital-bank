@@ -62,6 +62,11 @@ public class JdbcCallBackHoldStore implements CallBackHoldStore {
     }
 
     @Override
+    public Instant now() {
+        return jdbc.sql("SELECT clock_timestamp()").query(java.sql.Timestamp.class).single().toInstant();
+    }
+
+    @Override
     public List<CallBackHold> findDue(Instant now, int limit) {
         return jdbc.sql("SELECT * FROM pay_callback_hold WHERE status = 'HELD' AND hold_expires_at <= :now ORDER BY hold_expires_at LIMIT :n")
                 .param("now", ts(now)).param("n", limit).query(JdbcCallBackHoldStore::map).list();

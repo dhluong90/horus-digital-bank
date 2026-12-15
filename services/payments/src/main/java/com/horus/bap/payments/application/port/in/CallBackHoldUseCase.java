@@ -12,7 +12,11 @@ public interface CallBackHoldUseCase {
                 Instant callBackBy, Instant holdExpiresAt, String actor, String correlationId) {
     }
 
-    record Decide(String tenantId, String paymentId, String reason, String actor, String correlationId) {
+    /**
+     * @param actor         the operator's token subject
+     * @param actorCustomer the operator's own customer id when the token has one, else null; an operator can never decide their own hold
+     */
+    record Decide(String tenantId, String paymentId, String reason, String actor, String actorCustomer, String correlationId) {
     }
 
     /** Holds the payment and pins its limit reservation; replay for the same payment returns the existing hold. */

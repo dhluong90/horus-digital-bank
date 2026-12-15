@@ -61,7 +61,7 @@ public class CallBackHoldService implements CallBackHoldUseCase {
     public CallBackHold settle(String tenantId, String paymentId, String correlationId) {
         return tx.inTransaction(() -> {
             CallBackHold hold = store.findForUpdate(tenantId, paymentId).orElseThrow(() -> new CallBackHoldNotFound(paymentId));
-            if (hold.isDueAt(clock.instant())) {
+            if (hold.isDueAt(store.now())) {
                 return end(hold, Status.EXPIRED, EXPIRY_ACTOR, EXPIRY_REASON, correlationId);
             }
             return hold;
@@ -97,11 +97,11 @@ public class CallBackHoldService implements CallBackHoldUseCase {
     @Override
     public int expireDue(int batch) {
         int done = 0;
-        for (CallBackHold due : store.findDue(clock.instant(), batch)) {
+        for (CallBackHold due : store.findDue(store.now(), batch)) {
             try {
                 boolean expired = tx.inTransaction(() -> {
                     CallBackHold hold = store.findForUpdate(due.tenantId(), due.paymentId()).orElse(null);
-                    if (hold == null || !hold.isDueAt(clock.instant())) {
+                    if (hold == null || !hold.isDueAt(store.now())) {
                         return false;
                     }
                     end(hold, Status.EXPIRED, EXPIRY_ACTOR, EXPIRY_REASON, "callback-hold-expiry-sweep");
@@ -122,7 +122,10 @@ public class CallBackHoldService implements CallBackHoldUseCase {
         if (!hold.isHeld()) {
             throw new CallBackHoldStateConflict("The call-back hold of payment " + c.paymentId() + " is already " + hold.status());
         }
-        if (hold.isDueAt(clock.instant())) {
+        if (c.actor().equals(hold.partyId()) || (c.actorCustomer() != null && c.actorCustomer().equals(hold.partyId()))) {
+            throw new CallBackHoldSelfDecision(c.paymentId());
+        }
+        if (hold.isDueAt(store.now())) {
             // Past its time the hold is the system's to end (settle or the sweep): an operator cannot release a payment the customer
             // was told is cancelled.
             throw new CallBackHoldStateConflict("The call-back hold of payment " + c.paymentId() + " is past its expiry");
