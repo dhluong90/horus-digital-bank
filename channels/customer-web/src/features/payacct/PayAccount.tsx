@@ -3,7 +3,8 @@ import { useCooldown } from '../../components/useCooldown';
 import { fetchHolderName, useBanks } from '../../api/payeesApi';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
-import { holdOf } from '../../api/types';
+import { duplicateOf, holdOf } from '../../api/types';
+import { DuplicateWarning } from '../duplicate/DuplicateWarning';
 import { HoldView } from '../hold/HoldView';
 import type { Account, Participant, Payee } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
@@ -29,7 +30,7 @@ interface Props {
   onExit: () => void;
 }
 
-export const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED', 'HOLD_CANCELLED'];
+export const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED', 'HOLD_CANCELLED', 'DUPLICATE_DECLINED', 'DUPLICATE_NOT_CONFIRMED'];
 
 export function PayAccount({ accounts, payee, onExit }: Props) {
   const banks = useBanks();
@@ -200,9 +201,10 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
           title={title}
           body={body}
           detail={code === 'NAME_MISMATCH' ? t('reject.NAME_MISMATCH.entered', { name }) : undefined}
+          icon={code === 'DUPLICATE_DECLINED' || code === 'DUPLICATE_NOT_CONFIRMED' ? 'info' : undefined}
           tone={code === 'HUB_REJECTED' || code === 'NAME_MISMATCH' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
-          primary={{ label: t(code === 'HOLD_CANCELLED' ? 'reject.holdAgain' : 'reject.again'), onClick: restart }}
-          {...(code === 'HOLD_CANCELLED' ? {} : { secondary: { label: t('reject.close'), onClick: onExit } })}
+          primary={code === 'DUPLICATE_DECLINED' ? { label: t('common.done'), onClick: onExit } : { label: t(code === 'HOLD_CANCELLED' ? 'reject.holdAgain' : 'reject.again'), onClick: restart }}
+          {...(code === 'HOLD_CANCELLED' || code === 'DUPLICATE_DECLINED' ? {} : { secondary: { label: t('reject.close'), onClick: onExit } })}
         />
       );
     }
@@ -483,6 +485,7 @@ export function Sending(props: {
   const { status, channel } = usePaymentOutcome(paymentId);
   const refresh = useRefreshBalances();
   const [confirmed, setConfirmed] = useState(false);
+  const [dupAnswered, setDupAnswered] = useState(false);
   const state: string | undefined = status?.status;
   // What the approval covers: the payee's account line, never the "From" line.
   const signAccount = props.rows.filter(([k]) => k !== t('acct.rowFrom')).at(-1)?.[1];
@@ -512,6 +515,10 @@ export function Sending(props: {
   // Held for a call-back: the status stays PENDING and carries the hold. Any other shape is shown as still sending.
   const hold = state === 'PENDING' ? holdOf(status) : null;
   if (hold) return <HoldView hold={hold} onDone={props.onExit} />;
+
+  // The repeat warning: the payment stays PENDING until the customer answers once.
+  const earlier = state === 'PENDING' && !dupAnswered ? duplicateOf(status) : null;
+  if (earlier) return <DuplicateWarning paymentId={paymentId} earlier={earlier} amount={amount} name={name} onAnswered={() => setDupAnswered(true)} />;
 
   if (state === 'COMPLETED') {
     return (

@@ -68,3 +68,21 @@ export function holdOf(status: PaymentStatus | null | undefined): CallBackHold |
   const ok = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v));
   return ok(h.callBackBy) && ok(h.holdExpiresAt) ? { callBackBy: h.callBackBy, holdExpiresAt: h.holdExpiresAt } : null;
 }
+
+export interface EarlierPayment {
+  payeeNameMasked: string;
+  amount: Money;
+  createdAt: string;
+}
+
+/** The customer's own earlier payment, when the server waits for the answer to the repeat warning. Anything malformed counts as none. */
+export function duplicateOf(status: PaymentStatus | null | undefined): EarlierPayment | null {
+  const raw: unknown = status && 'duplicate' in status ? status.duplicate : undefined;
+  const earlier: unknown = raw && typeof raw === 'object' && 'earlier' in raw ? raw.earlier : undefined;
+  if (!earlier || typeof earlier !== 'object') return null;
+  const e = earlier as Partial<Record<keyof EarlierPayment, unknown>>;
+  const m = e.amount as Money | undefined;
+  const moneyOk = !!m && typeof m === 'object' && typeof m.currency === 'string' && Number.isSafeInteger(m.amountMinor);
+  if (typeof e.payeeNameMasked !== 'string' || !moneyOk || typeof e.createdAt !== 'string' || Number.isNaN(Date.parse(e.createdAt))) return null;
+  return { payeeNameMasked: e.payeeNameMasked, amount: m, createdAt: e.createdAt };
+}

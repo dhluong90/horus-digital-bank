@@ -85,3 +85,13 @@ export function formatCallBy(iso: string, from: Date = now()): { day: 'today' | 
   if (dayKey(at) === dayKey(new Date(from.getTime() + 86_400_000))) return { day: 'tomorrow', text: formatTime(iso) };
   return { day: 'later', text: formatInstant(iso) };
 }
+
+/** "just now", "4 minutes ago", "2 hours ago", "3 days ago": how long ago an instant from the server was. Only words the distance. */
+export function agoLine(iso: string, from: Date = new Date()): string {
+  const minutes = Math.max(0, Math.floor((from.getTime() - new Date(iso).getTime()) / 60_000));
+  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return rtf.format(-minutes, 'minute');
+  if (minutes < 1440) return rtf.format(-Math.floor(minutes / 60), 'hour');
+  return rtf.format(-Math.floor(minutes / 1440), 'day');
+}

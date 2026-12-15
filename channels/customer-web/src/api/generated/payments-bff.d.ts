@@ -472,6 +472,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{paymentId}/duplicate-answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer the repeat-payment warning (screens 20 and 21)
+         * @description A payment that repeats the customer's own earlier one stays `PENDING` and `getPayment` shows `duplicate` with that earlier payment. The customer answers once: `confirmed: true` ("Send again") sends the payment on; `confirmed: false` ("Don't send") ends it `REJECTED` with `DUPLICATE_DECLINED` (screen 22). With no answer in time it ends `REJECTED` with `DUPLICATE_NOT_CONFIRMED`. `202` means the answer was delivered, not that the payment is sent: follow the payment with `getPayment` or the stream. The customer and the tenant come from the token, never from the body; the call is made to `payment-process` with a token exchanged for the customer's (ADR-0011). Another customer's payment answers `404 PAYMENT_NOT_FOUND`, the same as an unknown one. A payment that is not waiting (already answered, ended, never flagged, or the time to answer passed) answers `409 PAYMENT_NOT_WAITING`. A replay with the same `Idempotency-Key` and answer returns the stored result.
+         */
+        post: operations["answerDuplicateWarning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/step-ups": {
         parameters: {
             query?: never;
@@ -567,6 +587,23 @@ export interface components {
             paymentId: string;
             status: components["schemas"]["PaymentState"];
         };
+        DuplicateAnswerRequest: {
+            /** @description true sends the payment on ("Send again"); false ends it without sending ("Don't send"). */
+            confirmed: boolean;
+        };
+        /** @description Present only while the payment is `PENDING` and waits for the answer to the repeat warning (#303). The customer's own earlier payment only. */
+        DuplicateWarning: {
+            earlier: {
+                /** @description The payee name masked as the server returns it, for example `Ben L***` (D-099). Shown as is. */
+                payeeNameMasked: string;
+                amount: components["schemas"]["Money"];
+                /**
+                 * Format: date-time
+                 * @description When the earlier payment was made. The app words the distance ("4 minutes ago") from it.
+                 */
+                createdAt: string;
+            };
+        };
         PaymentStatus: {
             paymentId: string;
             status: components["schemas"]["PaymentState"];
@@ -588,6 +625,7 @@ export interface components {
             /** Format: date-time */
             completedAt?: string;
             authentication?: components["schemas"]["Authentication"];
+            duplicate?: components["schemas"]["DuplicateWarning"];
             /**
              * Format: date-time
              * @description Present only when `reasonCode` is `COOLING_OFF_ACTIVE` (#302, D-104): when payments open again after a new device was bound. Only on the read of the payment, like `limit`; the pushed update carries the status and reason. The server picks the time; the app shows it in the bank's time zone and never adds or subtracts. The refusal says first that nothing was sent and gives only this one time, never a limit or a reason.
@@ -1987,6 +2025,47 @@ export interface operations {
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    answerDuplicateWarning: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DuplicateAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description The answer reached the payment. */
+            202: {
+                headers: {
+                    /** @description URL of the payment status resource, `GET /v1/payments/{paymentId}` */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentAccepted"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
             503: components["responses"]["Problem503"];
         };
     };

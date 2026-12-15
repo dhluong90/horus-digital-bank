@@ -57,6 +57,8 @@ const COOLING_ACCOUNT = '7777777777';
 // Call-back hold (#304): this payee holds the payment for a call (it stays PENDING and carries `hold`); the next one ends it HOLD_CANCELLED.
 const HOLD_ACCOUNT = '6666666666';
 const HOLD_CANCELLED_ACCOUNT = '5555555555';
+// Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time).
+const DUPLICATE_ACCOUNT = '4444444444';
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
@@ -116,6 +118,7 @@ function finishFast(p) {
   if (p.lookup?.mismatch) { Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' }); return push(p); }
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
+  else if (p.creditor?.accountNumber === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
   else if (p.creditor?.accountNumber === HOLD_ACCOUNT) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString() } });
   else if (p.creditor?.accountNumber === HOLD_CANCELLED_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time.' });
   else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
@@ -408,6 +411,17 @@ createServer(async (req, res) => {
     p.status = 'PENDING';
     setTimeout(() => finishFast(p), 300);
     return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` });
+  }
+  const dm = path.match(/^\/v1\/payments\/(pmt_\w+)\/duplicate-answer$/);
+  if (dm && req.method === 'POST') {
+    const b = await body(req);
+    const p = payments.get(dm[1]);
+    if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
+    if (p.status !== 'PENDING' || !p.duplicate) return problem(res, 409, 'PAYMENT_NOT_WAITING', 'Not waiting');
+    delete p.duplicate;
+    if (b.confirmed) { p.duplicateAnswered = true; setTimeout(() => finishFast(p), 300); }
+    else { Object.assign(p, { status: 'REJECTED', reasonCode: 'DUPLICATE_DECLINED', reasonMessage: 'You chose not to send it again.' }); push(p); }
+    return json(res, 202, { paymentId: p.paymentId, status: p.status }, { Location: `/v1/payments/${p.paymentId}` });
   }
   problem(res, 404, 'NOT_FOUND', 'Not found');
 }).listen(PORT, '127.0.0.1', () => console.log(`mock edge on :${PORT}`));
