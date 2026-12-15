@@ -11,7 +11,7 @@ interface Props {
   primary: { label: string; onClick: () => void; disabled?: boolean };
   secondary?: { label: string; onClick: () => void };
   onBack?: () => void;
-  icon?: IconName;
+  icon?: IconName | undefined;
 }
 
 /** An end state: what happened to the money first, then one next step. */
