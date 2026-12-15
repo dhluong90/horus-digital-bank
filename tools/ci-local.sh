@@ -44,7 +44,7 @@ j_mock_core() { (cd libs/adapter-sdk/mock-servers/core && node --test); }
 j_mock_notify() { (cd libs/adapter-sdk/mock-servers/notify && node --test); }
 j_mock_screening() { (cd libs/adapter-sdk/mock-servers/screening && node --test); }
 j_mock_fraud() { (cd libs/adapter-sdk/mock-servers/fraud && node --test); }
-j_compose()   { docker compose -f deploy/compose.yml config -q; }
+j_compose()   { docker compose -f deploy/compose.yml config -q && tools/check-compose-env.sh; }
 j_contracts() { api/check-contracts.sh "$base"; }
 j_profile()   { tools/apply-profile.sh --check profiles/bank-a/profile.yaml && tools/test-apply-profile-env.sh; }
 
