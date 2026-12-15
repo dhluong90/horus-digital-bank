@@ -117,6 +117,10 @@ final class Dtos {
     /** A payment held for a call-back (#304): "We will call you by <callBackBy>"; if not reached by <holdExpiresAt> it is cancelled. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Hold(Instant callBackBy, Instant holdExpiresAt, CallBackContactDto contact) {
+        Hold(Instant callBackBy, Instant holdExpiresAt) {
+            this(callBackBy, holdExpiresAt, null);
+        }
+
         static Hold of(PaymentStatus.Hold h) {
             return new Hold(h.callBackBy(), h.holdExpiresAt(), h.contact() == null ? null : new CallBackContactDto(h.contact().phoneMasked(), h.contact().bankName()));
         }
