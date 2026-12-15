@@ -19,6 +19,12 @@ public interface OrderV2Steps {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
+    /** Parks the order in PENDING_REVIEW for compliance (#305). */
+    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+
+    /** Blocks the order after a true screening hit (#305). */
+    Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);
+
     /** @return outcome RESERVED with reservationId, or EXCEEDED with reasonCode and reasonMessage */
     Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId, Money amount,
                                      Money dailyLimit, String channel);

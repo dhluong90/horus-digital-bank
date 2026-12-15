@@ -108,7 +108,7 @@ class ControlController {
     }
 
     @PostMapping("/payment-blocks")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.write') and @operatorSession.allows(authentication)")
     ResponseEntity<BlockDto> createBlock(
         @RequestHeader("Idempotency-Key") String key,
         @RequestBody CreateBlockRequest body
@@ -128,7 +128,7 @@ class ControlController {
     }
 
     @GetMapping("/payment-blocks")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.read') and @operatorSession.allows(authentication)")
     BlockListDto listBlocks(@RequestParam(required = false) String partyId) {
         String tenantId = Caller.current().tenantId();
         var list = tx.execute(status -> controls.listBlocks(tenantId, partyId));
@@ -136,7 +136,7 @@ class ControlController {
     }
 
     @GetMapping("/payment-blocks/{blockId}")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.read') and @operatorSession.allows(authentication)")
     ResponseEntity<BlockDto> getBlock(@PathVariable String blockId) {
         String tenantId = Caller.current().tenantId();
         BlockDto dto = BlockDto.of(tx.execute(status -> controls.getBlock(tenantId, blockId)));
@@ -144,7 +144,7 @@ class ControlController {
     }
 
     @PostMapping("/payment-blocks/{blockId}:approve")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.write') and @operatorSession.allows(authentication)")
     ResponseEntity<BlockDto> approveBlock(
         @PathVariable String blockId,
         @RequestHeader("Idempotency-Key") String key,
@@ -161,7 +161,7 @@ class ControlController {
     }
 
     @PostMapping("/payment-blocks/{blockId}:lift")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.write') and @operatorSession.allows(authentication)")
     ResponseEntity<BlockDto> liftBlock(
         @PathVariable String blockId,
         @RequestHeader("Idempotency-Key") String key,
@@ -180,7 +180,7 @@ class ControlController {
     }
 
     @GetMapping("/payment-control-audits")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:operator', 'SCOPE_svc:payments.read') and @operatorSession.allows(authentication)")
     ControlAuditListDto listAudit(
         @RequestParam(required = false) String partyId,
         @RequestParam(defaultValue = "50") int limit

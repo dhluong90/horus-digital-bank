@@ -78,6 +78,7 @@ class SkeletonAcceptanceTest {
             DOWNSTREAM_SERVER = HttpServer.create(new InetSocketAddress(0), 0);
             DOWNSTREAM_SERVER.createContext("/api/v1/", SkeletonAcceptanceTest::handleDownstream);
             DOWNSTREAM_SERVER.createContext("/api/v2/", SkeletonAcceptanceTest::handleDownstream);
+            DOWNSTREAM_SERVER.createContext("/screening/v1/", SkeletonAcceptanceTest::handleDownstream);
             DOWNSTREAM_SERVER.start();
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -97,6 +98,7 @@ class SkeletonAcceptanceTest {
         r.add("spring.datasource.password", POSTGRES::getPassword);
         r.add("payment-process.downstream.payments-url", () -> base);
         r.add("payment-process.downstream.customer-url", () -> base);
+        r.add("payment-process.downstream.screening-url", () -> base);
     }
 
     @TestConfiguration
@@ -244,6 +246,10 @@ class SkeletonAcceptanceTest {
         String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 
+        if ("POST".equals(method) && path.equals("/screening/v1/screen")) {
+            sendJson(exchange, 200, "{\"status\":\"CLEAR\",\"screeningRef\":\"scr-1\",\"score\":0}");
+            return;
+        }
         if ("GET".equals(method) && path.startsWith("/api/v1/accounts/") && path.endsWith("/facts")) {
             String accountId = path.substring("/api/v1/accounts/".length(), path.length() - "/facts".length());
             String product = A2.equals(accountId) ? "SAVINGS" : "EVERYDAY";

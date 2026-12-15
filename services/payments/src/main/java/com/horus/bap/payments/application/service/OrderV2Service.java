@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -68,6 +70,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private final CustomerStepUp stepUp;
     private final PayeeRegistry payees;
     private final String orderSignAction;
+    private final ControlGate gate;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
@@ -85,6 +88,15 @@ public class OrderV2Service implements OrderV2UseCase {
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
                           String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees,
+                (tenantId, partyId, paymentType) -> java.util.Optional.empty());
+    }
+
+    /** @param gate the kill switch, freeze and operator block read before an order exists; the shorter constructors are for tests with no controls */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate) {
+        this.gate = gate;
         this.payees = payees;
         this.lookups = lookups;
         this.stepUp = stepUp;
@@ -112,6 +124,7 @@ public class OrderV2Service implements OrderV2UseCase {
             throw ProblemException.unprocessable("PAYMENT_TYPE_INACTIVE", "Payment type switched off",
                     "Payment type " + c.paymentType() + " is not active.");
         }
+        refuseWhenStopped(c);
         Object kind = c.creditor() == null ? null : c.creditor().get("kind");
         if (kind == null || !CREDITOR_KINDS.contains(kind.toString())) {
             throw ProblemException.validation("creditor.kind", "must be one of " + CREDITOR_KINDS);
@@ -134,6 +147,25 @@ public class OrderV2Service implements OrderV2UseCase {
         String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
         events.orderV2Changed(type, order, null, c.correlationId());
         return view(order);
+    }
+
+    /**
+     * A new order is refused while the payment type is switched off, the customer froze payments or an operator blocked the
+     * customer (#305). Only creation asks: an order that already exists, including one at the hub, is never touched. The answer
+     * fails closed: when the controls cannot be read, no order is made and the caller is told to try again.
+     */
+    private void refuseWhenStopped(Create c) {
+        Optional<ControlGate.Refusal> refusal;
+        try {
+            refusal = gate.refusal(c.tenantId(), c.partyId(), c.paymentType());
+        } catch (RuntimeException e) {
+            LOG.warn("order {} not created: the payment controls could not be read ({})", c.paymentId(), e.toString());
+            throw ProblemException.unavailable("PAYMENT_CONTROLS_UNAVAILABLE",
+                    "The payment controls could not be read, so nothing was created. Repeat the call.");
+        }
+        if (refusal.isPresent()) {
+            throw ProblemException.unprocessable(refusal.get().code(), "Payment refused", refusal.get().message());
+        }
     }
 
     /**
