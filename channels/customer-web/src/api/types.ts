@@ -51,3 +51,6 @@ export type MoneyLock = P['schemas']['MoneyLock'];
 export type MoneyLockRead = P['schemas']['MoneyLockRead'];
 export type MoneyLockAvailability = P['schemas']['MoneyLockAvailability'];
 export type MoneyLockPolicy = P['schemas']['MoneyLockPolicy'];
+export type CustomerLimit = P['schemas']['CustomerLimit'];
+export type CustomerLimitList = P['schemas']['CustomerLimitList'];
+export type Authentication = P['schemas']['Authentication'];

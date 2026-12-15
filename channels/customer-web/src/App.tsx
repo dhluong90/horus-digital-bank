@@ -13,13 +13,14 @@ import { PayProxy } from './features/paynow/PayProxy';
 import { Receive } from './features/paynow/Receive';
 import { ComingSoon } from './features/placeholders/ComingSoon';
 import { MoneyLock } from './features/moneylock/MoneyLock';
+import { Limits } from './features/limits/Limits';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits';
 
 export function App() {
   const home = useHome();
@@ -70,6 +71,9 @@ function Signed() {
   }
   if (overlay === 'moneylock' && accounts.length >= 1) {
     return <MoneyLock accounts={accounts} onExit={close} />;
+  }
+  if (overlay === 'limits') {
+    return <Limits onExit={close} />;
   }
   if (overlay === 'receive' && accounts.length >= 1) {
     return <Receive accounts={accounts} onExit={close} />;
@@ -131,6 +135,16 @@ function Signed() {
               <span className="tx">
                 <b>{t('ml.title')}</b>
                 <span>{t('ml.profile.sub')}</span>
+              </span>
+              <Icon name="chev" />
+            </button>
+            <button type="button" className="vst" onClick={() => setOverlay('limits')} style={{ marginTop: 12 }}>
+              <span className="tile">
+                <Icon name="gauge" />
+              </span>
+              <span className="tx">
+                <b>{t('limits.title')}</b>
+                <span>{t('profile.limits.sub')}</span>
               </span>
               <Icon name="chev" />
             </button>

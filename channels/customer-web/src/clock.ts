@@ -64,3 +64,8 @@ export function untilParts(later: Date, from: Date): { hours: number; minutes: n
 export function formatInstant(iso: string): string {
   return new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(iso));
 }
+
+/** "14 Dec": the day of an instant from the server, in the bank's time zone. */
+export function formatDay(iso: string): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, day: 'numeric', month: 'short' }).format(new Date(iso));
+}

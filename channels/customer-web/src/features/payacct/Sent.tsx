@@ -70,7 +70,6 @@ export function Sent({ amount, name, rows, completedAt, save, onDone }: Props) {
       <ConfirmItsYou
         action="PAYEE_ADD"
         binding={save.binding}
-        what={t('stepup.addPayee', { name: save.label })}
         onToken={async (token) => {
           try {
             await add.mutateAsync({ input: save.input, idempotencyKey: crypto.randomUUID(), stepUpToken: token });

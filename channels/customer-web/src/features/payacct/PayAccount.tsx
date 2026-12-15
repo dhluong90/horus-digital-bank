@@ -15,6 +15,7 @@ import { t, type MessageKey } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { noticeFor, type Notice } from './problems';
+import { CoolingOff, COOLING_OFF_ACTIVE } from './CoolingOff';
 import { Row, Sent, type Rows, type SavePayee } from './Sent';
 
 type Step = 'to' | 'banks' | 'source' | 'name' | 'amount' | 'review' | 'stepup' | 'sending' | 'rejected';
@@ -161,7 +162,6 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
         <ConfirmItsYou
           action="PAYMENT_ORDER_SIGN"
           binding={{ paymentId }}
-          what={t('stepup.payment', { amount: formatMoney(amount), name })}
           onToken={async (token) => {
             await deliverToPayment(paymentId, token);
             setStep('sending');
@@ -189,6 +189,7 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
         />
       ) : null;
     case 'rejected': {
+      if (rejection?.code === COOLING_OFF_ACTIVE && paymentId) return <CoolingOff paymentId={paymentId} onDone={onExit} />;
       const code = rejection?.code && REJECTIONS.includes(rejection.code) ? rejection.code : null;
       const title = code ? t(`reject.${code}.title` as MessageKey) : t('reject.default.title');
       const body = code ? t(`reject.${code}.body` as MessageKey) : t('reject.default.body');
@@ -481,6 +482,8 @@ export function Sending(props: {
   const refresh = useRefreshBalances();
   const [confirmed, setConfirmed] = useState(false);
   const state: string | undefined = status?.status;
+  // What the approval covers: the payee's account line, never the "From" line.
+  const signAccount = props.rows.filter(([k]) => k !== t('acct.rowFrom')).at(-1)?.[1];
 
   useEffect(() => {
     if (state === 'REJECTED') props.onReject(status?.reasonCode ?? null, status?.reasonMessage ?? null);
@@ -494,7 +497,7 @@ export function Sending(props: {
       <ConfirmItsYou
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
-        what={t('stepup.payment', { amount: formatMoney(amount), name })}
+        {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount: status.amount, to: name, ...(signAccount ? { account: signAccount } : {}) } } : {})}
         onToken={async (token) => {
           await deliverToPayment(paymentId, token);
           setConfirmed(true);
