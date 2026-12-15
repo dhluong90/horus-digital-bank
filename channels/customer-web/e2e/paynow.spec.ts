@@ -196,7 +196,7 @@ test('receive with PayNow: link a mobile, then remove it', async ({ page }) => {
   await snap(page, 'rg-01-start');
   await page.getByLabel('Your mobile number or NRIC').fill('81110001');
   await page.getByRole('button', { name: 'Link it' }).click();
-  await expect(page.getByText('Confirm to continue with linking ****0001 to PayNow.')).toBeVisible();
+  await expect(page.getByText('Confirm it’s you to continue.')).toBeVisible();
   await snap(page, 'rg-02-stepup');
   await confirm(page);
   await expect(page.getByRole('heading', { name: 'PayNow is linked' })).toBeVisible();

@@ -21,7 +21,6 @@ type View =
 interface Pending {
   action: string;
   binding: Record<string, string>;
-  what: string;
   run: (token: string) => Promise<void>;
   back: View;
 }
@@ -62,7 +61,6 @@ export function Payees({ onPay, onSubview }: Props) {
       <ConfirmItsYou
         action={pending.action}
         binding={pending.binding}
-        what={pending.what}
         onToken={async (token) => {
           await pending.run(token);
           setPending(null);
@@ -232,7 +230,6 @@ function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: ()
       props.onNeedStepUp({
         action: 'PAYEE_ADD',
         binding: { payeeType: 'ACCOUNT', payeeRef: `${input.bankCode}:${input.accountNumber}` },
-        what: t('stepup.addPayee', { name: input.name }),
         run,
         back: { name: 'add' },
       }),
@@ -318,7 +315,6 @@ function Rename(props: { payee: Payee; onBack: () => void; onDone: (p: Payee) =>
       props.onNeedStepUp({
         action: 'PAYEE_RENAME',
         binding: { payeeId: input.payeeId, name: input.name },
-        what: t('stepup.renamePayee', { old: props.payee.name, name: input.name }),
         run,
         back: { name: 'rename', payee: props.payee },
       }),
@@ -355,7 +351,6 @@ function Delete(props: { payee: Payee; onBack: () => void; onDone: () => void; o
       props.onNeedStepUp({
         action: 'PAYEE_DELETE',
         binding: { payeeId: input.payeeId },
-        what: t('stepup.deletePayee', { name: props.payee.name }),
         run,
         back: { name: 'delete', payee: props.payee },
       }),

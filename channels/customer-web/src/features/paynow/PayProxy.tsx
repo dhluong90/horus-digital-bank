@@ -12,6 +12,7 @@ import { useCooldown } from '../../components/useCooldown';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { REJECTIONS, Sending, Who } from '../payacct/PayAccount';
+import { CoolingOff, COOLING_OFF_ACTIVE } from '../payacct/CoolingOff';
 import { noticeFor, type Notice } from '../payacct/problems';
 import { Row, type SavePayee } from '../payacct/Sent';
 import { ProxyEntry, proxyValueOf, type ProxyDraft } from './ProxyEntry';
@@ -242,6 +243,7 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
       ) : null;
     }
     case 'rejected': {
+      if (rejection?.code === COOLING_OFF_ACTIVE && paymentId) return <CoolingOff paymentId={paymentId} onDone={onExit} />;
       const raw = rejection?.code && REASONS.includes(rejection.code) ? rejection.code : null;
       // The name is never shown again here: a fresh check shows its own.
       const code = raw === 'NAME_MISMATCH' ? 'CHECK_AGAIN' : raw;

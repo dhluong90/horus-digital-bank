@@ -16,7 +16,6 @@ type View = { name: 'main' } | { name: 'stepup' } | { name: 'done'; reg: ProxyRe
 /** The value the API wants: a mobile number in E.164, an NRIC/FIN in capitals. */
 const valueOf = (kind: Kind, text: string) => (kind === 'MOBILE' ? `+65${text}` : text.trim().toUpperCase());
 const formatOk = (kind: Kind, text: string) => (kind === 'MOBILE' ? /^\d{8}$/.test(text) : text.trim().length === 9);
-const masked = (text: string) => `****${text.trim().slice(-4)}`;
 const kindLabel = (k: string) => t(k === 'MOBILE' ? 'pn.mobile' : 'pn.nric');
 const accountLabel = (accounts: ReadonlyArray<Account>, id: string) => {
   const a = accounts.find((x) => x.accountId === id);
@@ -55,7 +54,6 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
       <ConfirmItsYou
         action="PROXY_REGISTER"
         binding={{ proxyType: kind, proxyValue: value, accountId }}
-        what={t('rg.stepup', { proxy: masked(text) })}
         onToken={async (token) => {
           try {
             const reg = await register.mutateAsync({ body: { proxyType: kind, proxyValue: value, accountId, stepUpToken: token }, idempotencyKey: crypto.randomUUID() });

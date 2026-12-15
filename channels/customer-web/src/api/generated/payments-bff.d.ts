@@ -19,6 +19,7 @@ export interface paths {
          *     The command is recorded durably and answered with `202`; the outcome (COMPLETED or REJECTED) follows on the stream and the status resource.
          *     A transfer that takes the day's total over the limit is not refused here: it is accepted, then ends REJECTED with reason `LIMIT_EXCEEDED` and no money held.
          *     Repeat the call with the same `Idempotency-Key` and body to get the same `202` and no second payment.
+         *     Behind this call (ADR-0011) the BFF exchanges the customer's access token (RFC 8693) for a token of at most 60 seconds, for the audience `payment-process`, and starts the payment with that token only. If Keycloak refuses the exchange the answer is `502`; if it is unreachable or slow (1 s to connect, 2 s to answer) the answer is `503` with `Retry-After`. Nothing is started in either case, and the BFF never falls back to its own service token. Retry with the same `Idempotency-Key`.
          */
         post: operations["createPayment"];
         delete?: never;
@@ -135,6 +136,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My daily limits and what I have used today
+         * @description Screens 04 and 10. One entry per payment type: `limit` is my limit in force (absent until I set one), `bankMaximum` the most I can set, `used` what I have spent or reserved today, and `pendingLimit` with `pendingEffectiveAt` a higher limit that is waiting and does not count yet. Every figure and instant is payments' own; the app never adds or compares. With the feature off for the bank the answer is `404 FEATURE_NOT_ENABLED`.
+         */
+        get: operations["listCustomerLimits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/limits/{limitType}:set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set my daily limit for one payment type
+         * @description Screens 05 to 09. A limit at or below the one in force applies at once and needs no step-up. A higher one is a raise: start a step-up with `POST /v1/payments/step-ups` (action `CUSTOMER_LIMIT_RAISE`, binding `limitType`, `currency` and `amountMinor` of the requested limit), verify it, and send the one-time `stepUpToken` here. Without one the answer is `422 STEP_UP_REQUIRED` and nothing changes. A confirmed raise comes back as `pendingLimit` and `pendingEffectiveAt`; until then payments are checked against the lower limit. More than the bank maximum answers `422 LIMIT_ABOVE_BANK_MAXIMUM`. A payment is always checked against the lowest of my limit and the bank's caps. Token submissions share the per-customer limit of payment signing (`429 STEP_UP_RATE_LIMITED`). The customer is the signed-in one; no body field names one. Repeat with the same `Idempotency-Key` to get the original answer.
+         */
+        post: operations["setCustomerLimit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/limits/{limitType}:cancel-raise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep my lower limit
+         * @description Screens 09 and 10. Drops a higher limit that is still waiting; the lower limit stays and no step-up is needed. With none waiting the answer is `409 LIMIT_NO_RAISE_WAITING`. Repeat with the same `Idempotency-Key` to get the original answer.
+         */
+        post: operations["cancelCustomerLimitRaise"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/money-locks": {
         parameters: {
             query?: never;
@@ -144,7 +205,7 @@ export interface paths {
         };
         /**
          * List my Money Locks with the available amount
-         * @description Screens 29, 32 and 36. The signed-in customer's own active locks (`LOCKED` or `UNLOCKING`), oldest first; empty when there are none. `balance` and `availableBalance` are the figures payments computes (balance less the active locks); the app shows them as given and never adds or subtracts. `unlockAt` is an instant: the app formats it in the tenant time zone. Never cached. `limit` (1 to 20, default 20) and `cursor` page the list; `nextCursor` is set when more follow and absent on the last page.
+         * @description Screens 29, 32 and 36. The signed-in customer's own active locks (`LOCKED` or `UNLOCKING`), oldest first (by `lockedAt`, then `lockId`); empty when there are none. `balance` and `availableBalance` are the figures payments computes (balance less the active locks); the app shows them as given and never adds or subtracts. `unlockAt` is an instant: the app formats it in the tenant time zone. Never cached. `limit` (1 to 20, default 20) and `cursor` page the list; `nextCursor` is set when more follow and absent on the last page.
          */
         get: operations["listMoneyLocks"];
         put?: never;
@@ -515,7 +576,7 @@ export interface components {
             amount: components["schemas"]["Money"];
             reference?: string;
             /**
-             * @description Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved;
+             * @description Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved;
              * @example LIMIT_EXCEEDED
              */
             reasonCode?: string;
@@ -526,6 +587,21 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             completedAt?: string;
+            authentication?: components["schemas"]["Authentication"];
+            /**
+             * Format: date-time
+             * @description Present only when `reasonCode` is `COOLING_OFF_ACTIVE` (#302, D-104): when payments open again after a new device was bound. Only on the read of the payment, like `limit`; the pushed update carries the status and reason. The server picks the time; the app shows it in the bank's time zone and never adds or subtracts. The refusal says first that nothing was sent and gives only this one time, never a limit or a reason.
+             * @example 2026-12-13T00:42:00Z
+             */
+            opensAt?: string;
+        };
+        /** @description Present only while `status` is `PENDING_AUTH` (#301). The server decides what the customer is asked for; the app never decides and never learns why. Show one line for every case: "Confirm it's you to continue." */
+        Authentication: {
+            /**
+             * @description `STEP_UP` shows the confirm sheet. `SIGNING` shows the same sheet over the amount and payee of this payment (`amount`, `toAccountId` as the payment status already carries them). Show the step-up sheet for any other value.
+             * @example SIGNING
+             */
+            kind: string;
         };
         /**
          * @description How the daily limit stood when this payment was declined. Present only when status is REJECTED and reasonCode is
@@ -719,6 +795,48 @@ export interface components {
             /** @description The customer's own open account. */
             accountId: string;
             amount: components["schemas"]["Money"];
+        };
+        SetCustomerLimitRequest: {
+            limit: components["schemas"]["Money"];
+            /** @description The one-time token from `POST /v1/payments/step-ups/{challengeId}/verify`; needed only to raise the limit. */
+            stepUpToken?: string;
+        };
+        /**
+         * @example {
+         *       "limitType": "SG_P2P",
+         *       "currency": "SGD",
+         *       "bankMaximum": {
+         *         "currency": "SGD",
+         *         "amountMinor": 200000
+         *       },
+         *       "limit": {
+         *         "currency": "SGD",
+         *         "amountMinor": 20000
+         *       },
+         *       "used": {
+         *         "currency": "SGD",
+         *         "amountMinor": 0
+         *       }
+         *     }
+         */
+        CustomerLimit: {
+            /** @example SG_P2P */
+            limitType: string;
+            currency: string;
+            bankMaximum?: components["schemas"]["Money"];
+            limit?: components["schemas"]["Money"];
+            used?: components["schemas"]["Money"];
+            pendingLimit?: components["schemas"]["Money"];
+            /** Format: date-time */
+            pendingRequestedAt?: string;
+            /**
+             * Format: date-time
+             * @description When the higher limit starts to count; set with `pendingLimit`.
+             */
+            pendingEffectiveAt?: string;
+        };
+        CustomerLimitList: {
+            limits: components["schemas"]["CustomerLimit"][];
         };
         MoneyLockUnlockRequest: {
             /** @description The one-time token from `POST /v1/payments/step-ups/{challengeId}/verify`. */
@@ -923,6 +1041,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The identity provider refused the token exchange for the payment start (SERVICE_UNAVAILABLE). Nothing was started; the BFF does not fall back to another token. */
+        Problem502: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held). */
         Problem503: {
             headers: {
@@ -935,6 +1062,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The payment type of the limit, as listed by `GET /v1/payments/limits`, for example SG_P2P. */
+        CustomerLimitType: string;
         /** @description Payment id, type-prefixed ULID. */
         PaymentId: string;
         /** @description The `lockId` from the lock. */
@@ -987,6 +1116,7 @@ export interface operations {
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
+            502: components["responses"]["Problem502"];
             503: components["responses"]["Problem503"];
         };
     };
@@ -1197,11 +1327,112 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    listCustomerLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerLimitList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    setCustomerLimit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The payment type of the limit, as listed by `GET /v1/payments/limits`, for example SG_P2P. */
+                limitType: components["parameters"]["CustomerLimitType"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCustomerLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The limit after the change; also the answer to a replay. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerLimit"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    cancelCustomerLimitRaise: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The payment type of the limit, as listed by `GET /v1/payments/limits`, for example SG_P2P. */
+                limitType: components["parameters"]["CustomerLimitType"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The limit without the raise; also the answer to a replay. */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerLimit"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     listMoneyLocks: {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description The `nextCursor` of the previous page; opaque. */
+                /** @description The `nextCursor` of the previous page; opaque, and good only for the customer it was issued to. */
                 cursor?: string;
             };
             header?: {

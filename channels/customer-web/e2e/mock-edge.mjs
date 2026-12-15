@@ -47,6 +47,13 @@ const challenges = new Map();
 const tokens = new Set();
 const stepUpPaid = new Set();
 let usedToday = 0;
+// Customer limits (#308, screens 04 to 10): payments computes every figure; the stand-in only holds them. Raising needs a step-up token and waits.
+const RAISE_WAIT_HOURS = 24;
+const LIMIT_MAX = { SG_P2P: 500000, SG_FAST: 500000, BILL_PAYMENT: 200000 };
+let customerLimits = [];
+/** At or above this a payment is signed (the amount and payee shown); below it, and for a new payee, it is a plain step-up. */
+const SIGNING_FROM = 300000;
+const COOLING_ACCOUNT = '7777777777';
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
@@ -57,6 +64,11 @@ function reset() {
     { accountId: '100-200002-9', name: 'Savings', maskedNumber: '0002', balance: { currency: 'SGD', amountMinor: 1000000 }, availableBalance: { currency: 'SGD', amountMinor: 1000000 } },
   ];
   usedToday = 0;
+  customerLimits = [
+    { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_P2P), limit: sgd(200000), used: sgd(25000) },
+    { limitType: 'SG_FAST', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.SG_FAST), limit: sgd(500000), used: sgd(0) },
+    { limitType: 'BILL_PAYMENT', currency: 'SGD', bankMaximum: sgd(LIMIT_MAX.BILL_PAYMENT), limit: sgd(50000), used: sgd(0) },
+  ];
   payees = [
     { payeeId: 'pye_01', name: 'Landlord', accountId: '0123456789', bankCode: 'DBSSSGSG', thirdParty: true, addedAt: '2026-12-01T09:00:00Z', newPayee: false },
     { payeeId: 'pye_03', name: 'Ben Lim', proxyType: 'MOBILE', proxyValue: '+6587654321', thirdParty: true, addedAt: '2026-12-02T09:00:00Z', newPayee: false },
@@ -89,7 +101,7 @@ const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? 
 
 function push(p) {
   // As on the real stream: status and reason only. The limit position is on GET /v1/payments/{id}.
-  const { limit: _limit, ...pushed } = p;
+  const { limit: _limit, opensAt: _opensAt, ...pushed } = p;
   for (const s of streams) {
     try { s.write(`event: payment.status\ndata: ${JSON.stringify(pushed)}\n\n`); } catch { streams.delete(s); }
   }
@@ -101,6 +113,7 @@ function finishFast(p) {
   if (p.lookup?.mismatch) { Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' }); return push(p); }
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
+  else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
   else {
     from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor;
@@ -165,14 +178,14 @@ createServer(async (req, res) => {
     if (fast) {
       // The payee's first payment (or a large one) waits for "Confirm it's you"; the mock stands in for the step-up rule set.
       const payee = payees.find((x) => x.payeeId === b.payeeId);
-      const needs = payee ? payee.newPayee : b.amount.amountMinor >= 100000;
+      const needs = payee ? payee.newPayee || b.amount.amountMinor >= SIGNING_FROM : b.amount.amountMinor >= 100000;
       p.creditor = b.creditorAccount;
       p.lookup = lk;
       // Like payment-process: the pay confirms the lookup; a lookup that is already confirmed ends the payment REJECTED.
       if (lk) { p.alreadyConfirmed = lk.confirmed === true; lk.confirmed = true; lk.status = 'CONFIRMED'; }
       p.payeeId = b.payeeId;
       setTimeout(() => {
-        if (needs) { p.status = 'PENDING_AUTH'; push(p); return; }
+        if (needs) { p.status = 'PENDING_AUTH'; p.authentication = { kind: b.amount.amountMinor >= SIGNING_FROM ? 'SIGNING' : 'STEP_UP' }; push(p); return; }
         finishFast(p);
       }, 400);
       return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` });
@@ -251,6 +264,28 @@ createServer(async (req, res) => {
     registrations = registrations.filter((r) => r.registrationId !== rm[1]);
     res.writeHead(204);
     return res.end();
+  }
+  // Limits (#308): the routes of payments-bff, with its own refusal wording in `detail`.
+  if (path === '/v1/payments/limits' && req.method === 'GET') return json(res, 200, { limits: customerLimits }, { 'Cache-Control': 'no-store' });
+  const lm = path.match(/^\/v1\/payments\/limits\/([A-Z0-9_]+):(set|cancel-raise)$/);
+  if (lm && req.method === 'POST') {
+    const l = customerLimits.find((x) => x.limitType === lm[1]);
+    if (!l) return problem(res, 404, 'LIMIT_TYPE_UNKNOWN', 'Unknown');
+    if (lm[2] === 'cancel-raise') {
+      if (!l.pendingLimit) return problem(res, 409, 'LIMIT_NO_RAISE_WAITING', 'Conflict', {}, 'There is no higher limit waiting to start.');
+      delete l.pendingLimit; delete l.pendingEffectiveAt; delete l.pendingRequestedAt;
+      return json(res, 200, l);
+    }
+    const b = await body(req);
+    const want = b.limit.amountMinor;
+    if (want > l.bankMaximum.amountMinor) return problem(res, 422, 'LIMIT_ABOVE_BANK_MAXIMUM', 'Too much', {}, 'That is more than the bank allows. Nothing was changed. Choose a lower limit.');
+    if (want <= l.limit.amountMinor) { l.limit = sgd(want); delete l.pendingLimit; delete l.pendingEffectiveAt; delete l.pendingRequestedAt; return json(res, 200, l); }
+    if (!b.stepUpToken) return problem(res, 422, 'STEP_UP_REQUIRED', 'Step-up required');
+    if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+    tokens.delete(b.stepUpToken);
+    const at = Date.now();
+    Object.assign(l, { pendingLimit: sgd(want), pendingRequestedAt: new Date(at).toISOString(), pendingEffectiveAt: new Date(at + RAISE_WAIT_HOURS * 3_600_000).toISOString() });
+    return json(res, 200, l);
   }
   // Money Lock (#308): the routes of payments-bff, with its own refusal wording in `detail`.
   const lockView = (l) => {
