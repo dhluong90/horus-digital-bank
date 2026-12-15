@@ -1715,6 +1715,7 @@ paths:
         required: false
         schema:
           type: integer
+          format: int32
           minimum: 1
           maximum: 200
           default: 50
@@ -1770,7 +1771,7 @@ paths:
       tags:
       - callback-holds
       summary: Read the state of a hold, expiring it when its time has passed
-      description: 'Called by `payment-process` on each beat of the hold wait. A HELD hold past `holdExpiresAt` ends EXPIRED here: the limit reservation is released, the audit row names the system as the actor and `payments.callback-hold.expired.v1` is emitted. Calling it again returns the same state.
+      description: 'Called by `payment-process` on each beat of the hold wait. A HELD hold past `holdExpiresAt` ends EXPIRED here: the limit reservation is released, the audit row names the system as the actor and `payments.callback-hold.expired.v1` is emitted. Calling it again returns the same state. The `Idempotency-Key` is accepted for every write of this contract; no result is stored, because the answer depends only on the state of the hold.
 
         '
       security:
@@ -1778,6 +1779,7 @@ paths:
         - payments:write
       parameters:
       - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
@@ -3896,6 +3898,7 @@ components:
           $ref: '#/components/schemas/Money'
         score:
           type: integer
+          format: int32
           minimum: 0
           maximum: 100
         signals:
@@ -3958,6 +3961,7 @@ components:
           $ref: '#/components/schemas/Money'
         score:
           type: integer
+          format: int32
         signals:
           type: array
           items:

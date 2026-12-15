@@ -218,10 +218,10 @@ class CallBackHoldApiTest {
         Instant now = Instant.now();
         open("k-1", payment, now.plus(4, ChronoUnit.HOURS), now.plus(24, ChronoUnit.HOURS)).andExpect(status().isCreated());
 
-        mvc.perform(post("/api/v1/callback-holds/" + payment + ":settle").with(process("bank-a"))).andExpect(status().isOk())
+        mvc.perform(post("/api/v1/callback-holds/" + payment + ":settle").with(process("bank-a")).header("Idempotency-Key", "settle-key")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("HELD"));
         expireNow(payment);
-        mvc.perform(post("/api/v1/callback-holds/" + payment + ":settle").with(process("bank-a"))).andExpect(openApi().isValid(SPEC))
+        mvc.perform(post("/api/v1/callback-holds/" + payment + ":settle").with(process("bank-a")).header("Idempotency-Key", "settle-key")).andExpect(openApi().isValid(SPEC))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("EXPIRED"));
 
         assertThat(reservationStatus()).isEqualTo("RELEASED");
@@ -229,7 +229,7 @@ class CallBackHoldApiTest {
                 .containsExactly("HELD/payment-process-svc", "EXPIRED/system:hold-expiry");
         // An operator cannot release what has expired, and settling again changes nothing.
         decide("release", "ops-linh", "bank-a", "r-9", payment, "{}").andExpect(status().isConflict());
-        mvc.perform(post("/api/v1/callback-holds/" + payment + ":settle").with(process("bank-a"))).andExpect(jsonPath("$.status").value("EXPIRED"));
+        mvc.perform(post("/api/v1/callback-holds/" + payment + ":settle").with(process("bank-a")).header("Idempotency-Key", "settle-key")).andExpect(jsonPath("$.status").value("EXPIRED"));
         assertThat(audit(payment)).hasSize(2);
     }
 

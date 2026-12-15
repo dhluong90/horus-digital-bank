@@ -114,7 +114,7 @@ class CallBackHoldController {
 
     @PostMapping("/{paymentId}:settle")
     @PreAuthorize(PROCESS)
-    HoldState settle(@PathVariable String paymentId) {
+    HoldState settle(@RequestHeader(value = "Idempotency-Key", required = false) String key, @PathVariable String paymentId) {
         return HoldState.of(holds.settle(Caller.current().tenantId(), paymentId, Correlation.current()));
     }
 

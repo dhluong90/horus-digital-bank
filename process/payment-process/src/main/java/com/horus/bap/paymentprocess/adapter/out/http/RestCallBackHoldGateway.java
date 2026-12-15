@@ -40,7 +40,7 @@ public class RestCallBackHoldGateway implements CallBackHoldGateway {
     @Override
     public Hold settle(String tenantId, String paymentId) {
         StateDto dto = HttpSupport.call("payments call-back hold", () -> http.post().uri("/api/v1/callback-holds/{id}:settle", paymentId)
-                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, paymentId + ":scam:settle"))
                 .retrieve().body(StateDto.class));
         return hold(dto);
     }
