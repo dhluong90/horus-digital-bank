@@ -20,7 +20,7 @@ outputs:
 
 rules:
   - id: LIM-UNKNOWN-TYPE
-    when: { paymentType: "is not null and paymentType not in ['OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
+    when: { paymentType: "is null or paymentType == '' or paymentType not in ['OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
     then:
       outcome: "'DECLINE'"
       dailyLimit: "0 SGD"
@@ -29,7 +29,7 @@ rules:
       reasonCode: "'PAYMENT_TYPE_NOT_SUPPORTED'"
       reasonMessage: "'This payment type has no limit and cannot be sent.'"
   - id: LIM-UNKNOWN-CHANNEL
-    when: { channel: "is not null and channel not in ['PWA', 'API', 'BRANCH']" }
+    when: { channel: "is null or channel == '' or channel not in ['PWA', 'API', 'BRANCH']" }
     then:
       outcome: "'DECLINE'"
       dailyLimit: "0 SGD"

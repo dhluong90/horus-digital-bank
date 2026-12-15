@@ -147,7 +147,7 @@ class PayLimitsRuleSetTest {
 
     @Test
     void internalTransferOverDailyLimitDeclinesAndPreservesSlice0InputContract(RuleSetUnderTest rules) {
-        DecisionResult slice0Decline = rules.evaluate(Map.of("projectedDailyTotal", Money.ofMinor("SGD", 350_000)));
+        DecisionResult slice0Decline = rules.evaluate(inputs("INTERNAL_TRANSFER", "PWA", null, 350_000));
         assertThat(slice0Decline.matchedRuleIds()).containsExactly("LIM-INT-DAILY");
         assertThat(slice0Decline.output("outcome", String.class)).isEqualTo("DECLINE");
         assertThat(slice0Decline.output("reasonCode", String.class)).isEqualTo("LIMIT_EXCEEDED");
@@ -166,12 +166,39 @@ class PayLimitsRuleSetTest {
     }
 
     @Test
-    void defaultRowPreservesSlice0AllowWhenOnlyProjectedDailyTotalProvided(RuleSetUnderTest rules) {
-        DecisionResult slice0Allow = rules.evaluate(Map.of("projectedDailyTotal", Money.ofMinor("SGD", 20_000)));
-        assertThat(slice0Allow.matchedRuleIds()).containsExactly("LIM-DEFAULT");
-        assertThat(slice0Allow.output("outcome", String.class)).isEqualTo("ALLOW");
-        assertThat(slice0Allow.output("reasonCode", String.class)).isEqualTo("OK");
-        assertThat(slice0Allow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
+    void defaultRowCatchesADeclaredTypeAndChannelNoRowNames(RuleSetUnderTest rules) {
+        DecisionResult allow = rules.evaluate(inputs("BILL_PAYMENT", "BRANCH", "RETAIL", 20_000));
+        assertThat(allow.matchedRuleIds()).containsExactly("LIM-DEFAULT");
+        assertThat(allow.output("outcome", String.class)).isEqualTo("ALLOW");
+        assertThat(allow.output("reasonCode", String.class)).isEqualTo("OK");
+        assertThat(allow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
+    }
+
+    /** #309 (security review): a missing, null or blank payment type or channel is declined, never given the 3000 SGD default. */
+    @Test
+    void aMissingNullOrBlankPaymentTypeOrChannelIsDeclined(RuleSetUnderTest rules) {
+        for (String type : new String[] {null, "", "  "}) {
+            DecisionResult r = rules.evaluate(inputs(type, "PWA", "RETAIL", 5_000));
+            assertThat(r.matchedRuleIds()).as("paymentType=" + type).containsExactly("LIM-UNKNOWN-TYPE");
+            assertThat(r.output("outcome", String.class)).isEqualTo("DECLINE");
+            assertThat(r.output("reasonCode", String.class)).isEqualTo("PAYMENT_TYPE_NOT_SUPPORTED");
+        }
+        for (String channel : new String[] {null, "", "  "}) {
+            DecisionResult r = rules.evaluate(inputs("SG_P2P", channel, "RETAIL", 5_000));
+            assertThat(r.matchedRuleIds()).as("channel=" + channel).containsExactly("LIM-UNKNOWN-CHANNEL");
+            assertThat(r.output("outcome", String.class)).isEqualTo("DECLINE");
+            assertThat(r.output("reasonCode", String.class)).isEqualTo("CHANNEL_NOT_SUPPORTED");
+        }
+        // Both keys absent, as the old Slice 0 callers sent it: declined too.
+        DecisionResult none = rules.evaluate(Map.of("projectedDailyTotal", Money.ofMinor("SGD", 20_000)));
+        assertThat(none.matchedRuleIds()).containsExactly("LIM-UNKNOWN-TYPE");
+        assertThat(none.output("outcome", String.class)).isEqualTo("DECLINE");
+    }
+
+    /** A null segment gets the lowest tier of the payment type, as an unknown one does. */
+    @Test
+    void aNullSegmentGetsTheLowestTier(RuleSetUnderTest rules) {
+        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", null, 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-UNKNOWN-SEGMENT");
     }
 
     /** #379: a payment to another bank's account (profile type SG_FAST_ACCOUNT) gets exactly the FAST limits of SG_FAST. */

@@ -31,12 +31,13 @@ class ScreeningServiceTest {
     private AccountFactsGateway owner = (t, id) -> Optional.of(new AccountFacts(id, "C-1001", "SGD", "ACTIVE", "SAVINGS", List.of()));
     private boolean partyActive = true;
     private String mandate = "SINGLE";
+    private String segment = "PRESTIGE";
 
     private CustomerGateway customers() {
         CustomerGateway c = org.mockito.Mockito.mock(CustomerGateway.class);
         org.mockito.Mockito.when(c.partyFacts(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenAnswer(i -> Optional.of(new CustomerGateway.PartyFacts("C-1001", "Satish Kumar", partyActive ? "ACTIVE" : "SUSPENDED",
-                        "CURRENT", "PRESTIGE", false, "PWA")));
+                        "CURRENT", segment, false, "PWA")));
         org.mockito.Mockito.when(c.accountRelationship(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any())).thenAnswer(i -> new CustomerGateway.AccountRelationship("C-1001", i.getArgument(2),
                         true, "OWNER", mandate, true));
@@ -145,5 +146,21 @@ class ScreeningServiceTest {
         bankCode = "DBSSSGSG";
         assertThat(screen(SAVINGS, "Lim Mei Ling").status()).isEqualTo("CLEAR");
         assertThat(screened).hasValue(1);
+    }
+
+    /** A move from an account to itself is not a transfer between two accounts, so it is not proven own-account and is screened. */
+    @Test
+    void aMoveFromAnAccountToItselfIsScreenedAndNotRecorded() {
+        assertThat(screen(EVERYDAY, "Satish Kumar").status()).isEqualTo("CLEAR");
+        assertThat(screened).hasValue(1);
+        assertThat(audited).isEmpty();
+    }
+
+    /** The customer segment does not decide the exemption; a record with no segment is still handled and stays exempt. */
+    @Test
+    void aCustomerRecordWithNoSegmentIsStillExemptForAPlainOwnTransfer() {
+        segment = null;
+        assertThat(screen(SAVINGS, "").status()).isEqualTo("EXEMPT_OWN_ACCOUNT");
+        assertThat(screened).hasValue(0);
     }
 }
