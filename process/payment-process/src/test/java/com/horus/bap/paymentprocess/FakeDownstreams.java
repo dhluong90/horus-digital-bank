@@ -58,6 +58,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         screeningDown = false;
         screened.clear();
         limitChannels.clear();
+        limitTypes.clear();
+        limitCaps.clear();
         hubSubmissions.clear();
         byKey.clear();
         orderAmount.clear();
@@ -395,6 +397,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return new Done(view(paymentId, o));
     }
 
+    /** The limit type each reservation named, in order: payments counts and caps by it, so the wrong type skips the right limit. */
+    public final java.util.List<String> limitTypes = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** What payments would enforce per limit type (the customer's own limit or a bank cap, whichever is lower); absent means none. */
+    public final Map<String, Money> limitCaps = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** The channel each limit reservation carried, in order; empty text when none. */
     public final java.util.List<String> limitChannels = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -403,6 +410,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
                                                  Money amount, Money limit, String channel) {
         calls.add("reserveLimit");
         limitChannels.add(channel == null ? "" : channel);
+        limitTypes.add(limitType);
+        Money cap = limitCaps.get(limitType);
+        if (cap != null && amount.minorUnits() > cap.minorUnits()) {
+            return new Exceeded("LIMIT_EXCEEDED", "Over the limit for " + limitType);
+        }
         return limitExceeded ? new Exceeded("LIMIT_EXCEEDED", "Daily limit reached") : new Reserved("lim_" + paymentId.substring(4));
     }
 

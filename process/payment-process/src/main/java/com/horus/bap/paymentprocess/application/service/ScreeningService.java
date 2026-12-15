@@ -11,6 +11,9 @@ import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.Screening
 /** Asks the screening port about the creditor and hands its answer to the {@code pay-screening} rule set. */
 public class ScreeningService implements ScreeningSteps {
 
+    /** The type the {@code pay-screening} rule set exempts (SCR-OWN-TRANSFER-SKIP); keep the two in step. */
+    static final String OWN_TRANSFER = "OWN_TRANSFER";
+
     private final ScreeningPort screening;
 
     public ScreeningService(ScreeningPort screening) {
@@ -18,7 +21,10 @@ public class ScreeningService implements ScreeningSteps {
     }
 
     @Override
-    public Answer screen(String tenantId, String paymentId, String customerId, String creditorName, Money amount) {
+    public Answer screen(String tenantId, String paymentId, String paymentType, String customerId, String creditorName, Money amount) {
+        if (OWN_TRANSFER.equals(paymentType)) {
+            return new Answer("NONE", "");
+        }
         ScreeningDecision d;
         try {
             // The key is the payment, so a retry of the step asks the screening the same question and gets the same reference.

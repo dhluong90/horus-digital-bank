@@ -84,8 +84,8 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
         return new Local("case.screen", call -> {
             Map<String, Object> in = call.inputs();
-            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
-                    Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "customerId"),
+                    text(in, "creditorName"), Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("screeningStatus", a.status());
             // The reference names the compliance review case; with none given, the payment id does.
