@@ -16,4 +16,7 @@ public interface PaymentsUseCase {
 
     /** The customer's answer to the repeat-payment warning of one of their own payments. */
     void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed);
+
+    /** The customer's own payments held for a call-back, newest first, for the Home banner and the Activity row. */
+    java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> held(String tenantId, String customerId);
 }

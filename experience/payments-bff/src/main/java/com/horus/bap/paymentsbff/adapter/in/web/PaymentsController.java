@@ -140,6 +140,17 @@ class PaymentsController {
         return v == null || v.isBlank();
     }
 
+    /**
+     * The customer's own payments held for a call-back, newest first (screens 26 and 27). The customer comes from the token only; the
+     * words say that the bank will cancel the payment if it cannot reach the customer, and nothing about why (D-105).
+     */
+    @GetMapping("/held")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    Dtos.HeldPaymentList held() {
+        Caller caller = Caller.current();
+        return new Dtos.HeldPaymentList(payments.held(caller.tenantId(), caller.requireCustomer()).stream().map(Dtos.HeldPaymentDto::of).toList());
+    }
+
     @GetMapping("/{paymentId}")
     @PreAuthorize("hasAuthority('SCOPE_payments:read')")
     ResponseEntity<Status> get(@PathVariable String paymentId) {

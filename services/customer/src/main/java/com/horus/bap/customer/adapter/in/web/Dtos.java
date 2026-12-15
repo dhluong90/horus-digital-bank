@@ -31,6 +31,13 @@ final class Dtos {
         }
     }
 
+    /** The mobile number masked, never in full, and the bank's name (#304). */
+    record ContactDto(String partyId, String mobileMasked, String bankName) {
+        static ContactDto of(com.horus.bap.customer.domain.model.Contact c) {
+            return new ContactDto(c.partyId(), c.mobileMasked(), c.bankName());
+        }
+    }
+
     record AccountRelationshipDto(String partyId, String accountId, boolean linked, String relationshipType,
                                   String mandateType, boolean canDebit) {
         static AccountRelationshipDto of(AccountRelationship r) {

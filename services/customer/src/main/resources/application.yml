@@ -63,6 +63,11 @@ customer:
     token-uri: ${SERVICE_TOKEN_URI:}
     client-id: ${CUSTOMER_SVC_CLIENT_ID:customer-svc}
     client-secret: ${CUSTOMER_SVC_CLIENT_SECRET:}
+  # The call-back contact read (#304): the bank's display name and how much of the mobile number stays visible.
+  contact:
+    bank-name: ${CUSTOMER_BANK_NAME:Harbour Bank}
+    visible-prefix: ${CUSTOMER_CONTACT_VISIBLE_PREFIX:3}
+    visible-suffix: ${CUSTOMER_CONTACT_VISIBLE_SUFFIX:4}
   payees:
     max-per-customer: ${CUSTOMER_PAYEES_MAX:50}
     max-name-length: ${CUSTOMER_PAYEE_NAME_MAX:60}

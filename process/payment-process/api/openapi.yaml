@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.6.0
+  version: 0.7.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -130,6 +130,46 @@ paths:
       - TOKEN_INVALID
       - TOKEN_NOT_ALLOWED
       - CALLER_MISMATCH
+  /process/v1/payments/held:
+    get:
+      operationId: listHeldPayments
+      tags:
+      - payments
+      summary: List the customer's payments held for a call-back
+      description: >-
+        The customer's own payments that are PENDING and held for the bank to call (#304, D-105), newest first, at most 20. For the Home
+        banner and the Activity row. The customer and tenant come from the token, so another customer's payment is never listed. Each item
+        carries the two server times and nothing about why: no score, signal or reason.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The held payments; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentList'
+              examples:
+                one:
+                  value:
+                    data:
+                    - paymentId: pmt_01JD00000000000000000000C8
+                      paymentType: INTERNAL_TRANSFER
+                      instructedAmount:
+                        currency: SGD
+                        amountMinor: 100000
+                      creditorAccountId: 100-200002-9
+                      createdAt: '2026-12-15T12:42:00Z'
+                      hold:
+                        callBackBy: '2026-12-15T23:42:00Z'
+                        holdExpiresAt: '2026-12-16T12:42:00Z'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
   /process/v1/payments/{paymentId}:
     get:
       operationId: getPaymentCase
@@ -473,6 +513,41 @@ components:
       properties:
         paymentId:
           type: string
+    HeldPaymentList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HeldPayment'
+    HeldPayment:
+      type: object
+      description: One of the customer's payments held for a call-back (#304, D-105).
+      required:
+      - paymentId
+      - paymentType
+      - instructedAmount
+      - createdAt
+      - hold
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        instructedAmount:
+          $ref: '#/components/schemas/Money'
+        creditorAccountId:
+          type: string
+          description: The receiving account when it is at this bank.
+        creditorAccount:
+          $ref: '#/components/schemas/CreditorAccountView'
+        createdAt:
+          type: string
+          format: date-time
+        hold:
+          $ref: '#/components/schemas/CallBackHold'
     CallBackHold:
       type: object
       description: >-
