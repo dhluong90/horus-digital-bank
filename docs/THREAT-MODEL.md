@@ -15,3 +15,16 @@ Status: **for Luong's acceptance.** Raised in the security review of #457; decis
 | Closes with | #456: every read and the listed calls move to token exchange, `svc:on-behalf` leaves the BFF clients and the header path is deleted. It must be finished **before any bank pilot or any customer demo outside HORUS**. |
 | Verification | Today: `TokenSeparationTest` (headers on start refused), `tools/smoke.sh` step 7. At #456: a service token with a forged header reads nothing. |
 | Decision | Accept until #456 (product owner), recorded in D-100. |
+
+## R-02: No ongoing screening of existing customers (until ADR-0012 is built)
+
+Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-0012](adr/0012-ongoing-customer-rescreening.md).
+
+| Item | Detail |
+|---|---|
+| Asset | The sanctions and watch-list control on customers. D-110 exempts an own-account transfer from name screening because the customer is "under ongoing monitoring". |
+| Threat | A customer clean at onboarding later appears on a list. Nothing sets `restricted` or `SUSPENDED` on the customer (no writer exists outside seed data), and per-payment screening has no link to the customer record, so the customer keeps paying and own-account transfers skip screening. |
+| Control now | Per-payment counterparty screening for third-party payments only. |
+| Residual risk | Customers who become listed after onboarding are never stopped. |
+| Closes with | ADR-0012: re-screening on list-version change and on a schedule, a case, a maker-checker restrict API, `customer.restricted.v1`, and the refusal in `payments` and `payment-process`. |
+| Decision | Product owner to accept ADR-0012; no M2 exit before it is built. |
