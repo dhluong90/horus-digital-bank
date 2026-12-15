@@ -194,4 +194,11 @@ class PayLimitsRuleSetTest {
             }
         }
     }
+
+    /** #309: the customer record gave no segment; the limit falls to the retail row, never to a higher one. */
+    @Test
+    void anEmptySegmentFallsToTheRetailRow(RuleSetUnderTest rules) {
+        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
+        assertThat(rules.evaluate(inputs("SG_FAST", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-FAST-RETAIL");
+    }
 }

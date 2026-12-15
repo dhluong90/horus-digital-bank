@@ -14,6 +14,7 @@ class PayScreeningRuleSetTest {
     @Test
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
         assertThat(rules.ruleIds()).containsExactly(
+                "SCR-OWN-ACCOUNT-EXEMPT",
                 "SCR-OWN-TRANSFER-SKIP",
                 "SCR-TRUE-HIT",
                 "SCR-POSSIBLE-HIT",
@@ -22,6 +23,18 @@ class PayScreeningRuleSetTest {
                 "SCR-CLEAR-INBOUND",
                 "SCR-CLEAR-OUTBOUND",
                 "SCR-DEFAULT-FAIL-CLOSED");
+    }
+
+    @Test
+    void anOwnAccountCreditIsExemptAndNamesTheAuditReason(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(Map.of(
+                "paymentType", "INTERNAL_TRANSFER",
+                "direction", "OUTBOUND",
+                "screeningStatus", "EXEMPT_OWN_ACCOUNT"));
+        assertThat(r.matchedRuleIds()).containsExactly("SCR-OWN-ACCOUNT-EXEMPT");
+        assertThat(r.output("outcome", String.class)).isEqualTo("SKIP");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("EXEMPT_OWN_ACCOUNT");
+        assertThat(r.output("failClosed", Boolean.class)).isFalse();
     }
 
     @Test

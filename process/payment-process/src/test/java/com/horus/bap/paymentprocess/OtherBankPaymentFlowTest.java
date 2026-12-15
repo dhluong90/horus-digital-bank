@@ -192,6 +192,47 @@ class OtherBankPaymentFlowTest {
                 .doesNotContain("releaseLimit", "rejectOrder");
     }
 
+    /** #309 D5: the limit step names the payment type, so payments counts and caps a pay-anyone payment as SG_FAST, not as an internal transfer. */
+    @Test
+    void aPayAnyonePaymentIsReservedAsSgFastAndRefusedByTheCustomerLimit() throws Exception {
+        // Given Satish's own SG_FAST limit is S$30.00 (payments enforces it by limit type)
+        downstream.limitCaps.put("SG_FAST", com.horus.bap.commons.money.Money.ofMinor("SGD", 3_000));
+        // When he pays S$41.00 to an account at DBS
+        String id = paymentId(start("k-fast-own-limit", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        JsonNode done = awaitFinished(id);
+        // Then the reservation names SG_FAST and the payment is refused, nothing submitted to the hub
+        assertThat(downstream.limitTypes).containsExactly("SG_FAST");
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(downstream.calls).doesNotContain("submitToHub");
+    }
+
+    /** #309 (security review): the limit step passes the segment from the customer record, so a segment row can match. */
+    @Test
+    void theCustomersSegmentFromTheCustomerRecordSelectsTheLimitRow() throws Exception {
+        // Given Satish is PRESTIGE on the customer record, then RETAIL
+        String prestige = paymentId(start("k-seg-prestige", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(prestige).at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAST-PRESTIGE");
+        downstream.segment = "RETAIL";
+        String retail = paymentId(start("k-seg-retail", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(retail).at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAST-RETAIL");
+        // And a customer record with no segment falls to the retail row, never to a higher one
+        downstream.segment = "";
+        String none = paymentId(start("k-seg-none", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(none).at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAST-RETAIL");
+    }
+
+    @Test
+    void aPayAnyonePaymentIsRefusedByTheBankCapOfSgFast() throws Exception {
+        // Given the bank's approved SG_FAST cap is S$100.00 a day
+        downstream.limitCaps.put("SG_FAST", com.horus.bap.commons.money.Money.ofMinor("SGD", 10_000));
+        // When Satish pays S$250.00 to DBS, the cap refuses; S$80.00 goes through
+        String over = paymentId(start("k-fast-cap-over", toDbs(25_000, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(over).get("status").asString()).isEqualTo("REJECTED");
+        String within = paymentId(start("k-fast-cap-ok", toDbs(8_000, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(within).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.limitTypes).containsOnly("SG_FAST");
+    }
+
     @Test
     void aSavedPayeeIdReachesThePaymentsOrderSoTheFirstPaymentRuleCanApply() throws Exception {
         String body = toDbs(12_000, "DBSSSGSG", "0123456789").replaceFirst("\\{", "{\"payeeId\":\"pye_01JD0000000000000000000001\",");

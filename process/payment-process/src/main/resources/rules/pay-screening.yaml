@@ -6,7 +6,7 @@ hitPolicy: first
 inputs:
   - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT, BILL_PAYMENT, INBOUND_CREDIT or GIRO_BATCH" }
   - { name: direction, type: string, description: "OUTBOUND or INBOUND" }
-  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR or NONE" }
+  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR, NONE or EXEMPT_OWN_ACCOUNT" }
 
 outputs:
   - { name: outcome, type: string }
@@ -16,6 +16,14 @@ outputs:
   - { name: failClosed, type: boolean }
 
 rules:
+  - id: SCR-OWN-ACCOUNT-EXEMPT
+    when: { screeningStatus: "== 'EXEMPT_OWN_ACCOUNT'" }
+    then:
+      outcome: "'SKIP'"
+      action: "'PROCEED'"
+      reasonCode: "'EXEMPT_OWN_ACCOUNT'"
+      reasonMessage: "'The credited account belongs to the paying customer (D-110); no counterparty to screen.'"
+      failClosed: false
   - id: SCR-OWN-TRANSFER-SKIP
     when: { paymentType: "== 'OWN_TRANSFER'" }
     then:

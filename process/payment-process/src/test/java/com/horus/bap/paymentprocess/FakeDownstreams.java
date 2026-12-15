@@ -21,7 +21,8 @@ import java.util.Optional;
  */
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway,
         com.horus.bap.paymentprocess.application.port.out.DuplicateLookup,
-        com.horus.bap.paymentprocess.application.port.out.ScreeningPort {
+        com.horus.bap.paymentprocess.application.port.out.ScreeningPort,
+        com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway {
 
     /** What the simulated hub does with a submitted order. */
     enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
@@ -56,8 +57,13 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         calls.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
+        exemptionAuditDown = false;
+        exemptionAudits.clear();
+        segment = "PRESTIGE";
         screened.clear();
         limitChannels.clear();
+        limitTypes.clear();
+        limitCaps.clear();
         hubSubmissions.clear();
         byKey.clear();
         orderAmount.clear();
@@ -99,7 +105,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     public synchronized Optional<PartyFacts> partyFacts(String tenantId, String partyId) {
         calls.add("partyFacts");
         String status = forcePartySuspended ? "SUSPENDED" : "ACTIVE";
-        return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", "PRESTIGE", false, "PWA"));
+        return Optional.of(new PartyFacts(partyId, "Satish Kumar", status, "CURRENT", segment, false, "PWA"));
     }
 
     /** Saved payees the customer record still shows as new (never paid with step-up); any other payee is established. */
@@ -234,6 +240,22 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     /** What the screening answers (#305); clear unless a test says otherwise. Not in {@code calls}, so the exact call lists stay as they are. */
     volatile ScreeningStatus screeningAnswer = ScreeningStatus.CLEAR;
     volatile boolean screeningDown;
+
+    /** The customer's segment on the customer record (#309): the limit step reads it from there. */
+    volatile String segment = "PRESTIGE";
+
+    /** The exemption audit records payments would hold (D-110), by payment id; not in {@code calls}. Idempotent per payment. */
+    final java.util.Map<String, List<String>> exemptionAudits = new java.util.concurrent.ConcurrentHashMap<>();
+    volatile boolean exemptionAuditDown;
+
+    @Override
+    public void record(String tenantId, String idempotencyKey, String paymentId, String customerId, String debtorAccountId,
+                       String creditorAccountId, String ruleId, List<String> ownAccountProducts) {
+        if (exemptionAuditDown) {
+            throw new IllegalStateException("payments is down");
+        }
+        exemptionAudits.putIfAbsent(paymentId, List.of(customerId, debtorAccountId, creditorAccountId, ruleId, String.join(",", ownAccountProducts)));
+    }
     final List<String> screened = new ArrayList<>();
 
     @Override
@@ -395,6 +417,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return new Done(view(paymentId, o));
     }
 
+    /** The limit type each reservation named, in order: payments counts and caps by it, so the wrong type skips the right limit. */
+    public final java.util.List<String> limitTypes = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** What payments would enforce per limit type (the customer's own limit or a bank cap, whichever is lower); absent means none. */
+    public final Map<String, Money> limitCaps = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** The channel each limit reservation carried, in order; empty text when none. */
     public final java.util.List<String> limitChannels = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -403,6 +430,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
                                                  Money amount, Money limit, String channel) {
         calls.add("reserveLimit");
         limitChannels.add(channel == null ? "" : channel);
+        limitTypes.add(limitType);
+        Money cap = limitCaps.get(limitType);
+        if (cap != null && amount.minorUnits() > cap.minorUnits()) {
+            return new Exceeded("LIMIT_EXCEEDED", "Over the limit for " + limitType);
+        }
         return limitExceeded ? new Exceeded("LIMIT_EXCEEDED", "Daily limit reached") : new Reserved("lim_" + paymentId.substring(4));
     }
 
