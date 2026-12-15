@@ -178,4 +178,15 @@ class PaymentProcessContractTest {
         assertThat(e.status()).isEqualTo(404);
         assertThat(e.code()).isEqualTo("PAYMENT_NOT_FOUND");
     }
+
+    @Test
+    void satishSeesOnlyHisOwnHeldPaymentWithTheTwoTimesAndNothingElse() {
+        var held = adapter().listHeld("bank-a", "C-1001");
+        assertThat(held).hasSize(1);
+        var h = held.getFirst();
+        assertThat(h.paymentId()).isEqualTo("pmt_01JD00000000000000000000C8");
+        assertThat(h.amount()).isEqualTo(Money.ofMinor("SGD", 100000));
+        assertThat(h.hold().callBackBy()).isEqualTo(java.time.Instant.parse("2026-12-15T23:42:00Z"));
+        assertThat(h.hold().holdExpiresAt()).isEqualTo(java.time.Instant.parse("2026-12-16T12:42:00Z"));
+    }
 }

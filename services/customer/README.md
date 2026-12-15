@@ -29,6 +29,7 @@ The customer service owns the saved payees. A customer changes them only with a 
 | `SERVICE_TOKEN_URI` | empty | token endpoint of Keycloak |
 | `CUSTOMER_SVC_CLIENT_ID`, `CUSTOMER_SVC_CLIENT_SECRET` | `customer-svc`, empty | this service's own client (scopes `svc:iam.step-up.consume`, `svc:on-behalf`); set the secret from the environment |
 | `OIDC_ALLOWED_CLIENTS` | `customer-bff-svc,payment-process-svc,payments-bff-svc,payments-svc` | service clients that may call |
+| `CUSTOMER_BANK_NAME`, `CUSTOMER_CONTACT_VISIBLE_PREFIX`, `CUSTOMER_CONTACT_VISIBLE_SUFFIX` | `Harbour Bank`, 3, 4 | `GET /api/v1/parties/{partyId}/contact` (#304): the bank's display name and how many leading characters and trailing digits of the mobile number stay visible (`+65 •••• 4567`). The full number is never returned; the caller must act for the party (`403 CUSTOMER_MISMATCH`), no number is `404 CONTACT_NOT_FOUND` |
 | `CUSTOMER_PAYEES_MAX`, `CUSTOMER_PAYEE_NAME_MAX` | 50, 60 | payees per customer, longest name |
 
 Run the tests: `mvn -pl services/customer verify` (needs Docker for Testcontainers).

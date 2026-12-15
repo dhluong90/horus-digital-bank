@@ -107,7 +107,7 @@ final class Dtos {
                     // Only the one code carries it; the server computed it and the app never adds or subtracts (D-104).
                     "COOLING_OFF_ACTIVE".equals(s.reasonCode()) ? s.opensAt() : null,
                     // Only a PENDING payment is held; the two times are the server's and nothing says why (D-105).
-                    s.status() == PaymentStatus.State.PENDING && s.hold() != null ? new Hold(s.hold().callBackBy(), s.hold().holdExpiresAt()) : null,
+                    s.status() == PaymentStatus.State.PENDING && s.hold() != null ? Hold.of(s.hold()) : null,
                     // Only a pending payment waits for the answer; the earlier payment is the customer's own and masked as the server sent it.
                     s.status() == PaymentStatus.State.PENDING && s.duplicateOf() != null ? Duplicate.of(s.duplicateOf()) : null);
 
@@ -115,7 +115,28 @@ final class Dtos {
     }
 
     /** A payment held for a call-back (#304): "We will call you by <callBackBy>"; if not reached by <holdExpiresAt> it is cancelled. */
-    record Hold(Instant callBackBy, Instant holdExpiresAt) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Hold(Instant callBackBy, Instant holdExpiresAt, CallBackContactDto contact) {
+        static Hold of(PaymentStatus.Hold h) {
+            return new Hold(h.callBackBy(), h.holdExpiresAt(), h.contact() == null ? null : new CallBackContactDto(h.contact().phoneMasked(), h.contact().bankName()));
+        }
+    }
+
+    /** Who calls and on which number (screen 25): the bank's name and the customer's mobile number masked by the customer service. */
+    record CallBackContactDto(String phoneMasked, String bankName) {
+    }
+
+    /** One held payment for Home (screen 26) and Activity (screen 27). Fixed words; the app puts the formatted {@code holdExpiresAt} where the notice says so. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record HeldPaymentDto(String paymentId, String status, String type, String toAccountId, MoneyDto amount, Instant createdAt, Hold hold,
+                          String title, String notice) {
+        static HeldPaymentDto of(com.horus.bap.paymentsbff.domain.model.HeldPayment p) {
+            return new HeldPaymentDto(p.paymentId(), "PENDING", p.type(), p.toAccountId(), MoneyDto.of(p.amount()), p.createdAt(), Hold.of(p.hold()),
+                    com.horus.bap.paymentsbff.domain.model.HeldWording.TITLE, com.horus.bap.paymentsbff.domain.model.HeldWording.NOTICE);
+        }
+    }
+
+    record HeldPaymentList(List<HeldPaymentDto> data) {
     }
 
     /** Present only while the payment waits for the answer to the repeat warning (#303, screens 20 and 21). */

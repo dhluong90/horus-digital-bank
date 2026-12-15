@@ -82,6 +82,20 @@ final class Dtos {
         }
     }
 
+    /** One of the customer's payments held for a call-back (#304, D-105). The two times and the payment; nothing says why. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record HeldPaymentDto(String paymentId, String paymentType, MoneyDto instructedAmount, CreditorAccountView creditorAccount, String creditorAccountId,
+                          Instant createdAt, HoldDto hold) {
+        static HeldPaymentDto of(PaymentCase c, HoldDto hold) {
+            CreditorAccountView other = CreditorAccountView.of(c);
+            return new HeldPaymentDto(c.paymentId(), c.paymentType(), MoneyDto.of(c.amount()), other, other == null ? c.creditorAccountId() : null,
+                    c.createdAt(), hold);
+        }
+    }
+
+    record HeldPaymentList(java.util.List<HeldPaymentDto> data) {
+    }
+
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
     record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId) {
         @Override
