@@ -49,6 +49,7 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
     HttpResponse.json({ type: 'about:blank', title: 'Unauthorized', status: 401, code: 'UNAUTHENTICATED' }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } });
 
   const handlers = [
+    http.get('*/v1/payments/held', () => HttpResponse.json({ data: [] })),
     http.post('*/v1/sessions', async ({ request }) => {
       const body = (await request.json()) as { username: string; password: string };
       if (body.username === 'satish' && body.password === 'Satish-demo-1') {

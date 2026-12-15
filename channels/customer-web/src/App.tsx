@@ -11,11 +11,12 @@ import { Payees } from './features/payees/Payees';
 import type { Payee } from './api/types';
 import { PayProxy } from './features/paynow/PayProxy';
 import { Receive } from './features/paynow/Receive';
-import { ComingSoon } from './features/placeholders/ComingSoon';
 import { MoneyLock } from './features/moneylock/MoneyLock';
 import { Limits } from './features/limits/Limits';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
+import { Activity } from './features/activity/Activity';
+import { useHeldPayments } from './api/heldApi';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
@@ -52,6 +53,7 @@ function Signed() {
   const [payTarget, setPayTarget] = useState<Payee | null>(null);
   const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
+  const held = useHeldPayments();
 
   const accounts = home.data?.accounts ?? [];
   const close = () => {
@@ -92,7 +94,7 @@ function Signed() {
 
   return (
     <div className="view">
-      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} /> : null}
+      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
         <>
           <AppBar root title={t('pay.title')} />
@@ -102,7 +104,7 @@ function Signed() {
       {tab === 'activity' ? (
         <>
           <AppBar root title={t('tab.activity')} />
-          <ComingSoon icon="list" line="soon.activity" />
+          <Activity held={held.data ?? []} loading={held.isPending} />
         </>
       ) : null}
       {tab === 'payees' ? (

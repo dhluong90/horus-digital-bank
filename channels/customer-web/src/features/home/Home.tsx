@@ -5,7 +5,8 @@ import { MoneyDisplay } from '../../components/Money';
 import { greetingKey, t, type MessageKey } from '../../i18n';
 import { formatMoney } from '../../money';
 import { BANK_TIME_ZONE, now, wallClock } from '../../clock';
-import type { Home as HomeData } from '../../api/types';
+import type { Home as HomeData, HeldPayment } from '../../api/types';
+import { HeldBanner } from '../hold/Held';
 import type { ApiError } from '../../api/client';
 
 export type QuickAction = 'paynow' | 'transfer' | 'bills' | 'payees';
@@ -28,9 +29,11 @@ interface Props {
   error: ApiError | null;
   onAction: (a: QuickAction) => void;
   onProfile: () => void;
+  held?: HeldPayment[];
+  onOpenHeld?: () => void;
 }
 
-export function HomeScreen({ home, error, onAction, onProfile }: Props) {
+export function HomeScreen({ home, error, onAction, onProfile, held = [], onOpenHeld }: Props) {
   const today = now();
   const greeting = t(greetingKey(wallClock(today).hour));
   const primary = home?.accounts[0];
@@ -71,6 +74,7 @@ export function HomeScreen({ home, error, onAction, onProfile }: Props) {
             </button>
           ))}
         </div>
+        {onOpenHeld ? <HeldBanner held={held} onOpen={onOpenHeld} /> : null}
         {home ? <AccountList home={home} /> : null}
       </div>
     </div>
