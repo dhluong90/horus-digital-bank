@@ -69,3 +69,29 @@ export function formatInstant(iso: string): string {
 export function formatDay(iso: string): string {
   return new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, day: 'numeric', month: 'short' }).format(new Date(iso));
 }
+
+/** "11:42 am": the time of day of an instant, in the bank's time zone. */
+export function formatTime(iso: string): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(iso));
+}
+
+const dayKey = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: BANK_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
+/** "11:42 am" today, "tomorrow 11:42 am" the next day, otherwise "16 Dec, 11:42 am". The server picks the instant; this only words it. */
+export function formatCallBy(iso: string, from: Date = now()): { day: 'today' | 'tomorrow' | 'later'; text: string } {
+  const at = new Date(iso);
+  if (dayKey(at) === dayKey(from)) return { day: 'today', text: formatTime(iso) };
+  // Singapore has no daylight saving, so the next calendar day is 24 hours on.
+  if (dayKey(at) === dayKey(new Date(from.getTime() + 86_400_000))) return { day: 'tomorrow', text: formatTime(iso) };
+  return { day: 'later', text: formatInstant(iso) };
+}
+
+/** "just now", "4 minutes ago", "2 hours ago", "3 days ago": how long ago an instant from the server was. Only words the distance. */
+export function agoLine(iso: string, from: Date = new Date()): string {
+  const minutes = Math.max(0, Math.floor((from.getTime() - new Date(iso).getTime()) / 60_000));
+  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return rtf.format(-minutes, 'minute');
+  if (minutes < 1440) return rtf.format(-Math.floor(minutes / 60), 'hour');
+  return rtf.format(-Math.floor(minutes / 1440), 'day');
+}
