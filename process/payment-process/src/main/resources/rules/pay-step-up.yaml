@@ -8,7 +8,7 @@ inputs:
   - { name: amount, type: money, description: "Instructed payment amount" }
   - { name: payeeNew, type: boolean, description: "Whether payee has not been paid before" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
-  - { name: scamHint, type: string, description: "NONE or hint raised by anti-scam rules (NEW_DEVICE, NEW_PAYEE, RAPID_DRAIN, HIGH_VELOCITY, OFF_HOURS_NEW_PAYEE, HIGH_AMOUNT_NEW_PAYEE)" }
+  - { name: scamHint, type: string, description: "NONE or hint raised by anti-scam rules (SCAM_WARN, from pay-scam-outcome, #304)" }
 
 outputs:
   - { name: outcome, type: string }

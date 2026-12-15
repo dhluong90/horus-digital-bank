@@ -2,137 +2,90 @@ package com.horus.bap.paymentprocess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.github.dhluong90.bpm.expr.api.Money;
 import io.github.dhluong90.bpm.rules.api.DecisionResult;
 import io.github.dhluong90.bpm.rules.test.RuleSetTest;
 import io.github.dhluong90.bpm.rules.test.RuleSetUnderTest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
+/** pay-scam-signals (#304, D-103): points add up per signal; the verdict is pay-scam-outcome's. */
 @RuleSetTest("rules/pay-scam-signals.yaml")
 class PayScamSignalsRuleSetTest {
 
-    private static Map<String, Object> inputs(
-            String paymentType,
-            long amountMinor,
-            int payeeAgeHours,
-            int balanceDrainPct,
-            int velocityCount24h,
-            int hourOfDay,
-            boolean muleFlag) {
+    private static Map<String, Object> inputs(boolean own, boolean newPayee, int deviceAgeHours, int velocity, int payeeRisk, boolean mule) {
         var map = new LinkedHashMap<String, Object>();
-        map.put("paymentType", paymentType);
-        map.put("amount", Money.ofMinor("SGD", amountMinor));
-        map.put("payeeAgeHours", payeeAgeHours);
-        map.put("balanceDrainPct", balanceDrainPct);
-        map.put("velocityCount24h", velocityCount24h);
-        map.put("hourOfDay", hourOfDay);
-        map.put("muleFlag", muleFlag);
+        map.put("ownAccount", own);
+        map.put("newPayee", newPayee);
+        map.put("deviceAgeHours", deviceAgeHours);
+        map.put("velocityCount24h", velocity);
+        map.put("payeeRiskScore", payeeRisk);
+        map.put("muleListed", mule);
         return map;
+    }
+
+    private static int points(DecisionResult r) {
+        return r.output("points", Number.class).intValue();
     }
 
     @Test
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
-        assertThat(rules.ruleIds()).containsExactly(
-                "SS-OWN-TRANSFER-ALLOW",
-                "SS-MULE-BLOCK",
-                "SS-RAPID-DRAIN-NEW-PAYEE-BLOCK",
-                "SS-VELOCITY-BURST-HOLD",
-                "SS-RAPID-DRAIN-HOLD",
-                "SS-OFF-HOURS-NEW-PAYEE-STEP-UP",
-                "SS-HIGH-AMOUNT-NEW-PAYEE-STEP-UP",
-                "SS-DEFAULT-ALLOW");
+        assertThat(rules.ruleIds()).containsExactly("SS-BASELINE", "SS-NEW-PAYEE", "SS-NEW-DEVICE", "SS-VELOCITY-ELEVATED",
+                "SS-VELOCITY-BURST", "SS-PAYEE-RISK-ELEVATED", "SS-PAYEE-RISK-HIGH", "SS-MULE-LISTED");
+    }
+
+    /** Mei Ling pays a saved payee from her phone of two years: nothing adds. */
+    @Test
+    void anOrdinaryPaymentScoresNothing(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(inputs(false, false, 17_520, 1, 5, false));
+        assertThat(r.matchedRuleIds()).containsExactly("SS-BASELINE");
+        assertThat(points(r)).isZero();
+    }
+
+    /** Satish Kumar types a new account on a phone bound two days ago (48 hours): two signals, 60 points. */
+    @Test
+    void aNewPayeeOnANewDeviceAddsBoth(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(inputs(false, true, 48, 1, 5, false));
+        assertThat(r.matchedRuleIds()).containsExactly("SS-BASELINE", "SS-NEW-PAYEE", "SS-NEW-DEVICE");
+        assertThat(points(r)).isEqualTo(60);
+        assertThat(r.outputs().get("signals")).isEqualTo(List.of("NONE", "NEW_PAYEE", "NEW_DEVICE"));
     }
 
     @Test
-    void ownTransferAlwaysAllowed(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("OWN_TRANSFER", 500_000, 1, 95, 12, 2, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-OWN-TRANSFER-ALLOW");
-        assertThat(r.output("outcome", String.class)).isEqualTo("ALLOW");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("NONE");
+    void aDeviceBoundExactlySevenDaysAgoIsNoLongerNew(RuleSetUnderTest rules) {
+        assertThat(rules.evaluate(inputs(false, false, 167, 0, 0, false)).matchedRuleIds()).contains("SS-NEW-DEVICE");
+        assertThat(rules.evaluate(inputs(false, false, 168, 0, 0, false)).matchedRuleIds()).doesNotContain("SS-NEW-DEVICE");
     }
 
     @Test
-    void mulePayeeIsBlocked(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("SG_P2P", 50_000, 72, 10, 1, 14, true));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-MULE-BLOCK");
-        assertThat(r.output("outcome", String.class)).isEqualTo("BLOCK");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_SIGNAL_BLOCKED");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("MULE_SUSPECT");
+    void velocityStepsUpAtFiveAndAgainAtTen(RuleSetUnderTest rules) {
+        assertThat(points(rules.evaluate(inputs(false, false, 9_999, 4, 0, false)))).isZero();
+        assertThat(points(rules.evaluate(inputs(false, false, 9_999, 5, 0, false)))).isEqualTo(20);
+        assertThat(points(rules.evaluate(inputs(false, false, 9_999, 10, 0, false)))).isEqualTo(40);
     }
 
     @Test
-    void rapidDrainHighAmountToNewPayeeIsBlocked(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("SG_FAST", 500_000, 6, 85, 2, 15, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-RAPID-DRAIN-NEW-PAYEE-BLOCK");
-        assertThat(r.output("outcome", String.class)).isEqualTo("BLOCK");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_SIGNAL_BLOCKED");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("RAPID_DRAIN");
+    void payeeRiskStepsUpAtFiftyAndAgainAtEighty(RuleSetUnderTest rules) {
+        assertThat(points(rules.evaluate(inputs(false, false, 9_999, 0, 49, false)))).isZero();
+        assertThat(points(rules.evaluate(inputs(false, false, 9_999, 0, 60, false)))).isEqualTo(20);
+        assertThat(points(rules.evaluate(inputs(false, false, 9_999, 0, 95, false)))).isEqualTo(40);
     }
 
+    /** A payee on the mule list is 100 points on its own: past any hold cut-off a bank can set. */
     @Test
-    void velocityBurstHoldsForCallback(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("SG_P2P", 20_000, 72, 20, 10, 16, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-VELOCITY-BURST-HOLD");
-        assertThat(r.output("outcome", String.class)).isEqualTo("HOLD_FOR_CALLBACK");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_CALLBACK_REQUIRED");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("HIGH_VELOCITY");
+    void aMuleListedPayeeScoresAHundred(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(inputs(false, false, 9_999, 0, 0, true));
+        assertThat(r.matchedRuleIds()).containsExactly("SS-BASELINE", "SS-MULE-LISTED");
+        assertThat(points(r)).isEqualTo(100);
     }
 
+    /** A transfer between a customer's own accounts is not a scam signal, whatever else is true. */
     @Test
-    void rapidDrainToExistingPayeeHoldsForCallback(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("SG_FAST", 150_000, 120, 90, 2, 11, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-RAPID-DRAIN-HOLD");
-        assertThat(r.output("outcome", String.class)).isEqualTo("HOLD_FOR_CALLBACK");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_CALLBACK_REQUIRED");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("RAPID_DRAIN");
-    }
-
-    @Test
-    void offHoursTransferToNewPayeeRequiresStepUp(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("SG_P2P", 25_000, 4, 15, 1, 3, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-OFF-HOURS-NEW-PAYEE-STEP-UP");
-        assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_STEP_UP_REQUIRED");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("OFF_HOURS_NEW_PAYEE");
-    }
-
-    @Test
-    void highAmountToNewPayeeRequiresStepUp(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("BILL_PAYMENT", 120_000, 10, 30, 1, 14, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-HIGH-AMOUNT-NEW-PAYEE-STEP-UP");
-        assertThat(r.output("outcome", String.class)).isEqualTo("STEP_UP");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCAM_STEP_UP_REQUIRED");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("HIGH_AMOUNT_NEW_PAYEE");
-    }
-
-    @Test
-    void normalTransferPassesWithoutSignals(RuleSetUnderTest rules) {
-        DecisionResult r = rules.evaluate(inputs("SG_P2P", 50_000, 72, 10, 2, 14, false));
-        assertThat(r.matchedRuleIds()).containsExactly("SS-DEFAULT-ALLOW");
-        assertThat(r.output("outcome", String.class)).isEqualTo("ALLOW");
-        assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
-        assertThat(r.output("scamHint", String.class)).isEqualTo("NONE");
-    }
-
-    /** #379: a payment to another bank's account (SG_FAST_ACCOUNT) hits the same scam rules as SG_FAST. */
-    @Test
-    void anOtherBankAccountPaymentHitsTheSameScamRules(RuleSetUnderTest rules) {
-        DecisionResult drain = rules.evaluate(inputs("SG_FAST_ACCOUNT", 500_000, 6, 85, 2, 15, false));
-        assertThat(drain.matchedRuleIds()).containsExactly("SS-RAPID-DRAIN-NEW-PAYEE-BLOCK");
-        assertThat(drain.output("outcome", String.class)).isEqualTo("BLOCK");
-        assertThat(drain.output("scamHint", String.class)).isEqualTo("RAPID_DRAIN");
-
-        DecisionResult hold = rules.evaluate(inputs("SG_FAST_ACCOUNT", 150_000, 120, 90, 2, 11, false));
-        assertThat(hold.matchedRuleIds()).containsExactly("SS-RAPID-DRAIN-HOLD");
-        assertThat(hold.output("outcome", String.class)).isEqualTo("HOLD_FOR_CALLBACK");
-
-        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, 120, 10, 12, 15, false)).matchedRuleIds())
-                .isEqualTo(rules.evaluate(inputs("SG_FAST", 10_000, 120, 10, 12, 15, false)).matchedRuleIds());
-        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 10_000, 6, 10, 1, 3, false)).matchedRuleIds())
-                .isEqualTo(rules.evaluate(inputs("SG_FAST", 10_000, 6, 10, 1, 3, false)).matchedRuleIds());
-        assertThat(rules.evaluate(inputs("SG_FAST_ACCOUNT", 150_000, 6, 10, 1, 15, false)).matchedRuleIds())
-                .isEqualTo(rules.evaluate(inputs("SG_FAST", 150_000, 6, 10, 1, 15, false)).matchedRuleIds());
+    void anOwnAccountTransferScoresNothing(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(inputs(true, true, 1, 12, 95, true));
+        assertThat(r.matchedRuleIds()).containsExactly("SS-BASELINE");
+        assertThat(points(r)).isZero();
+        assertThat(r.outputs().get("signals")).isEqualTo(List.of("NONE"));
     }
 }

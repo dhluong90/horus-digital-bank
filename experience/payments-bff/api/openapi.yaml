@@ -1983,7 +1983,7 @@ components:
           type: string
         reasonCode:
           type: string
-          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
+          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305), HOLD_CANCELLED (the bank cancelled a payment it had held for a call-back, or could not reach the customer in time; no money moved; #304). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
           example: LIMIT_EXCEEDED
         reasonMessage:
           type: string
@@ -2008,6 +2008,27 @@ components:
             Only on the read of the payment, like `limit`; the pushed update carries the status and reason. The server picks the time; the app shows it in the bank's time zone and never adds or subtracts. The refusal says first that
             nothing was sent and gives only this one time, never a limit or a reason.
           example: '2026-12-13T00:42:00Z'
+        hold:
+          $ref: '#/components/schemas/CallBackHold'
+    CallBackHold:
+      type: object
+      description: >-
+        Present only while `status` is `PENDING` and the bank holds the payment for a call-back (#304, D-105). Show "We will call you by
+        <callBackBy>" on the hold screen and "If we cannot reach you by <holdExpiresAt>, we will cancel it" in Activity, in the bank's time
+        zone, and add nothing. The app is never told why and must not guess: no score, signal or reason is sent and none is to be shown.
+        The hold also appears in the pushed update.
+      required:
+      - callBackBy
+      - holdExpiresAt
+      properties:
+        callBackBy:
+          type: string
+          format: date-time
+          example: '2026-12-14T11:42:00Z'
+        holdExpiresAt:
+          type: string
+          format: date-time
+          example: '2026-12-15T12:42:00Z'
     Authentication:
       type: object
       description: >-

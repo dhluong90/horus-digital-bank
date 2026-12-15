@@ -27,6 +27,7 @@ public final class RefusalWording {
             Map.entry("FUNDS_LOCKED", "This payment needs money you have locked. No money moved. Lower the amount or unlock the money first."),
             Map.entry("NEW_PAYEE_CAP_EXCEEDED", "This payment is over the limit for a new payee. No money moved. Lower the amount, or try again later."),
             Map.entry("COOLING_OFF_ACTIVE", "Nothing was sent. Payments open again at the time shown."),
+            Map.entry("HOLD_CANCELLED", "This payment was cancelled. No money moved. Contact us if you need help."),
             Map.entry("PAYMENT_TYPE_SUSPENDED", "This payment type is not available right now. Nothing was sent. Try another way to pay."),
             Map.entry("DIGITAL_PAYMENTS_FROZEN", "Payments are switched off on this account. Nothing was sent. Contact us to switch them on."),
             Map.entry("PAYMENT_BLOCKED", "This payment cannot be made right now. Nothing was sent. Contact us if you need help."),

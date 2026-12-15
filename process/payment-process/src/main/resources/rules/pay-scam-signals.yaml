@@ -1,77 +1,58 @@
 schemaVersion: 1
 ruleSet: pay-scam-signals
-description: Anti-scam risk signal scoring by payment type, amount, payee age, balance drain, velocity, hour and mule flag (W20)
-hitPolicy: first
+description: Scam and mule scoring of one outgoing payment (#304, D-103, D-105). Every matching row adds points for one signal (new payee, new device, velocity, payee risk, mule list); the points are summed, never a verdict. The cut-offs that turn points into a warning or a call-back hold are inputs of pay-scam-outcome and come from the bank profile (scam.warnScore, scam.holdScore). Points and bands here are first cut [ASSUMPTION], tuned on the M2 test set before any bank pilot. A signal row never reaches a customer.
+hitPolicy: collect
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
-  - { name: amount, type: money, description: "Instructed payment amount" }
-  - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
-  - { name: balanceDrainPct, type: integer, description: "Percentage of available balance drained by this payment (0-100)" }
-  - { name: velocityCount24h, type: integer, description: "Count of outgoing payments in the past 24 hours" }
-  - { name: hourOfDay, type: integer, description: "Local SGT hour of day (0-23)" }
-  - { name: muleFlag, type: boolean, description: "Whether FraudPort flagged the payee on a mule list" }
+  - { name: ownAccount, type: boolean, description: "True when the payment goes to one of the customer's own accounts; no external scam signal applies" }
+  - { name: newPayee, type: boolean, description: "True when the payee is not a saved payee already paid with step-up (a typed account or proxy counts as new)" }
+  - { name: deviceAgeHours, type: integer, description: "Hours since the device the customer is using was bound" }
+  - { name: velocityCount24h, type: integer, description: "Payments of this customer started in the velocity window (24 hours by default), this one not counted" }
+  - { name: payeeRiskScore, type: integer, description: "Raw 0 to 100 payee risk score of the fraud adapter; 0 when the adapter was not asked" }
+  - { name: muleListed, type: boolean, description: "True when the fraud adapter found the payee on a mule list" }
 
 outputs:
-  - { name: outcome, type: string }
-  - { name: reasonCode, type: string }
-  - { name: reasonMessage, type: string }
-  - { name: scamHint, type: string }
+  - { name: points, type: integer, collect: sum, description: "Sum of the points of every matching row" }
+  - { name: signals, type: list<string>, description: "Server-side signal codes of the matching rows, for the operator and the decision log; never shown to a customer" }
 
 rules:
-  - id: SS-OWN-TRANSFER-ALLOW
-    when: { paymentType: "== 'OWN_TRANSFER'" }
-    then:
-      outcome: "'ALLOW'"
-      reasonCode: "'OK'"
-      reasonMessage: "'Own-account transfers carry no external scam signal.'"
-      scamHint: "'NONE'"
-  - id: SS-MULE-BLOCK
-    when: { muleFlag: "== true" }
-    then:
-      outcome: "'BLOCK'"
-      reasonCode: "'SCAM_SIGNAL_BLOCKED'"
-      reasonMessage: "'This payment has been blocked due to high-risk recipient signals.'"
-      scamHint: "'MULE_SUSPECT'"
-  - id: SS-RAPID-DRAIN-NEW-PAYEE-BLOCK
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24", balanceDrainPct: "> 80", amount: ">= 5000 SGD" }
-    then:
-      outcome: "'BLOCK'"
-      reasonCode: "'SCAM_SIGNAL_BLOCKED'"
-      reasonMessage: "'High-value rapid balance drain to a new payee is blocked for your protection.'"
-      scamHint: "'RAPID_DRAIN'"
-  - id: SS-VELOCITY-BURST-HOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", velocityCount24h: ">= 10" }
-    then:
-      outcome: "'HOLD_FOR_CALLBACK'"
-      reasonCode: "'SCAM_CALLBACK_REQUIRED'"
-      reasonMessage: "'Unusual transfer frequency detected; held for scam callback verification.'"
-      scamHint: "'HIGH_VELOCITY'"
-  - id: SS-RAPID-DRAIN-HOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", balanceDrainPct: "> 80", amount: ">= 1000 SGD" }
-    then:
-      outcome: "'HOLD_FOR_CALLBACK'"
-      reasonCode: "'SCAM_CALLBACK_REQUIRED'"
-      reasonMessage: "'Large balance drain detected; held for scam callback verification.'"
-      scamHint: "'RAPID_DRAIN'"
-  - id: SS-OFF-HOURS-NEW-PAYEE-STEP-UP
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24", hourOfDay: "in [0, 1, 2, 3, 4, 5]" }
-    then:
-      outcome: "'STEP_UP'"
-      reasonCode: "'SCAM_STEP_UP_REQUIRED'"
-      reasonMessage: "'Late-night transfer to a new payee requires step-up authentication.'"
-      scamHint: "'OFF_HOURS_NEW_PAYEE'"
-  - id: SS-HIGH-AMOUNT-NEW-PAYEE-STEP-UP
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", payeeAgeHours: "< 24", amount: ">= 1000 SGD" }
-    then:
-      outcome: "'STEP_UP'"
-      reasonCode: "'SCAM_STEP_UP_REQUIRED'"
-      reasonMessage: "'High-value transfer to a new payee requires step-up authentication.'"
-      scamHint: "'HIGH_AMOUNT_NEW_PAYEE'"
-  - id: SS-DEFAULT-ALLOW
+  - id: SS-BASELINE
     when: {}
     then:
-      outcome: "'ALLOW'"
-      reasonCode: "'OK'"
-      reasonMessage: "'No scam risk signals triggered.'"
-      scamHint: "'NONE'"
+      points: "0"
+      signals: "'NONE'"
+  - id: SS-NEW-PAYEE
+    when: { ownAccount: "== false", newPayee: "== true" }
+    then:
+      points: "30"
+      signals: "'NEW_PAYEE'"
+  - id: SS-NEW-DEVICE
+    when: { ownAccount: "== false", deviceAgeHours: "< 168" }
+    then:
+      points: "30"
+      signals: "'NEW_DEVICE'"
+  - id: SS-VELOCITY-ELEVATED
+    when: { ownAccount: "== false", velocityCount24h: ">= 5" }
+    then:
+      points: "20"
+      signals: "'VELOCITY_ELEVATED'"
+  - id: SS-VELOCITY-BURST
+    when: { ownAccount: "== false", velocityCount24h: ">= 10" }
+    then:
+      points: "20"
+      signals: "'VELOCITY_BURST'"
+  - id: SS-PAYEE-RISK-ELEVATED
+    when: { ownAccount: "== false", payeeRiskScore: ">= 50" }
+    then:
+      points: "20"
+      signals: "'PAYEE_RISK_ELEVATED'"
+  - id: SS-PAYEE-RISK-HIGH
+    when: { ownAccount: "== false", payeeRiskScore: ">= 80" }
+    then:
+      points: "20"
+      signals: "'PAYEE_RISK_HIGH'"
+  - id: SS-MULE-LISTED
+    when: { ownAccount: "== false", muleListed: "== true" }
+    then:
+      points: "100"
+      signals: "'MULE_LISTED'"

@@ -123,6 +123,20 @@ payment-process:
     # goes to repair after status-timeout. Per bank: payment-process.hub-wait.tenants.<tenantId>.<any of the above>.
     tick: ${HUB_TICK:PT10S}
     pending-tick: ${HUB_PENDING_TICK:PT1M}
+  scam:
+    # Scam scoring and the call-back hold (#304, D-103, D-105). Mirrors the bank profile: enabled is features.scamSignals, warn-score and
+    # hold-score are scam.warnScore and scam.holdScore, call-back-hours and expiry-hours are scamHold.callBackHours and scamHold.expiryHours,
+    # call-opens, call-closes and call-zone are scamHold.callHoursStart, callHoursEnd and timezone. Off by default; calls the fraud adapter.
+    enabled: ${SCAM_ENABLED:false}
+    warn-score: ${SCAM_WARN_SCORE:40}
+    hold-score: ${SCAM_HOLD_SCORE:70}
+    velocity-window-hours: ${SCAM_VELOCITY_WINDOW_HOURS:24}
+    call-back-hours: ${SCAM_CALL_BACK_HOURS:4}
+    expiry-hours: ${SCAM_EXPIRY_HOURS:24}
+    call-opens: ${SCAM_CALL_OPENS:08:00}
+    call-closes: ${SCAM_CALL_CLOSES:21:00}
+    call-zone: ${SCAM_CALL_ZONE:Asia/Singapore}
+    fraud-url: ${SCAM_FRAUD_URL:http://localhost:9093}
   new-device:
     # New-device cooling-off (#302, D-103, D-104). Mirrors the bank profile: enabled is features.coolingOff, cooling-off-hours is
     # newDevice.coolingOffHours (never below 12, the SRF floor) and max-total-minor is newDevice.maxTotalSgd in minor units (20000 = SGD 200.00).

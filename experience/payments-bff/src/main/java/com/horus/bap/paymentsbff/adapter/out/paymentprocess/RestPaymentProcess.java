@@ -73,7 +73,12 @@ public class RestPaymentProcess implements PaymentProcess {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate) {
+                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate) {
+    }
+
+    /** The two times of a call-back hold (#304); the process shows no reason and neither does this. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record HoldDto(Instant callBackBy, Instant holdExpiresAt) {
     }
 
     /** The repeat warning of a pending case: the customer's own earlier payment only. */
@@ -185,7 +190,10 @@ public class RestPaymentProcess implements PaymentProcess {
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
                     c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt(),
                     PaymentStatus.authKindOf(state(c.status()), c.authentication() == null ? null : c.authentication().kind()),
-                    "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null, earlierOf(c)));
+                    "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
+                    c.hold() == null || c.hold().callBackBy() == null || c.hold().holdExpiresAt() == null ? null
+                            : new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()),
+                    earlierOf(c)));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

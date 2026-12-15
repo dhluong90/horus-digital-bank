@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.5.0
+  version: 0.6.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -473,6 +473,24 @@ components:
       properties:
         paymentId:
           type: string
+    CallBackHold:
+      type: object
+      description: >-
+        Present only while the payment is PENDING and held for a call-back (#304, D-105). Both times are set by the server from the bank's
+        `scamHold.callBackHours` and `scamHold.expiryHours`; a client shows them as given and adds nothing. Nothing says why the payment is
+        held: no score, no signal and no reason, so a person coaching the customer learns nothing from it.
+      required:
+      - callBackBy
+      - holdExpiresAt
+      properties:
+        callBackBy:
+          type: string
+          format: date-time
+          description: When the bank will call the customer, counted in the bank's call hours.
+        holdExpiresAt:
+          type: string
+          format: date-time
+          description: When the payment is cancelled and its limit reservation released if the bank has not reached the customer.
     DuplicateWarning:
       type: object
       description: Present only while the payment is PENDING and waits for the answer to the repeat warning (#303). Holds the customer's own earlier payment only.
@@ -710,7 +728,7 @@ components:
               type: string
         reasonCode:
           type: string
-          description: Why a REJECTED case ended. New values may appear; the repeat warning adds `DUPLICATE_DECLINED` and `DUPLICATE_NOT_CONFIRMED`.
+          description: Why a REJECTED case ended. New values may appear; the repeat warning adds `DUPLICATE_DECLINED` and `DUPLICATE_NOT_CONFIRMED`, and the call-back hold adds `HOLD_CANCELLED` (#304).
         reasonMessage:
           type: string
         opensAt:
@@ -741,6 +759,8 @@ components:
           $ref: '#/components/schemas/Authentication'
         duplicate:
           $ref: '#/components/schemas/DuplicateWarning'
+        hold:
+          $ref: '#/components/schemas/CallBackHold'
     Authentication:
       type: object
       description: >-

@@ -58,7 +58,7 @@ class DuplicateAnswerBffApiTest {
 
     private static PaymentStatus waiting(State state, EarlierPayment earlier) {
         return new PaymentStatus(PMT, state, "SG_FAST_ACCOUNT", "100-200001-1", null, Money.ofMinor("SGD", 20000), null, null, null, null,
-                Instant.parse("2026-12-14T10:00:00Z"), null, null, null, earlier);
+                Instant.parse("2026-12-14T10:00:00Z"), null, null, null, null, earlier);
     }
 
     @Test

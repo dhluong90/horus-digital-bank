@@ -17,6 +17,18 @@ if "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/h6.yaml" >/dev/null 2>"$
   echo "FAIL: a 6 hour period was accepted" >&2; exit 1
 fi
 grep -q BELOW_REGULATORY_FLOOR "$tmp/err" || { echo "FAIL: no BELOW_REGULATORY_FLOOR" >&2; exit 1; }
+# #304: the scam cut-offs and the call-back hold reach the environment, and out-of-order cut-offs are refused.
+sed -e 's/warnScore: 40 /warnScore: 50 /' -e 's/holdScore: 70 /holdScore: 85 /' -e 's/callBackHours: 4 /callBackHours: 6 /' \
+  "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/scam.yaml"
+out="$("$repo_root/tools/apply-profile.sh" --emit-env "$tmp/scam.yaml")"
+for expected in SCAM_ENABLED=true SCAM_WARN_SCORE=50 SCAM_HOLD_SCORE=85 SCAM_CALL_BACK_HOURS=6 SCAM_EXPIRY_HOURS=24 SCAM_CALL_OPENS=08:00 SCAM_CALL_CLOSES=21:00 SCAM_CALL_ZONE=Asia/Singapore; do
+  grep -qx "$expected" <<<"$out" || { echo "FAIL: expected $expected in:" >&2; echo "$out" >&2; exit 1; }
+done
+sed -e 's/warnScore: 40 /warnScore: 90 /' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/order.yaml"
+if "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/order.yaml" >/dev/null 2>"$tmp/err"; then
+  echo "FAIL: warnScore above holdScore was accepted" >&2; exit 1
+fi
+grep -q SCORES_OUT_OF_ORDER "$tmp/err" || { echo "FAIL: no SCORES_OUT_OF_ORDER" >&2; exit 1; }
 # The values must reach the running service: the env file made from the 24 h profile, resolved by compose for payment-process.
 if command -v docker >/dev/null 2>&1; then
   "$repo_root/tools/apply-profile.sh" --emit-env "$tmp/h24.yaml" > "$tmp/profile.env"

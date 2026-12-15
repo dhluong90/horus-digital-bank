@@ -11,7 +11,7 @@ Usage: tools/apply-profile.sh --check [<profile.yaml>]
 
 --check     validates a bank profile bundle before applying it.
 --emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
-            (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR). Append it to the
+            (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304). Append it to the
             payment-process environment file or pass it to the container.
 Defaults to profiles/bank-a/profile.yaml when <profile.yaml> is omitted.
 EOF
@@ -476,6 +476,44 @@ if new_device:
     if not re.fullmatch(r"[0-9]+\.[0-9]{2}", total):
         config_violations.append("newDevice.maxTotalSgd: MAX_TOTAL_INVALID must be an amount with two decimals, for example 200.00")
 
+# D-103, D-105 (#304): scam cut-offs and the call-back hold. Whole numbers; the cut-offs in order; the call hours in order; a real zone name.
+try:
+    scam = block_section("scam")
+    scam_hold = block_section("scamHold")
+except Unparsed as err:
+    config_violations.append(f"scam: PROFILE_UNPARSED {err}")
+    scam, scam_hold = {}, {}
+SCAM_DEFAULTS = {"warnScore": 40, "holdScore": 70}
+HOLD_DEFAULTS = {"callBackHours": 4, "expiryHours": 24, "callHoursStart": 8, "callHoursEnd": 21, "timezone": "Asia/Singapore"}
+def scam_value(section, name, defaults):
+    return str(section.get(name, defaults[name])).strip().strip('"').strip("'")
+if scam or scam_hold:
+    for name, low, high in (("warnScore", 0, 100), ("holdScore", 1, 100)):
+        v = scam_value(scam, name, SCAM_DEFAULTS)
+        if not re.fullmatch(r"[0-9]+", v) or not low <= int(v) <= high:
+            config_violations.append(f"scam.{name}: SCORE_INVALID must be a whole number from {low} to {high}")
+    for name in ("callBackHours", "expiryHours"):
+        v = scam_value(scam_hold, name, HOLD_DEFAULTS)
+        if not re.fullmatch(r"[0-9]+", v) or int(v) < 1:
+            config_violations.append(f"scamHold.{name}: HOURS_INVALID must be a whole number of hours, at least 1")
+    for name, high in (("callHoursStart", 23), ("callHoursEnd", 24)):
+        v = scam_value(scam_hold, name, HOLD_DEFAULTS)
+        if not re.fullmatch(r"[0-9]+", v) or int(v) > high:
+            config_violations.append(f"scamHold.{name}: HOUR_INVALID must be a whole hour from 0 to {high}, for example 8")
+    if not config_violations:
+        if int(scam_value(scam, "warnScore", SCAM_DEFAULTS)) > int(scam_value(scam, "holdScore", SCAM_DEFAULTS)):
+            config_violations.append("scam.warnScore: SCORES_OUT_OF_ORDER warnScore must not be above holdScore")
+        if int(scam_value(scam_hold, "callHoursStart", HOLD_DEFAULTS)) >= int(scam_value(scam_hold, "callHoursEnd", HOLD_DEFAULTS)):
+            config_violations.append("scamHold.callHoursEnd: CALL_HOURS_OUT_OF_ORDER callHoursEnd must be after callHoursStart")
+        if int(scam_value(scam_hold, "expiryHours", HOLD_DEFAULTS)) < int(scam_value(scam_hold, "callBackHours", HOLD_DEFAULTS)):
+            config_violations.append("scamHold.expiryHours: EXPIRY_BEFORE_CALL_BACK expiryHours must not be below callBackHours")
+    zone = scam_value(scam_hold, "timezone", HOLD_DEFAULTS)
+    try:
+        import zoneinfo
+        zoneinfo.ZoneInfo(zone)
+    except Exception:
+        config_violations.append(f"scamHold.timezone: TIMEZONE_UNKNOWN '{zone}' is not an IANA zone")
+
 failed = False
 if config_violations:
     print(f"ERROR: Profile '{profile_path}' failed payment type configuration validation (ADR-0009):", file=sys.stderr)
@@ -502,6 +540,17 @@ if sys.argv[2] == "emit-env":
     print(f"NEW_DEVICE_COOLING_OFF_ENABLED={'true' if features_text == 'true' else 'false'}")
     print(f"NEW_DEVICE_COOLING_OFF_HOURS={int(str(new_device.get('coolingOffHours', NEW_DEVICE_FLOOR_HOURS)).strip())}")
     print(f"NEW_DEVICE_MAX_TOTAL_MINOR={int(major) * 100 + int(minor)}")
+    # #304: the scam stage and the call-back hold. The runtime flag is features.scamSignals.
+    scam_text = entries("features").get("scamSignals", "false").strip().lower()
+    print(f"SCAM_ENABLED={'true' if scam_text == 'true' else 'false'}")
+    print(f"SCAM_WARN_SCORE={int(scam_value(scam, 'warnScore', SCAM_DEFAULTS))}")
+    print(f"SCAM_HOLD_SCORE={int(scam_value(scam, 'holdScore', SCAM_DEFAULTS))}")
+    print(f"SCAM_CALL_BACK_HOURS={int(scam_value(scam_hold, 'callBackHours', HOLD_DEFAULTS))}")
+    print(f"SCAM_EXPIRY_HOURS={int(scam_value(scam_hold, 'expiryHours', HOLD_DEFAULTS))}")
+    print(f"SCAM_CALL_OPENS={int(scam_value(scam_hold, 'callHoursStart', HOLD_DEFAULTS)) % 24:02d}:00")
+    closes = int(scam_value(scam_hold, 'callHoursEnd', HOLD_DEFAULTS))
+    print(f"SCAM_CALL_CLOSES={'23:59' if closes == 24 else f'{closes:02d}:00'}")
+    print(f"SCAM_CALL_ZONE={scam_value(scam_hold, 'timezone', HOLD_DEFAULTS)}")
 else:
     print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
 PY
