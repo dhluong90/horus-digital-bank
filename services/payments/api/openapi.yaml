@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.12.0
+  version: 0.13.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -1423,6 +1423,8 @@ paths:
       security:
       - oidc:
         - payments:read
+      - oidc:
+        - payments:operator
       parameters:
       - name: status
         in: query
@@ -1451,6 +1453,8 @@ paths:
       security:
       - oidc:
         - payments:write
+      - oidc:
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1503,6 +1507,8 @@ paths:
       security:
       - oidc:
         - payments:read
+      - oidc:
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/ChangeId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1535,6 +1541,8 @@ paths:
       security:
       - oidc:
         - payments:write
+      - oidc:
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/ChangeId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1583,6 +1591,8 @@ paths:
       security:
       - oidc:
         - payments:write
+      - oidc:
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/ChangeId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1637,6 +1647,8 @@ paths:
       security:
       - oidc:
         - payments:read
+      - oidc:
+        - payments:operator
       parameters:
       - $ref: '#/components/parameters/CorrelationId'
       responses:
