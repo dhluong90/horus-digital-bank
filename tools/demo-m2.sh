@@ -17,12 +17,8 @@
 # The operator calls go to the payments port, which the demo publishes on 127.0.0.1:8082 only (an override file in a temp folder);
 # no customer client can reach it. The operators sign in as op-maker and op-checker with the authorisation code and PKCE flow.
 #
-# Two defects of main are detected by this script and then worked around, so the later checks can run. Each is a FAIL line:
-#   D1  payment-process has no SCREENING_URL in deploy/compose.yml, so every payment ends REJECTED PAYMENT_DECLINED
-#   D2  the realm has no `roles` client scope, so an operator token carries no realm_access and every operator call is 403
-# Two more are only reported: D3 (the operator users cannot use the bank-caps API) and D4 (an own-account transfer is screened with no
-# name and refused). D5 (the pay-limits rule set gets only the projected total, so every payment is reserved as INTERNAL_TRANSFER and the
-# SG_FAST limits and caps never see a pay-anyone payment) is reported by the checks of sections 2 and 3.
+# D1 to D5 of the first run (#309) are fixed on main (#494, #495); the checks that found them stay as plain checks.
+# Section 3 runs after section 6: a customer who lowers an own limit cannot raise it for 24 hours, so it would refuse every later payment.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$root"
 edge="${EDGE_URL:-http://localhost:8080}"
@@ -32,17 +28,11 @@ payments="${PAYMENTS_URL:-http://127.0.0.1:8082}"
 code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
 work="$(mktemp -d)"; jar="$work/jar"
 pass=0; fail=0; run="$(date +%s)"
-ovr="$work/ports.yml"; ovr2="$work/screening.yml"
+ovr="$work/ports.yml"
 cat > "$ovr" <<'E'
 services:
   payments:
     ports: ["127.0.0.1:8082:8082"]
-E
-cat > "$ovr2" <<'E'
-services:
-  payment-process:
-    environment:
-      SCREENING_URL: http://screening-mock:9092
 E
 files=(-f deploy/compose.yml -f "$ovr")
 dc() { docker compose "${files[@]}" "$@"; }
@@ -145,8 +135,8 @@ money() { printf '{"currency":"SGD","amountMinor":%s}' "$1"; }
 
 tokens() { # access tokens last five minutes: fetch fresh ones before each section
   maker="$(optoken op-maker "${OPERATOR_MAKER_PASSWORD:-Maker-demo-1}")"; checker="$(optoken op-checker "${OPERATOR_CHECKER_PASSWORD:-Checker-demo-1}")"
-  capmaker="$(svc payments-bff-svc "${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}")"
-  capchecker="$(svc payment-process-svc "${SERVICES_CLIENT_SECRET:-horus-services-demo}")"
+  capmaker="$maker"; capchecker="$checker"
+  svctok="$(svc payments-bff-svc "${PAYMENTS_BFF_SVC_SECRET:-horus-payments-bff-svc-demo}")"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -167,46 +157,25 @@ to="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Savings") | .acc
 [[ -n "$from" && -n "$to" ]] || { say "FAIL: Satish's accounts not found"; exit 1; }
 ok "stack healthy, Satish signed in through the edge" "Everyday $from, Savings $to"
 
-# D1: payment-process must reach the screening adapter. A payment to Rohan, a saved payee at this bank, needs no step-up.
+# D1 (fixed, #494): payment-process reaches the screening adapter. A payment to Rohan, a saved payee at this bank, needs no step-up.
 id="$(pay_own "m2-$run-pre" 100)"; s="$(settled "$id" 40)"
-if [[ "$(brief "$s")" == "COMPLETED" ]]; then
-  ok "S\$1.00 to a saved payee reaches the end (screening reachable)" "$id COMPLETED"
-else
-  bad "S\$1.00 to a saved payee reaches the end (D1)" "$id $(brief "$s"); $(dc logs --no-log-prefix payment-process 2>&1 | grep -o 'screening transport/timeout failure[^"]\{0,90\}' | head -1)"
-  say "      workaround: SCREENING_URL=http://screening-mock:9092 for payment-process (demo override only; the product fix is a follow-up)"
-  files=(-f deploy/compose.yml -f "$ovr" -f "$ovr2")
-  dc up -d --wait payment-process >/dev/null 2>&1
-  sleep 10; signin
-  id="$(pay_own "m2-$run-pre2" 100)"; s="$(settled "$id" 60)"; expect "S\$1.00 to a saved payee after the workaround" "$(brief "$s")" COMPLETED "$id"
-fi
-# D4: a move between my own accounts is screened without a counterparty name.
+expect "S\$1.00 to a saved payee reaches the end (screening reachable)" "$(brief "$s")" COMPLETED "$id"
+# D4 (fixed, #495, D-110): a move between my own accounts is not screened by name; the exemption leaves an immutable audit row.
 id="$(api -H "Idempotency-Key: m2-$run-own" -d "{\"type\":\"OWN_TRANSFER\",\"fromAccountId\":\"$from\",\"toAccountId\":\"$to\",\"amount\":$(money 100),\"reference\":\"M2 own\"}" "$edge/v1/payments" | jq -r .paymentId)"
 s="$(settled "$id" 40)"
-if [[ "$(brief "$s")" == "COMPLETED" ]]; then ok "own transfer S\$1.00 between my two accounts" "$id COMPLETED"
-else bad "own transfer S\$1.00 between my two accounts (D4)" "$id $(brief "$s"); $(dc logs --no-log-prefix payment-process 2>&1 | grep -o 'screening HTTP error status=400[^,]\{0,40\}' | head -1)"; fi
+expect "own transfer S\$1.00 between my two accounts" "$(brief "$s")" COMPLETED "$id"
+pgq() { docker exec "$(dc ps -q postgres)" psql -U postgres -d payments -tAc "$1" 2>&1; }
+expect "the own-account transfer left an EXEMPT_OWN_ACCOUNT audit row (D-110)" "$(pgq "select screening || ' ' || rule_id || ' ' || own_account_products from payments.pay_screening_exemption where payment_id='$id'")" "EXEMPT_OWN_ACCOUNT SCR-OWN-ACCOUNT-EXEMPT EVERYDAY,SAVINGS" "$id"
+expect "the exemption row cannot be changed (append-only)" "$(pgq "update payments.pay_screening_exemption set actor='x' where payment_id='$id'" | grep -c 'append-only')" 1
+expect "the payment to the saved payee left no exemption row" "$(pgq "select count(*) from payments.pay_screening_exemption where payment_id <> '$id'")" 0 "only the own-account move is exempt"
 
-# D2: an operator token must carry the operator role.
+# D2 (fixed, #494): an operator token carries the operator role. D3 (fixed, #494): the operator users use the bank-caps API.
 tokens
 [[ -n "$maker" && -n "$checker" ]] || { say "FAIL: operator sign-in did not return a token"; exit 1; }
 roles="$(claim "$maker" realm_access.roles)"
-if [[ "$roles" == *payments-operator* ]]; then
-  ok "operator token carries the role payments-operator" "$roles"
-else
-  bad "operator token carries the role payments-operator (D2)" "realm_access is $roles; GET /api/v1/kill-switches answers $(op "$maker" GET /api/v1/kill-switches '' >/dev/null; echo "$http")"
-  say "      workaround: add the built-in-style 'roles' client scope (realm roles mapper) to the payments-operator client through the admin API"
-  adm="$(curl -sS -d grant_type=password -d client_id=admin-cli -d username=admin -d "password=${KEYCLOAK_ADMIN_PASSWORD:-admin-demo}" "$kcurl/realms/master/protocol/openid-connect/token" | jq -r .access_token)"
-  kca() { curl -sS -o /dev/null -w '%{http_code}' -X "$1" -H "Authorization: Bearer $adm" -H 'Content-Type: application/json' ${3:+-d "$3"} "$kcurl/admin/realms/horus-bank$2"; }
-  kca POST /client-scopes '{"name":"roles","protocol":"openid-connect","attributes":{"include.in.token.scope":"false"},"protocolMappers":[{"name":"realm roles","protocol":"openid-connect","protocolMapper":"oidc-usermodel-realm-role-mapper","config":{"claim.name":"realm_access.roles","multivalued":"true","jsonType.label":"String","access.token.claim":"true","id.token.claim":"false","userinfo.token.claim":"false"}}]}' >/dev/null
-  sid="$(curl -sS -H "Authorization: Bearer $adm" "$kcurl/admin/realms/horus-bank/client-scopes" | jq -r '.[]|select(.name=="roles").id')"
-  cid="$(curl -sS -H "Authorization: Bearer $adm" "$kcurl/admin/realms/horus-bank/clients?clientId=payments-operator" | jq -r '.[0].id')"
-  kca PUT "/clients/$cid/default-client-scopes/$sid" >/dev/null
-  tokens
-  op "$maker" GET /api/v1/kill-switches '' >/dev/null
-  expect "operator call after the workaround" "$http" 200 "GET /api/v1/kill-switches"
-fi
-# Bank caps need the scopes svc:payments.read and write, which the two operator users do not hold (D-101 says two operator users).
+expect "operator token carries the role payments-operator" "$roles" '["payments-operator"]'
 op "$maker" GET /api/v1/bank-limit-caps '' >/dev/null
-bad "operator user op-maker can use the bank-caps API (D3)" "GET /api/v1/bank-limit-caps answers $http with the operator token (needs svc:payments.read); the demo proposes and approves caps with two service tokens with different subjects instead"
+expect "operator user op-maker can use the bank-caps API" "$http" 200 "GET /api/v1/bank-limit-caps"
 
 # ---------------------------------------------------------------------------------------------------------------------
 step "1. Repeat-payment warning (#303, #482, #488)"
@@ -256,40 +225,9 @@ expect "three caps in force after the second person approved" "$(jq -r '.data | 
 resv() { docker exec "$(dc ps -q postgres)" psql -U postgres -d payments -tAc "select limit_type from payments.pay_limit_reservation where payment_id='$1'" 2>/dev/null; }
 id="$(pay_dbs "m2-$run-cap1" 25000)"; s="$(settled "$id" 40)"
 if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST" "$id"
-else bad "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST (D5)" "$id $(accepted "$s"); the daily limit was reserved under limit type $(resv "$id"), not SG_FAST, so no SG_FAST cap or customer limit sees it"; fi
-# D5 leaves the SG_FAST caps without effect on a pay-anyone payment. The same caps on the type the rule set returns today show the
-# channel logic itself.
-for ch in ALL:50000 WEB:20000 MOBILE:10000; do
-  cid="$(op "$capmaker" POST /api/v1/bank-limit-changes "{\"limitType\":\"INTERNAL_TRANSFER\",\"channel\":\"${ch%%:*}\",\"dailyLimit\":$(money 100000),\"perPaymentLimit\":$(money "${ch##*:}"),\"reason\":\"M2 demo\"}" | jq -r '.changeId // empty')"
-  [[ "$(decide "$cid")" == 200 ]] || bad "approve the INTERNAL_TRANSFER ${ch%%:*} cap" "http $http $body"
-done
-id="$(pay_dbs "m2-$run-cap2" 25100)"; s="$(settled "$id" 40)"
-expect "same payment with the caps on INTERNAL_TRANSFER: WEB S\$200.00 beats ALL S\$500.00" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "$id $(jq -r .reasonMessage <<<"$s")"
+else bad "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST" "$id $(accepted "$s"); reserved under limit type $(resv "$id")"; fi
 id="$(pay_dbs "m2-$run-cap3" 15000)"; s="$(settled "$id" 40)"
 expect "S\$150.00 passes: the MOBILE S\$100.00 cap does not apply to the web" "$(accepted "$s")" ACCEPTED "$id $(jq -c '{status, hold: (.hold != null)}' <<<"$s")"
-
-# ---------------------------------------------------------------------------------------------------------------------
-step "3. Customer lower limits (#300, #484, D-104)"
-api "$edge/v1/payments/limits" >/dev/null
-say "      limits before: $(jq -c '[.limits[] | select(.limitType=="SG_FAST") | {limit: .limit.amountMinor, bankMaximum: .bankMaximum.amountMinor}]' <<<"$body")"
-api -H "Idempotency-Key: m2-$run-low" -d "{\"limit\":$(money 3000)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
-expect "lowering my own FAST limit to S\$30.00 applies at once" "$http $(jq -r .limit.amountMinor <<<"$body")" "200 3000"
-id="$(pay_dbs "m2-$run-low1" 4102)"; s="$(settled "$id" 40)"
-if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$41.00 to another bank is refused by my own S\$30.00 limit" "$id $(jq -c '.limit | {daily, usedToday, remaining}' <<<"$s")"
-else bad "S\$41.00 to another bank is refused by my own S\$30.00 limit (D5)" "$id $(accepted "$s"); reserved under limit type $(resv "$id"), so the SG_FAST limit does not see it"; fi
-api -H "Idempotency-Key: m2-$run-over" -d "{\"limit\":$(money 99999999)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
-expect "a limit above the bank maximum is refused" "$http $(jq -r .code <<<"$body")" "422 LIMIT_ABOVE_BANK_MAXIMUM" "no step-up asked, nothing changed"
-tok="$(stepup CUSTOMER_LIMIT_RAISE '{"limitType":"SG_FAST","currency":"SGD","amountMinor":"8000"}')"
-api -H "Idempotency-Key: m2-$run-raise" -d "{\"limit\":$(money 8000),\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
-expect "a raise to S\$80.00 is accepted but waits" "$http $(jq -r '[.limit.amountMinor, .pendingLimit.amountMinor] | @csv' <<<"$body")" '200 3000,8000' "pendingEffectiveAt $(jq -r .pendingEffectiveAt <<<"$body")"
-[[ "$(jq -r .pendingEffectiveAt <<<"$body")" > "$(date -u +%Y-%m-%dT%H:%M)" ]] && ok "the raise starts later than now (24 h wait)" "$(jq -r .pendingEffectiveAt <<<"$body")" || bad "the raise starts later than now" "$body"
-id="$(pay_dbs "m2-$run-low2" 5003)"; s="$(settled "$id" 40)"
-if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$50.00 is still refused while the raise waits (old limit holds)" "$id"
-else bad "S\$50.00 is still refused while the raise waits (D5)" "$id $(accepted "$s"); reserved under limit type $(resv "$id")"; fi
-api -H "Idempotency-Key: m2-$run-cancel" -d '{}' "$edge/v1/payments/limits/SG_FAST:cancel-raise" >/dev/null
-expect "cancelling the raise keeps the lower limit, no step-up" "$http $(jq -r '[.limit.amountMinor, (.pendingLimit // "none")] | @csv' <<<"$body")" '200 3000,"none"'
-
-# ---------------------------------------------------------------------------------------------------------------------
 tokens
 step "4. Call-back hold (#304, #486, D-105)"
 mule=8888000001   # on the mule list of the fraud mock: the payee scores 100
@@ -317,7 +255,7 @@ op "$maker" GET "/api/v1/callback-holds/$h2" '' >/dev/null
 expect "the hold shows EXPIRED, decided by the system" "$(jq -r '"\(.status) \(.decidedBy)"' <<<"$body")" "EXPIRED system:hold-expiry"
 op "$maker" POST "/api/v1/callback-holds/$h2:release" '{}' >/dev/null
 expect "a decision on an ended hold is refused" "$http $(jq -r .code <<<"$body")" "409 CALLBACK_HOLD_STATE_CONFLICT"
-op "$capmaker" GET /api/v1/callback-holds '' >/dev/null
+op "$svctok" GET /api/v1/callback-holds '' >/dev/null
 expect "a service token cannot use the operator hold API" "$http" 403
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -364,6 +302,28 @@ op "$checker" GET "/api/v1/payment-control-audits" '' >/dev/null
 say "      audit kinds written: $(jq -r '[.data[]? | .controlKind] | unique | join(", ")' <<<"$body")"
 expect "every control change is in the audit trail" "$(jq -r '[.data[]? | .controlKind] | (index("PAYMENT_TYPE_SWITCH") != null)' <<<"$body")" true
 
+# ---------------------------------------------------------------------------------------------------------------------
+step "3. Customer lower limits (#300, #484, D-104)"
+api "$edge/v1/payments/limits" >/dev/null
+say "      limits before: $(jq -c '[.limits[] | select(.limitType=="SG_FAST") | {limit: .limit.amountMinor, bankMaximum: .bankMaximum.amountMinor}]' <<<"$body")"
+api -H "Idempotency-Key: m2-$run-low" -d "{\"limit\":$(money 3000)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
+expect "lowering my own FAST limit to S\$30.00 applies at once" "$http $(jq -r .limit.amountMinor <<<"$body")" "200 3000"
+id="$(pay_dbs "m2-$run-low1" 4102)"; s="$(settled "$id" 40)"
+if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$41.00 to another bank is refused by my own S\$30.00 limit" "$id $(jq -c '.limit | {daily, usedToday, remaining}' <<<"$s")"
+else bad "S\$41.00 to another bank is refused by my own S\$30.00 limit " "$id $(accepted "$s"); reserved under limit type $(resv "$id"), so the SG_FAST limit does not see it"; fi
+api -H "Idempotency-Key: m2-$run-over" -d "{\"limit\":$(money 99999999)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
+expect "a limit above the bank maximum is refused" "$http $(jq -r .code <<<"$body")" "422 LIMIT_ABOVE_BANK_MAXIMUM" "no step-up asked, nothing changed"
+tok="$(stepup CUSTOMER_LIMIT_RAISE '{"limitType":"SG_FAST","currency":"SGD","amountMinor":"8000"}')"
+api -H "Idempotency-Key: m2-$run-raise" -d "{\"limit\":$(money 8000),\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
+expect "a raise to S\$80.00 is accepted but waits" "$http $(jq -r '[.limit.amountMinor, .pendingLimit.amountMinor] | @csv' <<<"$body")" '200 3000,8000' "pendingEffectiveAt $(jq -r .pendingEffectiveAt <<<"$body")"
+[[ "$(jq -r .pendingEffectiveAt <<<"$body")" > "$(date -u +%Y-%m-%dT%H:%M)" ]] && ok "the raise starts later than now (24 h wait)" "$(jq -r .pendingEffectiveAt <<<"$body")" || bad "the raise starts later than now" "$body"
+id="$(pay_dbs "m2-$run-low2" 5003)"; s="$(settled "$id" 40)"
+if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$50.00 is still refused while the raise waits (old limit holds)" "$id"
+else bad "S\$50.00 is still refused while the raise waits " "$id $(accepted "$s"); reserved under limit type $(resv "$id")"; fi
+api -H "Idempotency-Key: m2-$run-cancel" -d '{}' "$edge/v1/payments/limits/SG_FAST:cancel-raise" >/dev/null
+expect "cancelling the raise keeps the lower limit, no step-up" "$http $(jq -r '[.limit.amountMinor, (.pendingLimit // "none")] | @csv' <<<"$body")" '200 3000,"none"'
+
+# ---------------------------------------------------------------------------------------------------------------------
 # ---------------------------------------------------------------------------------------------------------------------
 step "7. New-device cooling-off (#302, #483, D-104)"
 say "      switching the flag on from the profile: tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env"
