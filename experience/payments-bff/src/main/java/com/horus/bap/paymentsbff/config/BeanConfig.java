@@ -68,7 +68,8 @@ class BeanConfig {
     @Bean
     PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens,
                                   com.horus.bap.paymentsbff.application.port.out.TokenExchange exchange, TokenExchangeProperties exchangeProps, ChannelProperties channels) {
-        return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds(), channels.byClient(), exchangeProps.duplicateAnswerScope());
+        return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds(), channels.byClient(), exchangeProps.duplicateAnswerScope(),
+                exchangeProps.heldReadScope());
     }
 
     @Bean
@@ -112,8 +113,15 @@ class BeanConfig {
     }
 
     @Bean
-    PaymentsUseCase paymentsUseCase(PaymentProcess process, com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
-        return new PaymentsService(process, limiter);
+    PaymentsUseCase paymentsUseCase(PaymentProcess process, com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter,
+                                    com.horus.bap.paymentsbff.application.port.out.CustomerContacts contacts) {
+        return new PaymentsService(process, limiter, contacts);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.out.CustomerContacts customerContacts(ProcessProperties props, ObjectMapper json,
+                                                                                      ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.customer.RestCustomerContacts(client(props.customerUrl(), props), tokens);
     }
 
     @Bean
