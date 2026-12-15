@@ -34,6 +34,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 class BankLimitController {
 
+    /** A service token with the scope, or an operator who signed in through the operator client (D-101: caps are scripted with the two operators). */
+    private static final String READ_AUTH = "hasAuthority('SCOPE_svc:payments.read') or (hasAuthority('SCOPE_payments:operator') and @operatorSession.allows(authentication))";
+    private static final String WRITE_AUTH = "hasAuthority('SCOPE_svc:payments.write') or (hasAuthority('SCOPE_payments:operator') and @operatorSession.allows(authentication))";
+
     private final BankLimitUseCase caps;
     private final IdempotentExecutor idempotent;
 
@@ -43,7 +47,7 @@ class BankLimitController {
     }
 
     @PostMapping("/bank-limit-changes")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize(WRITE_AUTH)
     ResponseEntity<BankLimitChangeDto> propose(
         @RequestHeader("Idempotency-Key") String key,
         @RequestBody ProposeBankLimitChangeRequest b
@@ -74,21 +78,21 @@ class BankLimitController {
     }
 
     @GetMapping("/bank-limit-changes")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(READ_AUTH)
     BankLimitChangeListDto list(@RequestParam(required = false) BankLimitChangeStatus status) {
         return new BankLimitChangeListDto(caps.list(Caller.current().tenantId(), status).stream()
             .map(BankLimitChangeDto::of).toList());
     }
 
     @GetMapping("/bank-limit-changes/{changeId}")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(READ_AUTH)
     ResponseEntity<BankLimitChangeDto> get(@PathVariable String changeId) {
         BankLimitChangeDto dto = BankLimitChangeDto.of(caps.get(Caller.current().tenantId(), changeId));
         return ResponseEntity.ok().eTag(etag(dto.version())).body(dto);
     }
 
     @PostMapping("/bank-limit-changes/{changeId}:approve")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize(WRITE_AUTH)
     ResponseEntity<BankLimitChangeDto> approve(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -105,7 +109,7 @@ class BankLimitController {
     }
 
     @PostMapping("/bank-limit-changes/{changeId}:reject")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize(WRITE_AUTH)
     ResponseEntity<BankLimitChangeDto> reject(
         @PathVariable String changeId,
         @RequestHeader("Idempotency-Key") String key,
@@ -126,7 +130,7 @@ class BankLimitController {
     }
 
     @GetMapping("/bank-limit-caps")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(READ_AUTH)
     BankLimitCapListDto listCaps() {
         return new BankLimitCapListDto(caps.caps(Caller.current().tenantId()).stream().map(BankLimitCapDto::of).toList());
     }

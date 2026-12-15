@@ -79,4 +79,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate the compose file
-        run: docker compose -f deploy/compose.yml config -q
+        run: docker compose -f deploy/compose.yml config -q && tools/check-compose-env.sh

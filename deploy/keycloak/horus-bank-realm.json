@@ -67,6 +67,31 @@
       }
     },
     {
+      "name": "roles",
+      "protocol": "openid-connect",
+      "description": "Puts the realm roles of the user in the token as realm_access.roles. The operator API reads the payments-operator role there (D-101). A client still gets only the roles its scope mappings allow.",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "user.attribute": "foo",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "tenant",
       "protocol": "openid-connect",
       "attributes": {
