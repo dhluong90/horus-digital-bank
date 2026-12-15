@@ -385,3 +385,5 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .facts dt{color:var(--c-ink-3)}
 .facts dd{font-weight:700;text-align:right}
 .facts p{margin-top:12px;font-size:13px;color:var(--c-ink-3)}
+.facts dl{display:block;width:100%;margin:0}
+.facts dl>div:last-child{border-bottom:0}

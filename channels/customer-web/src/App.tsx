@@ -16,7 +16,7 @@ import { Limits } from './features/limits/Limits';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
 import { Activity } from './features/activity/Activity';
-import { useHeldPayments } from './api/heldApi';
+import { heldKey, useHeldPayments } from './api/heldApi';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
@@ -56,7 +56,10 @@ function Signed() {
   const held = useHeldPayments();
 
   const accounts = home.data?.accounts ?? [];
+  const qc = useQueryClient();
   const close = () => {
+    // A payment may have just been held: read the held list again when the customer is back.
+    void qc.invalidateQueries({ queryKey: heldKey });
     setOverlay(null);
     setPayTarget(null);
     setTab('home');
