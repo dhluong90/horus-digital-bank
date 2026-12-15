@@ -71,7 +71,9 @@ class PaymentsApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_limit_counter, pay_limit_reservation, pay_proxy_lookup, pay_proxy_lookup_budget, pay_idempotency, pay_outbox").update();
+        jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
+        jdbc.sql("TRUNCATE pay_order, pay_payment_control, pay_payment_block, pay_control_audit, pay_kill_switch, pay_kill_switch_change, pay_limit_counter, pay_limit_reservation, pay_proxy_lookup, pay_proxy_lookup_budget, pay_idempotency, pay_outbox").update();
+        jdbc.sql("ALTER TABLE pay_control_audit ENABLE TRIGGER pay_control_audit_no_truncate").update();
     }
 
     /** A service token that also holds the record-mode scope (contract payments:proxy-record). */
@@ -253,7 +255,7 @@ class PaymentsApiTest {
                 .andExpect(jsonPath("$.killSwitch").value(false))
                 .andExpect(jsonPath("$.allowed").value(true));
 
-        mvc.perform(get("/api/v1/payment-control-audits").with(service("bank-a")).param("partyId", "C-1001"))
+        mvc.perform(get("/api/v1/payment-control-audits").with(OperatorTokens.operator("bank-a", "op-maker")).param("partyId", "C-1001"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].action").value("KILL_SWITCH_LIFTED"))
@@ -264,12 +266,8 @@ class PaymentsApiTest {
 
     @Test
     void operatorBlockAppliesUntilLapseOrLiftAndRequiresFourEyesApproval() throws Exception {
-        var maker = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("op-maker"))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
-                        new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
-        var checker = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("op-checker"))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
-                        new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        var maker = OperatorTokens.operator("bank-a", "op-maker");
+        var checker = OperatorTokens.operator("bank-a", "op-checker");
 
         var created = mvc.perform(post("/api/v1/payment-blocks").with(maker).header("Idempotency-Key", "blk-k1")
                         .contentType(MediaType.APPLICATION_JSON)

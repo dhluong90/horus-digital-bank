@@ -5,6 +5,8 @@ import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
 import com.horus.bap.payments.domain.model.BankLimitCap;
+import com.horus.bap.payments.domain.model.KillSwitchChange;
+import com.horus.bap.payments.domain.model.TypeKillSwitch;
 import com.horus.bap.payments.domain.model.BankLimitChange;
 import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.ControlAuditEntry;
@@ -112,6 +114,35 @@ final class Dtos {
     }
 
     record BankLimitCapListDto(List<BankLimitCapDto> data) {
+    }
+
+    record ProposeKillSwitchChangeRequest(String paymentType, Boolean killSwitch, String reason) {
+    }
+
+    record RejectKillSwitchChangeRequest(String reason) {
+    }
+
+    record KillSwitchChangeDto(String changeId, String paymentType, boolean killSwitch, String status, String reason,
+                               String proposedBy, Instant proposedAt, String decidedBy, Instant decidedAt,
+                               String decisionReason, long version) {
+        static KillSwitchChangeDto of(KillSwitchChange c) {
+            return new KillSwitchChangeDto(c.changeId(), c.paymentType(), c.switchOff(), c.status().name(), c.reason(),
+                c.proposedBy(), c.proposedAt(), c.decidedBy(), c.decidedAt(), c.decisionReason(), c.version());
+        }
+    }
+
+    record KillSwitchChangeListDto(List<KillSwitchChangeDto> data) {
+    }
+
+    record TypeKillSwitchDto(String paymentType, boolean killSwitch, String reason, String changeId, String proposedBy,
+                             String approvedBy, Instant approvedAt) {
+        static TypeKillSwitchDto of(TypeKillSwitch k) {
+            return new TypeKillSwitchDto(k.paymentType(), k.switchOff(), k.reason(), k.changeId(), k.proposedBy(),
+                k.approvedBy(), k.approvedAt());
+        }
+    }
+
+    record TypeKillSwitchListDto(List<TypeKillSwitchDto> data) {
     }
 
     record ControlsDto(String partyId, boolean killSwitch, String killSwitchReason, Instant killSwitchActivatedAt,

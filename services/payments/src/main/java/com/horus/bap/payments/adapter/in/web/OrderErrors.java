@@ -84,6 +84,16 @@ class OrderErrors {
     ResponseEntity<ProblemBody> callBackHoldSelfDecision(com.horus.bap.payments.application.service.CallBackHoldSelfDecision e,
                                                          HttpServletRequest r) {
         return problems.problem(new ProblemException(403, "OPERATOR_IS_PARTY", "Forbidden", e.getMessage()), r);
+    @ExceptionHandler(com.horus.bap.payments.application.service.KillSwitchChangeNotFound.class)
+    ResponseEntity<ProblemBody> killSwitchChangeNotFound(com.horus.bap.payments.application.service.KillSwitchChangeNotFound e,
+                                                         HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("KILL_SWITCH_CHANGE_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(com.horus.bap.payments.application.service.KillSwitchChangeStateConflict.class)
+    ResponseEntity<ProblemBody> killSwitchChangeStateConflict(
+            com.horus.bap.payments.application.service.KillSwitchChangeStateConflict e, HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("KILL_SWITCH_CHANGE_STATE_CONFLICT", e.getMessage()), r);
     }
 
     @ExceptionHandler(FourEyesViolation.class)

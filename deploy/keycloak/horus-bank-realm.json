@@ -674,6 +674,27 @@
           }
         }
       ]
+    },
+    {
+      "name": "payments:operator",
+      "protocol": "openid-connect",
+      "description": "Operator scope of the payments operator API (#305, D-101). A person signs in with it; the service still checks the operator role and client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -909,35 +930,6 @@
       "optionalClientScopes": []
     },
     {
-      "clientId": "payments-operator",
-      "name": "Operator calls to payments (call-back hold release and cancel, D-101)",
-      "enabled": true,
-      "publicClient": true,
-      "standardFlowEnabled": false,
-      "directAccessGrantsEnabled": true,
-      "serviceAccountsEnabled": false,
-      "protocolMappers": [
-        {
-          "name": "tenant_id",
-          "protocol": "openid-connect",
-          "protocolMapper": "oidc-hardcoded-claim-mapper",
-          "config": {
-            "claim.name": "tenant_id",
-            "claim.value": "bank-a",
-            "jsonType.label": "String",
-            "access.token.claim": "true",
-            "id.token.claim": "false"
-          }
-        }
-      ],
-      "defaultClientScopes": [
-        "profile",
-        "roles",
-        "svc:payments.callback-ops"
-      ],
-      "optionalClientScopes": []
-    },
-    {
       "clientId": "payments-svc",
       "name": "payments service: calls core-acl and payment-hub-acl (service token)",
       "enabled": true,
@@ -1073,6 +1065,35 @@
         "svc:core-acl.simulate"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "payments-operator",
+      "name": "Operator sign-in for the payments operator API (D-101)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://localhost:8080/operator/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080/operator/*"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "tenant",
+        "payments:operator",
+        "svc:payments.callback-ops"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "users": [
@@ -1119,6 +1140,50 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "op-maker",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "op-maker",
+      "email": "op-maker@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_MAKER_PASSWORD:Maker-demo-1}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "op-checker",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "op-checker",
+      "email": "op-checker@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_CHECKER_PASSWORD:Checker-demo-1}",
+          "temporary": false
+        }
+      ]
     }
   ],
   "components": {
@@ -1131,6 +1196,28 @@
             "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"email\", \"displayName\": \"${email}\", \"validations\": {\"email\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"firstName\", \"displayName\": \"${firstName}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"lastName\", \"displayName\": \"${lastName}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}], \"unmanagedAttributePolicy\": \"ADMIN_EDIT\"}"
           ]
         }
+      }
+    ]
+  },
+  "scopeMappings": [
+    {
+      "clientScope": "svc:payments.callback-ops",
+      "roles": [
+        "payments-operator"
+      ]
+    },
+    {
+      "clientScope": "payments:operator",
+      "roles": [
+        "payments-operator"
+      ]
+    }
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "payments-operator",
+        "description": "A bank operator who may use the payments operator API: kill switch, operator block, control audit (D-101, #305). Held by people only, never by a service or customer client."
       }
     ]
   }

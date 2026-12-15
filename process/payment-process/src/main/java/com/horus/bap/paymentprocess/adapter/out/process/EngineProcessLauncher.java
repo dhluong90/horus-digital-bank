@@ -148,6 +148,8 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("deviceId", c.deviceId() == null ? "" : c.deviceId());
         vars.put("coolingFacts", Map.of());
         vars.put("coolingOff", Map.of());
+        vars.put("screening", Map.of());
+        vars.put("screeningRule", Map.of());
         vars.put("auth", Map.of());
         vars.put("stepExpire", Map.of());
         vars.put("stepSign", Map.of());

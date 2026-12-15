@@ -14,7 +14,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payments database | PostgreSQL connection |
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
-| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc` | token audience and the clients (`azp`) that may call |
+| `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc,payments-operator` | token audience and the clients (`azp`) that may call |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
@@ -112,7 +112,7 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
 
 A payment the process scores for a call-back is held at `POST /api/v1/callback-holds` (scope `svc:payments.write`, held by `payment-process-svc`). The hold keeps the limit reservation: it is pinned, so the expiry sweep never frees it. Until it ends the payment is neither sent nor released.
 
-- Operators use `GET /api/v1/callback-holds`, `GET /api/v1/callback-holds/{paymentId}`, `POST ...:release` and `POST ...:cancel` (D-101). They need `svc:payments.callback-ops`, held only by the `payments-operator` client; no BFF or service client has it. Release and cancel take an `Idempotency-Key`; cancel needs a reason. The actor is the token subject. A hold that is no longer `HELD`, or is past its time, answers `409 CALLBACK_HOLD_STATE_CONFLICT`. The operator users are seeded by #307.
+- Operators use `GET /api/v1/callback-holds`, `GET /api/v1/callback-holds/{paymentId}`, `POST ...:release` and `POST ...:cancel` (D-101). They need an operator session (the same rule as the kill switch: no `customer_id`, `azp` in `payments.operator.clients`, the role `payments.operator.role`, a user subject) and the scope `svc:payments.callback-ops`. Only the `payments-operator` client has the scope; it signs a person in with auth code and PKCE (no password grant), and the realm maps the scope to the realm role `payments-operator`. Customer, exchanged and service tokens get `403`. An operator whose subject is the hold's party cannot decide that hold (`403 OPERATOR_IS_PARTY`); maker-checker on these decisions is #307. A hold is due when the database clock says so, so every replica agrees. Release and cancel take an `Idempotency-Key`; cancel needs a reason. The actor is the token subject. A hold that is no longer `HELD`, or is past its time, answers `409 CALLBACK_HOLD_STATE_CONFLICT`. The operator users are seeded by #307.
 - `POST ...:settle` (process) reads the hold and expires it when `holdExpiresAt` has passed, with the actor `system:hold-expiry`. The sweep `CallBackHoldExpiryJob` does the same for holds nobody asks about (`payments.callback-hold.expiry-sweep`, default on; `payments.callback-hold.batch`, default 50).
 - Cancel and expiry cancel the payment and release the reservation in the same transaction. Every hold, release, cancel and expiry is written to `pay_callback_hold_audit` with the actor; the table blocks UPDATE, DELETE and TRUNCATE.
 - The customer-facing state (`HoldState`) carries only the status and the two times; the score and signals are in the operator's `HoldDetail` and are never sent to the process or a customer channel. Event `payments.callback-hold.<status>.v1` carries no score or signal either.
@@ -157,6 +157,21 @@ The bank caps a payment type (and optionally a channel) in two steps. Operator o
 An approved cap is stored in `pay_bank_limit_cap` and read on the next limit reservation: it can only lower the limit the rule set gives. A reservation names its channel (`MOBILE` or `WEB`, set by the payment BFF from the sign-in client, never by the customer): the cap for that channel and the cap for `ALL` both apply and the stricter wins. A reservation without a channel fails closed: every cap of the payment type applies, the strictest channel cap as well as `ALL`. A cap or reservation for a channel that is not `ALL` or in `payments.limit-channels` (default `MOBILE,WEB`) is refused with 422. The daily counter is shared across channels, so a web payment uses up the mobile daily cap too. The reservation event carries the channel and the daily limit that applied. A payment over it is refused with the limit and what is left today. `GET /api/v1/bank-limit-caps` lists the caps in force.
 
 Every proposal, approval and rejection writes an append-only row in `pay_control_audit` (kind `BANK_LIMIT_CAP`, both users named) and emits `payments.control.limit-cap-{proposed,approved,rejected}.v1`. Until the back office (M5), operators use the API with two operator tokens (scopes `svc:payments.write` and `svc:payments.read`, distinct `sub`).
+
+## Kill switch and operator block (#305, D-101)
+- **Kill switch per payment type.** `POST /api/v1/kill-switch-changes` proposes switching a payment type off or back on (maker); `POST /api/v1/kill-switch-changes/{changeId}:approve` and `:reject` decide it (checker, never the proposer: `422 FOUR_EYES_REQUIRED`). `GET /api/v1/kill-switches` lists the state and `GET /api/v1/kill-switch-changes` the requests. A decision needs `If-Match` (the version, `412` when stale) and an `Idempotency-Key`.
+- **Operator block per customer.** The existing block endpoints (`/api/v1/payment-blocks`, with `:approve` and `:lift`) and `GET /api/v1/payment-control-audits` are operator-only from this change.
+- **Refusal.** While a type is off, a customer is frozen, or an effective block applies, a new order is refused at creation with `422` `PAYMENT_TYPE_SUSPENDED`, `DIGITAL_PAYMENTS_FROZEN` or `PAYMENT_BLOCKED` and a plain message; no order is stored. Orders already created or at the hub are not touched. If the control tables cannot be read the service fails closed: `503 PAYMENT_CONTROLS_UNAVAILABLE`, no order.
+- **Operator session only.** The kill-switch endpoints need the scope `payments:operator` (a person's scope, not a `svc:` service scope); the block and audit endpoints keep their scopes and also accept it. All need an operator token: no `customer_id` claim, `azp` in `payments.operator.clients`, the role `payments.operator.role` in `realm_access.roles`, a user subject (not a service account). Customer, exchanged and service tokens get `403`.
+- **Audit.** Every proposal, approval, rejection and lift is a row in `pay_control_audit` with the actor; the table blocks UPDATE, DELETE and TRUNCATE.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PAYMENTS_OPERATOR_ROLE` | `payments-operator` | role an operator token must carry (`payments.operator.role`) |
+| `PAYMENTS_OPERATOR_CLIENTS` | `payments-operator` | clients (`azp`) that count as operator sessions (`payments.operator.clients`) |
+
+Keycloak (`deploy/keycloak/horus-bank-realm.json`) seeds the role, the client `payments-operator` and two operators, `op-maker` and `op-checker`. Passwords and the client secret come from the environment (`OPERATOR_MAKER_PASSWORD`, `OPERATOR_CHECKER_PASSWORD`, `PAYMENTS_OPERATOR_CLIENT_SECRET`); the realm file only holds demo defaults. Add `payments-operator` to `OIDC_ALLOWED_CLIENTS`.
+||||||| 14bd8b7
 
 ## Customer-set lower limits (#300, D-104, D-108)
 

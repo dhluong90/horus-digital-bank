@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -1125,6 +1125,7 @@ components:
           - KILL_SWITCH
           - OPERATOR_BLOCK
           - BANK_LIMIT_CAP
+          - PAYMENT_TYPE_SWITCH
         partyId:
           type: string
         blockId:
@@ -1189,6 +1190,9 @@ components:
           - payments.control.limit-cap-proposed.v1
           - payments.control.limit-cap-approved.v1
           - payments.control.limit-cap-rejected.v1
+          - payments.control.type-switch-proposed.v1
+          - payments.control.type-switch-approved.v1
+          - payments.control.type-switch-rejected.v1
         subject:
           type: string
         time:
@@ -1374,6 +1378,7 @@ components:
           type: string
         status:
           type: string
+          description: The hold's state. Consumers must tolerate values they do not know yet; a new state may be added without a new event version.
           enum:
           - HELD
           - RELEASED

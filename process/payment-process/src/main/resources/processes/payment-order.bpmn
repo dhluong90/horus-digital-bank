@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- payment-order: one payment on Payment Order v2 (#274, ADR-0008), with reusable subprocesses (W06a).
      Flow: create-order -> pay-eligibility-v1 -> pay-account-validation-v1 -> validate-order -> check-cooling-off (new device, #302)
+           -> screen-party -> check-screening (pay-screening, #305: a possible hit holds the order for compliance, a true hit blocks it,
+              an answer that cannot be had rejects it: fail closed)
            -> [repeat warning] -> check-limit -> reserve-limit
            -> scam-facts -> check-scam-signals -> check-scam-outcome -> [hold for a call-back] (#304)
            -> check-step-up (pay-step-up) -> [request-auth -> wait for the customer's token or the window -> sign-order]
@@ -213,6 +215,45 @@
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="reasonCode" value="${instance.coolingOff.reasonCode}"/>
         <horus:input name="reasonMessage" value="${instance.coolingOff.reasonMessage}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="screen-party" name="Screen the creditor" horus:handler="case.screen" horus:resultVariable="screening">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="creditorName" value="${instance.creditorName}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="check-screening" name="What does the screening answer mean?" horus:ruleSet="pay-screening" horus:resultVariable="screeningRule">
+      <bpmn:extensionElements>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="direction" value="OUTBOUND"/>
+        <horus:input name="screeningStatus" value="${instance.screening.screeningStatus}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="screening-gw" name="Screening allows it?" default="screening-default-repair"/>
+    <bpmn:serviceTask id="hold-screening" name="Hold order for compliance review" horus:mode="remote" horus:handler="payments.holdOrderForReview" horus:resultVariable="held">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reviewCaseId" value="${instance.screening.reviewCaseId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="end-held" name="Held for compliance review"/>
+    <bpmn:serviceTask id="block-screening" name="Block order (screening hit)" horus:mode="remote" horus:handler="payments.blockOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="${instance.screeningRule.reasonCode}"/>
+        <horus:input name="reviewCaseId" value="${instance.screening.reviewCaseId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="reject-screening" name="Reject order (screening unavailable)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="${instance.screeningRule.reasonCode}"/>
+        <horus:input name="reasonMessage" value="Payments are paused for a safety check. Nothing was sent."/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -585,9 +626,27 @@
     <bpmn:sequenceFlow id="f-validated-cooling" sourceRef="validate-order" targetRef="cooling-facts"/>
     <bpmn:sequenceFlow id="f-cooling-facts-rule" sourceRef="cooling-facts" targetRef="check-cooling-off"/>
     <bpmn:sequenceFlow id="f-cooling-gw" sourceRef="check-cooling-off" targetRef="cooling-gw"/>
-    <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="find-duplicate">
+    <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="screen-party">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome in ['ALLOW', 'STEP_UP']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f-screen-rule" sourceRef="screen-party" targetRef="check-screening"/>
+    <bpmn:sequenceFlow id="f-screen-gw" sourceRef="check-screening" targetRef="screening-gw"/>
+    <bpmn:sequenceFlow id="screening-allow" sourceRef="screening-gw" targetRef="find-duplicate">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">screeningRule.outcome in ['CLEAR', 'SKIP']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="screening-review" sourceRef="screening-gw" targetRef="hold-screening">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">screeningRule.outcome == 'REVIEW'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="screening-block" sourceRef="screening-gw" targetRef="block-screening">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">screeningRule.outcome == 'BLOCK'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="screening-reject" sourceRef="screening-gw" targetRef="reject-screening">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">screeningRule.outcome == 'REJECT'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="screening-default-repair" sourceRef="screening-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-hold-end" sourceRef="hold-screening" targetRef="end-held"/>
+    <bpmn:sequenceFlow id="f-block-screening" sourceRef="block-screening" targetRef="call-notify-rejected"/>
+    <bpmn:sequenceFlow id="f-rej-screening" sourceRef="reject-screening" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="cooling-block" sourceRef="cooling-gw" targetRef="record-cooling">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome == 'BLOCK'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>

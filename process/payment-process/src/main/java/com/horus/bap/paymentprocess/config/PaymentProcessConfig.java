@@ -312,6 +312,26 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    ServiceAdapter holdOrderForReviewStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.holdForReview(steps);
+    }
+
+    @Bean
+    ServiceAdapter blockOrderV2Step(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.block(steps);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.in.ScreeningSteps screeningSteps(ScreeningPort screening, Clock clock) {
+        return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening);
+    }
+
+    @Bean
+    ServiceTaskHandler screenStep(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
+        return PaymentProcessSteps.screen(steps);
+    }
+
+    @Bean
     ServiceAdapter reserveLimitStep(OrderV2Steps steps) {
         return OrderV2ProcessSteps.reserveLimit(steps);
     }

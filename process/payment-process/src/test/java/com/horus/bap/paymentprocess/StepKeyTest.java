@@ -57,6 +57,16 @@ class StepKeyTest {
             }
 
             @Override
+            public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId,
                                                     Money amount, Money dailyLimit, String channel) {
                 throw new UnsupportedOperationException();

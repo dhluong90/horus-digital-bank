@@ -77,6 +77,11 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 - The hold's state is kept in `prc_callback_hold` (read model; payments owns the hold, its score and its audit trail).
 - Profile: `features.scamSignals`, `scam.*` and `scamHold.*`; `tools/apply-profile.sh --emit-env` prints the `SCAM_*` variables below. Off by default.
 
+## Sanctions screening (#305)
+- After the cooling-off check and before the repeat warning, `case.screen` asks the screening port (`SCREENING_URL`) about the creditor and rule set `pay-screening` reads the answer. `CLEAR` carries on. A possible hit holds the order in `PENDING_REVIEW` in `payments` (`:hold-for-review`) and the process ends with the case still `PENDING`; nothing is reserved or sent. A true hit blocks the order (`:block`) and the case ends `REJECTED` with `PAYMENT_BLOCKED`. A screening that cannot answer rejects the order (`SCREENING_UNAVAILABLE`): the stage fails closed.
+- Releasing or cancelling a held order from compliance review is not built yet.
+- The kill switch, the account freeze and operator blocks are checked by `payments` when the order is created; a refusal ends the case `REJECTED` with the code `PAYMENT_TYPE_SUSPENDED`, `DIGITAL_PAYMENTS_FROZEN` or `PAYMENT_BLOCKED`.
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).

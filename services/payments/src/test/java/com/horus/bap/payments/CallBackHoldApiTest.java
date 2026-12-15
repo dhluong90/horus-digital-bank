@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.horus.bap.payments.application.port.in.CallBackHoldUseCase;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -76,6 +77,7 @@ class CallBackHoldApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired CallBackHoldUseCase holds;
+    @Autowired com.horus.bap.payments.application.port.out.CallBackHoldStore store;
 
     @BeforeEach
     void clean() {
@@ -92,7 +94,15 @@ class CallBackHoldApiTest {
     }
 
     static RequestPostProcessor operator(String tenant, String who) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(who))
+        return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(who).claim("azp", "payments-operator")
+                        .claim("preferred_username", who).claim("realm_access", java.util.Map.of("roles", java.util.List.of("payments-operator"))))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.callback-ops"));
+    }
+
+    /** Satish, a customer, holding the scope as if a realm mistake had given it to him: no operator role, names his customer. */
+    static RequestPostProcessor customerWithScope(String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant).subject("u-satish").claim("customer_id", "C-1001").claim("azp", "payments-operator")
+                        .claim("preferred_username", "satish"))
                 .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.callback-ops"));
     }
 
@@ -298,5 +308,52 @@ class CallBackHoldApiTest {
         mvc.perform(post("/api/v1/callback-holds").with(process("bank-a")).header("Idempotency-Key", "past")
                 .contentType(MediaType.APPLICATION_JSON).content(openBody(payment, now.minusSeconds(120), now.minusSeconds(60))))
                 .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void aCustomerCannotListReleaseOrCancelEvenWithTheScope() throws Exception {
+        reservation(RESERVATION, payment, "bank-a", false);
+        Instant now = Instant.now();
+        open("k-1", payment, now.plus(4, ChronoUnit.HOURS), now.plus(24, ChronoUnit.HOURS)).andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/callback-holds").with(customerWithScope("bank-a"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/callback-holds/" + payment).with(customerWithScope("bank-a"))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/callback-holds/" + payment + ":release").with(customerWithScope("bank-a")).header("Idempotency-Key", "c-1")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/callback-holds/" + payment + ":cancel").with(customerWithScope("bank-a")).header("Idempotency-Key", "c-2")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"not reached\"}")).andExpect(status().isForbidden());
+        assertThat(reservationStatus()).isEqualTo("RESERVED");
+        assertThat(audit(payment)).hasSize(1);
+    }
+
+    @Test
+    void aSignedInPersonWithoutTheOperatorRoleCannotDecide() throws Exception {
+        reservation(RESERVATION, payment, "bank-a", false);
+        Instant now = Instant.now();
+        open("k-1", payment, now.plus(4, ChronoUnit.HOURS), now.plus(24, ChronoUnit.HOURS)).andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/callback-holds/" + payment + ":release").with(jwt()
+                        .jwt(j -> j.claim("tenant_id", "bank-a").subject("ops-x").claim("azp", "payments-operator").claim("preferred_username", "ops-x"))
+                        .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.callback-ops")))
+                .header("Idempotency-Key", "n-1").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void anOperatorCannotDecideTheirOwnPayment() throws Exception {
+        reservation(RESERVATION, payment, "bank-a", false);
+        Instant now = Instant.now();
+        // The hold's party is C-1001; an operator whose subject is that id is the party and is refused.
+        open("k-1", payment, now.plus(4, ChronoUnit.HOURS), now.plus(24, ChronoUnit.HOURS)).andExpect(status().isCreated());
+        decide("release", "C-1001", "bank-a", "own-1", payment, "{}").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("OPERATOR_IS_PARTY"));
+        decide("cancel", "C-1001", "bank-a", "own-2", payment, "{\"reason\":\"x\"}").andExpect(status().isForbidden());
+        assertThat(reservationStatus()).isEqualTo("RESERVED");
+        assertThat(audit(payment)).hasSize(1);
+        decide("release", "ops-linh", "bank-a", "own-3", payment, "{}").andExpect(status().isOk());
+    }
+
+    @Test
+    void expiryUsesTheDatabaseClock() {
+        Instant db = store.now();
+        assertThat(Duration.between(db, Instant.now()).abs()).isLessThan(Duration.ofSeconds(30));
     }
 }

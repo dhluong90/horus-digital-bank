@@ -76,4 +76,38 @@ class ServiceOnlyScopeTest {
         }
         assertThat(holders).containsExactly("payments-operator");
     }
+
+    /** #304 (D-101): the operator client signs a person in with auth code and PKCE, never a password, and the operator scopes are mapped to the operator role. */
+    @Test
+    void operatorClientUsesPkceAndTheOperatorScopesAreMappedToTheOperatorRole() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<JsonNode> operators = new ArrayList<>();
+        realm.path("clients").forEach(c -> {
+            if (c.path("clientId").asString().equals("payments-operator")) {
+                operators.add(c);
+            }
+        });
+        assertThat(operators).hasSize(1);
+        JsonNode client = operators.get(0);
+        assertThat(client.path("standardFlowEnabled").asBoolean()).isTrue();
+        assertThat(client.path("directAccessGrantsEnabled").asBoolean()).isFalse();
+        assertThat(client.path("serviceAccountsEnabled").asBoolean()).isFalse();
+        assertThat(client.path("attributes").path("pkce.code.challenge.method").asString()).isEqualTo("S256");
+        for (String scope : new String[] {"svc:payments.callback-ops", "payments:operator"}) {
+            List<String> roles = new ArrayList<>();
+            realm.path("scopeMappings").forEach(m -> {
+                if (m.path("clientScope").asString().equals(scope)) {
+                    m.path("roles").forEach(r -> roles.add(r.asString()));
+                }
+            });
+            assertThat(roles).as("roles mapped to " + scope).containsExactly("payments-operator");
+        }
+        List<String> holders = new ArrayList<>();
+        realm.path("users").forEach(u -> u.path("realmRoles").forEach(r -> {
+            if (r.asString().equals("payments-operator")) {
+                holders.add(u.path("username").asString());
+            }
+        }));
+        assertThat(holders).doesNotContain("satish", "rohan");
+    }
 }
