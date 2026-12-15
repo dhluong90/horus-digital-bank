@@ -327,8 +327,8 @@ expect "cancelling the raise keeps the lower limit, no step-up" "$http $(jq -r '
 # ---------------------------------------------------------------------------------------------------------------------
 step "7. New-device cooling-off (#302, #483, D-104)"
 say "      switching the flag on from the profile: tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env"
-tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env
-dc up -d --wait payment-process >/dev/null 2>&1
+tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env || { say "FAIL: profile did not validate"; exit 1; }
+dc up -d --wait payment-process >/dev/null 2>&1 || { say "FAIL: payment-process did not restart healthy"; exit 1; }
 sleep 15; signin
 id="$(pay_dbs "m2-$run-cool1" 5000)"; s="$(settled "$id" 40)"
 expect "a payment to a new payee in the cooling-off is refused" "$(brief "$s")" "REJECTED COOLING_OFF_ACTIVE" "$id $(jq -r .reasonMessage <<<"$s")"

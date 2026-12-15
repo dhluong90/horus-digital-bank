@@ -17,6 +17,7 @@ Second run of 15 Dec 2026 (UTC) by Tín (QA) against `main` at `1f05235` (the D1
 | Screening (#487, #305) | A true hit ends `REJECTED PAYMENT_BLOCKED` with no reason shown; a possible hit stays `PENDING`, held for review | Pass |
 | Kill switch and operator block (#487, #305) | Maker proposes SG_FAST_ACCOUNT off, cannot approve their own, nothing changes until `op-checker` approves, then `REJECTED PAYMENT_TYPE_SUSPENDED`; switching back on needs both and payments work again; block of Satish: same two-person rule, `REJECTED PAYMENT_BLOCKED`, lift works; audit kinds `BANK_LIMIT_CAP`, `OPERATOR_BLOCK`, `PAYMENT_TYPE_SWITCH` are written | Pass |
 | New-device cooling-off (#483, #302) | Flag switched on from the profile: a payment to a new payee is `REJECTED COOLING_OFF_ACTIVE` and `opensAt` is 12 hours away (the regulatory floor) | Pass |
+| Money Lock (D-102, #306) | Not covered. The demo never locks or unlocks money: no step-up unlock, no 48 h wait, no cancel of an unlock and no alerts are run. This is a gap, not a pass (see gap 11) | Gap |
 
 ## Defects of the first run
 
@@ -34,16 +35,17 @@ All five are fixed on `main`. None is open.
 
 These are not covered by the pass count.
 
-1. **Screens 19, 26 and 27 and the masked phone on screen 25** are still in progress and were not checked.
+1. **Screen 19 is dropped (D-109)**: a signing mismatch stays `PENDING_AUTH` and `STEP_UP_INVALID`, so there is no screen to check. **Screens 26 and 27 and the masked phone on screen 25** are still in progress and were not checked.
 2. **Raise wait elapsing.** The 24 hour wait before a raise starts (and the apply job) was shown to be set, not to elapse. Business-date rollover was not exercised.
 3. **Hold expiry uses a database clock move.** `hold_expires_at` is moved 25 hours back in `payments.pay_callback_hold`; the sweep then cancels it. The sweep and the process reacting to it are real; the passing of time is not.
 4. **MOBILE channel.** The edge signs customers in as the web client, so only WEB is exercised. The MOBILE cap is shown not to apply to a web payment; a mobile payment is not run.
 5. **New-device cooling-off with a real device.** The realm has no `device_id` mapper, so every device counts as bound now and the check fails closed. The 12 hour refusal is shown; the end of the period, a known older device and a re-activated token are not. The own-account exemption from the cooling-off is not checked here. Cooling-off for adding a payee and raising a limit (D-104) is a named follow-up and is not tested.
-6. **Scam scoring changes later payments.** Velocity points for payments of the last 24 hours mean later payments in the run may be held or ask for step-up. The checks that need "passed the control under test" accept a payment that is accepted, signed, completed or held.
+6. **Scam scoring changes later payments.** Velocity points for payments of the last 24 hours mean later payments in the run may be held or ask for step-up. The checks that need "passed the control under test" accept a payment that is accepted, signed, completed or held (`PENDING` with a call-back hold): the S\$150.00 payment over the MOBILE cap, the release of a call-back hold ("carries on"), the payment before the kill-switch approval, and the payment once the type is switched back on. The refusal checks for the WEB cap, the S\$30.00 limit and the pending raise fail on any other outcome.
 7. **Tenant isolation** was not exercised: one tenant is seeded. Customer-to-customer isolation is checked for the repeat warning.
 8. **Operator screens** do not exist in M2 (D-101); every bank-side step is a scripted API call.
-9. **Environment.** The Docker VM only mounts the home folder, so the two bind mounts of `deploy/compose.yml` fail from a worktree under `/tmp`; run from a worktree under the home folder. The VM is shared: in two of five runs on 15 Dec the Keycloak container stopped part-way (exit 137, then exit 0) while the VM also hosted other sessions' containers, which made later checks fail with `504` and `401`. A rerun on the same build passed in full. The cause was not found; Keycloak has no restart policy in `deploy/compose.yml`, which a reviewer may want to look at.
+9. **Environment.** The Docker VM only mounts the home folder, so the two bind mounts of `deploy/compose.yml` fail from a worktree under `/tmp`; run from a worktree under the home folder. The VM is shared: in two of five runs on 15 Dec the Keycloak container stopped part-way (exit 137, then exit 0) while the VM also hosted other sessions' containers, which made later checks fail with `504` and `401`. A rerun on the same build passed in full. The cause was not found; Keycloak has no restart policy in `deploy/compose.yml`, Owner: Phát (devops). Tracked as a #309 follow-up.
 10. **A lowered customer limit stays lowered.** The customer cannot raise a limit for 24 hours, so section 3 (which lowers the SG_FAST limit to S$30.00) runs after section 6 and before section 7, and the script cannot be rerun on a used stack (`M2_REUSE=1`) without the earlier limit still in force.
+11. **Money Lock (D-102)** is not exercised: the step-up unlock, the 48 h wait, cancelling an unlock and the alerts have no check in this script.
 
 ## How to run
 
