@@ -18,13 +18,15 @@ Status: **for Luong's acceptance.** Raised in the security review of #457; decis
 
 ## R-02: No ongoing screening of existing customers (until ADR-0012 is built)
 
-Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-0012](adr/0012-ongoing-customer-rescreening.md).
+Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-0012](adr/0012-ongoing-customer-rescreening.md), revised after the security review of #496.
 
 | Item | Detail |
 |---|---|
 | Asset | The sanctions and watch-list control on customers. D-110 exempts an own-account transfer from name screening because the customer is "under ongoing monitoring". |
 | Threat | A customer clean at onboarding later appears on a list. Nothing sets `restricted` or `SUSPENDED` on the customer (no writer exists outside seed data), and per-payment screening has no link to the customer record, so the customer keeps paying and own-account transfers skip screening. |
 | Control now | Per-payment counterparty screening for third-party payments only. |
-| Residual risk | Customers who become listed after onboarding are never stopped. |
-| Closes with | ADR-0012: re-screening on list-version change and on a schedule, a case, a maker-checker restrict API, `customer.restricted.v1`, and the refusal in `payments` and `payment-process`. |
-| Decision | Product owner to accept ADR-0012; no M2 exit before it is built. |
+| Control when built | Re-screening on list-version change, on a schedule and on a name change; a case; per-control holds (the effective restriction is the union of open holds, so a LIFT frees only its own hold); a maker-checker restrict API with bound proposals and locked approval; an interim hold on a true hit; operator sign-in by PKCE with `azp` and role checks, deny by default, tenant from the token; a minimal eligibility event with no reason or case ids on an ACL-restricted topic; fail closed on a missing or unknown result, a list-version watermark, and alarms on run age, unscreened list age, poll failure and case age (2 working days); settings changes under maker-checker; append-only audit enforced in the database. |
+| Residual risk (to accept in writing) | (1) Window before approval: with the interim hold off, a hit leaves the customer active for up to the 2 working day ageing alarm; with it on, the window is one poll plus one run (about 15 plus 21 minutes at the ADR assumptions). (2) Orders already accepted by the payment hub are not recalled; proactive cancel by event is deferred. (3) Future-dated or standing orders that do not start through `payment-process` at execution are not rechecked. (4) The RECHECK and the hub hand-off are not atomic: about 1 s at p99 [ASSUMPTION, to measure in the M2 test]. (5) Only outgoing payments are covered; inbound credits, cards, loans and other channels are out of scope with Bảo as owner. (6) With one role in M2, any `compliance-operator` can approve another's proposal; An recommends two roles for `DISMISS` and `LIFT`. (7) A name-only match gives false positives and a false lock-out is possible until dismissed. |
+| Closes with | ADR-0012 built, the negative tests for operator authentication, tenancy, fail-closed and the event deny-list passing, and the residual windows above accepted in writing. R-02 is not closed before those tests pass. |
+| Verification | Named tests in `customer`, `payments` and `tools/smoke.sh` (ADR-0012 decisions 4 to 12), reviewed by An at the M2 exit gate. |
+| Decision | Product owner to accept ADR-0012 and the residual risk; no M2 exit before it is built. |
