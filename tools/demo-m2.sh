@@ -2,9 +2,9 @@
 # Milestone 2 of the payments goal (#309): every payment control of M2, shown end to end on a fresh stack through the real
 # edge and the payments BFF (the customer side) and the payments operator API (the bank side). One PASS or FAIL line per check.
 #
-#   1  bank caps with four-eyes (#299, #481): the channel cap and the ALL cap both apply, the stricter wins
-#   2  customer lower limits (#300, #484): a lower limit refuses a payment; a raise waits and the old limit holds
-#   3  repeat-payment warning (#303, #482, #488): warned, then confirmed or declined
+#   1  repeat-payment warning (#303, #482, #488): warned, then confirmed or declined
+#   2  bank caps with four-eyes (#299, #481): the channel cap and the ALL cap both apply, the stricter wins
+#   3  customer lower limits (#300, #484): a lower limit refuses a payment; a raise waits and the old limit holds
 #   4  call-back hold (#304, #486): held, released by an operator; held, cancelled by expiry
 #   5  screening (#305, #487): a true hit is blocked, a possible hit waits for review
 #   6  kill switch and operator block (#305, #487): maker-checker, then a payment type is refused
@@ -20,6 +20,9 @@
 # Two defects of main are detected by this script and then worked around, so the later checks can run. Each is a FAIL line:
 #   D1  payment-process has no SCREENING_URL in deploy/compose.yml, so every payment ends REJECTED PAYMENT_DECLINED
 #   D2  the realm has no `roles` client scope, so an operator token carries no realm_access and every operator call is 403
+# Two more are only reported: D3 (the operator users cannot use the bank-caps API) and D4 (an own-account transfer is screened with no
+# name and refused). D5 (the pay-limits rule set gets only the projected total, so every payment is reserved as INTERNAL_TRANSFER and the
+# SG_FAST limits and caps never see a pay-anyone payment) is reported by the checks of sections 2 and 3.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$root"
 edge="${EDGE_URL:-http://localhost:8080}"
@@ -68,10 +71,15 @@ api() { call -b "$jar" -H 'Content-Type: application/json' "$@"; }
 signin() { call -c "$jar" -o /dev/null -H 'Content-Type: application/json' -d "{\"username\":\"${1:-satish}\",\"password\":\"${2:-Satish-demo-1}\"}" "$edge/v1/sessions" >/dev/null; }
 
 # ---- the customer side -----------------------------------------------------------------------------------------------
-pay() { # key amountMinor accountNumber bankCode name [payeeId] -> paymentId
-  local payee=""; [[ -n "${6:-}" ]] && payee=",\"payeeId\":\"$6\""
-  api -H "Idempotency-Key: $1" -d "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"$from\"$payee,\"amount\":{\"currency\":\"SGD\",\"amountMinor\":$2},\
-\"creditorAccount\":{\"accountNumber\":\"$3\",\"bankCode\":\"$4\",\"name\":\"$5\"},\"reference\":\"M2 demo\"}" "$edge/v1/payments" | jq -r '.paymentId // empty'
+pay() { # key amountMinor accountNumber bankCode name [payeeId] -> paymentId (repeats with the same key when the BFF is not ready)
+  local payee="" i out; [[ -n "${6:-}" ]] && payee=",\"payeeId\":\"$6\""
+  for i in 1 2 3 4 5 6; do
+    out="$(api -H "Idempotency-Key: $1" -d "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"$from\"$payee,\"amount\":{\"currency\":\"SGD\",\"amountMinor\":$2},\
+\"creditorAccount\":{\"accountNumber\":\"$3\",\"bankCode\":\"$4\",\"name\":\"$5\"},\"reference\":\"M2 demo\"}" "$edge/v1/payments")"
+    [[ "$(jq -r '.paymentId // empty' <<<"$out" 2>/dev/null)" ]] && { jq -r .paymentId <<<"$out"; return; }
+    sleep 5
+  done
+  printf 'create payment %s: http %s %s\n' "$1" "$http" "$out" >&2
 }
 pay_dbs() { pay "$1" "$2" "${3:-0123456789}" DBSSSGSG "${4:-Lim Mei Ling}"; }
 pay_own() { pay "$1" "$2" 100-300001-5 HORUSSGSG "Rohan Nair" pye_01JD0000000000000000000001; }
@@ -94,6 +102,18 @@ stepup() { # action binding-json -> stepUpToken (the demo verifier takes the dem
   c="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"action\":\"$1\",\"method\":\"PASSKEY\",\"binding\":$2}" "$edge/v1/payments/step-ups" | jq -r .challengeId)"
   t="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$c/verify" | jq -r .stepUpToken)"
   printf '%s' "$t"
+}
+
+finish() { # paymentId -> final status; signs with Face ID when the payment waits for the customer (scam scoring may ask for it)
+  local s tok c
+  s="$(settled "$1" 60)"
+  if [[ "$(jq -r .status <<<"$s")" == PENDING_AUTH ]]; then
+    c="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$1\"}}" "$edge/v1/payments/step-ups" | jq -r .challengeId)"
+    tok="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$c/verify" | jq -r .stepUpToken)"
+    api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/$1/step-up" >/dev/null
+    s="$(waitfor "$1" 60 '.status == "COMPLETED" or .status == "REJECTED"')"
+  fi
+  printf '%s' "$s"
 }
 
 # ---- the bank side ---------------------------------------------------------------------------------------------------
@@ -189,7 +209,29 @@ op "$maker" GET /api/v1/bank-limit-caps '' >/dev/null
 bad "operator user op-maker can use the bank-caps API (D3)" "GET /api/v1/bank-limit-caps answers $http with the operator token (needs svc:payments.read); the demo proposes and approves caps with two service tokens with different subjects instead"
 
 # ---------------------------------------------------------------------------------------------------------------------
-step "1. Bank caps by channel, four-eyes (#299, #481, D-108): the stricter cap wins"
+step "1. Repeat-payment warning (#303, #482, #488)"
+# A saved own-bank payee: the repeats run to the end (the customer signs when scoring asks for it).
+id1="$(pay_own "m2-$run-dup1" 4321)"; s="$(finish "$id1")"
+expect "the first S\$43.21 to Rohan is sent" "$(brief "$s")" COMPLETED "$id1"
+id2="$(pay_own "m2-$run-dup2" 4321)"; s="$(waitfor "$id2" 40 '.duplicate != null')"
+expect "the same payment again is warned, not sent" "$(jq -r '"\(.status) earlier=\(.duplicate.earlier.amount.amountMinor) \(.duplicate.earlier.payeeNameMasked)"' <<<"$s")" "PENDING earlier=4321 Rohan N***" "$id2 shows only the customer's own earlier payment, masked"
+api -H "Idempotency-Key: m2-$run-ans1" -d '{"confirmed":true}' "$edge/v1/payments/$id2/duplicate-answer" >/dev/null
+expect "answering 'send again' is delivered" "$http" 202
+s="$(finish "$id2")"; expect "confirmed: the repeat is sent" "$(brief "$s")" COMPLETED "$id2"
+id3="$(pay_own "m2-$run-dup3" 4321)"; s="$(waitfor "$id3" 40 '.duplicate != null')"
+api -H "Idempotency-Key: m2-$run-ans2" -d '{"confirmed":false}' "$edge/v1/payments/$id3/duplicate-answer" >/dev/null
+expect "answering 'don't send' is delivered" "$http" 202
+s="$(settled "$id3" 60)"; expect "declined: the repeat ends, nothing sent" "$(brief "$s")" "REJECTED DUPLICATE_DECLINED" "$id3"
+api -H "Idempotency-Key: m2-$run-ans3" -d '{"confirmed":true}' "$edge/v1/payments/$id3/duplicate-answer" >/dev/null
+expect "an answer to a payment that is no longer waiting is refused" "$http $(jq -r .code <<<"$body")" "409 PAYMENT_NOT_WAITING"
+signin rohan "${DEMO_USER2_PASSWORD:-Rohan-demo-1}"
+api "$edge/v1/payments/$id2" >/dev/null
+expect "another customer cannot read the repeat" "$http" 404 "same as an unknown id"
+signin
+
+# ---------------------------------------------------------------------------------------------------------------------
+tokens
+step "2. Bank caps by channel, four-eyes (#299, #481, D-108): the stricter cap wins"
 propose() { # channel daily perPayment -> changeId
   local ch=""; [[ "$1" != ALL ]] && ch=",\"channel\":\"$1\""
   op "$capmaker" POST /api/v1/bank-limit-changes "{\"limitType\":\"SG_FAST\"$ch,\"dailyLimit\":$(money "$2"),\"perPaymentLimit\":$(money "$3"),\"reason\":\"M2 demo $1\"}" | jq -r '.changeId // empty'
@@ -209,52 +251,43 @@ for c in "$c_all" "$c_web" "$c_mob"; do [[ "$(decide "$c")" == 200 ]] || bad "ap
 op "$capchecker" GET /api/v1/bank-limit-caps '' >/dev/null
 say "      caps in force: $(jq -c '[.data[] | {channel, daily: .dailyLimit.amountMinor, perPayment: .perPaymentLimit.amountMinor}]' <<<"$body")"
 expect "three caps in force after the second person approved" "$(jq -r '.data | length' <<<"$body")" 3
-# Satish signs in at the edge as the customer-bff client, which is the WEB channel. The WEB cap per payment is S$200.00, ALL is
-# S$500.00 and MOBILE S$100.00: S$250.00 is over the stricter WEB cap, S$150.00 is under it although it is over the MOBILE cap.
+# Satish signs in at the edge as the customer-bff client, which is the WEB channel. WEB per payment S$200.00, ALL S$500.00, MOBILE
+# S$100.00: S$250.00 is over the stricter WEB cap; S$150.00 is under it although it is over the MOBILE cap.
+resv() { docker exec "$(dc ps -q postgres)" psql -U postgres -d payments -tAc "select limit_type from payments.pay_limit_reservation where payment_id='$1'" 2>/dev/null; }
 id="$(pay_dbs "m2-$run-cap1" 25000)"; s="$(settled "$id" 40)"
-expect "S\$250.00 on the web is refused: WEB S\$200.00 is stricter than ALL S\$500.00" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "$id $(jq -c '.limit | {daily, remaining}' <<<"$s")"
-id="$(pay_dbs "m2-$run-cap2" 15000)"; s="$(settled "$id" 40)"
-expect "S\$150.00 on the web passes the caps (the MOBILE cap does not apply to the web)" "$(accepted "$s")" ACCEPTED "$id $(jq -c '{status, hold: (.hold != null)}' <<<"$s")"
+if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST" "$id"
+else bad "S\$250.00 to another bank on the web is refused by the WEB cap on SG_FAST (D5)" "$id $(accepted "$s"); the daily limit was reserved under limit type $(resv "$id"), not SG_FAST, so no SG_FAST cap or customer limit sees it"; fi
+# D5 leaves the SG_FAST caps without effect on a pay-anyone payment. The same caps on the type the rule set returns today show the
+# channel logic itself.
+for ch in ALL:50000 WEB:20000 MOBILE:10000; do
+  cid="$(op "$capmaker" POST /api/v1/bank-limit-changes "{\"limitType\":\"INTERNAL_TRANSFER\",\"channel\":\"${ch%%:*}\",\"dailyLimit\":$(money 100000),\"perPaymentLimit\":$(money "${ch##*:}"),\"reason\":\"M2 demo\"}" | jq -r '.changeId // empty')"
+  [[ "$(decide "$cid")" == 200 ]] || bad "approve the INTERNAL_TRANSFER ${ch%%:*} cap" "http $http $body"
+done
+id="$(pay_dbs "m2-$run-cap2" 25100)"; s="$(settled "$id" 40)"
+expect "same payment with the caps on INTERNAL_TRANSFER: WEB S\$200.00 beats ALL S\$500.00" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "$id $(jq -r .reasonMessage <<<"$s")"
+id="$(pay_dbs "m2-$run-cap3" 15000)"; s="$(settled "$id" 40)"
+expect "S\$150.00 passes: the MOBILE S\$100.00 cap does not apply to the web" "$(accepted "$s")" ACCEPTED "$id $(jq -c '{status, hold: (.hold != null)}' <<<"$s")"
 
 # ---------------------------------------------------------------------------------------------------------------------
-step "2. Customer lower limits (#300, #484, D-104)"
+step "3. Customer lower limits (#300, #484, D-104)"
 api "$edge/v1/payments/limits" >/dev/null
 say "      limits before: $(jq -c '[.limits[] | select(.limitType=="SG_FAST") | {limit: .limit.amountMinor, bankMaximum: .bankMaximum.amountMinor}]' <<<"$body")"
 api -H "Idempotency-Key: m2-$run-low" -d "{\"limit\":$(money 3000)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
 expect "lowering my own FAST limit to S\$30.00 applies at once" "$http $(jq -r .limit.amountMinor <<<"$body")" "200 3000"
-id="$(pay_dbs "m2-$run-low1" 4100)"; s="$(settled "$id" 40)"
-expect "S\$41.00 is refused by my own S\$30.00 limit" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "$id $(jq -c '.limit | {daily, usedToday, remaining}' <<<"$s")"
+id="$(pay_dbs "m2-$run-low1" 4102)"; s="$(settled "$id" 40)"
+if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$41.00 to another bank is refused by my own S\$30.00 limit" "$id $(jq -c '.limit | {daily, usedToday, remaining}' <<<"$s")"
+else bad "S\$41.00 to another bank is refused by my own S\$30.00 limit (D5)" "$id $(accepted "$s"); reserved under limit type $(resv "$id"), so the SG_FAST limit does not see it"; fi
 api -H "Idempotency-Key: m2-$run-over" -d "{\"limit\":$(money 99999999)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
 expect "a limit above the bank maximum is refused" "$http $(jq -r .code <<<"$body")" "422 LIMIT_ABOVE_BANK_MAXIMUM" "no step-up asked, nothing changed"
 tok="$(stepup CUSTOMER_LIMIT_RAISE '{"limitType":"SG_FAST","currency":"SGD","amountMinor":"8000"}')"
 api -H "Idempotency-Key: m2-$run-raise" -d "{\"limit\":$(money 8000),\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
 expect "a raise to S\$80.00 is accepted but waits" "$http $(jq -r '[.limit.amountMinor, .pendingLimit.amountMinor] | @csv' <<<"$body")" '200 3000,8000' "pendingEffectiveAt $(jq -r .pendingEffectiveAt <<<"$body")"
 [[ "$(jq -r .pendingEffectiveAt <<<"$body")" > "$(date -u +%Y-%m-%dT%H:%M)" ]] && ok "the raise starts later than now (24 h wait)" "$(jq -r .pendingEffectiveAt <<<"$body")" || bad "the raise starts later than now" "$body"
-id="$(pay_dbs "m2-$run-low2" 5000)"; s="$(settled "$id" 40)"
-expect "S\$50.00 is still refused while the raise waits (old limit holds)" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "$id"
+id="$(pay_dbs "m2-$run-low2" 5003)"; s="$(settled "$id" 40)"
+if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$50.00 is still refused while the raise waits (old limit holds)" "$id"
+else bad "S\$50.00 is still refused while the raise waits (D5)" "$id $(accepted "$s"); reserved under limit type $(resv "$id")"; fi
 api -H "Idempotency-Key: m2-$run-cancel" -d '{}' "$edge/v1/payments/limits/SG_FAST:cancel-raise" >/dev/null
 expect "cancelling the raise keeps the lower limit, no step-up" "$http $(jq -r '[.limit.amountMinor, (.pendingLimit // "none")] | @csv' <<<"$body")" '200 3000,"none"'
-
-# ---------------------------------------------------------------------------------------------------------------------
-step "3. Repeat-payment warning (#303, #482, #488)"
-# A saved own-bank payee needs no step-up, so the repeats run to the end.
-id1="$(pay_own "m2-$run-dup1" 4321)"; s="$(settled "$id1" 60)"
-expect "the first S\$43.21 to Rohan is sent" "$(brief "$s")" COMPLETED "$id1"
-id2="$(pay_own "m2-$run-dup2" 4321)"; s="$(waitfor "$id2" 40 '.duplicate != null')"
-expect "the same payment again is warned, not sent" "$(jq -r '"\(.status) earlier=\(.duplicate.earlier.amount.amountMinor) \(.duplicate.earlier.payeeNameMasked)"' <<<"$s")" "PENDING earlier=4321 Rohan N***" "$id2 shows only the customer's own earlier payment, masked"
-api -H "Idempotency-Key: m2-$run-ans1" -d '{"confirmed":true}' "$edge/v1/payments/$id2/duplicate-answer" >/dev/null
-expect "answering 'send again' is delivered" "$http" 202
-s="$(settled "$id2" 60)"; expect "confirmed: the repeat is sent" "$(brief "$s")" COMPLETED "$id2"
-id3="$(pay_own "m2-$run-dup3" 4321)"; s="$(waitfor "$id3" 40 '.duplicate != null')"
-api -H "Idempotency-Key: m2-$run-ans2" -d '{"confirmed":false}' "$edge/v1/payments/$id3/duplicate-answer" >/dev/null
-expect "answering 'don't send' is delivered" "$http" 202
-s="$(settled "$id3" 60)"; expect "declined: the repeat ends, nothing sent" "$(brief "$s")" "REJECTED DUPLICATE_DECLINED" "$id3"
-api -H "Idempotency-Key: m2-$run-ans3" -d '{"confirmed":true}' "$edge/v1/payments/$id3/duplicate-answer" >/dev/null
-expect "an answer to a payment that is no longer waiting is refused" "$http $(jq -r .code <<<"$body")" "409 PAYMENT_NOT_WAITING"
-signin rohan "${DEMO_USER2_PASSWORD:-Rohan-demo-1}"
-api "$edge/v1/payments/$id2" >/dev/null
-expect "another customer cannot read the repeat" "$http" 404 "same as an unknown id"
-signin
 
 # ---------------------------------------------------------------------------------------------------------------------
 tokens
@@ -302,17 +335,17 @@ ks="$(jq -r '.changeId // empty' <<<"$body")"; expect "op-maker proposes switchi
 et="$(etag "$maker" "/api/v1/kill-switch-changes/$ks")"
 op "$maker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null
 expect "the maker cannot approve their own change" "$http $(jq -r .code <<<"$body")" "422 FOUR_EYES_REQUIRED"
-id="$(pay_dbs "m2-$run-ks0" 1500)"; s="$(settled "$id" 40)"
+id="$(pay_dbs "m2-$run-ks0" 1501)"; s="$(settled "$id" 40)"
 expect "nothing changes before the second person approves" "$(accepted "$s")" ACCEPTED "$id"
 op "$checker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null
 expect "op-checker approves" "$http $(jq -r .status <<<"$body")" "200 APPROVED"
-id="$(pay_dbs "m2-$run-ks1" 1500)"; s="$(settled "$id" 40)"
+id="$(pay_dbs "m2-$run-ks1" 1502)"; s="$(settled "$id" 40)"
 expect "a payment of the switched-off type is refused" "$(brief "$s")" "REJECTED PAYMENT_TYPE_SUSPENDED" "$id $(jq -r .reasonMessage <<<"$s")"
 op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST_ACCOUNT","killSwitch":false,"reason":"M2 demo: back on"}' >/dev/null
 ks2="$(jq -r '.changeId // empty' <<<"$body")"; et="$(etag "$checker" "/api/v1/kill-switch-changes/$ks2")"
 op "$checker" POST "/api/v1/kill-switch-changes/$ks2:approve" '' -H "If-Match: $et" >/dev/null
 expect "switching it back on needs the second person too" "$http $(jq -r .status <<<"$body")" "200 APPROVED"
-id="$(pay_dbs "m2-$run-ks2" 1500)"; s="$(settled "$id" 40)"
+id="$(pay_dbs "m2-$run-ks2" 1503)"; s="$(settled "$id" 40)"
 expect "the type works again" "$(accepted "$s")" ACCEPTED "$id"
 # Operator block of one customer.
 op "$maker" POST /api/v1/payment-blocks '{"partyId":"C-1001","reason":"M2 demo: customer block","lapseAfterSeconds":3600}' >/dev/null
@@ -322,7 +355,7 @@ op "$maker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/d
 expect "the maker cannot approve their own block" "$http" 422 "$(jq -r .code <<<"$body")"
 op "$checker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/dev/null
 expect "op-checker approves the block" "$http" 200 "$(jq -r .status <<<"$body")"
-id="$(pay_dbs "m2-$run-blk1" 1500)"; s="$(settled "$id" 40)"
+id="$(pay_dbs "m2-$run-blk1" 1504)"; s="$(settled "$id" 40)"
 expect "a blocked customer's payment is refused" "$(brief "$s")" "REJECTED PAYMENT_BLOCKED" "$id"
 et="$(etag "$checker" "/api/v1/payment-blocks/$blk")"
 op "$checker" POST "/api/v1/payment-blocks/$blk:lift" '{"reason":"M2 demo: lifted"}' -H "If-Match: $et" >/dev/null
@@ -336,7 +369,7 @@ step "7. New-device cooling-off (#302, #483, D-104)"
 say "      switching the flag on from the profile: tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env"
 tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env
 dc up -d --wait payment-process >/dev/null 2>&1
-signin
+sleep 15; signin
 id="$(pay_dbs "m2-$run-cool1" 5000)"; s="$(settled "$id" 40)"
 expect "a payment to a new payee in the cooling-off is refused" "$(brief "$s")" "REJECTED COOLING_OFF_ACTIVE" "$id $(jq -r .reasonMessage <<<"$s")"
 hrs="$(python3 -c 'import sys,datetime as d
