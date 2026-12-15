@@ -96,7 +96,7 @@ public final class PaymentProcessSteps {
                 out.put("exemptDebtorAccountId", text(in, "debtorAccountId"));
                 out.put("exemptCreditorAccountId", text(in, "creditorAccountId"));
                 out.put("exemptCustomerId", text(in, "customerId"));
-                org.slf4j.LoggerFactory.getLogger(PaymentProcessSteps.class).info(
+                org.slf4j.LoggerFactory.getLogger(PaymentProcessSteps.class).debug(
                         "screening exempt EXEMPT_OWN_ACCOUNT payment={} customer={} debtorAccount={} creditorAccount={}",
                         text(in, "paymentId"), text(in, "customerId"), text(in, "debtorAccountId"), text(in, "creditorAccountId"));
             }

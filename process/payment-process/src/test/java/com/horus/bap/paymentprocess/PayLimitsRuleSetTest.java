@@ -26,9 +26,12 @@ class PayLimitsRuleSetTest {
     @Test
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
         assertThat(rules.ruleIds()).containsExactly(
+                "LIM-UNKNOWN-TYPE",
+                "LIM-UNKNOWN-CHANNEL",
                 "LIM-OWN-TRANSFER",
                 "LIM-P2P-MINOR",
                 "LIM-P2P-BASIC",
+                "LIM-P2P-UNKNOWN-SEGMENT",
                 "LIM-P2P-PRESTIGE-PWA",
                 "LIM-P2P-RETAIL-PWA",
                 "LIM-P2P-API",
@@ -195,10 +198,37 @@ class PayLimitsRuleSetTest {
         }
     }
 
-    /** #309: the customer record gave no segment; the limit falls to the retail row, never to a higher one. */
+    /**
+     * #309 (security review M3): the customer record gave no segment, or one the limits do not know. The payment gets the lowest tier of
+     * its type, never retail. For PayNow that is MINOR (S$200 a day, S$100 each), tighter than BASIC_ONLY (S$500, S$200).
+     */
     @Test
-    void anEmptySegmentFallsToTheRetailRow(RuleSetUnderTest rules) {
-        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
+    void anEmptyOrUnknownSegmentGetsTheLowestTier(RuleSetUnderTest rules) {
+        for (String segment : new String[] {"", "VIP_GOLD"}) {
+            DecisionResult p2p = rules.evaluate(inputs("SG_P2P", "PWA", segment, 5_000));
+            assertThat(p2p.matchedRuleIds()).containsExactly("LIM-P2P-UNKNOWN-SEGMENT");
+            assertThat(p2p.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 20_000));
+            assertThat(p2p.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 10_000));
+        }
+        // FAST has no tier below the retail row, so the retail row is already the lowest.
         assertThat(rules.evaluate(inputs("SG_FAST", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-FAST-RETAIL");
+        // A known segment is untouched.
+        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", "NON_RESIDENT", 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
+    }
+
+    /** Security review: a payment type or channel outside the declared set is declined with its own reason, not given the default limit. */
+    @Test
+    void aPaymentTypeOrChannelOutsideTheDeclaredSetIsDeclined(RuleSetUnderTest rules) {
+        DecisionResult type = rules.evaluate(inputs("CRYPTO_TRANSFER", "PWA", "RETAIL", 5_000));
+        assertThat(type.matchedRuleIds()).containsExactly("LIM-UNKNOWN-TYPE");
+        assertThat(type.output("outcome", String.class)).isEqualTo("DECLINE");
+        assertThat(type.output("reasonCode", String.class)).isEqualTo("PAYMENT_TYPE_NOT_SUPPORTED");
+
+        DecisionResult channel = rules.evaluate(inputs("SG_P2P", "ATM", "RETAIL", 5_000));
+        assertThat(channel.matchedRuleIds()).containsExactly("LIM-UNKNOWN-CHANNEL");
+        assertThat(channel.output("outcome", String.class)).isEqualTo("DECLINE");
+        assertThat(channel.output("reasonCode", String.class)).isEqualTo("CHANNEL_NOT_SUPPORTED");
+        // BRANCH is declared and still reaches a limit row.
+        assertThat(rules.evaluate(inputs("SG_P2P", "BRANCH", "RETAIL", 5_000)).output("outcome", String.class)).isEqualTo("ALLOW");
     }
 }

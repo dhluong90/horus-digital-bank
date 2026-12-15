@@ -33,6 +33,6 @@ class ScreeningExemptionConfig {
     @Bean
     ScreeningExemptionUseCase screeningExemptionUseCase(OrderV2Store orders, ScreeningExemptionStore store, ScreeningExemptionEvents events,
                                                         Transactions tx, Clock clock, ScreeningExemptionProperties p) {
-        return new ScreeningExemptionService(orders, store, events, tx, clock, p.paymentTypes());
+        return new ScreeningExemptionService(orders, store, events, tx, clock, p.paymentTypes(), p.ruleId(), p.ownAccountProducts());
     }
 }

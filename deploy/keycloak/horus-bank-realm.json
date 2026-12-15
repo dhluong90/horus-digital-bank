@@ -272,6 +272,27 @@
       ]
     },
     {
+      "name": "svc:payments.screening-exempt",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.duplicate-check",
       "protocol": "openid-connect",
       "description": "Service token scope (#303). Reads whether an order repeats an earlier payment of the same customer. Held by payment-process-svc only, never by a BFF client.",
@@ -944,6 +965,7 @@
         "svc:payments.read",
         "svc:payments.write",
         "svc:payments.duplicate-check",
+        "svc:payments.screening-exempt",
         "svc:ledger.read",
         "svc:ledger.write",
         "svc:customer.read",

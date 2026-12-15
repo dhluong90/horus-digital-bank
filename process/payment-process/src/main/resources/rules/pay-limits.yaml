@@ -7,7 +7,7 @@ hitPolicy: first
 inputs:
   - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
   - { name: channel, type: string, description: "PWA, API or BRANCH" }
-  - { name: segment, type: string, description: "RETAIL, MINOR, PRESTIGE, STAFF or BASIC_ONLY" }
+  - { name: segment, type: string, description: "RETAIL, MINOR, PRESTIGE, STAFF, BASIC_ONLY or NON_RESIDENT; an empty or unknown segment gets the lowest tier of the payment type" }
   - { name: projectedDailyTotal, type: money, description: "Live orders of the day for the party and type, this payment included" }
 
 outputs:
@@ -19,6 +19,24 @@ outputs:
   - { name: reasonMessage, type: string }
 
 rules:
+  - id: LIM-UNKNOWN-TYPE
+    when: { paymentType: "is not null and paymentType not in ['OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
+    then:
+      outcome: "'DECLINE'"
+      dailyLimit: "0 SGD"
+      perTxnLimit: "0 SGD"
+      limitType: "'UNSUPPORTED'"
+      reasonCode: "'PAYMENT_TYPE_NOT_SUPPORTED'"
+      reasonMessage: "'This payment type has no limit and cannot be sent.'"
+  - id: LIM-UNKNOWN-CHANNEL
+    when: { channel: "is not null and channel not in ['PWA', 'API', 'BRANCH']" }
+    then:
+      outcome: "'DECLINE'"
+      dailyLimit: "0 SGD"
+      perTxnLimit: "0 SGD"
+      limitType: "'UNSUPPORTED'"
+      reasonCode: "'CHANNEL_NOT_SUPPORTED'"
+      reasonMessage: "'This channel has no limit and cannot send payments.'"
   - id: LIM-OWN-TRANSFER
     when: { paymentType: "== 'OWN_TRANSFER'" }
     then:
@@ -46,6 +64,15 @@ rules:
       limitType: "'SG_P2P'"
       reasonCode: "'OK'"
       reasonMessage: "'Within basic PayNow limit.'"
+  - id: LIM-P2P-UNKNOWN-SEGMENT
+    when: { paymentType: "== 'SG_P2P'", segment: "not in ['RETAIL', 'MINOR', 'PRESTIGE', 'STAFF', 'BASIC_ONLY', 'NON_RESIDENT']" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "200 SGD"
+      perTxnLimit: "100 SGD"
+      limitType: "'SG_P2P'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within minor PayNow limit; the customer segment is not known, so the lowest tier applies.'"
   - id: LIM-P2P-PRESTIGE-PWA
     when: { paymentType: "== 'SG_P2P'", channel: "== 'PWA'", segment: "== 'PRESTIGE'" }
     then:

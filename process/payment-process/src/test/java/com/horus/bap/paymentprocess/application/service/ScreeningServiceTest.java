@@ -47,11 +47,11 @@ class ScreeningServiceTest {
     private String paymentType = "OWN_TRANSFER";
     private final List<String> audited = new ArrayList<>();
     private boolean auditDown;
-    private final ScreeningExemptionGateway audit = (tenant, key, payment, customer, debtor, creditor, rule, products) -> {
+    private final ScreeningExemptionGateway audit = (tenant, key, payment, customer, debtor, creditor) -> {
         if (auditDown) {
             throw new IllegalStateException("payments down");
         }
-        audited.add(key + "|" + payment + "|" + customer + "|" + debtor + "|" + creditor + "|" + rule + "|" + products);
+        audited.add(key + "|" + payment + "|" + customer + "|" + debtor + "|" + creditor);
     };
 
     private ScreeningService.Answer screen(String creditorAccountId, String name) {
@@ -62,8 +62,7 @@ class ScreeningServiceTest {
     @Test
     void theExemptionIsRecordedBeforeItIsGivenWithBothAccountsTheCustomerAndTheProductList() {
         assertThat(screen(SAVINGS, "").status()).isEqualTo("EXEMPT_OWN_ACCOUNT");
-        assertThat(audited).containsExactly("screening-exempt:pmt_1|pmt_1|C-1001|" + EVERYDAY + "|" + SAVINGS
-                + "|SCR-OWN-ACCOUNT-EXEMPT|[EVERYDAY, SAVINGS]");
+        assertThat(audited).containsExactly("screening-exempt:pmt_1|pmt_1|C-1001|" + EVERYDAY + "|" + SAVINGS);
     }
 
     @Test
