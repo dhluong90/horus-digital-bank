@@ -10,7 +10,7 @@
 
 The review of #495 found that nothing in the platform ever sets a customer's `restricted` flag or `status = SUSPENDED` (`services/customer/src/main/resources/db/migration/V2__customer_parties.sql`; the only writers are seed data). Screening exists only per payment (`POST /screening/v1/screen`, `libs/adapter-sdk/api/screening-adapter.yaml`): it takes a payment counterparty name and has no link to a customer record. A customer who was clean at onboarding and appears on a sanctions or watch list next week is therefore never stopped.
 
-This matters more since D-110. An own-account transfer skips name screening because "the customer was screened at onboarding and is under ongoing monitoring". The second half of that sentence is false today. `ScreeningService.isPlainOwnTransfer` (`process/payment-process/.../ScreeningService.java:84-97`) exempts only an `ACTIVE`, unrestricted customer, so the exemption is safe exactly when something sets those flags. This design supplies it. It is a hard gate for the M2 exit.
+This matters more since D-110. An own-account transfer skips name screening because "the customer was screened at onboarding and is under ongoing monitoring". The second half of that sentence is false today. `ScreeningService.isPlainOwnTransfer` (`process/payment-process/.../ScreeningService.java:85-98`) exempts only an `ACTIVE`, unrestricted customer, so the exemption is safe exactly when something sets those flags. This design supplies it. It is a hard gate for the M2 exit.
 
 Facts about the code today that shape the design:
 
