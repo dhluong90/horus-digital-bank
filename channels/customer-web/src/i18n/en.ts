@@ -381,7 +381,9 @@ export const en = {
   'limits.type.BILL_PAYMENT': 'Bills',
   'limits.type.other': 'Daily limit',
   'limits.usedToday': 'used today',
-  'limits.pending': 'Goes up to {amount} on {at}',
+  'limits.pendingTo': 'Goes up to',
+  'limits.pendingOn': 'on',
+  'limits.over': 'Choose {amount} or less.',
   'limits.off': 'Limits are not available yet.',
   'limits.loadError': 'We could not load your limits. Nothing was changed.',
   'limits.edit.title': '{name} limit',
@@ -408,8 +410,8 @@ export const en = {
   'limits.refused.back': 'Open Limits',
   'profile.limits.sub': 'See and change what you can send.',
   'cool.title': 'We could not send this yet',
-  'cool.body': 'Nothing was sent. Payments to this payee open again on {at}.',
-  'cool.bodyNoTime': 'Nothing was sent. Payments to this payee open again soon.',
+  'cool.body': 'Nothing was sent. Payments open again on {at}.',
+  'cool.bodyNoTime': 'Nothing was sent. Payments open again soon.',
 } as const;
 
 export type MessageKey = keyof typeof en;

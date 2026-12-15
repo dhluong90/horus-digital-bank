@@ -347,3 +347,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .limfacts dt{color:var(--c-ink-3)}
 .limfacts dd{font-weight:700;color:var(--c-accent-deep);font-variant-numeric:tabular-nums}
 .signcard{margin:16px 0 0}
+.limfacts{margin-top:16px}
+.mlamount .limfacts{margin-top:auto}
+.mlamount .hint.error{margin-bottom:12px}
+.amount{font-variant-numeric:proportional-nums;font-kerning:normal}

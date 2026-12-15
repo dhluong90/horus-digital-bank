@@ -60,7 +60,7 @@ test('lower a limit at once; a number above the bank maximum is refused with the
   for (let i = 0; i < 3; i++) await page.locator('.keypad').getByRole('button', { name: 'Back' }).click();
   await type(page, '9999');
   await page.getByRole('button', { name: 'Save limit' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'That is more than the bank allows. Nothing was changed. Choose a lower limit.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Choose S$5,000.00 or less.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save limit' })).toBeDisabled();
   expect((await limitsOf(page))[0]?.limit.amountMinor).toBe(200000);
   await snap(page, '07-lim-edit-over');
@@ -101,7 +101,8 @@ test('raise a limit: step-up, then the waiting period; keep the lower limit with
   await snap(page, '09-lim-waiting');
 
   await page.getByRole('button', { name: 'See my limits' }).click();
-  await expect(page.getByRole('button', { name: /PayNow/ })).toContainText(/Goes up to S\$3,000\.00 on \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m/);
+  await expect(page.locator('body')).not.toContainText(/\$\s*\$/);
+  await expect(page.getByRole('button', { name: /PayNow/ })).toContainText(/Goes up to S\$3,000\.00.* on \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m/);
   await snap(page, '10-lim-list-waiting');
 
   // Keeping the lower limit needs no Face ID or code.
@@ -152,7 +153,7 @@ test('while a new device cools off, the refusal says nothing was sent and when p
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$50.00' }).click();
   await expect(page.getByRole('heading', { name: 'We could not send this yet' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/^Nothing was sent\. Payments to this payee open again on \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m\.$/)).toBeVisible();
+  await expect(page.getByText(/^Nothing was sent\. Payments open again on \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m\.$/)).toBeVisible();
   // Done only: no smaller amount, no reason, no limit.
   await expect(page.getByRole('button')).toHaveCount(1);
   await snap(page, '12b-pay-err-newdevice');

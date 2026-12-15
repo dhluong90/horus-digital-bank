@@ -33,6 +33,16 @@ const nameOf = (l: CustomerLimit) => t(TYPE_LABELS[l.limitType] ?? 'limits.type.
 /** The figure that governs today: the limit the customer set, else the bank's own maximum. Both are the server's. */
 const shownLimit = (l: CustomerLimit): Money | undefined => l.limit ?? l.bankMaximum;
 
+/** The waiting raise as one line: the amount goes through MoneyInline so the symbol is set once. */
+function Pending({ limit }: { limit: CustomerLimit }) {
+  if (!limit.pendingLimit || !limit.pendingEffectiveAt) return null;
+  return (
+    <>
+      {t('limits.pendingTo')} <MoneyInline money={limit.pendingLimit} /> {t('limits.pendingOn')} {formatInstant(limit.pendingEffectiveAt)}
+    </>
+  );
+}
+
 function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
   const shown = shownLimit(limit);
   const used = limit.used ?? { currency: limit.currency, amountMinor: 0 };
@@ -52,7 +62,7 @@ function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
       </span>
       {limit.pendingLimit && limit.pendingEffectiveAt ? (
         <span className="sub wait">
-          <Icon name="clock" /> {t('limits.pending', { amount: formatMoney(limit.pendingLimit), at: formatInstant(limit.pendingEffectiveAt) })}
+          <Icon name="clock" /> <span><Pending limit={limit} /></span>
         </span>
       ) : null}
     </button>
@@ -195,7 +205,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
             if (e instanceof ApiError && e.code === 'LIMIT_ABOVE_BANK_MAXIMUM') {
               saveKey.current = null;
               setOverText(text);
-              return setError(wording ?? noticeFor(e).body);
+              return setError(limit.bankMaximum ? t('limits.over', { amount: formatMoney(limit.bankMaximum) }) : (wording ?? noticeFor(e).body));
             }
             if (e instanceof ApiError && e.code?.startsWith('LIMIT_') && wording) return setView({ name: 'notice', body: wording });
             setError(wording ?? noticeFor(e).body);
@@ -247,7 +257,9 @@ export function Limits({ onExit }: { onExit: () => void }) {
           {limit.pendingLimit && limit.pendingEffectiveAt ? (
             <p className="hint mlwait">
               <Icon name="clock" />
-              {t('limits.pending', { amount: formatMoney(limit.pendingLimit), at: formatInstant(limit.pendingEffectiveAt) })}
+              <span>
+                <Pending limit={limit} />
+              </span>
             </p>
           ) : null}
         </div>

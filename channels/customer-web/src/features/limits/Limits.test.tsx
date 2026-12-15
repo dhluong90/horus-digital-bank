@@ -40,7 +40,9 @@ describe('Limits screens', () => {
     const row = await screen.findByRole('button', { name: /PayNow/ });
     expect(row).toHaveTextContent('S$2,000.00');
     expect(row).toHaveTextContent('S$250.00 used today');
-    expect(row).toHaveTextContent('Goes up to S$3,000.00 on 16 Dec, 8:42 pm');
+    expect(row).toHaveTextContent(/Goes up to S\$3,000\.00.* on 16 Dec, 8:42 pm/);
+    // No doubled currency symbol anywhere on the screen.
+    expect(document.body.textContent).not.toMatch(/\$\s*\$/);
   });
 
   it('a lower limit is saved without a step-up and starts now', async () => {
@@ -67,7 +69,8 @@ describe('Limits screens', () => {
     await userEvent.click(await screen.findByRole('button', { name: /PayNow/ }));
     for (const d of '9999') await key(d);
     await userEvent.click(screen.getByRole('button', { name: 'Save limit' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('That is more than the bank allows. Nothing was changed. Choose a lower limit.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose S$5,000.00 or less.');
+    expect(document.body.textContent).not.toMatch(/\$\s*\$/);
     expect(screen.getByRole('button', { name: 'Save limit' })).toBeDisabled();
     await key('0');
     expect(screen.getByRole('button', { name: 'Save limit' })).toBeEnabled();
