@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.7.0
+  version: 0.8.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -39,6 +39,8 @@ channels:
         $ref: '#/components/messages/MoneyLockChanged'
       CallBackHoldChanged:
         $ref: '#/components/messages/CallBackHoldChanged'
+      OrderScreeningExempted:
+        $ref: '#/components/messages/OrderScreeningExempted'
       CustomerLimitChanged:
         $ref: '#/components/messages/CustomerLimitChanged'
       OrderValidated:
@@ -209,6 +211,13 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeCallBackHoldChanged'
+    OrderScreeningExempted:
+      name: payments.order.screening-exempted.v1
+      title: An own-account payment skipped name screening
+      summary: Published once per payment when payment-process exempts an own-account move from counterparty name screening (D-110); the same transaction writes the append-only audit row. Carries the customer, both accounts, the rule and the product allow-list in force
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderScreeningExempted'
     CustomerLimitChanged:
       name: payments.customer-limit.changed.v1
       title: A customer changed their own daily limit
@@ -1441,6 +1450,76 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/CallBackHoldEvent'
+    OrderScreeningExemptedEvent:
+      type: object
+      required:
+      - paymentId
+      - screening
+      - customerId
+      - debtorAccountId
+      - creditorAccountId
+      - ruleId
+      - ownAccountProducts
+      properties:
+        paymentId:
+          type: string
+        screening:
+          type: string
+          const: EXEMPT_OWN_ACCOUNT
+        customerId:
+          type: string
+        debtorAccountId:
+          type: string
+        creditorAccountId:
+          type: string
+        paymentType:
+          type: string
+        ruleId:
+          type: string
+        ownAccountProducts:
+          type: array
+          items:
+            type: string
+    EnvelopeOrderScreeningExempted:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.screening-exempted.v1
+        subject:
+          type: string
+          description: The paymentId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/OrderScreeningExemptedEvent'
     CustomerLimitEvent:
       type: object
       description: >-

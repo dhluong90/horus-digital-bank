@@ -43,10 +43,28 @@ test('a held payment says when we will call, gives no reason, and offers Done on
   await expect(page.getByRole('heading', { name: 'We will call you before sending this' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/^We will call you by (tomorrow )?\d{1,2}:\d{2} [ap]m\.$/)).toBeVisible();
   await expect(page.getByText(/scam|fraud|risk|suspicious/i)).toHaveCount(0);
+  await expect(page.getByText('+65 •••• 0001')).toBeVisible();
+  await expect(page.getByText('Harbour Bank', { exact: true })).toBeVisible();
   await expect(page.getByRole('button')).toHaveCount(1);
   await snap(page, '25-p-hold');
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+
+  // Screen 26: Home shows one banner, with the time and no reason.
+  const banner = page.getByRole('button', { name: 'See the held payment' });
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('A payment is on hold');
+  await expect(banner).toContainText(/We will call you by (tomorrow )?\d{1,2}:\d{2} [ap]m\./);
+  await expect(banner).toBeInViewport();
+  await snap(page, '26-home-hold');
+
+  // Screen 27: Activity lists it with the cancel time and the amount in minus.
+  await banner.click();
+  const row = page.getByRole('listitem').filter({ hasText: 'On hold' });
+  await expect(row).toContainText(/If we cannot reach you by \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m, we will cancel it/);
+  await expect(row).toContainText('−S$50.00');
+  await expect(page.getByText(/scam|fraud|risk|suspicious/i)).toHaveCount(0);
+  await snap(page, '27-activity-hold');
 });
 
 test('a cancelled hold says nothing was sent and offers Pay again', async ({ page }) => {

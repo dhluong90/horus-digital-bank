@@ -7,6 +7,7 @@ import com.horus.bap.customer.application.port.out.EventPublisher;
 import com.horus.bap.customer.application.port.out.NotificationPort;
 import com.horus.bap.customer.domain.model.AccountRelationship;
 import com.horus.bap.customer.domain.model.Alert;
+import com.horus.bap.customer.domain.model.Contact;
 import com.horus.bap.customer.domain.model.Party;
 import com.horus.bap.customer.domain.model.Payee;
 import java.util.LinkedHashMap;
@@ -20,9 +21,11 @@ public class CustomerService implements PartyQuery, AlertUseCase {
     private final NotificationPort notify;
     private final EventPublisher events;
     private final Supplier<String> alertIds;
+    private final ContactSettings contact;
 
     public CustomerService(CustomerStore store, NotificationPort notify, EventPublisher events,
-                           Supplier<String> alertIds) {
+                           Supplier<String> alertIds, ContactSettings contact) {
+        this.contact = contact;
         this.store = store;
         this.notify = notify;
         this.events = events;
@@ -33,6 +36,15 @@ public class CustomerService implements PartyQuery, AlertUseCase {
     public Party factsOf(String tenantId, String partyId) {
         return store.party(tenantId, partyId)
                 .orElseThrow(() -> new NotFound("PARTY_NOT_FOUND", "Party " + partyId + " not found"));
+    }
+
+    @Override
+    public Contact contactOf(String tenantId, String partyId) {
+        Party party = factsOf(tenantId, partyId);
+        if (party.mobile() == null || party.mobile().isBlank()) {
+            throw new NotFound("CONTACT_NOT_FOUND", "No mobile number on file for party " + partyId);
+        }
+        return new Contact(partyId, PhoneMask.mask(party.mobile(), contact.visiblePrefix(), contact.visibleSuffix()), contact.bankName());
     }
 
     @Override

@@ -174,7 +174,8 @@ class PaymentFlowTest {
         // The hub settles it; nothing is posted in the ledger by this process and the hub is called once.
         assertThat(downstream.calls).containsExactly(
                 "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "validateOrder", "reserveLimit", "authorise", "submitToHub", "sendAlert");
+                "validateOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts", "accountRelationship",
+                "reserveLimit", "authorise", "submitToHub", "sendAlert");
         mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
     }
 
@@ -190,7 +191,7 @@ class PaymentFlowTest {
         assertThat(done.at("/limitDecision/ruleId").asString()).isEqualTo("LIM-INT-DAILY");
         assertThat(downstream.calls).containsExactly(
                 "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "validateOrder", "rejectOrder", "sendAlert");
+                "validateOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts", "accountRelationship", "rejectOrder", "sendAlert");
         // The S$3,500 order is the day's only one: S$0 used, the whole S$3,000 left, reset at the next Singapore midnight.
         assertThat(done.at("/limit/daily/currency").asString()).isEqualTo("SGD");
         assertThat(done.at("/limit/daily/amountMinor").asLong()).isEqualTo(300_000);
@@ -214,7 +215,8 @@ class PaymentFlowTest {
         assertThat(done.get("reasonCode").asString()).isEqualTo("INSUFFICIENT_FUNDS");
         assertThat(downstream.calls).containsExactly(
                 "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "validateOrder", "reserveLimit", "authorise", "releaseLimit", "rejectOrder", "sendAlert");
+                "validateOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts", "accountRelationship",
+                "reserveLimit", "authorise", "releaseLimit", "rejectOrder", "sendAlert");
     }
 
     @Test
@@ -238,7 +240,8 @@ class PaymentFlowTest {
         assertThat(done.get("reasonCode").asString()).isEqualTo("AC04");
         assertThat(downstream.calls).containsExactly(
                 "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "validateOrder", "reserveLimit", "authorise", "submitToHub", "releaseLimit", "sendAlert");
+                "validateOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts", "accountRelationship",
+                "reserveLimit", "authorise", "submitToHub", "releaseLimit", "sendAlert");
     }
 
     @Test
@@ -260,7 +263,8 @@ class PaymentFlowTest {
         assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.calls).containsExactly(
                 "partyFacts", "createOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts",
-                "validateOrder", "reserveLimit", "authorise", "submitToHub", "hubQuery", "sendAlert");
+                "validateOrder", "partyFacts", "accountFacts", "accountRelationship", "accountFacts", "accountRelationship",
+                "reserveLimit", "authorise", "submitToHub", "hubQuery", "sendAlert");
     }
 
     @Test

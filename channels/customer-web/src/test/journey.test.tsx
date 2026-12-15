@@ -83,12 +83,12 @@ describe('sign in (#10)', () => {
     expect(await screen.findByLabelText('Username')).toBeInTheDocument();
   });
 
-  it('other tabs show a calm holding state, not a broken page', async () => {
+  it('Activity with nothing on hold says so calmly, not a broken page', async () => {
     const user = userEvent.setup();
     renderApp();
     await signIn(user);
     await user.click(await screen.findByRole('button', { name: 'Activity' }));
-    expect(screen.getByText('Coming in the next release')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing on hold.')).toBeInTheDocument();
   });
 });
 

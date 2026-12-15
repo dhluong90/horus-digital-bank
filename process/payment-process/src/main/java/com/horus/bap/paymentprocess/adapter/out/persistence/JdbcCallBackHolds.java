@@ -4,6 +4,7 @@ import com.horus.bap.paymentprocess.application.port.out.CallBackHoldGateway.Hol
 import com.horus.bap.paymentprocess.application.port.out.CallBackHolds;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -35,5 +36,20 @@ public class JdbcCallBackHolds implements CallBackHolds {
                 .query((rs, n) -> new Hold(rs.getString("status"), rs.getTimestamp("call_back_by").toInstant(),
                         rs.getTimestamp("hold_expires_at").toInstant()))
                 .optional();
+    }
+
+    @Override
+    public List<HeldPayment> findHeld(String tenantId, String customerId, int limit) {
+        return jdbc.sql("""
+                SELECT h.payment_id, h.status, h.call_back_by, h.hold_expires_at
+                FROM prc_callback_hold h
+                JOIN prc_payment_case c ON c.tenant_id = h.tenant_id AND c.payment_id = h.payment_id
+                WHERE h.tenant_id = :t AND c.customer_id = :c AND c.status = 'PENDING' AND h.status = 'HELD'
+                ORDER BY c.created_at DESC, h.payment_id DESC
+                LIMIT :n""")
+                .param("t", tenantId).param("c", customerId).param("n", limit)
+                .query((rs, n) -> new HeldPayment(rs.getString("payment_id"), new Hold(rs.getString("status"),
+                        rs.getTimestamp("call_back_by").toInstant(), rs.getTimestamp("hold_expires_at").toInstant())))
+                .list();
     }
 }

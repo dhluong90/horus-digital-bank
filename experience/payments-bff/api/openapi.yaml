@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.8.0
+  version: 0.9.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -1305,6 +1305,56 @@ paths:
           $ref: '#/components/responses/Problem429'
       x-horus-error-codes:
       - RATE_LIMITED
+  /v1/payments/held:
+    get:
+      operationId: listHeldPayments
+      tags:
+      - payments
+      summary: List the customer's payments held for a call-back
+      description: >-
+        The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the
+        Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the
+        customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no
+        banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of
+        `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal
+        or reason, and none is to be shown.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The held payments; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentList'
+              examples:
+                one:
+                  value:
+                    data:
+                    - paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+                      status: PENDING
+                      type: OWN_TRANSFER
+                      toAccountId: 100-200002-9
+                      amount:
+                        currency: SGD
+                        amountMinor: 100000
+                      createdAt: '2026-12-15T12:42:00Z'
+                      hold:
+                        callBackBy: '2026-12-15T23:42:00Z'
+                        holdExpiresAt: '2026-12-16T12:42:00Z'
+                      title: A payment is on hold
+                      notice: If we cannot reach you by {holdExpiresAt}, we will cancel it
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
   /v1/payments/{paymentId}:
     get:
       operationId: getPayment
@@ -2010,6 +2060,71 @@ components:
           example: '2026-12-13T00:42:00Z'
         hold:
           $ref: '#/components/schemas/CallBackHold'
+    HeldPaymentList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HeldPayment'
+    HeldPayment:
+      type: object
+      description: One of the customer's payments held for a call-back (#304, D-105). The payee is not named here; open the payment to see it.
+      required:
+      - paymentId
+      - status
+      - type
+      - amount
+      - createdAt
+      - hold
+      - title
+      - notice
+      properties:
+        paymentId:
+          type: string
+        status:
+          type: string
+          description: Always `PENDING` today. A new value may appear; clients must tolerate unknown values (D-107).
+          x-extensible-enum:
+          - PENDING
+        type:
+          type: string
+          description: The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107).
+        toAccountId:
+          type: string
+          description: The receiving account when it is at this bank.
+        amount:
+          $ref: '#/components/schemas/Money'
+        createdAt:
+          type: string
+          format: date-time
+        hold:
+          $ref: '#/components/schemas/CallBackHold'
+        title:
+          type: string
+          description: The banner words (screen 26).
+          example: A payment is on hold
+        notice:
+          type: string
+          description: The row words (screen 27). Replace `{holdExpiresAt}` with the date and time of `hold.holdExpiresAt` in the bank's time zone.
+          example: If we cannot reach you by {holdExpiresAt}, we will cancel it
+    CallBackContact:
+      type: object
+      description: >-
+        Who calls and on which number (screen 25). The number is masked by the customer service and the full number never reaches the app.
+        Absent when the number cannot be read; the hold screen then shows only the time.
+      required:
+      - phoneMasked
+      - bankName
+      properties:
+        phoneMasked:
+          type: string
+          example: +65 •••• 0001
+        bankName:
+          type: string
+          example: Harbour Bank
     CallBackHold:
       type: object
       description: >-
@@ -2029,6 +2144,8 @@ components:
           type: string
           format: date-time
           example: '2026-12-15T12:42:00Z'
+        contact:
+          $ref: '#/components/schemas/CallBackContact'
     Authentication:
       type: object
       description: >-

@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
-import { useAnswerDuplicate } from '../../api/duplicateApi';
-import { ApiError } from '../../api/client';
+import { answerIsSettled, useAnswerDuplicate } from '../../api/duplicateApi';
 import type { EarlierPayment } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
@@ -38,7 +37,7 @@ function PaymentRow({ name, amount, when }: { name: string; amount: Money; when:
 /**
  * "This looks like a payment you just made" (screens 20 and 21). Shows only the masked payee, the amount and the time of each
  * payment. The safe action comes first. The customer answers once; the payment's own status says what happens next.
- * `onAnswered` is called when the server took the answer, or says the payment is no longer waiting.
+ * `onAnswered` is called when the server took the answer, or says the payment is no longer waiting (409 or 404).
  */
 export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPayment; amount: Money; name: string; onAnswered: () => void }) {
   const { paymentId, earlier, amount } = props;
@@ -56,7 +55,7 @@ export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPay
       {
         onSuccess: props.onAnswered,
         // Already answered or timed out: the payment's status is the truth, so follow it.
-        onError: (e) => (e instanceof ApiError && e.problem.status === 409 ? props.onAnswered() : setFailed(true)),
+        onError: (e) => (answerIsSettled(e) ? props.onAnswered() : setFailed(true)),
       },
     );
   };

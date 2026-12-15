@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -228,6 +229,36 @@ class CustomerApiTest {
         // X-Customer-Id without svc:on-behalf is ignored, so it cannot name a customer either.
         mvc.perform(get("/api/v1/parties/C-1001/account-relationships").with(reader("bank-a")).header("X-Customer-Id", "C-1001"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CUSTOMER_MISSING"));
+    }
+
+    @Test
+    void theContactShowsTheMaskedMobileAndTheBankNameAndNeverTheFullNumber() throws Exception {
+        jdbc.sql("UPDATE cus_party SET mobile = '+6591234567' WHERE tenant_id = 'bank-a' AND party_id = 'C-1001'").update();
+        mvc.perform(get("/api/v1/parties/C-1001/contact").with(bffFor("bank-a", "C-1001")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.partyId").value("C-1001"))
+                .andExpect(jsonPath("$.mobileMasked").value("+65 •••• 4567"))
+                .andExpect(jsonPath("$.bankName").value("Harbour Bank"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("91234567"))));
+    }
+
+    @Test
+    void theContactOfAnotherPartyIsRefusedAndSoIsACallerActingForNoCustomer() throws Exception {
+        jdbc.sql("UPDATE cus_party SET mobile = '+6598887777' WHERE tenant_id = 'bank-a' AND party_id = 'C-1003'").update();
+        mvc.perform(get("/api/v1/parties/C-1003/contact").with(bffFor("bank-a", "C-1001")))
+                .andExpect(status().isForbidden()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("CUSTOMER_MISMATCH")).andExpect(jsonPath("$.mobileMasked").doesNotExist());
+        mvc.perform(get("/api/v1/parties/C-1001/contact").with(reader("bank-a")))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CUSTOMER_MISSING"));
+    }
+
+    @Test
+    void aPartyWithNoNumberOnFileAnswers404AndAnotherTenantsPartyIsNotSeen() throws Exception {
+        mvc.perform(get("/api/v1/parties/C-1001/contact").with(bffFor("bank-a", "C-1001")))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("CONTACT_NOT_FOUND"));
+        jdbc.sql("UPDATE cus_party SET mobile = '+6591234567' WHERE party_id = 'C-1001'").update();
+        mvc.perform(get("/api/v1/parties/C-1001/contact").with(bffFor("bank-c", "C-1001")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PARTY_NOT_FOUND"));
     }
 
     @Test

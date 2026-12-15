@@ -137,6 +137,10 @@ payment-process:
     call-closes: ${SCAM_CALL_CLOSES:21:00}
     call-zone: ${SCAM_CALL_ZONE:Asia/Singapore}
     fraud-url: ${SCAM_FRAUD_URL:http://localhost:9093}
+  screening:
+    # D-110: a move between two of the payer's own plain accounts is not name-screened. Only these product codes qualify, because
+    # account data cannot yet tell a trust, nominee, custodial, escrow or power-of-attorney account apart. Empty turns it off.
+    own-account-products: ${SCREENING_OWN_ACCOUNT_PRODUCTS:EVERYDAY,SAVINGS}
   new-device:
     # New-device cooling-off (#302, D-103, D-104). Mirrors the bank profile: enabled is features.coolingOff, cooling-off-hours is
     # newDevice.coolingOffHours (never below 12, the SRF floor) and max-total-minor is newDevice.maxTotalSgd in minor units (20000 = SGD 200.00).

@@ -1,0 +1,25 @@
+name: held_payments
+description: The customer's own payments held for a call-back, newest first, with the two times and nothing about why
+request:
+  method: GET
+  url: /process/v1/payments/held
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    data:
+      - paymentId: pmt_01JD00000000000000000000C8
+        paymentType: INTERNAL_TRANSFER
+        creditorAccountId: 100-200002-9
+        instructedAmount:
+          currency: SGD
+          amountMinor: 100000
+        createdAt: "2026-12-15T12:42:00Z"
+        hold:
+          callBackBy: "2026-12-15T23:42:00Z"
+          holdExpiresAt: "2026-12-16T12:42:00Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

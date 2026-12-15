@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: customer
-  version: 0.2.0
+  version: 0.3.0
   description: 'System domain service: customer parties, KYC/eligibility facts, account relationships, payees and alerts.'
 tags:
 - name: parties
@@ -44,6 +44,49 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PARTY_NOT_FOUND
+  /api/v1/parties/{partyId}/contact:
+    get:
+      operationId: getPartyContact
+      tags:
+      - parties
+      summary: Read how the bank calls a party
+      description: >-
+        The party's mobile number, masked here (keeps the start and the last digits, for example `+65 •••• 4567`), and the bank's display
+        name, for the call-back hold screen (#304). The full number is never returned. The caller must act for this party (`X-Customer-Id`
+        with `svc:on-behalf`, or a token `customer_id`): no customer context is `403 CUSTOMER_MISSING`, another party is
+        `403 CUSTOMER_MISMATCH`. A party with no number on file is `404 CONTACT_NOT_FOUND`.
+      security:
+      - oidc:
+        - svc:customer.read
+      parameters:
+      - name: partyId
+        in: path
+        required: true
+        description: Customer party id.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The masked contact.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+              example:
+                partyId: C-1001
+                mobileMasked: +65 •••• 4567
+                bankName: Harbour Bank
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - CUSTOMER_MISSING
+      - CUSTOMER_MISMATCH
+      - CONTACT_NOT_FOUND
   /api/v1/parties/{partyId}/account-relationships:
     get:
       operationId: listAccountRelationships
@@ -779,6 +822,22 @@ components:
           $ref: '#/components/schemas/MandateType'
         canDebit:
           type: boolean
+    Contact:
+      type: object
+      description: How the bank reaches a party. The number is masked; the full number never leaves the customer service.
+      required:
+      - partyId
+      - mobileMasked
+      - bankName
+      properties:
+        partyId:
+          type: string
+        mobileMasked:
+          type: string
+          example: +65 •••• 4567
+        bankName:
+          type: string
+          example: Harbour Bank
     AccountRelationshipList:
       type: object
       required:

@@ -1,6 +1,7 @@
 package com.horus.bap.paymentsbff.application.service;
 
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
+import com.horus.bap.paymentsbff.application.port.out.CustomerContacts;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
@@ -12,10 +13,12 @@ public class PaymentsService implements PaymentsUseCase {
 
     private final PaymentProcess process;
     private final StepUpRateLimiter stepUpLimit;
+    private final CustomerContacts contacts;
 
-    public PaymentsService(PaymentProcess process, StepUpRateLimiter stepUpLimit) {
+    public PaymentsService(PaymentProcess process, StepUpRateLimiter stepUpLimit, CustomerContacts contacts) {
         this.process = process;
         this.stepUpLimit = stepUpLimit;
+        this.contacts = contacts;
     }
 
     @Override
@@ -25,7 +28,16 @@ public class PaymentsService implements PaymentsUseCase {
 
     @Override
     public Optional<PaymentStatus> status(String tenantId, String customerId, String paymentId) {
-        return process.find(tenantId, customerId, paymentId);
+        Optional<PaymentStatus> found = process.find(tenantId, customerId, paymentId);
+        // Who calls and on which number only matters while the payment is held (screen 25). The number is the customer's own, read for the
+        // token's customer; if the customer service cannot answer, the hold still shows its time and the screen has no number line.
+        return found.map(s -> s.status() == PaymentStatus.State.PENDING && s.hold() != null
+                ? s.withHoldContact(contacts.find(tenantId, customerId).orElse(null)) : s);
+    }
+
+    @Override
+    public java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> held(String tenantId, String customerId) {
+        return process.listHeld(tenantId, customerId);
     }
 
     @Override
