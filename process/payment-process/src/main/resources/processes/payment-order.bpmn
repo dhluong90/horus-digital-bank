@@ -221,6 +221,7 @@
     <bpmn:serviceTask id="screen-party" name="Screen the creditor" horus:handler="case.screen" horus:resultVariable="screening">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
         <horus:input name="debtorAccountId" value="${instance.debtorAccountId}"/>
         <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
         <horus:input name="bankCode" value="${instance.bankCode}"/>
@@ -264,6 +265,7 @@
       <bpmn:extensionElements>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
         <horus:input name="channel" value="${instance.channel}"/>
+        <horus:input name="segment" value="${instance.eligibility.facts.segment}"/>
         <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>

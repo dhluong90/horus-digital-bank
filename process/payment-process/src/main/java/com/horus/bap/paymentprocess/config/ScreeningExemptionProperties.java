@@ -11,8 +11,10 @@ import org.springframework.validation.annotation.Validated;
  * any other product is screened as normal.
  *
  * @param ownAccountProducts product codes of both accounts that may be exempt; empty turns the exemption off
+ * @param paymentTypes       payment types whose credit goes only to the creditor account, so they may be exempt; any other type is screened
  */
 @Validated
 @ConfigurationProperties("payment-process.screening")
-public record ScreeningExemptionProperties(@DefaultValue({"EVERYDAY", "SAVINGS"}) Set<String> ownAccountProducts) {
+public record ScreeningExemptionProperties(@DefaultValue({"EVERYDAY", "SAVINGS"}) Set<String> ownAccountProducts,
+                                          @DefaultValue({"OWN_TRANSFER", "INTERNAL_TRANSFER"}) Set<String> paymentTypes) {
 }

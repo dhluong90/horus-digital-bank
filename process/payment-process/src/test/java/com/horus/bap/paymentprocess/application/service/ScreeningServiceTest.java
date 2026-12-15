@@ -8,6 +8,8 @@ import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway.Acc
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningDecision;
+import com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -42,10 +44,52 @@ class ScreeningServiceTest {
     }
 
     private String bankCode = "";
+    private String paymentType = "OWN_TRANSFER";
+    private final List<String> audited = new ArrayList<>();
+    private boolean auditDown;
+    private final ScreeningExemptionGateway audit = (tenant, key, payment, customer, debtor, creditor, rule, products) -> {
+        if (auditDown) {
+            throw new IllegalStateException("payments down");
+        }
+        audited.add(key + "|" + payment + "|" + customer + "|" + debtor + "|" + creditor + "|" + rule + "|" + products);
+    };
 
     private ScreeningService.Answer screen(String creditorAccountId, String name) {
-        return new ScreeningService(port, owner, customers(), Set.of("EVERYDAY", "SAVINGS"))
-                .screen("bank-a", "pmt_1", EVERYDAY, creditorAccountId, bankCode, "C-1001", name, Money.ofMinor("SGD", 100));
+        return new ScreeningService(port, owner, customers(), audit, Set.of("EVERYDAY", "SAVINGS"), Set.of("OWN_TRANSFER", "INTERNAL_TRANSFER"))
+                .screen("bank-a", "pmt_1", paymentType, EVERYDAY, creditorAccountId, bankCode, "C-1001", name, Money.ofMinor("SGD", 100));
+    }
+
+    @Test
+    void theExemptionIsRecordedBeforeItIsGivenWithBothAccountsTheCustomerAndTheProductList() {
+        assertThat(screen(SAVINGS, "").status()).isEqualTo("EXEMPT_OWN_ACCOUNT");
+        assertThat(audited).containsExactly("screening-exempt:pmt_1|pmt_1|C-1001|" + EVERYDAY + "|" + SAVINGS
+                + "|SCR-OWN-ACCOUNT-EXEMPT|[EVERYDAY, SAVINGS]");
+    }
+
+    @Test
+    void whenTheAuditCannotBeWrittenTheCreditorIsScreenedInsteadOfExempted() {
+        auditDown = true;
+        assertThat(screen(SAVINGS, "Satish Kumar").status()).isEqualTo("CLEAR");
+        assertThat(screened).hasValue(1);
+        assertThat(audited).isEmpty();
+    }
+
+    @Test
+    void aPayAnyonePaymentTypeIsNeverExemptEvenWhenTheCreditorAccountIsHisOwn() {
+        // The money of a PayNow or FAST payment goes to the payee, not to creditorAccountId
+        for (String type : List.of("SG_P2P", "SG_FAST", "SG_FAST_ACCOUNT", "BILL_PAYMENT", "")) {
+            screened.set(0);
+            paymentType = type;
+            assertThat(screen(SAVINGS, "Lim Mei Ling").status()).isEqualTo("CLEAR");
+            assertThat(screened).hasValue(1);
+        }
+        assertThat(audited).isEmpty();
+    }
+
+    @Test
+    void anInternalTransferBetweenHisOwnAccountsIsExempt() {
+        paymentType = "INTERNAL_TRANSFER";
+        assertThat(screen(SAVINGS, "").status()).isEqualTo("EXEMPT_OWN_ACCOUNT");
     }
 
     @Test

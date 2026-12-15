@@ -206,6 +206,21 @@ class OtherBankPaymentFlowTest {
         assertThat(downstream.calls).doesNotContain("submitToHub");
     }
 
+    /** #309 (security review): the limit step passes the segment from the customer record, so a segment row can match. */
+    @Test
+    void theCustomersSegmentFromTheCustomerRecordSelectsTheLimitRow() throws Exception {
+        // Given Satish is PRESTIGE on the customer record, then RETAIL
+        String prestige = paymentId(start("k-seg-prestige", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(prestige).at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAST-PRESTIGE");
+        downstream.segment = "RETAIL";
+        String retail = paymentId(start("k-seg-retail", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(retail).at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAST-RETAIL");
+        // And a customer record with no segment falls to the retail row, never to a higher one
+        downstream.segment = "";
+        String none = paymentId(start("k-seg-none", toDbs(4_100, "DBSSSGSG", "0123456789")));
+        assertThat(awaitFinished(none).at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAST-RETAIL");
+    }
+
     @Test
     void aPayAnyonePaymentIsRefusedByTheBankCapOfSgFast() throws Exception {
         // Given the bank's approved SG_FAST cap is S$100.00 a day

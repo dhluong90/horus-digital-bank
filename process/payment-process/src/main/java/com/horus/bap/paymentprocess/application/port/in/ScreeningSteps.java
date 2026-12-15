@@ -18,9 +18,10 @@ public interface ScreeningSteps {
      * Screens an outbound payment's creditor. A move between two accounts that payments and the customer record both prove
      * belong to the paying customer alone (same customer, sole holder, personal product on a configured list, both accounts active
      * and unrestricted, customer active and unrestricted) has no counterparty to screen (D-110): no call is made and the answer is
-     * {@code EXEMPT_OWN_ACCOUNT}, which rule SCR-OWN-ACCOUNT-EXEMPT lets through. Anything unproven, or a failed lookup, is screened.
+     * {@code EXEMPT_OWN_ACCOUNT}, which rule SCR-OWN-ACCOUNT-EXEMPT lets through. Only an own or internal transfer can be exempt, and only
+     * after payments has written the immutable audit record of the exemption; if that fails the payment is screened. Anything unproven, or a failed lookup, is screened.
      * The step never throws on an outage: a screening that cannot answer is {@code ERROR},
      * and the rule set rejects the order (the stage fails closed).
      */
-    Answer screen(String tenantId, String paymentId, String debtorAccountId, String creditorAccountId, String creditorBankCode, String customerId, String creditorName, Money amount);
+    Answer screen(String tenantId, String paymentId, String paymentType, String debtorAccountId, String creditorAccountId, String creditorBankCode, String customerId, String creditorName, Money amount);
 }

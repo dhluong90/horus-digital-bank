@@ -124,6 +124,24 @@ class ScreeningFlowTest {
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.screened).isEmpty();
         assertThat(downstream.calls).contains("reserveLimit");
+        // And payments holds the record of the exemption: the customer, both accounts, the rule and the product list (D-110)
+        assertThat(downstream.exemptionAudits.get(id)).containsExactly("C-1001", FakeDownstreams.EVERYDAY, FakeDownstreams.SAVINGS,
+                "SCR-OWN-ACCOUNT-EXEMPT", "EVERYDAY,SAVINGS");
+    }
+
+    @Test
+    void anOwnAccountTransferIsScreenedWhenPaymentsCannotRecordTheExemption() throws Exception {
+        // Given payments cannot write the audit record
+        downstream.exemptionAuditDown = true;
+        String body = "{\"paymentType\":\"INTERNAL_TRANSFER\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"creditorAccountId\":\""
+                + FakeDownstreams.SAVINGS + "\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":100}}";
+        MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-scr-own-down")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+        // Then the payment is screened, not exempted, and no record exists
+        awaitFinished(id);
+        assertThat(downstream.screened).hasSize(1);
+        assertThat(downstream.exemptionAudits).doesNotContainKey(id);
     }
 
     @Test

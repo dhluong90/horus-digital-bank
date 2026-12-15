@@ -126,6 +126,12 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway screeningExemptionGateway(DownstreamProperties props,
+                                                                                                         ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentprocess.adapter.out.http.RestScreeningExemptionGateway(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
     CustomerGateway customerGateway(DownstreamProperties props, ServiceTokenProvider tokens) {
         return new RestCustomerGateway(RestClient.builder(), props, tokens);
     }
@@ -324,8 +330,10 @@ class PaymentProcessConfig {
 
     @Bean
     com.horus.bap.paymentprocess.application.port.in.ScreeningSteps screeningSteps(ScreeningPort screening, AccountFactsGateway accountFacts, CustomerGateway customers,
+                                                                                com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway exemptionAudit,
                                                                                 ScreeningExemptionProperties exemption, Clock clock) {
-        return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening, accountFacts, customers, exemption.ownAccountProducts());
+        return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening, accountFacts, customers, exemptionAudit, exemption.ownAccountProducts(),
+                exemption.paymentTypes());
     }
 
     @Bean

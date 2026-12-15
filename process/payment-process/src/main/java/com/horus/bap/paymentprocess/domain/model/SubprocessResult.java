@@ -32,7 +32,8 @@ public record SubprocessResult(String outcome, String reasonCode, List<StageDeci
     }
 
     public static SubprocessResult skipped() {
-        return new SubprocessResult(OUTCOME_SKIPPED, REASON_STAGE_DISABLED, List.of(), Map.of());
+        // No customer fact was read, so the segment is empty: the limit step then matches no segment row and falls to the retail one (#309).
+        return new SubprocessResult(OUTCOME_SKIPPED, REASON_STAGE_DISABLED, List.of(), Map.of("segment", ""));
     }
 
     public Map<String, Object> toMap() {

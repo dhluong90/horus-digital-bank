@@ -84,14 +84,14 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
         return new Local("case.screen", call -> {
             Map<String, Object> in = call.inputs();
-            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
+            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
                     text(in, "creditorName"), Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("screeningStatus", a.status());
             // The reference names the compliance review case; with none given, the payment id does.
             out.put("reviewCaseId", a.screeningRef().isEmpty() ? text(in, "paymentId") : a.screeningRef());
             if ("EXEMPT_OWN_ACCOUNT".equals(a.status())) {
-                // The audit of the exemption (D-110): kept on the instance with both accounts and the customer, and logged.
+                // Working copy only (D-110): the immutable audit record is the one payments wrote before this answer was given.
                 out.put("exemptionReason", "EXEMPT_OWN_ACCOUNT");
                 out.put("exemptDebtorAccountId", text(in, "debtorAccountId"));
                 out.put("exemptCreditorAccountId", text(in, "creditorAccountId"));
