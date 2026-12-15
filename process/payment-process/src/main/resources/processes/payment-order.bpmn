@@ -223,7 +223,6 @@
         <horus:input name="paymentId" value="${instance.paymentId}"/>
         <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
-        <horus:input name="paymentType" value="${instance.paymentType}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
       </bpmn:extensionElements>

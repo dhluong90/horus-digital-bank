@@ -84,16 +84,6 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
         return new Local("case.screen", call -> {
             Map<String, Object> in = call.inputs();
-            // A transfer between the customer's own accounts (the BFF sends it as INTERNAL_TRANSFER with no creditor) has no third
-            // party to screen; the screening service refuses a call without a counterparty name, which declined every own transfer.
-            // A payment that names a creditor, or any other type, is always screened.
-            String type = text(in, "paymentType");
-            if (text(in, "creditorName") == null && ("INTERNAL_TRANSFER".equals(type) || "OWN_TRANSFER".equals(type))) {
-                Map<String, Object> own = new LinkedHashMap<>();
-                own.put("screeningStatus", "CLEAR");
-                own.put("reviewCaseId", text(in, "paymentId"));
-                return HandlerResult.completed(own);
-            }
             var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
                     Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
             Map<String, Object> out = new LinkedHashMap<>();
