@@ -1,0 +1,29 @@
+name: status_duplicate_waiting
+description: A payment that repeats the customer's own earlier one stays PENDING and shows only that earlier payment, payee masked
+request:
+  method: GET
+  url: /process/v1/payments/pmt_01JD00000000000000000000C7
+response:
+  status: 200
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C7
+    status: PENDING
+    paymentType: INTERNAL_TRANSFER
+    debtorAccountId: 100-200001-1
+    creditorAccountId: 100-200002-9
+    instructedAmount:
+      currency: SGD
+      amountMinor: 20000
+    duplicate:
+      earlier:
+        payeeNameMasked: Ben L***
+        amount:
+          currency: SGD
+          amountMinor: 20000
+        createdAt: "2026-12-14T09:56:00Z"
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

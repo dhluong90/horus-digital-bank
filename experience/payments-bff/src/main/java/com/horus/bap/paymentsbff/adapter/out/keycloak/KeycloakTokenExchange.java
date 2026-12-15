@@ -41,6 +41,11 @@ public class KeycloakTokenExchange implements TokenExchange {
 
     @Override
     public String exchange(String customerAccessToken) {
+        return exchange(customerAccessToken, scope);
+    }
+
+    @Override
+    public String exchange(String customerAccessToken, String scope) {
         if (tokenUri == null || tokenUri.isBlank() || customerAccessToken == null || customerAccessToken.isBlank()) {
             throw new Refused("not_configured");
         }

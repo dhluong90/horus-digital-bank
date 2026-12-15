@@ -99,7 +99,7 @@ final class Dtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Status(String paymentId, String status, String type, String fromAccountId, String toAccountId, MoneyDto amount,
                   String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                  Instant completedAt, Authentication authentication, Instant opensAt, Hold hold) {
+                  Instant completedAt, Authentication authentication, Instant opensAt, Hold hold, Duplicate duplicate) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
                     s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt(),
@@ -107,12 +107,25 @@ final class Dtos {
                     // Only the one code carries it; the server computed it and the app never adds or subtracts (D-104).
                     "COOLING_OFF_ACTIVE".equals(s.reasonCode()) ? s.opensAt() : null,
                     // Only a PENDING payment is held; the two times are the server's and nothing says why (D-105).
-                    s.status() == PaymentStatus.State.PENDING && s.hold() != null ? new Hold(s.hold().callBackBy(), s.hold().holdExpiresAt()) : null);
+                    s.status() == PaymentStatus.State.PENDING && s.hold() != null ? new Hold(s.hold().callBackBy(), s.hold().holdExpiresAt()) : null,
+                    // Only a pending payment waits for the answer; the earlier payment is the customer's own and masked as the server sent it.
+                    s.status() == PaymentStatus.State.PENDING && s.duplicateOf() != null ? Duplicate.of(s.duplicateOf()) : null);
+
         }
     }
 
     /** A payment held for a call-back (#304): "We will call you by <callBackBy>"; if not reached by <holdExpiresAt> it is cancelled. */
     record Hold(Instant callBackBy, Instant holdExpiresAt) {
+    }
+
+    /** Present only while the payment waits for the answer to the repeat warning (#303, screens 20 and 21). */
+    record Duplicate(Earlier earlier) {
+        static Duplicate of(PaymentStatus.EarlierPayment e) {
+            return new Duplicate(new Earlier(e.payeeNameMasked(), MoneyDto.of(e.amount()), e.createdAt()));
+        }
+    }
+
+    record Earlier(String payeeNameMasked, MoneyDto amount, Instant createdAt) {
     }
 
     /** What a PENDING_AUTH payment asks of the customer (#301). SIGNING shows the amount and payee of this same status; the reason is never sent. */

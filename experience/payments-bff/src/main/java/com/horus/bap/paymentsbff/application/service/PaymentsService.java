@@ -37,4 +37,9 @@ public class PaymentsService implements PaymentsUseCase {
         process.sendStepUpToken(tenantId, customerId, idempotencyKey, paymentId, stepUpToken);
         stepUpLimit.record(tenantId, customerId);
     }
+
+    @Override
+    public void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed) {
+        process.answerDuplicate(tenantId, customerId, idempotencyKey, paymentId, confirmed);
+    }
 }
