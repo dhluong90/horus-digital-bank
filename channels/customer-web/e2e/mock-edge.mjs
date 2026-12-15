@@ -119,7 +119,7 @@ function finishFast(p) {
   if (p.creditor?.accountNumber === '8888888888') Object.assign(p, { status: 'REJECTED', reasonCode: 'NAME_MISMATCH', reasonMessage: 'Name does not match.' });
   else if (p.creditor?.accountNumber === '9999999999') Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'Rejected by the receiving bank.' });
   else if (p.creditor?.accountNumber === DUPLICATE_ACCOUNT && !p.duplicateAnswered) Object.assign(p, { duplicate: { earlier: { payeeNameMasked: 'Rohan N***', amount: p.amount, createdAt: new Date(Date.now() - 4 * 60_000).toISOString() } } });
-  else if (p.creditor?.accountNumber === HOLD_ACCOUNT) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString() } });
+  else if (p.creditor?.accountNumber === HOLD_ACCOUNT) Object.assign(p, { hold: { callBackBy: new Date(Date.now() + 4 * 3_600_000).toISOString(), holdExpiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(), contact: { phoneMasked: '+65 •••• 0001', bankName: 'Harbour Bank' } } });
   else if (p.creditor?.accountNumber === HOLD_CANCELLED_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'HOLD_CANCELLED', reasonMessage: 'The bank could not reach you in time.' });
   else if (p.creditor?.accountNumber === COOLING_ACCOUNT) Object.assign(p, { status: 'REJECTED', reasonCode: 'COOLING_OFF_ACTIVE', reasonMessage: 'A new device was bound recently.', opensAt: new Date(Date.now() + 12 * 3_600_000).toISOString() });
   else if (from && p.amount.amountMinor > from.balance.amountMinor) Object.assign(p, { status: 'REJECTED', reasonCode: 'INSUFFICIENT_FUNDS', reasonMessage: 'Not enough.' });
@@ -222,6 +222,11 @@ createServer(async (req, res) => {
     const p = payments.get(m[1]);
     if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
     return json(res, 200, p, p.status === 'PENDING' ? { 'Retry-After': '1' } : {});
+  }
+  // Held for a call-back (#304): newest first, with the words the BFF fixes. The payee is not named.
+  if (path === '/v1/payments/held' && req.method === 'GET') {
+    const data = [...payments.values()].filter((p) => p.status === 'PENDING' && p.hold).reverse().map((p) => ({ paymentId: p.paymentId, status: p.status, type: p.type, amount: p.amount, createdAt: p.createdAt ?? new Date().toISOString(), hold: p.hold, title: 'A payment is on hold', notice: 'If we cannot reach you by {holdExpiresAt}, we will cancel it' }));
+    return json(res, 200, { data });
   }
   if (path === '/v1/payments/fast-participants') return json(res, 200, { data: BANKS });
   const holder = path.match(/^\/v1\/payments\/own-bank-accounts\/([^/]+)\/holder-name$/);

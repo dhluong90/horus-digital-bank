@@ -14,5 +14,12 @@ export function callByLine(hold: CallBackHold): string {
  * payee or the payment. Done is the only action.
  */
 export function HoldView({ hold, onDone }: { hold: CallBackHold; onDone: () => void }) {
-  return <NoticeView title={t('hold.title')} body={callByLine(hold)} tone="wait" icon="clock" primary={{ label: t('common.done'), onClick: onDone }} />;
+  // The "from whom" cue: the masked number and the bank name, as the server sends them. Without them the time alone is shown.
+  const facts = hold.contact
+    ? [
+        { label: t('hold.willCall'), value: hold.contact.phoneMasked },
+        { label: t('hold.callFrom'), value: hold.contact.bankName },
+      ]
+    : undefined;
+  return <NoticeView title={t('hold.title')} body={callByLine(hold)} facts={facts} note={t('hold.noMoney')} tone="wait" icon="clock" primary={{ label: t('common.done'), onClick: onDone }} />;
 }

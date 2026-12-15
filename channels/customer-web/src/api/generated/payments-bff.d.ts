@@ -431,6 +431,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/held": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the customer's payments held for a call-back
+         * @description The customer's own payments that the bank holds for a call-back (#304, D-105), newest first, for the Home banner (screen 26) and the Activity row (screen 27). The customer and tenant come from the token only. The call to payment-process uses a token exchanged for the customer's (ADR-0011); if the exchange fails nothing is listed and the answer is `503 SERVICE_UNAVAILABLE`. An empty `data` means no banner. Each item has fixed words: `title` for the banner and `notice` for the row, where the app puts the date and time of `hold.holdExpiresAt` (in the bank's time zone) in place of `{holdExpiresAt}`. Nothing says why a payment is held: no score, signal or reason, and none is to be shown.
+         */
+        get: operations["listHeldPayments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{paymentId}": {
         parameters: {
             query?: never;
@@ -634,6 +654,40 @@ export interface components {
             opensAt?: string;
             hold?: components["schemas"]["CallBackHold"];
         };
+        HeldPaymentList: {
+            data: components["schemas"]["HeldPayment"][];
+        };
+        /** @description One of the customer's payments held for a call-back (#304, D-105). The payee is not named here; open the payment to see it. */
+        HeldPayment: {
+            paymentId: string;
+            /** @description Always `PENDING` today. A new value may appear; clients must tolerate unknown values (D-107). */
+            status: string;
+            /** @description The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107). */
+            type: string;
+            /** @description The receiving account when it is at this bank. */
+            toAccountId?: string;
+            amount: components["schemas"]["Money"];
+            /** Format: date-time */
+            createdAt: string;
+            hold: components["schemas"]["CallBackHold"];
+            /**
+             * @description The banner words (screen 26).
+             * @example A payment is on hold
+             */
+            title: string;
+            /**
+             * @description The row words (screen 27). Replace `{holdExpiresAt}` with the date and time of `hold.holdExpiresAt` in the bank's time zone.
+             * @example If we cannot reach you by {holdExpiresAt}, we will cancel it
+             */
+            notice: string;
+        };
+        /** @description Who calls and on which number (screen 25). The number is masked by the customer service and the full number never reaches the app. Absent when the number cannot be read; the hold screen then shows only the time. */
+        CallBackContact: {
+            /** @example +65 •••• 0001 */
+            phoneMasked: string;
+            /** @example Harbour Bank */
+            bankName: string;
+        };
         /** @description Present only while `status` is `PENDING` and the bank holds the payment for a call-back (#304, D-105). Show "We will call you by <callBackBy>" on the hold screen and "If we cannot reach you by <holdExpiresAt>, we will cancel it" in Activity, in the bank's time zone, and add nothing. The app is never told why and must not guess: no score, signal or reason is sent and none is to be shown. The hold also appears in the pushed update. */
         CallBackHold: {
             /**
@@ -646,6 +700,7 @@ export interface components {
              * @example 2026-12-15T12:42:00Z
              */
             holdExpiresAt: string;
+            contact?: components["schemas"]["CallBackContact"];
         };
         /** @description Present only while `status` is `PENDING_AUTH` (#301). The server decides what the customer is asked for; the app never decides and never learns why. Show one line for every case: "Confirm it's you to continue." */
         Authentication: {
@@ -1952,6 +2007,32 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             429: components["responses"]["Problem429"];
+        };
+    };
+    listHeldPayments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The held payments; empty when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldPaymentList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPayment: {
