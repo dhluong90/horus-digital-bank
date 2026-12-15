@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.6.0
+  version: 0.7.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -1455,6 +1455,72 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+  /v1/payments/{paymentId}/duplicate-answer:
+    post:
+      operationId: answerDuplicateWarning
+      tags:
+      - payments
+      summary: Answer the repeat-payment warning (screens 20 and 21)
+      description: 'A payment that repeats the customer''s own earlier one stays `PENDING` and `getPayment` shows `duplicate` with that earlier payment.
+        The customer answers once: `confirmed: true` ("Send again") sends the payment on; `confirmed: false` ("Don''t send") ends it `REJECTED` with
+        `DUPLICATE_DECLINED` (screen 22). With no answer in time it ends `REJECTED` with `DUPLICATE_NOT_CONFIRMED`. `202` means the answer was delivered, not
+        that the payment is sent: follow the payment with `getPayment` or the stream. The customer and the tenant come from the token, never from the body;
+        the call is made to `payment-process` with a token exchanged for the customer''s (ADR-0011). Another customer''s payment answers `404 PAYMENT_NOT_FOUND`,
+        the same as an unknown one. A payment that is not waiting (already answered, ended, never flagged, or the time to answer passed) answers
+        `409 PAYMENT_NOT_WAITING`. A replay with the same `Idempotency-Key` and answer returns the stored result.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DuplicateAnswerRequest'
+            examples:
+              satishDoesNotSendAgain:
+                summary: Satish chooses not to send the repeat payment
+                value:
+                  confirmed: false
+      responses:
+        '202':
+          description: The answer reached the payment.
+          headers:
+            Location:
+              description: URL of the payment status resource, `GET /v1/payments/{paymentId}`
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentAccepted'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_NOT_WAITING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
   /v1/payments/step-ups:
     post:
       operationId: createStepUp
@@ -1863,6 +1929,36 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/PaymentState'
+    DuplicateAnswerRequest:
+      type: object
+      required:
+      - confirmed
+      properties:
+        confirmed:
+          type: boolean
+          description: true sends the payment on ("Send again"); false ends it without sending ("Don't send").
+    DuplicateWarning:
+      type: object
+      description: Present only while the payment is `PENDING` and waits for the answer to the repeat warning (#303). The customer's own earlier payment only.
+      required:
+      - earlier
+      properties:
+        earlier:
+          type: object
+          required:
+          - payeeNameMasked
+          - amount
+          - createdAt
+          properties:
+            payeeNameMasked:
+              type: string
+              description: The payee name masked as the server returns it, for example `Ben L***` (D-099). Shown as is.
+            amount:
+              $ref: '#/components/schemas/Money'
+            createdAt:
+              type: string
+              format: date-time
+              description: When the earlier payment was made. The app words the distance ("4 minutes ago") from it.
     PaymentStatus:
       type: object
       required:
@@ -1887,7 +1983,7 @@ components:
           type: string
         reasonCode:
           type: string
-          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305). Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
+          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
           example: LIMIT_EXCEEDED
         reasonMessage:
           type: string
@@ -1902,6 +1998,8 @@ components:
           format: date-time
         authentication:
           $ref: '#/components/schemas/Authentication'
+        duplicate:
+          $ref: '#/components/schemas/DuplicateWarning'
         opensAt:
           type: string
           format: date-time

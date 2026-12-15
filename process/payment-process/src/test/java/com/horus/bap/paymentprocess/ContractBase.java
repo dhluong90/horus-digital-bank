@@ -71,13 +71,15 @@ public abstract class ContractBase {
         @Primary
         com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator contractCorrelator() {
             return (tenantId, messageName, correlationKey, variables, idempotencyKey) ->
-                    WAITING.equals(correlationKey) && "payment.step-up.token".equals(messageName)
+                    (WAITING.equals(correlationKey) && "payment.step-up.token".equals(messageName)
+                            || REPEAT.equals(correlationKey) && "payment.duplicate.answer".equals(messageName))
                             ? com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator.CorrelationOutcome.DELIVERED
                             : com.horus.bap.paymentprocess.application.port.out.ProcessMessageCorrelator.CorrelationOutcome.NOT_CORRELATED;
         }
     }
 
     static final String WAITING = "pmt_01JD00000000000000000000C3";
+    static final String REPEAT = "pmt_01JD00000000000000000000C7";
     static final String SENT = "pmt_01JD00000000000000000000C4";
 
     @Autowired WebApplicationContext context;
@@ -89,14 +91,15 @@ public abstract class ContractBase {
         downstream.reset();
         // A new token (new jti) for every request: a start token is single use.
         org.springframework.test.web.servlet.request.RequestPostProcessor satish = request -> ExchangedTokens.jwt("bank-a", "C-1001").authorities(
-                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:payment.start"), new SimpleGrantedAuthority("SCOPE_svc:payment.step-up"), new SimpleGrantedAuthority("SCOPE_svc:payment.duplicate-answer"), new SimpleGrantedAuthority("SCOPE_svc:payment.read"),
                 new SimpleGrantedAuthority("SCOPE_svc:payment.creditor.read"), new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL")).postProcessRequest(request);
         RestAssuredMockMvc.mockMvc(MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
                 .defaultRequest(post("/").with(satish)).build());
 
         jdbc.sql("DELETE FROM prc_idempotency").update();
+        jdbc.sql("DELETE FROM prc_duplicate_prompt WHERE payment_id = '" + REPEAT + "'").update();
         jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('pmt_01JD00000000000000000000C1', 'pmt_01JD00000000000000000000C2', "
-                + "'" + WAITING + "', '" + SENT + "', 'pmt_01JD00000000000000000000C5', 'pmt_01JD00000000000000000000C6')").update();
+                + "'" + WAITING + "', '" + SENT + "', 'pmt_01JD00000000000000000000C5', 'pmt_01JD00000000000000000000C6', '" + REPEAT + "')").update();
         // status_completed: S$200.00 Everyday to Savings, done.
         finished("pmt_01JD00000000000000000000C1", 20000, "COMPLETED", null, null, "2026-11-26T09:00:00Z", "2026-11-26T09:00:01Z");
         // status_rejected_over_limit: S$3,500.00, stopped by the daily limit rule.
@@ -115,6 +118,13 @@ public abstract class ContractBase {
                 + "amount_minor, currency, uetr, status, created_at, completed_at) VALUES ('bank-a', 'pmt_01JD00000000000000000000C6', 'C-1001', "
                 + "'SG_P2P', ?, 'pxl_01JD00000000000000000000L1', 'qr_01JD00000000000000000000Q1', 1250, 'SGD', "
                 + "'0b2f6d0a-0000-4000-8000-000000000c06', 'COMPLETED', now(), now())").param(FakeDownstreams.EVERYDAY).update();
+        // status_duplicate_waiting, send_duplicate_answer: S$200.00 to Ben Lim again, four minutes after the first. It waits for Satish's answer.
+        jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, creditor_account_id, "
+                + "amount_minor, currency, uetr, status, created_at) VALUES ('bank-a', '" + REPEAT + "', 'C-1001', 'INTERNAL_TRANSFER', ?, ?, "
+                + "20000, 'SGD', '0b2f6d0a-0000-4000-8000-000000000c07', 'PENDING', now())").param(FakeDownstreams.EVERYDAY).param(FakeDownstreams.SAVINGS).update();
+        jdbc.sql("INSERT INTO prc_duplicate_prompt (tenant_id, payment_id, earlier_payment_id, payee_name_masked, amount_minor, currency, "
+                + "earlier_created_at, state, created_at) VALUES ('bank-a', '" + REPEAT + "', 'pmt_01JD00000000000000000000C1', 'Ben L***', 20000, "
+                + "'SGD', ?, 'WAITING', now())").param(java.sql.Timestamp.from(Instant.parse("2026-12-14T09:56:00Z"))).update();
         // The limit stood at S$3,000 with S$1,200 used before the S$3,500 payment; the day resets at the next Singapore midnight.
         jdbc.sql("UPDATE prc_payment_case SET limit_rule_set = 'pay-limits', limit_rule_version = 1, limit_outcome = 'DECLINE', "
                 + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, "

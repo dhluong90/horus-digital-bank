@@ -68,7 +68,7 @@ class BeanConfig {
     @Bean
     PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens,
                                   com.horus.bap.paymentsbff.application.port.out.TokenExchange exchange, TokenExchangeProperties exchangeProps, ChannelProperties channels) {
-        return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds(), channels.byClient());
+        return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds(), channels.byClient(), exchangeProps.duplicateAnswerScope());
     }
 
     @Bean

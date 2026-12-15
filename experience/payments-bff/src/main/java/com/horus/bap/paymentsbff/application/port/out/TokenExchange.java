@@ -9,6 +9,9 @@ public interface TokenExchange {
     /** A token for the start call, carrying the customer's id and tenant. */
     String exchange(String customerAccessToken);
 
+    /** A token for another call of the same service, asking for exactly {@code scope} (and no other). Same rules: no cache, no fallback. */
+    String exchange(String customerAccessToken, String scope);
+
     /** The identity provider refused: the subject token, the client or the policy was not accepted. Retrying will not help. */
     class Refused extends RuntimeException {
         public Refused(String errorCode) {

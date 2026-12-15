@@ -12,6 +12,7 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param audience       the service the exchanged token is for
  * @param scope          the scopes asked for: the optional start scope and {@code tenant}, which puts the customer's id and tenant in the token
+ * @param duplicateAnswerScope the scopes asked for on the answer to the repeat-payment warning (#303)
  * @param connectTimeout how long to wait to reach the identity provider
  * @param readTimeout    how long to wait for its answer
  * @param retryAfterSeconds what the app is told when the identity provider is down
@@ -20,6 +21,7 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("payments-bff.token-exchange")
 public record TokenExchangeProperties(@NotBlank @DefaultValue("payment-process") String audience,
                                       @NotBlank @DefaultValue("svc:payment.start tenant") String scope,
+                                      @NotBlank @DefaultValue("svc:payment.duplicate-answer tenant") String duplicateAnswerScope,
                                       @NotNull @DefaultValue("1s") Duration connectTimeout,
                                       @NotNull @DefaultValue("2s") Duration readTimeout,
                                       @DefaultValue("2") int retryAfterSeconds) {

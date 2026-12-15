@@ -18,6 +18,14 @@ public interface PaymentProcess {
      */
     void sendStepUpToken(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
 
+    /**
+     * Hands the customer's answer to the repeat-payment warning to the payment waiting for it (#303): true sends it on, false ends it
+     * without sending. Called with a token exchanged for the customer's (ADR-0011); the customer is never named in a header. Refusals:
+     * 404 PAYMENT_NOT_FOUND (also another customer's payment), 409 PAYMENT_NOT_WAITING (already answered, ended or never flagged),
+     * 503 SERVICE_UNAVAILABLE (the exchange failed; nothing was sent).
+     */
+    void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed);
+
     /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
     record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId) {
         public StoredCreditor(String accountNumber, String bankCode) {

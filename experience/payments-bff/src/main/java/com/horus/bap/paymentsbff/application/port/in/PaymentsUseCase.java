@@ -13,4 +13,7 @@ public interface PaymentsUseCase {
 
     /** The customer's step-up token for a payment waiting in PENDING_AUTH; the server decided that step-up is needed. */
     void sendStepUp(String tenantId, String customerId, String idempotencyKey, String paymentId, String stepUpToken);
+
+    /** The customer's answer to the repeat-payment warning of one of their own payments. */
+    void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed);
 }

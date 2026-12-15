@@ -30,6 +30,8 @@ public final class RefusalWording {
             Map.entry("PAYMENT_TYPE_SUSPENDED", "This payment type is not available right now. Nothing was sent. Try another way to pay."),
             Map.entry("DIGITAL_PAYMENTS_FROZEN", "Payments are switched off on this account. Nothing was sent. Contact us to switch them on."),
             Map.entry("PAYMENT_BLOCKED", "This payment cannot be made right now. Nothing was sent. Contact us if you need help."),
+            Map.entry("DUPLICATE_DECLINED", "You chose not to send it again. Nothing was sent and no money moved."),
+            Map.entry("DUPLICATE_NOT_CONFIRMED", "We did not hear from you, so the payment was not sent. No money moved. Start it again if you still want it."),
             Map.entry("STEP_UP_EXPIRED", "The confirmation timed out. No money moved. Start the payment again."),
             Map.entry("STEP_UP_ATTEMPTS_EXCEEDED", "Too many wrong confirmations. No money moved. Start the payment again."),
             Map.entry("CREDITOR_ACCOUNT_CLOSED", "The payment could not reach that account. No money moved. Check the details with the person you are paying."),
@@ -52,6 +54,8 @@ public final class RefusalWording {
     private static final Map<String, String> CONTRACT = Map.ofEntries(
             Map.entry("ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again."),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again."),
+            Map.entry("PAYMENT_NOT_FOUND", "There is no such payment for you."),
+            Map.entry("PAYMENT_NOT_WAITING", "This payment is not waiting for your answer. It may already be answered or ended. Open it to see where it stands."),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again."),
             Map.entry("SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly."),
             Map.entry("FEATURE_NOT_ENABLED", "Money Lock is not available for you."),
@@ -67,7 +71,7 @@ public final class RefusalWording {
     /** Every other error code the channel contract lists. The BFF raises these itself or maps them from upstream with its own text. */
     private static final Set<String> CHANNEL = Set.of(
             "ACCOUNT_NAME_UNAVAILABLE", "ACCOUNT_NOT_ACTIVE", "ACCOUNT_NOT_FOUND", "NAME_CHECK_TIMEOUT", "NAME_CHECK_UNAVAILABLE",
-            "PAYEE_EXISTS", "PAYEE_LIMIT_REACHED", "PAYEE_NOT_FOUND", "PAYMENT_METHOD_UNKNOWN", "PAYMENT_NOT_FOUND", "PAYMENT_NOT_PENDING",
+            "PAYEE_EXISTS", "PAYEE_LIMIT_REACHED", "PAYEE_NOT_FOUND", "PAYMENT_METHOD_UNKNOWN", "PAYMENT_NOT_PENDING",
             "PROXY_ALREADY_REGISTERED", "PROXY_LOOKUP_ALREADY_CONFIRMED", "PROXY_LOOKUP_NOT_FOUND", "PROXY_NOT_FOUND", "PROXY_NOT_OWNED",
             "PROXY_REGISTERED_AT_OTHER_BANK", "PROXY_REGISTRATION_NOT_FOUND", "PROXY_REGISTRATION_REFUSED", "PROXY_TYPE_NOT_SUPPORTED",
             "RATE_LIMITED", "SAME_ACCOUNT", "STEP_UP_ACTION_UNSUPPORTED", "STEP_UP_ALREADY_VERIFIED", "STEP_UP_CUSTOMER_LOCKED",

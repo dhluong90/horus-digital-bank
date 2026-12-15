@@ -33,9 +33,11 @@ public class RestPaymentProcess implements PaymentProcess {
     private final TokenExchange exchange;
     private final int exchangeRetryAfterSeconds;
     private final Map<String, String> channelByClient;
+    private final String duplicateAnswerScope;
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
-                              Map<String, String> channelByClient) {
+                              Map<String, String> channelByClient, String duplicateAnswerScope) {
+        this.duplicateAnswerScope = duplicateAnswerScope;
         this.channelByClient = Map.copyOf(channelByClient);
         this.client = client;
         this.json = json;
@@ -71,7 +73,16 @@ public class RestPaymentProcess implements PaymentProcess {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                AuthenticationDto authentication, Instant opensAt) {
+                AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate) {
+    }
+
+    /** The repeat warning of a pending case: the customer's own earlier payment only. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record DuplicateDto(EarlierDto earlier) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record EarlierDto(String payeeNameMasked, MoneyDto amount, Instant createdAt) {
     }
 
     /** What the process says the waiting customer is asked for; the reason is generic and is not passed on. */
@@ -122,8 +133,12 @@ public class RestPaymentProcess implements PaymentProcess {
      * a refusal is 502 and an identity provider that is down is 503 with Retry-After. Never a fall back to the service token.
      */
     private String exchangedToken() {
+        return exchangedToken(null);
+    }
+
+    private String exchangedToken(String scope) {
         try {
-            return exchange.exchange(customerToken());
+            return scope == null ? exchange.exchange(customerToken()) : exchange.exchange(customerToken(), scope);
         } catch (TokenExchange.Refused e) {
             throw new Refused(502, "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.");
         } catch (TokenExchange.Unavailable e) {
@@ -170,7 +185,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     c.remittanceInformation() == null ? null : c.remittanceInformation().unstructured(), c.reasonCode(), c.reasonMessage(),
                     c.limit() == null ? null : c.limit().toDomain(), c.createdAt(), c.completedAt(),
                     PaymentStatus.authKindOf(state(c.status()), c.authentication() == null ? null : c.authentication().kind()),
-                    "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null));
+                    "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null, earlierOf(c)));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();
@@ -179,6 +194,15 @@ public class RestPaymentProcess implements PaymentProcess {
         } catch (ResourceAccessException e) {
             throw new Unavailable("payment-process unreachable", e);
         }
+    }
+
+    /** The earlier payment of the repeat warning, only while the case is PENDING (the process shows it only then; a stale one is never passed on). */
+    private static PaymentStatus.EarlierPayment earlierOf(Case c) {
+        if (c.duplicate() == null || c.duplicate().earlier() == null || state(c.status()) != State.PENDING) {
+            return null;
+        }
+        EarlierDto e = c.duplicate().earlier();
+        return new PaymentStatus.EarlierPayment(e.payeeNameMasked(), Money.ofMinor(e.amount().currency(), e.amount().amountMinor()), e.createdAt());
     }
 
     /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY, a scanned SGQR as SGQR (#441). */
@@ -210,6 +234,23 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     record StepUpBody(String stepUpToken) {
+    }
+
+    record DuplicateAnswerBody(boolean confirmed) {
+    }
+
+    @Override
+    public void answerDuplicate(String tenantId, String customerId, String idempotencyKey, String paymentId, boolean confirmed) {
+        // The customer and tenant are read from the exchanged token by payment-process; no on-behalf header and no service token (ADR-0011).
+        String exchanged = exchangedToken(duplicateAnswerScope);
+        try {
+            client.post().uri("/process/v1/payments/{id}/duplicate-answer", paymentId).headers(h -> h.setBearerAuth(exchanged))
+                    .header("Idempotency-Key", idempotencyKey).body(new DuplicateAnswerBody(confirmed)).retrieve().toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
     }
 
     @Override

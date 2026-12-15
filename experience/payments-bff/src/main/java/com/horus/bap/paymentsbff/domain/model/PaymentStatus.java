@@ -9,7 +9,7 @@ import java.time.Instant;
  */
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                            Instant completedAt, String authKind, Instant opensAt) {
+                            Instant completedAt, String authKind, Instant opensAt, EarlierPayment duplicateOf) {
 
     /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */
     public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
@@ -17,6 +17,18 @@ public record PaymentStatus(String paymentId, State status, String type, String 
                          Instant completedAt, String authKind) {
         this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
                 completedAt, authKind, null);
+    }
+
+    /** A status with no repeat warning (#303): every status but a pending payment that waits for the customer's answer. */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind, Instant opensAt) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, opensAt, null);
+    }
+
+    /** The customer's own earlier payment that this one repeats: the payee masked as the server returns it (D-099), amount and time. Nothing else. */
+    public record EarlierPayment(String payeeNameMasked, Money amount, Instant createdAt) {
     }
 
     public static final String STEP_UP = "STEP_UP";

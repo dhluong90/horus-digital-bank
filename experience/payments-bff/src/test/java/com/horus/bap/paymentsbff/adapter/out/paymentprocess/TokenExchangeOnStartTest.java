@@ -93,7 +93,7 @@ class TokenExchangeOnStartTest {
                 "demo-secret", "payment-process", "svc:payment.start tenant");
         return new RestPaymentProcess(RestClient.builder().baseUrl("http://localhost:" + process.getAddress().getPort()).build(), json,
                 new ServiceTokenProvider(null, "payments-bff-svc", null, RestClient.builder(), Clock.systemUTC()), exchange, 2,
-                java.util.Map.of("customer-pwa", "WEB", "customer-mobile", "MOBILE"));
+                java.util.Map.of("customer-pwa", "WEB", "customer-mobile", "MOBILE"), "svc:payment.duplicate-answer tenant");
     }
 
     @Test
@@ -192,5 +192,25 @@ class TokenExchangeOnStartTest {
                 keycloakAnswering(400, "{\"error\":\"invalid_grant\"}"), "payments-bff-svc", "demo-secret", "payment-process", "svc:payment.start");
         assertThatThrownBy(() -> exchange.exchange("satish-access-token")).isInstanceOf(TokenExchange.Refused.class)
                 .hasMessageNotContaining("satish-access-token").hasMessageContaining("invalid_grant");
+    }
+
+    @Test
+    void theDuplicateAnswerAsksForItsOwnScopeAndCarriesOnlyTheExchangedToken() throws IOException {
+        adapter(keycloakAnswering(200, "{\"access_token\":\"exchanged-60s\",\"expires_in\":60}"))
+                .answerDuplicate("bank-a", "C-1001", "k-d", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", false);
+
+        assertThat(processCalls).containsExactly(
+                "POST /process/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/duplicate-answer auth=Bearer exchanged-60s customer=null tenant=null");
+        assertThat(processBodies.getFirst()).isEqualTo("{\"confirmed\":false}");
+        assertThat(exchangeForms.getFirst()).contains("audience=payment-process", "scope=svc%3Apayment.duplicate-answer+tenant")
+                .doesNotContain("svc%3Apayment.start");
+    }
+
+    @Test
+    void whenKeycloakRefusesTheExchangeTheAnswerIsNotSentAndNeverFallsBackToTheServiceToken() throws IOException {
+        var adapter = adapter(keycloakAnswering(400, "{\"error\":\"access_denied\"}"));
+        assertThatThrownBy(() -> adapter.answerDuplicate("bank-a", "C-1001", "k-e", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", true))
+                .isInstanceOfSatisfying(Refused.class, e -> assertThat(e.status()).isEqualTo(502));
+        assertThat(processCalls).isEmpty();
     }
 }
