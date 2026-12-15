@@ -594,6 +594,20 @@ export interface components {
              * @example 2026-12-13T00:42:00Z
              */
             opensAt?: string;
+            hold?: components["schemas"]["CallBackHold"];
+        };
+        /** @description Present only while `status` is `PENDING` and the bank holds the payment for a call-back (#304, D-105). Show "We will call you by <callBackBy>" on the hold screen and "If we cannot reach you by <holdExpiresAt>, we will cancel it" in Activity, in the bank's time zone, and add nothing. The app is never told why and must not guess: no score, signal or reason is sent and none is to be shown. The hold also appears in the pushed update. */
+        CallBackHold: {
+            /**
+             * Format: date-time
+             * @example 2026-12-14T11:42:00Z
+             */
+            callBackBy: string;
+            /**
+             * Format: date-time
+             * @example 2026-12-15T12:42:00Z
+             */
+            holdExpiresAt: string;
         };
         /** @description Present only while `status` is `PENDING_AUTH` (#301). The server decides what the customer is asked for; the app never decides and never learns why. Show one line for every case: "Confirm it's you to continue." */
         Authentication: {

@@ -3,6 +3,8 @@ import { useCooldown } from '../../components/useCooldown';
 import { fetchHolderName, useBanks } from '../../api/payeesApi';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
+import { holdOf } from '../../api/types';
+import { HoldView } from '../hold/HoldView';
 import type { Account, Participant, Payee } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
@@ -27,7 +29,7 @@ interface Props {
   onExit: () => void;
 }
 
-export const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED'];
+export const REJECTIONS = ['HUB_REJECTED', 'NAME_MISMATCH', 'STEP_UP_EXPIRED', 'STEP_UP_ATTEMPTS_EXCEEDED', 'NEW_PAYEE_CAP_EXCEEDED', 'INSUFFICIENT_FUNDS', 'LIMIT_EXCEEDED', 'PAYMENT_BLOCKED', 'HOLD_CANCELLED'];
 
 export function PayAccount({ accounts, payee, onExit }: Props) {
   const banks = useBanks();
@@ -199,8 +201,8 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
           body={body}
           detail={code === 'NAME_MISMATCH' ? t('reject.NAME_MISMATCH.entered', { name }) : undefined}
           tone={code === 'HUB_REJECTED' || code === 'NAME_MISMATCH' || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
-          primary={{ label: t('reject.again'), onClick: restart }}
-          secondary={{ label: t('reject.close'), onClick: onExit }}
+          primary={{ label: t(code === 'HOLD_CANCELLED' ? 'reject.holdAgain' : 'reject.again'), onClick: restart }}
+          {...(code === 'HOLD_CANCELLED' ? {} : { secondary: { label: t('reject.close'), onClick: onExit } })}
         />
       );
     }
@@ -506,6 +508,10 @@ export function Sending(props: {
       />
     );
   }
+
+  // Held for a call-back: the status stays PENDING and carries the hold. Any other shape is shown as still sending.
+  const hold = state === 'PENDING' ? holdOf(status) : null;
+  if (hold) return <HoldView hold={hold} onDone={props.onExit} />;
 
   if (state === 'COMPLETED') {
     return (

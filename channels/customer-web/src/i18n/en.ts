@@ -412,6 +412,13 @@ export const en = {
   'cool.title': 'We could not send this yet',
   'cool.body': 'Nothing was sent. Payments open again on {at}.',
   'cool.bodyNoTime': 'Nothing was sent. Payments open again soon.',
+  'hold.title': 'We will call you before sending this',
+  'hold.today': 'We will call you by {time}.',
+  'hold.tomorrow': 'We will call you by tomorrow {time}.',
+  'hold.later': 'We will call you by {time}.',
+  'reject.HOLD_CANCELLED.title': 'We could not reach you',
+  'reject.HOLD_CANCELLED.body': 'Nothing was sent. Your money is available again.',
+  'reject.holdAgain': 'Pay again',
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -253,8 +253,8 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
           title={code ? t(`reject.${code}.title` as MessageKey) : t('reject.default.title')}
           body={code ? t(`reject.${code}.body` as MessageKey) : t('reject.default.body')}
           tone={code === 'HUB_REJECTED' || again || code === 'NEW_PAYEE_CAP_EXCEEDED' ? 'error' : 'wait'}
-          primary={{ label: again ? t(code === 'CHECK_AGAIN' ? 'reject.checkAgain' : 'reject.scanAgain') : t('reject.again'), onClick: restart }}
-          secondary={{ label: t('reject.close'), onClick: onExit }}
+          primary={{ label: again ? t(code === 'CHECK_AGAIN' ? 'reject.checkAgain' : 'reject.scanAgain') : t(code === 'HOLD_CANCELLED' ? 'reject.holdAgain' : 'reject.again'), onClick: restart }}
+          {...(code === 'HOLD_CANCELLED' ? {} : { secondary: { label: t('reject.close'), onClick: onExit } })}
         />
       );
     }
