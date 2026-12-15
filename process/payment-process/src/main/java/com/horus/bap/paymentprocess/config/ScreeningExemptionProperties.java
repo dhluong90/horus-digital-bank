@@ -1,0 +1,18 @@
+package com.horus.bap.paymentprocess.config;
+
+import java.util.Set;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * When a credit to the payer's own account needs no name screening (D-110). Account data does not yet say whether an account is a
+ * trust, nominee, custodial, escrow or power-of-attorney account, so the exemption is an allow-list of the plain personal products:
+ * any other product is screened as normal.
+ *
+ * @param ownAccountProducts product codes of both accounts that may be exempt; empty turns the exemption off
+ */
+@Validated
+@ConfigurationProperties("payment-process.screening")
+public record ScreeningExemptionProperties(@DefaultValue({"EVERYDAY", "SAVINGS"}) Set<String> ownAccountProducts) {
+}

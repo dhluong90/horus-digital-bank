@@ -78,7 +78,8 @@ import tools.jackson.databind.ObjectMapper;
     PaymentTypeProperties.class,
     StageToggleProperties.class,
     StartTokenProperties.class,
-    NewDeviceProperties.class
+    NewDeviceProperties.class,
+    ScreeningExemptionProperties.class
 })
 class PaymentProcessConfig {
 
@@ -322,8 +323,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    com.horus.bap.paymentprocess.application.port.in.ScreeningSteps screeningSteps(ScreeningPort screening, Clock clock) {
-        return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening);
+    com.horus.bap.paymentprocess.application.port.in.ScreeningSteps screeningSteps(ScreeningPort screening, AccountFactsGateway accountFacts, CustomerGateway customers,
+                                                                                ScreeningExemptionProperties exemption, Clock clock) {
+        return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening, accountFacts, customers, exemption.ownAccountProducts());
     }
 
     @Bean

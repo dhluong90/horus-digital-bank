@@ -221,7 +221,9 @@
     <bpmn:serviceTask id="screen-party" name="Screen the creditor" horus:handler="case.screen" horus:resultVariable="screening">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
-        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="debtorAccountId" value="${instance.debtorAccountId}"/>
+        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+        <horus:input name="bankCode" value="${instance.bankCode}"/>
         <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
         <horus:input name="currency" value="${instance.currency}"/>

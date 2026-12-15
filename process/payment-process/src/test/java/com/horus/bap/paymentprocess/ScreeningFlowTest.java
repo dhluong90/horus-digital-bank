@@ -113,6 +113,20 @@ class ScreeningFlowTest {
     }
 
     @Test
+    void anOwnAccountTransferCompletesWithoutAnyScreeningCall() throws Exception {
+        // Given Satish moves S$1.00 from Everyday to his own Savings (no counterparty name)
+        String body = "{\"paymentType\":\"INTERNAL_TRANSFER\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\",\"creditorAccountId\":\""
+                + FakeDownstreams.SAVINGS + "\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":100}}";
+        MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-scr-own")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+        // Then it completes, the screening was never asked, and the limit step still ran
+        assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.screened).isEmpty();
+        assertThat(downstream.calls).contains("reserveLimit");
+    }
+
+    @Test
     void aClearAnswerSendsThePaymentAndTheCreditorWasScreened() throws Exception {
         JsonNode c = awaitFinished(startPayment("k-scr-clear"));
         assertThat(c.get("status").asString()).isEqualTo("COMPLETED");
