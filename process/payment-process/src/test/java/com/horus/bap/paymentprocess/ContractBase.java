@@ -81,6 +81,8 @@ public abstract class ContractBase {
     static final String WAITING = "pmt_01JD00000000000000000000C3";
     static final String REPEAT = "pmt_01JD00000000000000000000C7";
     static final String SENT = "pmt_01JD00000000000000000000C4";
+    static final String HELD = "pmt_01JD00000000000000000000C8";
+    static final String HELD_OTHER = "pmt_01JD00000000000000000000C9";
 
     @Autowired WebApplicationContext context;
     @Autowired FakeDownstreams downstream;
@@ -98,6 +100,8 @@ public abstract class ContractBase {
 
         jdbc.sql("DELETE FROM prc_idempotency").update();
         jdbc.sql("DELETE FROM prc_duplicate_prompt WHERE payment_id = '" + REPEAT + "'").update();
+        jdbc.sql("DELETE FROM prc_callback_hold WHERE payment_id IN ('" + HELD + "', '" + HELD_OTHER + "')").update();
+        jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('" + HELD + "', '" + HELD_OTHER + "')").update();
         jdbc.sql("DELETE FROM prc_payment_case WHERE payment_id IN ('pmt_01JD00000000000000000000C1', 'pmt_01JD00000000000000000000C2', "
                 + "'" + WAITING + "', '" + SENT + "', 'pmt_01JD00000000000000000000C5', 'pmt_01JD00000000000000000000C6', '" + REPEAT + "')").update();
         // status_completed: S$200.00 Everyday to Savings, done.
@@ -125,6 +129,20 @@ public abstract class ContractBase {
         jdbc.sql("INSERT INTO prc_duplicate_prompt (tenant_id, payment_id, earlier_payment_id, payee_name_masked, amount_minor, currency, "
                 + "earlier_created_at, state, created_at) VALUES ('bank-a', '" + REPEAT + "', 'pmt_01JD00000000000000000000C1', 'Ben L***', 20000, "
                 + "'SGD', ?, 'WAITING', now())").param(java.sql.Timestamp.from(Instant.parse("2026-12-14T09:56:00Z"))).update();
+        // held_payments: S$1,000.00 held for a call-back; another customer's held payment must never be listed.
+        jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, creditor_account_id, "
+                + "amount_minor, currency, uetr, status, created_at) VALUES ('bank-a', '" + HELD + "', 'C-1001', 'INTERNAL_TRANSFER', ?, ?, "
+                + "100000, 'SGD', '0b2f6d0a-0000-4000-8000-000000000c08', 'PENDING', ?)").param(FakeDownstreams.EVERYDAY)
+                .param(FakeDownstreams.SAVINGS).param(java.sql.Timestamp.from(Instant.parse("2026-12-15T12:42:00Z"))).update();
+        jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, creditor_account_id, "
+                + "amount_minor, currency, uetr, status, created_at) VALUES ('bank-a', '" + HELD_OTHER + "', 'C-2002', 'INTERNAL_TRANSFER', ?, ?, "
+                + "500000, 'SGD', '0b2f6d0a-0000-4000-8000-000000000c09', 'PENDING', now())").param(FakeDownstreams.EVERYDAY)
+                .param(FakeDownstreams.SAVINGS).update();
+        for (String id : new String[] {HELD, HELD_OTHER}) {
+            jdbc.sql("INSERT INTO prc_callback_hold (tenant_id, payment_id, status, call_back_by, hold_expires_at, updated_at) VALUES "
+                    + "('bank-a', ?, 'HELD', ?, ?, now())").param(id).param(java.sql.Timestamp.from(Instant.parse("2026-12-15T23:42:00Z")))
+                    .param(java.sql.Timestamp.from(Instant.parse("2026-12-16T12:42:00Z"))).update();
+        }
         // The limit stood at S$3,000 with S$1,200 used before the S$3,500 payment; the day resets at the next Singapore midnight.
         jdbc.sql("UPDATE prc_payment_case SET limit_rule_set = 'pay-limits', limit_rule_version = 1, limit_outcome = 'DECLINE', "
                 + "limit_rule_id = 'LIM-INT-DAILY', limit_daily_minor = 300000, limit_used_minor = 120000, "

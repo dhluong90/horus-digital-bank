@@ -74,6 +74,7 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 - `WARN` only raises the scam hint of `pay-step-up`, so the customer is asked to confirm again.
 - `HOLD` opens a call-back hold at payments (`POST /api/v1/callback-holds`), which keeps the limit reservation. The process then checks the hold every five seconds: `RELEASED` (an operator let it go, D-101) carries on to step-up and sending; `CANCELLED` or `EXPIRED` (payments has already released the reservation) rejects the order with `HOLD_CANCELLED`.
 - The case read shows `hold.callBackBy` and `hold.holdExpiresAt` while the payment is held, and nothing else: no score, signal or reason (D-105). `callBackBy` counts `scamHold.callBackHours` of call time (08:00 to 21:00 Singapore); a hold at 8:42 pm is called by 11:42 am the next day. `holdExpiresAt` is `scamHold.expiryHours` of plain clock time after the hold.
+- `GET /process/v1/payments/held` (`svc:payment.read`) lists the customer's own PENDING payments whose hold is `HELD`, newest first, at most 20, for the Home banner and the Activity row. The customer and tenant come from the token; another customer's payment is never listed. Each item carries the two times and nothing about why.
 - The hold's state is kept in `prc_callback_hold` (read model; payments owns the hold, its score and its audit trail).
 - Profile: `features.scamSignals`, `scam.*` and `scamHold.*`; `tools/apply-profile.sh --emit-env` prints the `SCAM_*` variables below. Off by default.
 

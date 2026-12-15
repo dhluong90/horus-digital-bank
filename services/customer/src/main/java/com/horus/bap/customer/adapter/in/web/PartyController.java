@@ -34,6 +34,18 @@ class PartyController {
         return PartyPaymentFactsDto.of(parties.factsOf(caller.tenantId(), partyId));
     }
 
+    @GetMapping("/parties/{partyId}/contact")
+    @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
+    Dtos.ContactDto contact(@PathVariable String partyId) {
+        Caller caller = Caller.current();
+        // Fail closed: a number is personal data, so the caller must act for this very party. Never read from a body or another party's id.
+        if (!caller.requireCustomer().equals(partyId)) {
+            throw new ProblemException(403, "CUSTOMER_MISMATCH", "Forbidden",
+                    "partyId is not the customer the calling service acts for.");
+        }
+        return Dtos.ContactDto.of(parties.contactOf(caller.tenantId(), partyId));
+    }
+
     @GetMapping("/parties/{partyId}/account-relationships/{accountId}")
     @PreAuthorize("hasAuthority('SCOPE_svc:customer.read')")
     AccountRelationshipDto accountRelationship(@PathVariable String partyId, @PathVariable String accountId) {

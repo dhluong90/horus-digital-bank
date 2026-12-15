@@ -31,7 +31,21 @@ public record PaymentStatus(String paymentId, State status, String type, String 
      * The two times of a call-back hold (D-105): when the bank will call, and when the payment is cancelled if it has not reached the
      * customer. The server sets both; the app adds nothing and is never told why.
      */
-    public record Hold(Instant callBackBy, Instant holdExpiresAt) {
+    public record Hold(Instant callBackBy, Instant holdExpiresAt, CallBackContact contact) {
+        public Hold(Instant callBackBy, Instant holdExpiresAt) {
+            this(callBackBy, holdExpiresAt, null);
+        }
+
+        /** The same hold with who calls and on which number (screen 25). */
+        public Hold withContact(CallBackContact contact) {
+            return new Hold(callBackBy, holdExpiresAt, contact);
+        }
+    }
+
+    /** The same status with the hold's contact set; unchanged when there is no hold. */
+    public PaymentStatus withHoldContact(CallBackContact contact) {
+        return hold == null ? this : new PaymentStatus(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode,
+                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf);
     }
 
     /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */

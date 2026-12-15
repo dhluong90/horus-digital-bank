@@ -5,6 +5,7 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.application.port.out.TokenExchange;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.domain.model.HeldPayment;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import java.time.Instant;
@@ -34,10 +35,17 @@ public class RestPaymentProcess implements PaymentProcess {
     private final int exchangeRetryAfterSeconds;
     private final Map<String, String> channelByClient;
     private final String duplicateAnswerScope;
+    private final String heldReadScope;
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
                               Map<String, String> channelByClient, String duplicateAnswerScope) {
+        this(client, json, tokens, exchange, exchangeRetryAfterSeconds, channelByClient, duplicateAnswerScope, "svc:payment.read tenant");
+    }
+
+    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
+                              Map<String, String> channelByClient, String duplicateAnswerScope, String heldReadScope) {
         this.duplicateAnswerScope = duplicateAnswerScope;
+        this.heldReadScope = heldReadScope;
         this.channelByClient = Map.copyOf(channelByClient);
         this.client = client;
         this.json = json;
@@ -245,6 +253,33 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     record DuplicateAnswerBody(boolean confirmed) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record HeldList(java.util.List<Case> data) {
+    }
+
+    @Override
+    public java.util.List<HeldPayment> listHeld(String tenantId, String customerId) {
+        // The customer and tenant are read from the exchanged token by payment-process; no on-behalf header and no service token (ADR-0011).
+        String exchanged = exchangedToken(heldReadScope);
+        try {
+            HeldList list = client.get().uri("/process/v1/payments/held").headers(h -> h.setBearerAuth(exchanged)).retrieve().body(HeldList.class);
+            if (list == null || list.data() == null) {
+                return java.util.List.of();
+            }
+            // A row without both times or an amount is dropped: the screen would have nothing true to say about it.
+            return list.data().stream()
+                    .filter(c -> c.hold() != null && c.hold().callBackBy() != null && c.hold().holdExpiresAt() != null && c.instructedAmount() != null)
+                    .map(c -> new HeldPayment(c.paymentId(), typeOf(c), c.creditorAccountId(),
+                            Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()), c.createdAt(),
+                            new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt())))
+                    .toList();
+        } catch (RestClientResponseException e) {
+            throw refused(e);
+        } catch (ResourceAccessException e) {
+            throw new Unavailable("payment-process unreachable", e);
+        }
     }
 
     @Override

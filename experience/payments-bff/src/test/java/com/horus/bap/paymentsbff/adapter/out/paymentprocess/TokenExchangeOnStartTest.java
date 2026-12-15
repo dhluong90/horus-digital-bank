@@ -207,6 +207,24 @@ class TokenExchangeOnStartTest {
     }
 
     @Test
+    void theHeldPaymentsReadCarriesOnlyTheExchangedTokenAndAsksForTheReadScopeOnly() throws IOException {
+        var held = adapter(keycloakAnswering(200, "{\"access_token\":\"exchanged-60s\",\"expires_in\":60}")).listHeld("bank-a", "C-1001");
+
+        assertThat(held).isEmpty();
+        assertThat(processCalls).containsExactly("GET /process/v1/payments/held auth=Bearer exchanged-60s customer=null tenant=null");
+        assertThat(exchangeForms.getFirst()).contains("audience=payment-process", "scope=svc%3Apayment.read+tenant")
+                .doesNotContain("svc%3Apayment.start", "duplicate-answer");
+    }
+
+    @Test
+    void whenKeycloakRefusesTheExchangeNothingIsListedAndTheServiceTokenIsNeverUsed() throws IOException {
+        var adapter = adapter(keycloakAnswering(400, "{\"error\":\"access_denied\"}"));
+        assertThatThrownBy(() -> adapter.listHeld("bank-a", "C-1001"))
+                .isInstanceOfSatisfying(Refused.class, e -> assertThat(e.status()).isEqualTo(502));
+        assertThat(processCalls).isEmpty();
+    }
+
+    @Test
     void whenKeycloakRefusesTheExchangeTheAnswerIsNotSentAndNeverFallsBackToTheServiceToken() throws IOException {
         var adapter = adapter(keycloakAnswering(400, "{\"error\":\"access_denied\"}"));
         assertThatThrownBy(() -> adapter.answerDuplicate("bank-a", "C-1001", "k-e", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", true))

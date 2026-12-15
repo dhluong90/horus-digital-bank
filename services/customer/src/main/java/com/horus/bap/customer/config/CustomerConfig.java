@@ -37,7 +37,7 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({NotifyProperties.class, NricProperties.class, PayeeProperties.class, IamProperties.class})
+@EnableConfigurationProperties({NotifyProperties.class, NricProperties.class, PayeeProperties.class, IamProperties.class, ContactProperties.class})
 class CustomerConfig {
 
     @Bean
@@ -69,8 +69,9 @@ class CustomerConfig {
     }
 
     @Bean
-    CustomerService customerService(CustomerStore store, NotificationPort notify, EventPublisher events) {
-        return new CustomerService(store, notify, events, () -> Ulid.prefixed("alt"));
+    CustomerService customerService(CustomerStore store, NotificationPort notify, EventPublisher events, ContactProperties contact) {
+        return new CustomerService(store, notify, events, () -> Ulid.prefixed("alt"),
+                new com.horus.bap.customer.application.service.ContactSettings(contact.bankName(), contact.visiblePrefix(), contact.visibleSuffix()));
     }
 
     @Bean
