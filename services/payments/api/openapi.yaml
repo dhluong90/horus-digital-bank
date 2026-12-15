@@ -1205,7 +1205,7 @@ paths:
       description: Lists operator payment blocks for the tenant, optionally filtered by partyId.
       security:
       - oidc:
-        - payments:operator
+        - payments:read
       parameters:
       - name: partyId
         in: query
@@ -1232,7 +1232,7 @@ paths:
       description: Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
       security:
       - oidc:
-        - payments:operator
+        - payments:write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1287,7 +1287,7 @@ paths:
       description: Returns an operator payment block by id within the caller's tenant.
       security:
       - oidc:
-        - payments:operator
+        - payments:read
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -1319,7 +1319,7 @@ paths:
       description: Approves a pending block by a second operator so it remains active beyond the initial lapse window.
       security:
       - oidc:
-        - payments:operator
+        - payments:write
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1367,7 +1367,7 @@ paths:
       description: Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
       security:
       - oidc:
-        - payments:operator
+        - payments:write
       parameters:
       - $ref: '#/components/parameters/BlockId'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -1902,7 +1902,7 @@ paths:
       description: Returns control audit entries ordered newest-first for the caller's tenant.
       security:
       - oidc:
-        - payments:operator
+        - payments:read
       parameters:
       - name: partyId
         in: query
