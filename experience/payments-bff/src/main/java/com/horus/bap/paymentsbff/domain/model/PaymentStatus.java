@@ -9,14 +9,22 @@ import java.time.Instant;
  */
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                            Instant completedAt, String authKind, Instant opensAt, Hold hold) {
+                            Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf) {
 
     /** A status with no call-back hold (#304): every status but a PENDING payment held for the bank to call the customer. */
     public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                          String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
                          Instant completedAt, String authKind, Instant opensAt) {
         this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
-                completedAt, authKind, opensAt, null);
+                completedAt, authKind, opensAt, null, null);
+    }
+
+    /** A status with a hold and no repeat warning (#303). */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind, Instant opensAt, Hold hold) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, opensAt, hold, null);
     }
 
     /**
@@ -32,6 +40,11 @@ public record PaymentStatus(String paymentId, State status, String type, String 
                          Instant completedAt, String authKind) {
         this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
                 completedAt, authKind, null);
+    }
+
+
+    /** The customer's own earlier payment that this one repeats: the payee masked as the server returns it (D-099), amount and time. Nothing else. */
+    public record EarlierPayment(String payeeNameMasked, Money amount, Instant createdAt) {
     }
 
     public static final String STEP_UP = "STEP_UP";

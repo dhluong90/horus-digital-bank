@@ -117,6 +117,25 @@ class PaymentsController {
         return ResponseEntity.accepted().header("Location", "/v1/payments/" + paymentId).body(new PaymentAccepted(paymentId, "PENDING"));
     }
 
+    record DuplicateAnswerRequest(Boolean confirmed) {
+    }
+
+    /**
+     * The customer's answer to the repeat-payment warning (screens 20 and 21): send it again or do not. The customer comes from the
+     * token; another customer's payment is 404 and a second answer is 409. The key is passed on, so a replay returns the stored result.
+     */
+    @PostMapping("/{paymentId}/duplicate-answer")
+    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    ResponseEntity<PaymentAccepted> duplicateAnswer(@RequestHeader("Idempotency-Key") String key, @PathVariable String paymentId,
+                                                    @RequestBody DuplicateAnswerRequest b) {
+        if (b == null || b.confirmed() == null) {
+            throw ProblemException.validation("confirmed", "is required");
+        }
+        Caller caller = Caller.current();
+        payments.answerDuplicate(caller.tenantId(), caller.requireCustomer(), key, paymentId, b.confirmed());
+        return ResponseEntity.accepted().header("Location", "/v1/payments/" + paymentId).body(new PaymentAccepted(paymentId, "PENDING"));
+    }
+
     private static boolean blank(String v) {
         return v == null || v.isBlank();
     }

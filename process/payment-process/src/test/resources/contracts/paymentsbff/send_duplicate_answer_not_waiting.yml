@@ -1,0 +1,20 @@
+name: send_duplicate_answer_not_waiting
+description: An answer to a payment that is not waiting for one answers 409 PAYMENT_NOT_WAITING
+request:
+  method: POST
+  url: /process/v1/payments/pmt_01JD00000000000000000000C1/duplicate-answer
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-dup-late
+  body:
+    confirmed: true
+response:
+  status: 409
+  headers:
+    Content-Type: application/problem+json
+  body:
+    code: PAYMENT_NOT_WAITING
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/problem\\+json.*"

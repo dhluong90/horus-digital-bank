@@ -37,7 +37,17 @@ class PaymentProcessContractTest {
         return new RestPaymentProcess(RestClient.builder().baseUrl("http://localhost:" + port).requestFactory(factory).build(),
                 JsonMapper.builder().build(),
                 new com.horus.bap.commons.web.ServiceTokenProvider(null, "payments-bff-svc", null, RestClient.builder(), java.time.Clock.systemUTC()),
-                customerToken -> "exchanged-token-for-" + customerToken, 2, java.util.Map.of("customer-pwa", "WEB"));
+                new com.horus.bap.paymentsbff.application.port.out.TokenExchange() {
+                    @Override
+                    public String exchange(String customerToken) {
+                        return "exchanged-token-for-" + customerToken;
+                    }
+
+                    @Override
+                    public String exchange(String customerToken, String scope) {
+                        return "exchanged-token-for-" + customerToken + "-" + scope.replace(' ', '+');
+                    }
+                }, 2, java.util.Map.of("customer-pwa", "WEB"), "svc:payment.duplicate-answer tenant");
     }
 
     @org.junit.jupiter.api.BeforeEach
@@ -137,5 +147,35 @@ class PaymentProcessContractTest {
         var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C6").orElseThrow();
         assertThat(s.type()).isEqualTo("SGQR");
         assertThat(s.amount()).isEqualTo(Money.ofMinor("SGD", 1250));
+    }
+
+    @Test
+    void aPaymentThatRepeatsAnEarlierOneShowsOnlyTheCustomersOwnEarlierPaymentMasked() {
+        var s = adapter().find("bank-a", "C-1001", "pmt_01JD00000000000000000000C7").orElseThrow();
+        assertThat(s.status()).isEqualTo(State.PENDING);
+        assertThat(s.duplicateOf().payeeNameMasked()).isEqualTo("Ben L***");
+        assertThat(s.duplicateOf().amount()).isEqualTo(Money.ofMinor("SGD", 20000));
+        assertThat(s.duplicateOf().createdAt()).isEqualTo(java.time.Instant.parse("2026-12-14T09:56:00Z"));
+    }
+
+    @Test
+    void satishAnswersTheRepeatWarningAndItIsDelivered() {
+        adapter().answerDuplicate("bank-a", "C-1001", "contract-dup-answer", "pmt_01JD00000000000000000000C7", false);
+    }
+
+    @Test
+    void anAnswerToAPaymentThatIsNotWaitingIsRefusedWithPaymentNotWaiting() {
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class,
+                () -> adapter().answerDuplicate("bank-a", "C-1001", "contract-dup-late", "pmt_01JD00000000000000000000C1", true));
+        assertThat(e.status()).isEqualTo(409);
+        assertThat(e.code()).isEqualTo("PAYMENT_NOT_WAITING");
+    }
+
+    @Test
+    void anAnswerToAPaymentThatIsNotTheCustomersIsNotFound() {
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused.class,
+                () -> adapter().answerDuplicate("bank-a", "C-1001", "contract-dup-other", "pmt_01JD00000000000000000000X9", true));
+        assertThat(e.status()).isEqualTo(404);
+        assertThat(e.code()).isEqualTo("PAYMENT_NOT_FOUND");
     }
 }

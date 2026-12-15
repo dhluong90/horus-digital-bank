@@ -1,0 +1,21 @@
+# Edge payments-bff -> payment-process (#303). Consumer: RestPaymentProcess.answerDuplicate. Satish chooses "Don't send".
+name: send_duplicate_answer
+description: The customer's answer to the repeat warning is delivered to the waiting process and answered 202
+request:
+  method: POST
+  url: /process/v1/payments/pmt_01JD00000000000000000000C7/duplicate-answer
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: contract-dup-answer
+  body:
+    confirmed: false
+response:
+  status: 202
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD00000000000000000000C7
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"
