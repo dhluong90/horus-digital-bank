@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { sendPaymentStepUp, startStepUp, verifyStepUp } from '../../api/payeesApi';
-import type { StepUpChallenge } from '../../api/types';
+import type { Money, StepUpChallenge } from '../../api/types';
+import { MoneyInline } from '../../components/Money';
+import { formatMoney } from '../../money';
 import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { t } from '../../i18n';
@@ -11,8 +13,8 @@ import { canUseFaceId, faceIdProof } from './proof';
 interface Props {
   action: string;
   binding: Record<string, string>;
-  /** What the customer is confirming, in words ("your payment of S$120.00 to Lim Mei Ling"). */
-  what: string;
+  /** Set when the server asked for signing: the sheet then shows what the approval covers. Never says why it was asked. */
+  signing?: { amount: Money; to: string; account?: string };
   /** Receives the one-time token; resolve when the guarded request has used it. A rejection is shown here. */
   onToken: (token: string) => Promise<void>;
   onCancel: () => void;
@@ -37,7 +39,7 @@ export async function deliverToPayment(paymentId: string, token: string): Promis
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, what, onToken, onCancel }: Props) {
+export function ConfirmItsYou({ action, binding, signing, onToken, onCancel }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<{ title: string; body: string } | null>(null);
@@ -120,14 +122,34 @@ export function ConfirmItsYou({ action, binding, what, onToken, onCancel }: Prop
   const blocked = secondsLeft > 0;
   return (
     <div className="view">
-      <AppBar title={t('stepup.title')} onBack={onCancel} />
+      <AppBar title={t(signing ? 'stepup.sign.title' : 'stepup.title')} onBack={onCancel} />
       <div className="content">
         <div className="oc stepup">
           <div className="terminus soft">
             <Icon name="shield" />
           </div>
-          <p className="to">{t('stepup.line', { what })}</p>
+          <p className="to">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p>
         </div>
+        {signing ? (
+          <dl className="panelcard signcard" aria-label={formatMoney(signing.amount)}>
+            <div className="kv">
+              <dt>{t('stepup.sign.amount')}</dt>
+              <dd>
+                <MoneyInline money={signing.amount} />
+              </dd>
+            </div>
+            <div className="kv">
+              <dt>{t('stepup.sign.to')}</dt>
+              <dd>{signing.to}</dd>
+            </div>
+            {signing.account ? (
+              <div className="kv">
+                <dt>{t('stepup.sign.account')}</dt>
+                <dd>{signing.account}</dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
         {problem ? (
           <div className="banner" role="alert">
             <Icon name="info" />
@@ -183,7 +205,7 @@ export function ConfirmItsYou({ action, binding, what, onToken, onCancel }: Prop
                 disabled={busy || blocked}
                 onClick={() => challenge && void confirm(() => faceIdProof(challenge))}
               >
-                {phase === 'working' ? t('stepup.working') : t('stepup.faceId')}
+                {phase === 'working' ? t('stepup.working') : t(signing ? 'stepup.sign.faceId' : 'stepup.faceId')}
               </button>
               <button type="button" className="btn quiet" onClick={() => setCodeMode(true)}>
                 {t('stepup.useCode')}

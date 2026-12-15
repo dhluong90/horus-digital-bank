@@ -201,7 +201,7 @@ test('Confirm it’s you: wrong code, too many tries, then the right code', asyn
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: 'Send S$2,000.00' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Confirm to continue with your payment of S$2,000.00 to Lim Mei Ling.')).toBeVisible();
+  await expect(page.getByText('Confirm it’s you to continue.')).toBeVisible();
   await snap(page, 'stepup-01-confirm');
   await expect(page.getByText('Enter the code we sent to your phone.')).toBeVisible();
   await page.getByLabel('Code').fill('111111');
@@ -235,7 +235,7 @@ test('payees: add with step-up, rename, pay a new payee, delete', async ({ page 
   await snap(page, 'payees-02-add');
   await page.getByRole('button', { name: 'Save payee' }).click();
   await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
-  await expect(page.getByText('Confirm to continue with saving Rohan at DBS as a payee.')).toBeVisible();
+  await expect(page.getByText('Confirm it’s you to continue.')).toBeVisible();
   await snap(page, 'payees-03-add-confirm');
   await page.getByLabel('Code').fill(code);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();

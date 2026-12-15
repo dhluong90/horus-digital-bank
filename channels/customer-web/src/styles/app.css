@@ -326,3 +326,24 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .kv.focus{padding:16px 0}
 .kv.focus dt{color:var(--c-ink);font-size:16px;font-weight:700}
 .kv.focus dd{color:var(--c-accent-deep);font-size:22px;font-weight:800}
+
+/* Limits (#308, screens 04 to 10) */
+.pagetitle{font-size:var(--t-title);line-height:1.25;font-weight:800;margin-top:20px}
+.pagesub{color:var(--c-ink-3);font-size:var(--t-small);margin:2px 0 16px}
+.limlist{display:flex;flex-direction:column;gap:12px}
+.limrow{display:flex;flex-direction:column;gap:10px;width:100%;padding:16px;text-align:left;border-radius:var(--r-card);background:var(--c-surface);border:1px solid var(--c-hair);box-shadow:var(--e1)}
+.limrow:active{background:var(--c-mint)}
+.limrow .top{display:flex;align-items:center;gap:8px}
+.limrow .top b{flex:1;font-size:17px;font-weight:700}
+.limrow .amt{font-weight:700;font-variant-numeric:tabular-nums}
+.limrow .top .ic{color:var(--c-ink-3);width:18px;height:18px}
+.limrow .gtrack{display:block;height:8px;border-radius:4px;background:#E6EFE8;overflow:hidden}
+.limrow .gfill{display:block;height:100%;background:var(--c-accent);border-radius:4px}
+.limrow .sub{font-size:var(--t-small);color:var(--c-ink-3);font-variant-numeric:tabular-nums}
+.limrow .sub.wait{display:flex;gap:6px;align-items:center;color:var(--c-ink-2)}
+.limrow .sub.wait .ic{width:15px;height:15px;flex:none}
+.limfacts{flex-direction:column;gap:8px}
+.limfacts>div{display:flex;justify-content:space-between;gap:12px}
+.limfacts dt{color:var(--c-ink-3)}
+.limfacts dd{font-weight:700;color:var(--c-accent-deep);font-variant-numeric:tabular-nums}
+.signcard{margin:16px 0 0}

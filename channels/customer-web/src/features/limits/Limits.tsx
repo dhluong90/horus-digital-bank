@@ -1,0 +1,300 @@
+import { useRef, useState } from 'react';
+import { ApiError } from '../../api/client';
+import { useCancelLimitRaise, useCustomerLimits, useSetLimit } from '../../api/limitsApi';
+import { bffWording } from '../../api/moneyLockApi';
+import type { CustomerLimit, Money } from '../../api/types';
+import { AmountPad } from '../../components/AmountPad';
+import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { Icon } from '../../components/Icon';
+import { MoneyInline } from '../../components/Money';
+import { NoticeView } from '../../components/NoticeView';
+import { Outcome } from '../../components/Outcome';
+import { formatDay, formatInstant } from '../../clock';
+import { t, type MessageKey } from '../../i18n';
+import { formatMoney, parseAmountInput, sharePercent } from '../../money';
+import { noticeFor } from '../payacct/problems';
+import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
+
+type View =
+  | { name: 'edit'; limit: CustomerLimit }
+  | { name: 'stepup'; limit: CustomerLimit; asked: Money }
+  | { name: 'lowered'; limit: CustomerLimit }
+  | { name: 'waiting'; limit: CustomerLimit }
+  | { name: 'notice'; body: string };
+
+const TYPE_LABELS: Record<string, MessageKey> = {
+  SG_P2P: 'limits.type.SG_P2P',
+  SG_FAST: 'limits.type.SG_FAST',
+  BILL_PAYMENT: 'limits.type.BILL_PAYMENT',
+};
+/** The payment type as the customer knows it. A type this app has no word for reads "Daily limit"; the code never shows. */
+const nameOf = (l: CustomerLimit) => t(TYPE_LABELS[l.limitType] ?? 'limits.type.other');
+
+/** The figure that governs today: the limit the customer set, else the bank's own maximum. Both are the server's. */
+const shownLimit = (l: CustomerLimit): Money | undefined => l.limit ?? l.bankMaximum;
+
+function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
+  const shown = shownLimit(limit);
+  const used = limit.used ?? { currency: limit.currency, amountMinor: 0 };
+  const pct = shown ? sharePercent(used, shown) : 0;
+  return (
+    <button type="button" className="limrow" onClick={onOpen}>
+      <span className="top">
+        <b>{nameOf(limit)}</b>
+        <span className="amt">{shown ? <MoneyInline money={shown} /> : null}</span>
+        <Icon name="chev" />
+      </span>
+      <span className="gtrack" aria-hidden="true">
+        <span className="gfill" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="sub">
+        <MoneyInline money={used} /> {t('limits.usedToday')}
+      </span>
+      {limit.pendingLimit && limit.pendingEffectiveAt ? (
+        <span className="sub wait">
+          <Icon name="clock" /> {t('limits.pending', { amount: formatMoney(limit.pendingLimit), at: formatInstant(limit.pendingEffectiveAt) })}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+/** Limits (screens 04 to 10): see each daily limit, lower it at once, or raise it with a check and a wait. */
+export function Limits({ onExit }: { onExit: () => void }) {
+  const limits = useCustomerLimits();
+  const setLimit = useSetLimit();
+  const cancelRaise = useCancelLimitRaise();
+  const [view, setView] = useState<View | null>(null);
+  const [text, setText] = useState('');
+  const [overText, setOverText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const saveKey = useRef<string | null>(null);
+
+  const toList = () => {
+    setView(null);
+    setText('');
+    setOverText(null);
+    setError(null);
+    saveKey.current = null;
+  };
+  const afterSet = (next: CustomerLimit) => {
+    saveKey.current = null;
+    setView(next.pendingLimit && next.pendingEffectiveAt ? { name: 'waiting', limit: next } : { name: 'lowered', limit: next });
+  };
+
+  if (view?.name === 'notice') {
+    return <NoticeView title={t('limits.refused.title')} body={view.body} tone="wait" icon="clock" primary={{ label: t('limits.refused.back'), onClick: toList }} secondary={{ label: t('common.done'), onClick: onExit }} />;
+  }
+
+  if (view?.name === 'stepup') {
+    const { limit, asked } = view;
+    return (
+      <ConfirmItsYou
+        action="CUSTOMER_LIMIT_RAISE"
+        binding={{ limitType: limit.limitType, currency: asked.currency, amountMinor: String(asked.amountMinor) }}
+        onToken={async (token) => {
+          try {
+            afterSet(await setLimit.mutateAsync({ limitType: limit.limitType, limit: asked, idempotencyKey: crypto.randomUUID(), stepUpToken: token }));
+          } catch (e) {
+            // A refusal about the limit itself ends here with the BFF's own sentence; step-up problems stay on the sheet.
+            const wording = bffWording(e);
+            if (e instanceof ApiError && e.code?.startsWith('LIMIT_') && wording) return setView({ name: 'notice', body: wording });
+            throw e;
+          }
+        }}
+        // Cancelling the sheet changes nothing and calls nothing.
+        onCancel={() => setView({ name: 'edit', limit })}
+      />
+    );
+  }
+
+  if (view?.name === 'lowered') {
+    const { limit } = view;
+    return (
+      <Outcome
+        kicker={t('limits.lowered.kicker')}
+        title={t('limits.lowered.title')}
+        sub={t('limits.lowered.sub', { name: nameOf(limit) })}
+        rows={[
+          [t('limits.row.new'), limit.limit ? formatMoney(limit.limit) : ''],
+          [t('limits.row.starts'), t('limits.row.now')],
+        ]}
+        dock={
+          <button type="button" className="btn primary" onClick={toList}>
+            {t('limits.seeAll')}
+          </button>
+        }
+      />
+    );
+  }
+
+  if (view?.name === 'waiting') {
+    const { limit } = view;
+    const at = limit.pendingEffectiveAt ?? '';
+    return (
+      <Outcome
+        kicker={t('limits.waiting.kicker')}
+        icon="clock"
+        title={t('limits.waiting.title', { day: formatDay(at) })}
+        sub={limit.limit ? t('limits.waiting.sub', { amount: formatMoney(limit.limit) }) : ''}
+        rows={[
+          ...(limit.pendingLimit ? ([[t('limits.row.new'), formatMoney(limit.pendingLimit)]] as const) : []),
+          [t('limits.row.starts'), formatInstant(at)],
+          ...(limit.limit ? ([[t('limits.row.until'), formatMoney(limit.limit)]] as const) : []),
+        ]}
+        dock={
+          <>
+            <button type="button" className="btn primary" onClick={toList}>
+              {t('limits.seeAll')}
+            </button>
+            <button type="button" className="btn quiet" disabled={cancelRaise.isPending} onClick={() => keepLower(limit)}>
+              {cancelRaise.isPending ? t('limits.keeping') : t('limits.keep')}
+            </button>
+          </>
+        }
+      />
+    );
+  }
+
+  function keepLower(limit: CustomerLimit) {
+    setError(null);
+    cancelRaise.mutate(
+      { limitType: limit.limitType, idempotencyKey: crypto.randomUUID() },
+      {
+        onSuccess: toList,
+        onError: (e) => {
+          setError(bffWording(e) ?? noticeFor(e).body);
+          if (e instanceof ApiError && (e.code === 'LIMIT_NO_RAISE_WAITING' || e.code === 'LIMIT_CHANGED')) void limits.refetch();
+        },
+      },
+    );
+  }
+
+  if (view?.name === 'edit') {
+    const { limit } = view;
+    const money: Money | null = (() => {
+      const minor = parseAmountInput(text, limit.currency);
+      return minor ? { currency: limit.currency, amountMinor: minor } : null;
+    })();
+    // The bank maximum is judged by the server. After it refuses a number, Save stays off until the number changes.
+    const refused = overText !== null && overText === text;
+    const save = (token?: string) => {
+      if (!money) return;
+      saveKey.current ??= crypto.randomUUID();
+      setError(null);
+      setLimit.mutate(
+        { limitType: limit.limitType, limit: money, idempotencyKey: saveKey.current, ...(token ? { stepUpToken: token } : {}) },
+        {
+          onSuccess: afterSet,
+          onError: (e) => {
+            if (e instanceof ApiError && e.code === 'STEP_UP_REQUIRED') {
+              saveKey.current = null;
+              return setView({ name: 'stepup', limit, asked: money });
+            }
+            const wording = bffWording(e);
+            if (e instanceof ApiError && e.code === 'LIMIT_ABOVE_BANK_MAXIMUM') {
+              saveKey.current = null;
+              setOverText(text);
+              return setError(wording ?? noticeFor(e).body);
+            }
+            if (e instanceof ApiError && e.code?.startsWith('LIMIT_') && wording) return setView({ name: 'notice', body: wording });
+            setError(wording ?? noticeFor(e).body);
+          },
+        },
+      );
+    };
+    return (
+      <div className="view">
+        <AppBar title={t('limits.edit.title', { name: nameOf(limit) })} onBack={toList} />
+        <div className="content amountwrap mlamount">
+          <div className="caps" style={{ marginTop: 4 }}>
+            {t('limits.edit.label')}
+          </div>
+          <AmountPad
+            text={text}
+            currency={limit.currency}
+            onChange={(v) => {
+              setText(v);
+              setError(null);
+              saveKey.current = null;
+            }}
+          />
+          {error ? (
+            <p className="hint error" role="alert">
+              <Icon name="info" /> {error}
+            </p>
+          ) : (
+            <p className="hint">{t('limits.edit.hint')}</p>
+          )}
+          <dl className="facts limfacts">
+            {limit.limit ? (
+              <div>
+                <dt>{t('limits.now')}</dt>
+                <dd>
+                  <MoneyInline money={limit.limit} />
+                </dd>
+              </div>
+            ) : null}
+            {limit.bankMaximum ? (
+              <div>
+                <dt>{t('limits.bankMax')}</dt>
+                <dd>
+                  <MoneyInline money={limit.bankMaximum} />
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+          {limit.pendingLimit && limit.pendingEffectiveAt ? (
+            <p className="hint mlwait">
+              <Icon name="clock" />
+              {t('limits.pending', { amount: formatMoney(limit.pendingLimit), at: formatInstant(limit.pendingEffectiveAt) })}
+            </p>
+          ) : null}
+        </div>
+        <Dock>
+          <button type="button" className="btn primary" disabled={!money || refused || setLimit.isPending} onClick={() => save()}>
+            {setLimit.isPending ? t('limits.saving') : t('limits.save')}
+          </button>
+          {limit.pendingLimit && limit.pendingEffectiveAt ? (
+            <button type="button" className="btn quiet" disabled={cancelRaise.isPending} onClick={() => keepLower(limit)}>
+              {cancelRaise.isPending ? t('limits.keeping') : t('limits.keep')}
+            </button>
+          ) : null}
+        </Dock>
+      </div>
+    );
+  }
+
+  return (
+    <div className="view">
+      <AppBar title={t('limits.title')} onBack={onExit} />
+      <div className="content">
+        <h2 className="pagetitle">{t('limits.head')}</h2>
+        <p className="pagesub">{t('limits.sub')}</p>
+        {limits.isPending ? (
+          <p className="hint" role="status">
+            {t('common.loading')}
+          </p>
+        ) : limits.isError ? (
+          <>
+            <ErrorBanner>{limits.error.code === 'FEATURE_NOT_ENABLED' ? t('limits.off') : (bffWording(limits.error) ?? t('limits.loadError'))}</ErrorBanner>
+            {limits.error.code === 'FEATURE_NOT_ENABLED' ? null : (
+              <Dock>
+                <button type="button" className="btn primary" onClick={() => void limits.refetch()}>
+                  {t('common.retry')}
+                </button>
+              </Dock>
+            )}
+          </>
+        ) : (
+          <div className="limlist">
+            {limits.data.map((l) => (
+              <Row key={l.limitType} limit={l} onOpen={() => setView({ name: 'edit', limit: l })} />
+            ))}
+          </div>
+        )}
+        {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+      </div>
+    </div>
+  );
+}

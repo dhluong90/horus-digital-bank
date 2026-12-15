@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bffWording, useCancelUnlock, useLockFunds, useMoneyLockAvailability, useMoneyLockById, useMoneyLocks, useRequestUnlock, useUnlockWaitHours } from '../../api/moneyLockApi';
 import { ApiError } from '../../api/client';
@@ -8,8 +8,9 @@ import type { Account, Money, MoneyLock as Lock } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
-import { MoneyDisplay, MoneyInline } from '../../components/Money';
+import { MoneyInline } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
+import { Outcome, Rows } from '../../components/Outcome';
 import { formatInstant } from '../../clock';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
@@ -37,19 +38,6 @@ function Head({ title, sub }: { title: string; sub: string }) {
         <p>{sub}</p>
       </div>
     </div>
-  );
-}
-
-function Rows({ rows, focus }: { rows: ReadonlyArray<readonly [string, string]>; focus?: string }) {
-  return (
-    <dl className="panelcard" style={{ padding: '4px 16px' }}>
-      {rows.map(([k, v]) => (
-        <div className={k === focus ? 'kv focus' : 'kv'} key={k}>
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -87,30 +75,6 @@ function Unlocked({ lockId, accountId, accounts, onExit }: { lockId: string; acc
         </button>
       }
     />
-  );
-}
-
-/** A finished step: one focal line, what happened to the money, one next action. */
-function Outcome(props: { kicker: string; title: string; sub: string; amount?: Money; icon?: 'check' | 'clock'; rows: ReadonlyArray<readonly [string, string]>; note?: string; dock: ReactNode }) {
-  return (
-    <div className="view">
-      <div className="content">
-        <div className="oc">
-          <div className={props.icon === 'clock' ? 'terminus wait' : 'terminus'}>
-            <Icon name={props.icon ?? 'check'} />
-          </div>
-          <div className="caps accent">{props.kicker}</div>
-          {props.amount ? <MoneyDisplay money={props.amount} className="amt disp" /> : null}
-          <h2>{props.title}</h2>
-          {props.sub ? <p>{props.sub}</p> : null}
-        </div>
-        <div className="oc-body">
-          <Rows rows={props.rows} />
-          {props.note ? <p className="hint">{props.note}</p> : null}
-        </div>
-      </div>
-      <Dock>{props.dock}</Dock>
-    </div>
   );
 }
 
@@ -157,7 +121,6 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
       <ConfirmItsYou
         action="MONEY_LOCK_UNLOCK"
         binding={{ lockId: lock.lockId }}
-        what={t('ml.stepup')}
         onToken={async (token) => {
           try {
             const next = await requestUnlock.mutateAsync({ lockId: lock.lockId, stepUpToken: token, idempotencyKey: crypto.randomUUID() });
