@@ -67,6 +67,11 @@ After a customer's device is bound, a payment to a new payee, or one that takes 
 - **Keep the flag OFF outside the demo.** `NEW_DEVICE_COOLING_OFF_ENABLED=false` is the default, and the value printed by `--emit-env` must not be applied to a real bank until three things ship: (a) the Keycloak `device_id` mapper on the exchanged token, with an exchanged-token test and a per-tenant, per-party device ownership check in iam (Phát and Tín); (b) cooling-off checks for adding a payee, raising limits and disabling alerts (D-104).
 - If the flag is on and the realm has no mapper, the check fails closed: the token has no `device_id`, so the device counts as bound now and the customer is held in cooling-off for the whole period. Nothing is paid by mistake, but every payment to a new payee or above the total is refused.
 
+## Sanctions screening (#305)
+- After the cooling-off check and before the repeat warning, `case.screen` asks the screening port (`SCREENING_URL`) about the creditor and rule set `pay-screening` reads the answer. `CLEAR` carries on. A possible hit holds the order in `PENDING_REVIEW` in `payments` (`:hold-for-review`) and the process ends with the case still `PENDING`; nothing is reserved or sent. A true hit blocks the order (`:block`) and the case ends `REJECTED` with `PAYMENT_BLOCKED`. A screening that cannot answer rejects the order (`SCREENING_UNAVAILABLE`): the stage fails closed.
+- Releasing or cancelling a held order from compliance review is not built yet.
+- The kill switch, the account freeze and operator blocks are checked by `payments` when the order is created; a refusal ends the case `REJECTED` with the code `PAYMENT_TYPE_SUSPENDED`, `DIGITAL_PAYMENTS_FROZEN` or `PAYMENT_BLOCKED`.
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).

@@ -119,6 +119,16 @@ public class OrderV2StepsService implements OrderV2Steps {
     }
 
     @Override
+    public Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId) {
+        return orders.holdForReview(tenantId, key, paymentId, reviewCaseId);
+    }
+
+    @Override
+    public Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId) {
+        return orders.block(tenantId, key, paymentId, reasonCode, reviewCaseId);
+    }
+
+    @Override
     public Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId,
                                             Money amount, Money dailyLimit, String channel) {
         return switch (orders.reserveLimit(tenantId, key, partyId, paymentType, paymentId, amount, dailyLimit, channel)) {

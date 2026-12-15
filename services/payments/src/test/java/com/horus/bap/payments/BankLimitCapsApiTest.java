@@ -68,14 +68,14 @@ class BankLimitCapsApiTest {
 
     @BeforeEach
     void clean() {
+        jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_bank_limit_change, pay_bank_limit_cap, pay_control_audit, pay_limit_counter, "
                 + "pay_limit_reservation, pay_idempotency, pay_outbox").update();
+        jdbc.sql("ALTER TABLE pay_control_audit ENABLE TRIGGER pay_control_audit_no_truncate").update();
     }
 
     static RequestPostProcessor operator(String tenant, String subject) {
-        return jwt().jwt(j -> j.claim("tenant_id", tenant).subject(subject))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
-                        new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        return OperatorTokens.operator(tenant, subject);
     }
 
     static final RequestPostProcessor MAKER = operator("bank-a", "op-maker");

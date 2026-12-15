@@ -653,6 +653,27 @@
           }
         }
       ]
+    },
+    {
+      "name": "payments:operator",
+      "protocol": "openid-connect",
+      "description": "Operator scope of the payments operator API (#305, D-101). A person signs in with it; the service still checks the operator role and client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -1023,6 +1044,24 @@
         "svc:core-acl.simulate"
       ],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "payments-operator",
+      "name": "Operator sign-in for the payments operator API (scripted calls, D-101)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${PAYMENTS_OPERATOR_CLIENT_SECRET:horus-payments-operator-demo}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "tenant",
+        "payments:operator"
+      ],
+      "optionalClientScopes": []
     }
   ],
   "users": [
@@ -1069,6 +1108,50 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "op-maker",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "op-maker",
+      "email": "op-maker@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_MAKER_PASSWORD:Maker-demo-1}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "op-checker",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "op-checker",
+      "email": "op-checker@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_CHECKER_PASSWORD:Checker-demo-1}",
+          "temporary": false
+        }
+      ]
     }
   ],
   "components": {
@@ -1081,6 +1164,14 @@
             "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"email\", \"displayName\": \"${email}\", \"validations\": {\"email\": {}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"firstName\", \"displayName\": \"${firstName}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"lastName\", \"displayName\": \"${lastName}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}], \"unmanagedAttributePolicy\": \"ADMIN_EDIT\"}"
           ]
         }
+      }
+    ]
+  },
+  "roles": {
+    "realm": [
+      {
+        "name": "payments-operator",
+        "description": "A bank operator who may use the payments operator API: kill switch, operator block, control audit (D-101, #305). Held by people only, never by a service or customer client."
       }
     ]
   }

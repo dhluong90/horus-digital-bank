@@ -150,6 +150,26 @@ public final class OrderV2ProcessSteps {
         });
     }
 
+    /** The screening answered a possible hit: payments parks the order for compliance (#305). */
+    public static ServiceAdapter holdForReview(OrderV2Steps steps) {
+        return new Remote("payments.holdOrderForReview", call -> {
+            String paymentId = text(call.inputs(), "paymentId");
+            Order o = steps.holdForReview(tenantId(call), key(call, "hold-review", paymentId), paymentId, text(call.inputs(), "reviewCaseId"));
+            return AdapterResult.completed(Map.of("status", o.status()));
+        });
+    }
+
+    /** The screening answered a true hit: payments blocks the order. The case is told generically, as the customer is. */
+    public static ServiceAdapter block(OrderV2Steps steps) {
+        return new Remote("payments.blockOrderV2", call -> {
+            Map<String, Object> in = call.inputs();
+            String paymentId = text(in, "paymentId");
+            Order o = steps.block(tenantId(call), key(call, "block", paymentId), paymentId, text(in, "reasonCode"), text(in, "reviewCaseId"));
+            return AdapterResult.completed(Map.of("status", o.status(), "reasonCode", "PAYMENT_BLOCKED",
+                    "reasonMessage", "This payment cannot be made right now. Nothing was sent."));
+        });
+    }
+
     public static ServiceAdapter reserveLimit(OrderV2Steps steps) {
         return new Remote("payments.reserveLimit", call -> {
             Map<String, Object> in = call.inputs();

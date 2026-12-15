@@ -80,6 +80,20 @@ public final class PaymentProcessSteps {
         });
     }
 
+    /** Screens the creditor of the order (#305). The answer is data for the {@code pay-screening} rule set; an outage is an {@code ERROR} answer. */
+    public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
+        return new Local("case.screen", call -> {
+            Map<String, Object> in = call.inputs();
+            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
+                    Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("screeningStatus", a.status());
+            // The reference names the compliance review case; with none given, the payment id does.
+            out.put("reviewCaseId", a.screeningRef().isEmpty() ? text(in, "paymentId") : a.screeningRef());
+            return HandlerResult.completed(out);
+        });
+    }
+
     /** Keeps the end of the cooling-off on the case the rule set refused. */
     public static ServiceTaskHandler recordOpensAt(CoolingOffSteps steps) {
         return new Local("case.recordOpensAt", call -> {

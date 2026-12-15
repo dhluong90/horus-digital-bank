@@ -54,4 +54,13 @@ class RefusalWordingTest {
         }
         assertThat(RefusalWording.channelCode("MONEY_LOCK_SCAM_SCORE_HIGH")).isEqualTo("PAYMENT_DECLINED");
     }
+
+    @Test
+    void controlRefusalsAreShownPlainlyAndAScreeningCauseIsNeverNamed() {
+        assertThat(RefusalWording.publicCode("PAYMENT_TYPE_SUSPENDED")).isEqualTo("PAYMENT_TYPE_SUSPENDED");
+        assertThat(RefusalWording.forCustomer("PAYMENT_BLOCKED")).startsWith("This payment cannot be made right now. Nothing was sent.");
+        for (String code : List.of("SANCTIONS_HIT", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED")) {
+            assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
+        }
+    }
 }

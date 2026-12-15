@@ -103,6 +103,12 @@ public interface OrdersV2Gateway {
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);
 
+    /** VALIDATED to PENDING_REVIEW: the screening answered a possible hit, so compliance looks at the order (#305). */
+    Order holdForReview(String tenantId, String key, String paymentId, String reviewCaseId);
+
+    /** VALIDATED to BLOCKED: the screening answered a true hit (#305). The customer is only ever told the generic text. */
+    Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);
+
     /** VALIDATED to PENDING_AUTH ({@code requestPaymentOrderAuthorisationV2}); a state the order is not in comes back as {@link Refused}. */
     Outcome requestAuthorisation(String tenantId, String key, String paymentId);
 

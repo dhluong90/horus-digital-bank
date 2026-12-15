@@ -206,9 +206,31 @@ class PaymentsV2Config {
     @Bean
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
-                                  PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees) {
+                                  PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees,
+                                  com.horus.bap.payments.application.port.in.ControlGate gate) {
         return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction(), lookups, payees);
+                v2.stepUp().orderSignAction(), lookups, payees, gate);
+    }
+
+    @Bean
+    com.horus.bap.payments.application.port.out.KillSwitchStore killSwitchStore(org.springframework.jdbc.core.simple.JdbcClient jdbc) {
+        return new com.horus.bap.payments.adapter.out.persistence.JdbcKillSwitchStore(jdbc);
+    }
+
+    @Bean
+    com.horus.bap.payments.application.port.in.KillSwitchUseCase killSwitchUseCase(
+            com.horus.bap.payments.application.port.out.KillSwitchStore store,
+            com.horus.bap.payments.application.port.out.ControlStore audit, EventPublisher events, Clock clock,
+            OrderV2Policy policy) {
+        return new com.horus.bap.payments.application.service.KillSwitchService(store, audit, events, clock,
+                com.horus.bap.commons.web.Ulid::next, type -> policy.serviceLevel(type).isPresent());
+    }
+
+    @Bean
+    com.horus.bap.payments.application.port.in.ControlGate controlGate(
+            com.horus.bap.payments.application.port.out.ControlStore controls,
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches, Clock clock) {
+        return new com.horus.bap.payments.application.service.ControlGateService(controls, switches, clock);
     }
 
     @Bean
