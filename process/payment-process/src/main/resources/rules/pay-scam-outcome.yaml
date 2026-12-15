@@ -1,0 +1,34 @@
+schemaVersion: 1
+ruleSet: pay-scam-outcome
+description: Turns the scam points of pay-scam-signals into ALLOW, WARN or HOLD (#304, D-103). The two cut-offs are inputs read from the bank profile (scam.warnScore, scam.holdScore), so no figure of the decision lives in a row. HOLD holds the payment for a bank call-back (D-105); WARN only asks for step-up through the scam hint of pay-step-up. The customer is never told the rule or the figure.
+hitPolicy: first
+
+inputs:
+  - { name: points, type: integer, description: "Sum of the points of pay-scam-signals, capped at 100 by the caller" }
+  - { name: warnScore, type: integer, description: "Profile scam.warnScore: points from which the payment is asked to be confirmed again" }
+  - { name: holdScore, type: integer, description: "Profile scam.holdScore: points from which the payment is held for a call-back" }
+
+outputs:
+  - { name: outcome, type: string, description: "ALLOW, WARN or HOLD" }
+  - { name: scamHint, type: string, description: "NONE, or SCAM_WARN for pay-step-up" }
+  - { name: reasonCode, type: string, description: "Server-side: OK, SCAM_WARN or SCAM_CALLBACK_REQUIRED; never shown to a customer" }
+
+rules:
+  - id: SO-HOLD
+    when: { points: ">= holdScore" }
+    then:
+      outcome: "'HOLD'"
+      scamHint: "'NONE'"
+      reasonCode: "'SCAM_CALLBACK_REQUIRED'"
+  - id: SO-WARN
+    when: { points: ">= warnScore" }
+    then:
+      outcome: "'WARN'"
+      scamHint: "'SCAM_WARN'"
+      reasonCode: "'SCAM_WARN'"
+  - id: SO-ALLOW
+    when: {}
+    then:
+      outcome: "'ALLOW'"
+      scamHint: "'NONE'"
+      reasonCode: "'OK'"

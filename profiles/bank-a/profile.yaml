@@ -64,6 +64,16 @@ newDevice:       # D-103, D-104 (#302): after a device is bound, a new payee and
                  # until the Keycloak device_id mapper with an iam ownership check ships and payee, limit and alert changes have cooling-off checks.
   coolingOffHours: 12     # regulatory floor (SRF, 12 h after a security token is activated); a bank may set it higher, never lower
   maxTotalSgd: "200.00"   # our choice, MAS sets no figure: most the customer may pay in total during the period
+scam:            # D-103 (#304): points from pay-scam-signals; our first cut-offs [ASSUMPTION], tuned on the M2 test set before any bank pilot.
+                 # The runtime flag is features.scamSignals; tools/apply-profile.sh --emit-env writes the payment-process environment.
+  warnScore: 40          # from here the payment is asked to be confirmed again (step-up)
+  holdScore: 70          # from here the payment is held for a call-back
+scamHold:        # D-105 (#304): when the bank calls, and when an unanswered hold cancels the payment. Our choice, not regulated.
+  callBackHours: 4       # hours inside the call hours after the hold by which we will call
+  expiryHours: 24        # hours after the hold at which the payment is cancelled and the reservation released
+  callHoursStart: 8      # whole hours, local time of the zone below: 08:00
+  callHoursEnd: 21       # 21:00
+  timezone: Asia/Singapore
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
 customerLimits: { raiseWaitHours: 24 }   # D-104, #300: a customer lowers their own limit at once; raising it needs a step-up, then this wait
 holds:           # D-080: thin register in payments; no ledger

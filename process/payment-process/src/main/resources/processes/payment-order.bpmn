@@ -4,6 +4,7 @@
            -> screen-party -> check-screening (pay-screening, #305: a possible hit holds the order for compliance, a true hit blocks it,
               an answer that cannot be had rejects it: fail closed)
            -> [repeat warning] -> check-limit -> reserve-limit
+           -> scam-facts -> check-scam-signals -> check-scam-outcome -> [hold for a call-back] (#304)
            -> check-step-up (pay-step-up) -> [request-auth -> wait for the customer's token or the window -> sign-order]
            -> authorise-order -> pay-hub-submit-v1 -> finish-completed after notify.
      Step-up (#409, ADR-0010): when pay-step-up requires it, payments moves the order to PENDING_AUTH and the process waits for
@@ -16,6 +17,11 @@
      pay-duplicate-check decides. A repeat waits for the message payment.duplicate.answer (confirmed or declined) or the answer window
      (payment-process.duplicate.answer-timeout, on the same five-second beat). Confirmed carries on to the limit check; declined or no
      answer rejects the order (DUPLICATE_DECLINED, DUPLICATE_NOT_CONFIRMED) before anything is reserved or sent.
+     Scam stage (#304, D-103, D-105): after the limit is reserved, scam.facts reads the device age, the customer's recent payments and the
+     fraud adapter's assessment; pay-scam-signals adds points; pay-scam-outcome turns them into ALLOW, WARN or HOLD with the cut-offs of the
+     bank profile. WARN only raises the scam hint of pay-step-up. HOLD opens a call-back hold at payments, which keeps the limit reservation,
+     and the process waits on a five-second beat for payments to say RELEASED (an operator let it go: step-up and send), or CANCELLED or
+     EXPIRED (payments has already released the reservation: the order is rejected with HOLD_CANCELLED, never mentioning why).
      The hub moves the money; this process keeps no ledger posting. A failure at the hub releases the limit reservation
      and is notified as a rejection; an outcome the hub wait could not establish parks the case in repair.
      Business refusals route via reject-* -> pay-notify-v1 -> finish-rejected -> end-rejected.
@@ -281,13 +287,74 @@
     </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="reserve-gw" name="Limit reserved?" default="reserve-default-repair"/>
 
+    <bpmn:serviceTask id="scam-facts" name="Read the signals of the payment" horus:mode="remote" horus:handler="scam.facts" horus:resultVariable="scamFacts">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="deviceId" value="${instance.deviceId}"/>
+        <horus:input name="paymentType" value="${instance.paymentType}"/>
+        <horus:input name="payeeId" value="${instance.payeeId}"/>
+        <horus:input name="payeeNew" value="${instance.payeeNew}"/>
+        <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
+        <horus:input name="bankCode" value="${instance.bankCode}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="check-scam-signals" name="Add up the scam signals" horus:ruleSet="pay-scam-signals" horus:resultVariable="scamSignals">
+      <bpmn:extensionElements>
+        <horus:input name="ownAccount" value="${instance.scamFacts.ownAccount}"/>
+        <horus:input name="newPayee" value="${instance.scamFacts.newPayee}"/>
+        <horus:input name="deviceAgeHours" value="${instance.scamFacts.deviceAgeHours}"/>
+        <horus:input name="velocityCount24h" value="${instance.scamFacts.velocityCount24h}"/>
+        <horus:input name="payeeRiskScore" value="${instance.scamFacts.payeeRiskScore}"/>
+        <horus:input name="muleListed" value="${instance.scamFacts.muleListed}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:businessRuleTask id="check-scam-outcome" name="Allow, warn or hold?" horus:ruleSet="pay-scam-outcome" horus:resultVariable="scamDecision">
+      <bpmn:extensionElements>
+        <horus:input name="points" value="${instance.scamSignals.points}"/>
+        <horus:input name="warnScore" value="${instance.scamFacts.warnScore}"/>
+        <horus:input name="holdScore" value="${instance.scamFacts.holdScore}"/>
+      </bpmn:extensionElements>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="scam-gw" name="Scam outcome?" default="scam-default-repair"/>
+    <bpmn:serviceTask id="open-hold" name="Hold the payment for a call-back" horus:mode="remote" horus:handler="scam.openHold" horus:resultVariable="holdState">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="customerId" value="${instance.customerId}"/>
+        <horus:input name="reservationId" value="${instance.limitRes.reservationId}"/>
+        <horus:input name="currency" value="${instance.currency}"/>
+        <horus:input name="amountMinor" value="${instance.amountMinor}"/>
+        <horus:input name="points" value="${instance.scamSignals.points}"/>
+        <horus:input name="signals" value="${instance.scamSignals.signals}"/>
+        <horus:input name="heldAt" value="${instance.scamFacts.at}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:intermediateCatchEvent id="hold-tick" name="Beat">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT5S</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="hold-check" name="Has the hold been decided?" horus:mode="remote" horus:handler="scam.settleHold" horus:resultVariable="holdState">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="hold-gw" name="Hold state?" default="hold-default-repair"/>
+    <bpmn:serviceTask id="reject-hold" name="Reject order (call-back hold ended)" horus:mode="remote" horus:handler="payments.rejectOrderV2" horus:resultVariable="rejected">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="reasonCode" value="HOLD_CANCELLED"/>
+        <horus:input name="reasonMessage" value="This payment was cancelled. Nothing was sent."/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
     <bpmn:businessRuleTask id="check-step-up" name="Does this payment need step-up?" horus:ruleSet="pay-step-up" horus:resultVariable="stepUpRule">
       <bpmn:extensionElements>
         <horus:input name="paymentType" value="${instance.paymentType}"/>
         <horus:input name="amount" value="${instance.amount}"/>
         <horus:input name="payeeNew" value="${instance.payeeNew}"/>
         <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
-        <horus:input name="scamHint" value="${instance.scamHint}"/>
+        <horus:input name="scamHint" value="${instance.scamDecision.scamHint}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
     <bpmn:exclusiveGateway id="stepup-gw" name="Step-up needed?" default="stepup-default-repair"/>
@@ -592,13 +659,38 @@
     <bpmn:sequenceFlow id="limit-declined" sourceRef="limit-gw" targetRef="reject-limit"/>
 
     <bpmn:sequenceFlow id="f-reserve-gw" sourceRef="reserve-limit" targetRef="reserve-gw"/>
-    <bpmn:sequenceFlow id="reserve-ok" sourceRef="reserve-gw" targetRef="check-step-up">
+    <bpmn:sequenceFlow id="reserve-ok" sourceRef="reserve-gw" targetRef="scam-facts">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'RESERVED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="reserve-refused" sourceRef="reserve-gw" targetRef="reject-reserve">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">limitRes.outcome == 'EXCEEDED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="reserve-default-repair" sourceRef="reserve-gw" targetRef="repair-stub"/>
+
+    <bpmn:sequenceFlow id="f-scam-facts-signals" sourceRef="scam-facts" targetRef="check-scam-signals"/>
+    <bpmn:sequenceFlow id="f-scam-signals-outcome" sourceRef="check-scam-signals" targetRef="check-scam-outcome"/>
+    <bpmn:sequenceFlow id="f-scam-gw" sourceRef="check-scam-outcome" targetRef="scam-gw"/>
+    <bpmn:sequenceFlow id="scam-clear" sourceRef="scam-gw" targetRef="check-step-up">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">scamDecision.outcome in ['ALLOW', 'WARN']</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="scam-hold" sourceRef="scam-gw" targetRef="open-hold">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">scamDecision.outcome == 'HOLD'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="scam-default-repair" sourceRef="scam-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-open-hold-gw" sourceRef="open-hold" targetRef="hold-gw"/>
+    <bpmn:sequenceFlow id="f-hold-tick-check" sourceRef="hold-tick" targetRef="hold-check"/>
+    <bpmn:sequenceFlow id="f-hold-check-gw" sourceRef="hold-check" targetRef="hold-gw"/>
+    <bpmn:sequenceFlow id="hold-waiting" sourceRef="hold-gw" targetRef="hold-tick">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">holdState.status == 'HELD'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="hold-released" sourceRef="hold-gw" targetRef="check-step-up">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">holdState.status == 'RELEASED'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="hold-ended" sourceRef="hold-gw" targetRef="reject-hold">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">holdState.ended == true</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="hold-default-repair" sourceRef="hold-gw" targetRef="repair-stub"/>
+    <bpmn:sequenceFlow id="f-rej-hold" sourceRef="reject-hold" targetRef="call-notify-rejected"/>
 
     <bpmn:sequenceFlow id="f-stepup-gw" sourceRef="check-step-up" targetRef="stepup-gw"/>
     <bpmn:sequenceFlow id="stepup-not-needed" sourceRef="stepup-gw" targetRef="authorise-order">

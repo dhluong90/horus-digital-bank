@@ -46,4 +46,22 @@ class StatusDtoTest {
         assertThat(s.opensAt()).isEqualTo(opens);
         assertThat(of("LIMIT_EXCEEDED", "x").opensAt()).isNull();
     }
+
+    /** #304 (D-105): a held payment shows only the two times, only while PENDING, and a cancelled hold keeps neutral wording. */
+    @Test
+    void SCAM_304_aHeldPaymentShowsOnlyTheTwoTimes() {
+        Instant callBackBy = Instant.parse("2026-12-14T11:42:00Z");
+        Instant expires = Instant.parse("2026-12-15T12:42:00Z");
+        var held = new PaymentStatus.Hold(callBackBy, expires);
+        Dtos.Status pending = Dtos.Status.of(new PaymentStatus("pmt_1", PaymentStatus.State.PENDING, "SG_FAST_ACCOUNT", "a", "b",
+                Money.ofMinor("SGD", 50_000), null, null, null, null, Instant.now(), null, null, null, held));
+        assertThat(pending.hold()).isEqualTo(new Dtos.Hold(callBackBy, expires));
+        assertThat(pending.toString().toLowerCase()).doesNotContain("scam", "fraud", "risk", "score");
+
+        Dtos.Status done = Dtos.Status.of(new PaymentStatus("pmt_1", PaymentStatus.State.REJECTED, "SG_FAST_ACCOUNT", "a", "b",
+                Money.ofMinor("SGD", 50_000), null, "HOLD_CANCELLED", "upstream text", null, Instant.now(), null, null, null, held));
+        assertThat(done.hold()).isNull();
+        assertThat(done.reasonCode()).isEqualTo("HOLD_CANCELLED");
+        assertThat(done.reasonMessage()).startsWith("This payment was cancelled.").doesNotContain("upstream");
+    }
 }

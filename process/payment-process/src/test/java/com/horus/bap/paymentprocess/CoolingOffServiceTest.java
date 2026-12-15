@@ -44,6 +44,11 @@ class CoolingOffServiceTest {
         }
 
         @Override
+        public int countSince(String tenantId, String customerId, Instant since, Collection<String> exempt, String excludePaymentId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void insert(PaymentCase paymentCase) {
             throw new UnsupportedOperationException();
         }

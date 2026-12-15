@@ -39,6 +39,7 @@ class DevRuleSetSeeder {
             "pay-notification",
             "pay-cooling-off",
             "pay-scam-signals",
+            "pay-scam-outcome",
             "pay-screening",
             "pay-step-up",
             "pay-duplicate-check");

@@ -226,6 +226,27 @@
       ]
     },
     {
+      "name": "svc:payments.callback-ops",
+      "protocol": "openid-connect",
+      "description": "Operator scope (#304, D-101). Lists, reads, releases and cancels call-back holds. Held by the payments-operator client only, never by a BFF or customer client.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.duplicate-check",
       "protocol": "openid-connect",
       "description": "Service token scope (#303). Reads whether an order repeats an earlier payment of the same customer. Held by payment-process-svc only, never by a BFF client.",
@@ -1047,19 +1068,30 @@
     },
     {
       "clientId": "payments-operator",
-      "name": "Operator sign-in for the payments operator API (scripted calls, D-101)",
+      "name": "Operator sign-in for the payments operator API (D-101)",
       "enabled": true,
-      "publicClient": false,
-      "clientAuthenticatorType": "client-secret",
-      "secret": "${PAYMENTS_OPERATOR_CLIENT_SECRET:horus-payments-operator-demo}",
-      "standardFlowEnabled": false,
-      "directAccessGrantsEnabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://localhost:8080/operator/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080/operator/*"
+      },
       "defaultClientScopes": [
         "profile",
         "roles",
         "tenant",
-        "payments:operator"
+        "payments:operator",
+        "svc:payments.callback-ops"
       ],
       "optionalClientScopes": []
     }
@@ -1167,6 +1199,20 @@
       }
     ]
   },
+  "scopeMappings": [
+    {
+      "clientScope": "svc:payments.callback-ops",
+      "roles": [
+        "payments-operator"
+      ]
+    },
+    {
+      "clientScope": "payments:operator",
+      "roles": [
+        "payments-operator"
+      ]
+    }
+  ],
   "roles": {
     "realm": [
       {

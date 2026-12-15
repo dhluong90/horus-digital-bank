@@ -9,7 +9,22 @@ import java.time.Instant;
  */
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                            Instant completedAt, String authKind, Instant opensAt) {
+                            Instant completedAt, String authKind, Instant opensAt, Hold hold) {
+
+    /** A status with no call-back hold (#304): every status but a PENDING payment held for the bank to call the customer. */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind, Instant opensAt) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, opensAt, null);
+    }
+
+    /**
+     * The two times of a call-back hold (D-105): when the bank will call, and when the payment is cancelled if it has not reached the
+     * customer. The server sets both; the app adds nothing and is never told why.
+     */
+    public record Hold(Instant callBackBy, Instant holdExpiresAt) {
+    }
 
     /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */
     public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,

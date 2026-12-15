@@ -69,6 +69,23 @@ class OrderErrors {
         return problems.problem(ProblemException.conflict("BANK_LIMIT_CHANGE_STATE_CONFLICT", e.getMessage()), r);
     }
 
+    @ExceptionHandler(com.horus.bap.payments.application.service.CallBackHoldNotFound.class)
+    ResponseEntity<ProblemBody> callBackHoldNotFound(com.horus.bap.payments.application.service.CallBackHoldNotFound e, HttpServletRequest r) {
+        return problems.problem(ProblemException.notFound("CALLBACK_HOLD_NOT_FOUND", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(com.horus.bap.payments.application.service.CallBackHoldStateConflict.class)
+    ResponseEntity<ProblemBody> callBackHoldStateConflict(com.horus.bap.payments.application.service.CallBackHoldStateConflict e,
+                                                          HttpServletRequest r) {
+        return problems.problem(ProblemException.conflict("CALLBACK_HOLD_STATE_CONFLICT", e.getMessage()), r);
+    }
+
+    @ExceptionHandler(com.horus.bap.payments.application.service.CallBackHoldSelfDecision.class)
+    ResponseEntity<ProblemBody> callBackHoldSelfDecision(com.horus.bap.payments.application.service.CallBackHoldSelfDecision e,
+                                                         HttpServletRequest r) {
+        return problems.problem(new ProblemException(403, "OPERATOR_IS_PARTY", "Forbidden", e.getMessage()), r);
+    }
+
     @ExceptionHandler(com.horus.bap.payments.application.service.KillSwitchChangeNotFound.class)
     ResponseEntity<ProblemBody> killSwitchChangeNotFound(com.horus.bap.payments.application.service.KillSwitchChangeNotFound e,
                                                          HttpServletRequest r) {

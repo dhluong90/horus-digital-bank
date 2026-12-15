@@ -93,6 +93,16 @@ public class JdbcCaseStore implements CaseStore {
         return Money.ofMinor(currency, minor);
     }
 
+    @Override
+    public int countSince(String tenantId, String customerId, java.time.Instant since, java.util.Collection<String> exemptTypes,
+                          String excludePaymentId) {
+        String notExempt = exemptTypes.isEmpty() ? "" : " AND payment_type NOT IN (" + String.join(", ", java.util.Collections.nCopies(exemptTypes.size(), "?")) + ")";
+        java.util.List<Object> args = new java.util.ArrayList<>(java.util.List.of(tenantId, customerId, Timestamp.from(since), excludePaymentId));
+        args.addAll(exemptTypes);
+        return jdbc.sql("SELECT count(*) FROM prc_payment_case WHERE tenant_id = ? AND customer_id = ? AND created_at >= ? "
+                        + "AND payment_id <> ?" + notExempt).params(args).query(Integer.class).single();
+    }
+
     private String writeJson(Map<String, ?> map) {
         return json.writeValueAsString(map == null ? Map.of() : map);
     }

@@ -308,6 +308,16 @@ services:
       NEW_DEVICE_COOLING_OFF_ENABLED: ${NEW_DEVICE_COOLING_OFF_ENABLED:-false}
       NEW_DEVICE_COOLING_OFF_HOURS: ${NEW_DEVICE_COOLING_OFF_HOURS:-12}
       NEW_DEVICE_MAX_TOTAL_MINOR: ${NEW_DEVICE_MAX_TOTAL_MINOR:-20000}
+      # Scam scoring and the call-back hold (#304, D-103, D-105). Off by default; the profile (features.scamSignals, scam, scamHold) sets them.
+      SCAM_ENABLED: ${SCAM_ENABLED:-false}
+      SCAM_WARN_SCORE: ${SCAM_WARN_SCORE:-40}
+      SCAM_HOLD_SCORE: ${SCAM_HOLD_SCORE:-70}
+      SCAM_CALL_BACK_HOURS: ${SCAM_CALL_BACK_HOURS:-4}
+      SCAM_EXPIRY_HOURS: ${SCAM_EXPIRY_HOURS:-24}
+      SCAM_CALL_OPENS: ${SCAM_CALL_OPENS:-08:00}
+      SCAM_CALL_CLOSES: ${SCAM_CALL_CLOSES:-21:00}
+      SCAM_CALL_ZONE: ${SCAM_CALL_ZONE:-Asia/Singapore}
+      SCAM_FRAUD_URL: http://fraud-mock:9093
       IAM_URL: http://iam:8087
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
