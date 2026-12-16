@@ -198,6 +198,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orderAmount.put(o.paymentId(), o.amount());
         V2 created = new V2();
         created.total = total;
+        // payments holds an order for a later date SCHEDULED; the test says when its day came (#311)
+        if (o.schedule() != null && o.schedule().executionDate() != null) {
+            created.status = "SCHEDULED";
+        }
         v2.put(o.paymentId(), created);
         return view(o.paymentId(), created);
     }
@@ -220,6 +224,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             }
         }
         return view(paymentId, o);
+    }
+
+    /** What payments does on the day of a scheduled order: SCHEDULED to INITIATED. The test then sends the event it would publish. */
+    synchronized void activate(String paymentId) {
+        order(paymentId).status = "INITIATED";
     }
 
     @Override

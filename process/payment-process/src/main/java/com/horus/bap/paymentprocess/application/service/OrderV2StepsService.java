@@ -109,6 +109,11 @@ public class OrderV2StepsService implements OrderV2Steps {
     }
 
     @Override
+    public Order read(String tenantId, String paymentId) {
+        return orders.get(tenantId, paymentId);
+    }
+
+    @Override
     public Order validate(String tenantId, String key, String paymentId) {
         return orders.validate(tenantId, key, paymentId);
     }

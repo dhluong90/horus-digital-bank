@@ -51,9 +51,10 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
                                         String debtorAccountId, Money amount, Map<String, Object> creditor, String remittance,
                                         String creditorReference, String uetr, String endToEndId, LocalDate requestedExecutionDate,
                                         LocalDate businessDate, Instant now) {
+        // A later order counts toward the daily total of the day it runs, not of the day it was made.
         boolean later = requestedExecutionDate != null && requestedExecutionDate.isAfter(businessDate);
         return new PaymentOrderV2(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, amount, creditor, remittance,
-                creditorReference, uetr, endToEndId, requestedExecutionDate, businessDate,
+                creditorReference, uetr, endToEndId, requestedExecutionDate, later ? requestedExecutionDate : businessDate,
                 later ? OrderStateV2.SCHEDULED : OrderStateV2.INITIATED, false, null, null, null, false, null, null, null, null,
                 null, null, null, null, now, now, null, null);
     }
@@ -102,6 +103,18 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         b.reasonCode = code;
         b.reasonMessage = message;
         return b.change(this, "payments.order.rejected.v2");
+    }
+
+    /** The execution date came: SCHEDULED to INITIATED, and every check runs again from the start. */
+    public Change activated(Instant now) {
+        return to(OrderStateV2.INITIATED, now).change(this, "payments.order.activated.v2");
+    }
+
+    /** The customer cancelled a scheduled order before its date. Nothing was reserved or held, so nothing is released. */
+    public Change cancelled(String code, Instant now) {
+        Builder b = to(OrderStateV2.REJECTED, now);
+        b.reasonCode = code;
+        return b.change(this, "payments.order.cancelled.v2");
     }
 
     public Change expired(Instant now) {

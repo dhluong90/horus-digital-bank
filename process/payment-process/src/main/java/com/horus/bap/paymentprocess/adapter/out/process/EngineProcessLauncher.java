@@ -102,6 +102,14 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("proxyLookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
         vars.put("qrRef", c.qrRef() == null ? "" : c.qrRef());
         vars.put("billerCode", c.billerCode() == null ? "" : c.billerCode());
+        var schedule = c.schedule().toAttrs();
+        for (String key : new String[] {com.horus.bap.paymentprocess.domain.model.ScheduleSpec.EXECUTION_DATE,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.FREQUENCY, com.horus.bap.paymentprocess.domain.model.ScheduleSpec.INTERVAL,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.COUNT, com.horus.bap.paymentprocess.domain.model.ScheduleSpec.END_DATE,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.RULE, com.horus.bap.paymentprocess.domain.model.ScheduleSpec.INSTRUCTION_ID,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.OCCURRENCE}) {
+            vars.put(key, schedule.getOrDefault(key, "")); // every variable the create step reads exists, empty when not scheduled
+        }
         vars.put("billRef", ""); // always empty: the reference stays in the case and is read where it is sent, never held in a variable
         vars.put("currency", c.amount().currency().getCurrencyCode());
         vars.put("amountMinor", c.amount().minorUnits());

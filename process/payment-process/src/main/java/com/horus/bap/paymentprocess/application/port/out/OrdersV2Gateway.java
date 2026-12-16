@@ -17,7 +17,16 @@ public interface OrdersV2Gateway {
      */
     record NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
                     String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
-                    String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload, String billerCode, String billReference) {
+                    String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload, String billerCode, String billReference,
+                    com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule) {
+
+        /** An order with no schedule: made and run now. */
+        public NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
+                        String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
+                        String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload, String billerCode, String billReference) {
+            this(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode, creditorName,
+                    amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, null);
+        }
 
         /** An order with no biller named. */
         public NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
@@ -36,12 +45,12 @@ public interface OrdersV2Gateway {
 
         public NewOrder withDebtorName(String name) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, name, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference);
+                    creditorName, amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule);
         }
 
         public NewOrder withEndToEndId(String id) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, id, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference);
+                    creditorName, amount, remittance, id, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule);
         }
 
         /** Names and account numbers appear masked only, so an order never prints them in a log. */

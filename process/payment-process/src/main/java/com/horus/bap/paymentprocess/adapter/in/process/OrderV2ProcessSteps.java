@@ -108,7 +108,7 @@ public final class OrderV2ProcessSteps {
                         text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
                         text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
                         text(in, "uetr"), text(in, "payeeId"), text(in, "proxyLookupId"), qrPayload,
-                        text(in, "billerCode"), billReference(references, tenant, paymentId, text(in, "billerCode"))));
+                        text(in, "billerCode"), billReference(references, tenant, paymentId, text(in, "billerCode")), scheduleOf(in)));
             } catch (DownstreamUnavailableException e) {
                 throw e;
             } catch (RuntimeException e) {
@@ -132,10 +132,45 @@ public final class OrderV2ProcessSteps {
         });
     }
 
+    /** What the case carried about the date and the repeat (empty text when the payment is for today). */
+    private static com.horus.bap.paymentprocess.domain.model.ScheduleSpec scheduleOf(Map<String, Object> in) {
+        Map<String, String> attrs = new LinkedHashMap<>();
+        for (String key : new String[] {com.horus.bap.paymentprocess.domain.model.ScheduleSpec.EXECUTION_DATE,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.FREQUENCY, com.horus.bap.paymentprocess.domain.model.ScheduleSpec.INTERVAL,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.COUNT, com.horus.bap.paymentprocess.domain.model.ScheduleSpec.END_DATE,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.RULE, com.horus.bap.paymentprocess.domain.model.ScheduleSpec.INSTRUCTION_ID,
+                com.horus.bap.paymentprocess.domain.model.ScheduleSpec.OCCURRENCE}) {
+            String v = text(in, key);
+            if (v != null && !v.isBlank()) {
+                attrs.put(key, v);
+            }
+        }
+        var spec = com.horus.bap.paymentprocess.domain.model.ScheduleSpec.fromAttrs(attrs);
+        return spec.isEmpty() && spec.occurrence() == null ? null : spec;
+    }
+
     private static void discard(QrPayloadVault vault, String tenant, String qrRef) {
         if (qrRef != null && !qrRef.isBlank()) {
             vault.discard(tenant, qrRef);
         }
+    }
+
+    /**
+     * Reads the order again after a scheduled payment came due (#311): the daily total it counted on the day it was made is stale,
+     * and every check that follows (limits, screening, the rest) must run on today's figures.
+     */
+    public static ServiceAdapter readOrder(OrderV2Steps steps) {
+        return new Remote("payments.readOrder", call -> {
+            Order o = steps.read(tenantId(call), text(call.inputs(), "paymentId"));
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("paymentId", o.paymentId());
+            out.put("status", o.status());
+            if (o.projectedDailyTotal() != null) {
+                out.put("projectedDailyTotal", io.github.dhluong90.bpm.expr.api.Money.ofMinor(
+                        o.projectedDailyTotal().currency().getCurrencyCode(), o.projectedDailyTotal().minorUnits()));
+            }
+            return AdapterResult.completed(out);
+        });
     }
 
     public static ServiceAdapter validate(OrderV2Steps steps) {

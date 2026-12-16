@@ -24,6 +24,9 @@ public class OrderEventCorrelator {
     public static final String REJECTED_EVENT_TYPE = "payments.order.rejected.v1";
     public static final String SETTLED_V2_EVENT_TYPE = "payments.order.settled.v2";
     public static final String FAILED_V2_EVENT_TYPE = "payments.order.failed.v2";
+    /** A scheduled order came due (SCHEDULED to INITIATED), or its customer cancelled it before the day (#311). */
+    public static final String ACTIVATED_V2_EVENT_TYPE = "payments.order.activated.v2";
+    public static final String CANCELLED_V2_EVENT_TYPE = "payments.order.cancelled.v2";
     public static final List<Duration> DEFAULT_RETRY_BACKOFFS = List.of(
             Duration.ofMillis(500),
             Duration.ofMillis(1500),
@@ -75,7 +78,8 @@ public class OrderEventCorrelator {
         }
 
         String eventType = event.path("type").asString("");
-        boolean v2 = SETTLED_V2_EVENT_TYPE.equals(eventType) || FAILED_V2_EVENT_TYPE.equals(eventType);
+        boolean v2 = SETTLED_V2_EVENT_TYPE.equals(eventType) || FAILED_V2_EVENT_TYPE.equals(eventType)
+                || ACTIVATED_V2_EVENT_TYPE.equals(eventType) || CANCELLED_V2_EVENT_TYPE.equals(eventType);
         if (!v2 && !ACCEPTED_EVENT_TYPE.equals(eventType) && !REJECTED_EVENT_TYPE.equals(eventType)) {
             return Result.IGNORED;
         }
@@ -144,6 +148,10 @@ public class OrderEventCorrelator {
     private static Map<String, Object> buildV2Variables(String eventType, String paymentId, JsonNode data) {
         Map<String, Object> vars = new LinkedHashMap<>();
         vars.put("paymentId", paymentId);
+        if (ACTIVATED_V2_EVENT_TYPE.equals(eventType) || CANCELLED_V2_EVENT_TYPE.equals(eventType)) {
+            vars.put("status", ACTIVATED_V2_EVENT_TYPE.equals(eventType) ? "ACTIVATED" : "CANCELLED");
+            return vars;
+        }
         vars.put("status", SETTLED_V2_EVENT_TYPE.equals(eventType) ? "SETTLED" : "FAILED");
         String iso = data.path("isoReasonCode").asString("");
         vars.put("reasonCode", HubRefusalReason.of(data.path("reasonCode").asString(""), iso));

@@ -9,7 +9,16 @@ import java.time.Instant;
  */
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                            Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf) {
+                            Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf,
+                            java.time.LocalDate scheduledFor) {
+
+    /** A status of a payment made now: no date it waits for (#311). */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, opensAt, hold, duplicateOf, null);
+    }
 
     /** A status with no call-back hold (#304): every status but a PENDING payment held for the bank to call the customer. */
     public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
@@ -45,7 +54,7 @@ public record PaymentStatus(String paymentId, State status, String type, String 
     /** The same status with the hold's contact set; unchanged when there is no hold. */
     public PaymentStatus withHoldContact(CallBackContact contact) {
         return hold == null ? this : new PaymentStatus(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode,
-                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf);
+                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf, scheduledFor);
     }
 
     /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */

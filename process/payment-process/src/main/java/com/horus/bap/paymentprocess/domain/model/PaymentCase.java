@@ -165,6 +165,11 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return attrs.get(BILLER_CODE);
     }
 
+    /** When the payment runs and whether it repeats (#311, #312); empty for a payment made now. */
+    public ScheduleSpec schedule() {
+        return ScheduleSpec.fromAttrs(attrs);
+    }
+
     /** The customer's reference with the biller or the card number: personal data, never printed. */
     public String billReference() {
         return attrs.get(BILL_REFERENCE);

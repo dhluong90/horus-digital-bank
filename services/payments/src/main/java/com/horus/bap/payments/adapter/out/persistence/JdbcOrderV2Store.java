@@ -153,6 +153,13 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
+    public List<PaymentOrderV2> claimScheduledDue(java.time.LocalDate today, int limit) {
+        return jdbc.sql("SELECT * FROM pay_order WHERE status = 'SCHEDULED' AND api_version = 2 AND requested_execution_date <= ? "
+                        + "ORDER BY requested_execution_date, payment_id LIMIT ? FOR UPDATE SKIP LOCKED")
+                .params(Date.valueOf(today), limit).query(this::map).list();
+    }
+
+    @Override
     public void auditStepUpSpentUnsigned(String tenantId, String auditId, String paymentId, String partyId, String authorisationRef,
                                          String cause, Instant at) {
         jdbc.sql("INSERT INTO pay_control_audit (tenant_id, audit_id, control_kind, subject_id, party_id, action, actor, reason, occurred_at) "

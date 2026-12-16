@@ -146,6 +146,18 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway scheduledPaymentsGateway(ProcessProperties props, ObjectMapper json,
+                                                                                                       ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestScheduledPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduledPaymentsUseCase(
+            com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway gateway) {
+        return new com.horus.bap.paymentsbff.application.service.ScheduledPaymentsService(gateway);
+    }
+
+    @Bean
     com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway moneyLocksGateway(ProcessProperties props, ObjectMapper json,
                                                                                          ServiceTokenProvider tokens) {
         return new com.horus.bap.paymentsbff.adapter.out.payments.RestMoneyLocksGateway(client(props.paymentsUrl(), props), json, tokens);
