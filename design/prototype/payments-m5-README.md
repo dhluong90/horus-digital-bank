@@ -148,6 +148,14 @@ Same tokens as the back-office prototype and the customer app: white and mint-ti
 7. **No resubmit, anywhere.** Repair offers release, resolve with hub evidence, or raise a money case (D-082).
 8. **Evidence export needs a reason and is logged.** The preview shows the fingerprint, so a changed file is visible.
 
+## Rulings applied (D-124 to D-130)
+
+- Claim: makers only, 15-minute lease. The list shows who holds a case and the time left. A checker reads and may release a lapsed lease.
+- Hub response: stored and shown to the checker; the operator cannot type "settled".
+- Operator block: both people read "lapses in 21 hours" as text.
+- Hub-only payment (match): "Open a money case", owned by Payments Operations with Finance.
+- Viewer export: allowed with a reason, names masked.
+
 ## Open questions for Mai
 
 Ruled by Mai on 16 Dec 2026. Each answer is in [docs/decisions.md](../../docs/decisions.md).

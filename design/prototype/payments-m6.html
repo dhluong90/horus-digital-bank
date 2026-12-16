@@ -758,7 +758,7 @@ const CORR = {
 const FEES = { // SWIFT, minor units SGD
   SHA:{t:'Share the fees', s:'You pay our fee. Their bank may take its own.', ours:1200, theirs:0, get:'full'},
   OUR:{t:'I pay all the fees', s:'They receive the full amount.', ours:1200, theirs:2500, get:'full'},
-  BEN:{t:'They pay the fees', s:'Fees come out of what they receive.', ours:0, theirs:0, get:'less'}
+  BEN:{t:'They pay the fees', s:'Fees come out of what they receive. An estimate.', ours:0, theirs:0, get:'less'}
 };
 const PURPOSES = ['Family support','Education','Gift','Travel','Medical','Property','Other'];
 
@@ -770,7 +770,7 @@ const frozen = location.hash.includes('frozen') || location.search.includes('fro
 const send = () => toMinor(S.amt);                       // what the customer types, in the currency named on the screen
 /* India: customer sends SGD. SWIFT: customer sets what they receive, in USD. */
 const rUSD = () => S.qNew ? 1.3418 : 1.3412, rINR = () => S.qNew ? 63.65 : 63.72;
-const tUSD = () => `1 US$ = S$${rUSD().toFixed(4)}`, tINR = () => `1 S$ = ₹${rINR().toFixed(2)}`;
+const tUSD = () => `1 US$ = S$${rUSD().toFixed(4)}`, tINR = () => `S$1 = ₹${rINR().toFixed(2)}`;
 function india(){ const c = CORR.india, sgd = send(), get = Math.round(sgd * rINR()), fee = 100; return {sgd, get, fee, total: sgd+fee, over: sgd > c.cap}; }
 function swift(){ const usd = send(), f = FEES[S.fee], base = Math.round(usd * rUSD()), ours = f.ours, theirs = f.theirs;
   const get = f.get==='less' ? usd - Math.round(1200/rUSD()) : usd; // BEN: our fee comes out of what they get
@@ -845,11 +845,11 @@ R['sw-purpose'] = () => view(`${appbar('Why are you sending it?')}<main class="c
 
 /* ---------- 3. amount ---------- */
 function amountView(){ const isIn = S.route==='india'; const c = send();
-  const hintLine = isIn ? `They get about ₹${commas(Math.round(c/100*63.72))} · 1 S$ = ₹63.72 · Your firm rate comes next` : `About ${money(Math.round(c*1.3412))} from Everyday · Your firm rate comes next`;
+  const hintLine = isIn ? `They get about ₹${commas(Math.round(c/100*63.72))} · S$1 = ₹63.72 · Your firm rate comes next` : `About ${money(Math.round(c*1.3412))} from Everyday · Your firm rate comes next`;
   const lim = isIn ? `<div class="hint" style="margin-top:6px">Up to S$1,000.00 a day to India. S$1,000.00 left today.</div>` : '';
   return view(`${appbar(isIn?'PayNow to India':'Bank transfer')}<main class="content">
     <div class="route">${leg('done','To',`<div class="name">${isIn?'Rahul S***':'Maria G***'}</div><div class="s">${isIn?'India · PayNow · Mobile ••• 3210':'United States · Bank of America, N.A.'}</div>`)}
-    ${leg('here',isIn?'You send':'They receive',`<div class="amount disp">${typedAmt(S.amt,52)}</div><div class="hint">${hintLine}</div>${lim}`)}
+    ${leg('here',isIn?'You send':'They receive',`<div class="amount disp">${typedAmt(S.amt,52)}</div><div class="hint">${hintLine}</div>${lim}${isIn?'':`<button class="optf" data-act="cycleFee" style="margin-top:12px;min-height:52px"><span class="tx">Who pays the bank fees<small>${FEES[S.fee].t}</small></span>${ic('chev')}</button>`}`)}
     ${leg('todo','From',`<div class="v">Everyday ••• 0011</div>`,true)}</div></main>
   <footer class="dock">${keypad()}${btn('primary','amountGo','Get my rate','',!c)}</footer>`); }
 R['in-amount'] = () => { S.route='india'; return amountView(); };
@@ -859,11 +859,11 @@ R['sw-amount'] = () => { S.route='swift'; return amountView(); };
 R['in-over'] = () => outcome({kind:'neutral', icon:'info', label:'Over your limit', amount:`<span style="font-size:44px"><small>S$</small>${commas(send()/100)}<small>.00</small></span>`, to:'to <b>Rahul S***</b>, India',
   title:'That is over your India limit', sub:'You can send up to S$1,000.00 a day to India.',
   body: kv([['India limit','S$1,000.00 a day'],['Sent today','S$0.00'],['You can send','S$1,000.00']]),
-  dock: btn('primary','capFix','Change the amount') + btn('quiet','tab','Back to Pay','pay')});
+  dock: btn('primary','capFix','Change the amount') + btn('quiet','capSwift','Send by bank transfer instead') + btn('quiet','tab','Back to Pay','pay')});
 
 /* ---------- 4. quote with countdown ---------- */
 const cdTxt = () => `${Math.floor(S.qLeft/60)}:${String(S.qLeft%60).padStart(2,'0')}`;
-const holdBlock = () => `<div class="hold${S.qLeft<=0?' gone':''}"><div class="row2"><span>${S.qLeft>0?'We hold this rate for you':'This rate has expired'}</span><b id="qcd" aria-live="off">${cdTxt()}</b></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="60" aria-valuenow="${S.qLeft}"><i id="qbar" style="width:${Math.max(0,S.qLeft)/60*100}%"></i></div></div>`;
+const holdBlock = () => `<div class="hold${S.qLeft<=0?' gone':''}"><div class="row2"><span>${S.qLeft>0?'We hold this rate for you':'This rate has expired'}</span><b id="qcd" aria-live="off">${cdTxt()}</b></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${S.qTot||60}" aria-valuenow="${S.qLeft}"><i id="qbar" style="width:${Math.max(0,S.qLeft)/(S.qTot||60)*100}%"></i></div></div>`;
 R['in-quote'] = () => { const q = india(), gone = S.qLeft<=0;
   return view(`${appbar('Your quote')}<main class="content">
   <div class="qhero${gone?' old':''}"><div class="lbl">You pay</div><div class="big2"><small>S$</small>${commas(Math.floor(q.total/100))}<small>.${String(q.total%100).padStart(2,'0')}</small></div>
@@ -876,7 +876,7 @@ R['sw-quote'] = () => { const q = swift(), gone = S.qLeft<=0, f = FEES[S.fee];
   const feeOpt = k => { const o = FEES[k], tot = swiftWith(k); return `<button class="optf${S.fee===k?' on':''}" data-act="fee" data-arg="${k}"><span class="radio">${S.fee===k?ic('check'):''}</span><span class="tx">${o.t}<small>${o.s}</small></span><span class="r">${money(tot)}</span></button>`; };
   return view(`${appbar('Your quote')}<main class="content">
   <div class="qhero${gone?' old':''}"><div class="lbl">You pay</div><div class="big2"><small>S$</small>${commas(Math.floor(q.total/100))}<small>.${String(q.total%100).padStart(2,'0')}</small></div>
-    <div class="get"><span>Maria G*** gets</span><b>${money(q.get,'USD')}</b></div></div>
+    <div class="get"><span>Maria G*** gets${S.fee==='BEN'?' about':''}</span><b>${money(q.get,'USD')}</b></div></div>
   ${holdBlock()}
   <div class="caps" style="margin-top:20px">Who pays the bank fees</div><div${gone?' style="opacity:.55;pointer-events:none"':''}>${['SHA','OUR','BEN'].map(feeOpt).join('')}</div>
   <div class="panelcard" style="margin-top:16px">${kv([['Rate',tUSD()],['Amount',money(q.base)],['Our fee',q.ours?money(q.ours):'Taken from the amount'],['Overseas banks',q.theirs?money(q.theirs):S.fee==='SHA'?'Their bank may take a fee':'They may take a fee'],['Arrives','1 to 3 working days']])}</div>
@@ -924,7 +924,7 @@ const JOURNEYS = [
   ['Tracking', [['tr-sw1','With the intermediary bank'],['tr-sw2','Credited'],['tr-late','We are looking into it'],['home-sent','Home, in progress']]]
 ];
 const PANEL = {title:'Send money overseas', lede:'Harbour Bank app, M6. Tap the phone, or jump to a screen.',
-  switches:[['Quote timer','qSpeed',[['live','60 seconds'],['short','8 seconds']],'']],
+  switches:[['Quote timer','qSpeed',[['live','60 s and 120 s'],['short','8 seconds']],'']],
   note:'Pay, Send money overseas, India or United States. Use the short timer to see a quote expire.'};
 
 /* ---------- actions ---------- */
@@ -943,7 +943,9 @@ const A = {
   purpose(p){ S.purpose = p; draw(); },
   key(k){ S.amt = amtKey(k, S.amt); S.amtSet = true; draw(); },
   amountGo(){ if (S.route==='india'){ if (india().over) return go('in-over'); startQuote('in-quote'); } else startQuote('sw-quote'); },
+  capSwift(){ S.amt = (send()/100/1.3412).toFixed(2); S.route='swift'; S.amtSet=true; S.hist=['pay']; S.cur='sw-who'; draw(); },
   capFix(){ S.amt = ''; S.hist.pop(); S.cur = 'in-amount'; draw(); },
+  cycleFee(){ S.fee = {SHA:'OUR',OUR:'BEN',BEN:'SHA'}[S.fee]; draw(); },
   fee(k){ S.fee = k; draw(); },
   newQuote(){ S.qNew = true; startQuote(S.route==='india'?'in-quote':'sw-quote', true); },
   confirm(){ S._base = S.cur; S.cur = 'stepup'; draw(); },
@@ -954,13 +956,13 @@ const A = {
   jump(id){ const keep = S.qSpeed; fresh(); S.qSpeed = keep; PRE[id]?.(); S.cur = id; if (id==='home-sent') S.sentSwift = true; draw(); }
 };
 const PRE = {
-  'in-over'(){ S.route='india'; S.amt='1200'; }, 'in-quote'(){ S.route='india'; S.amt='500'; S.qLeft = 48; },
+  'in-over'(){ S.route='india'; S.amt='1200'; }, 'in-quote'(){ S.route='india'; S.amt='500'; S.qTot=60; S.qLeft = 48; },
   'in-amount'(){ S.route='india'; S.amt='500'; }, 'in-done'(){ S.route='india'; S.amt='500'; }, 'sw-amount'(){ S.route='swift'; S.amt='1000'; S.amtSet=true; },
-  'sw-quote'(){ S.route='swift'; S.amt='1000'; S.qLeft = 48; }, 'sw-quote-loading'(){ S.route='swift'; S.amt='1000'; },
-  'sw-quote-expired'(){ S.route='swift'; S.amt='1000'; S.qLeft = 0; }, 'stepup'(){ S.route='swift'; S.amt='1000'; S._base='sw-quote'; },
+  'sw-quote'(){ S.route='swift'; S.amt='1000'; S.qTot=120; S.qLeft = 96; }, 'sw-quote-loading'(){ S.route='swift'; S.amt='1000'; },
+  'sw-quote-expired'(){ S.route='swift'; S.amt='1000'; S.qTot=120; S.qLeft = 0; }, 'stepup'(){ S.route='swift'; S.amt='1000'; S._base='sw-quote'; },
   'sw-sent'(){ S.route='swift'; S.amt='1000'; }, 'route'(){ S.route='india'; }
 };
-function startQuote(id, replace=false){ S.qLeft = S.qSpeed==='short' ? 8 : 60; if (replace) { S.cur = id; draw(); } else go(id); }
+function startQuote(id, replace=false){ S.qTot = S.qSpeed==='short' ? 8 : (id==='in-quote' ? 60 : 120); S.qLeft = S.qTot; if (replace) { S.cur = id; draw(); } else go(id); }
 const app = document.getElementById('app');
 function htmlEl(h){ const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; }
 function draw(){
@@ -972,7 +974,7 @@ function draw(){
   if (S.cur==='login-face') { later(() => { app.querySelector('.fid')?.replaceWith(htmlEl(faceOverlay(true))); }, 900); later(() => root('home'), 1350); }
   renderPanels(); mark();
 }
-function tickQuote(){ S.qLeft--; const c = document.getElementById('qcd'), b = document.getElementById('qbar'); if (c) c.textContent = cdTxt(); if (b) b.style.width = Math.max(0,S.qLeft)/60*100 + '%'; if (S.qLeft <= 0) { S.qNew = false; draw(); } }
+function tickQuote(){ S.qLeft--; const c = document.getElementById('qcd'), b = document.getElementById('qbar'); if (c) c.textContent = cdTxt(); if (b) b.style.width = Math.max(0,S.qLeft)/(S.qTot||60)*100 + '%'; if (S.qLeft <= 0) { S.qNew = false; draw(); } }
 document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (!t || t.disabled) return; if (t.classList.contains('scrim') && e.target !== t) return; A[t.dataset.act]?.(t.dataset.arg, t); });
 document.addEventListener('keydown', e => { if (/^[0-9.]$/.test(e.key) && document.querySelector('.keypad')) A.key(e.key); if (e.key==='Backspace' && document.querySelector('.keypad')) A.key('del'); });
 function renderPanels(){

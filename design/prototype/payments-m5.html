@@ -307,7 +307,7 @@ const AREAS = {maker:['home','repair','approvals','search','match'], checker:['h
 /* ---------- demo data: Wednesday 16 Dec 2026, 9:34 am, Singapore ---------- */
 const CASES = [
   {id:'c1', ref:'HB 1215 0011 0042', who:'Satish Kumar', to:'Ben L***', kind:'PayNow', amt:'S$250.00', age:'10h 32m', why:'The hub has not answered', whyLong:'We sent this payment once at 11:02 pm. The hub did not answer within 30 seconds.', lease:'You'},
-  {id:'c2', ref:'HB 1216 0011 0009', who:'Priya Nair',   to:'Island Telco', kind:'Bill payment', amt:'S$48.00', age:'1h 05m', why:'The hub has not answered', whyLong:'We sent this bill payment once at 8:29 am. No answer yet.', lease:'Daniel Koh'},
+  {id:'c2', ref:'HB 1216 0011 0009', who:'Priya Nair',   to:'Island Telco', kind:'Bill payment', amt:'S$48.00', age:'1h 05m', why:'The hub has not answered', whyLong:'We sent this bill payment once at 8:29 am. No answer yet.', lease:'Rina Lau'},
   {id:'c3', ref:'HB 1215 0027 0316', who:'Siti Rahman',  to:'Wong Trading', kind:'Pay Anyone', amt:'S$3,000.00', age:'14h 08m', why:'Waiting on the receiving bank', whyLong:'The hub says the bank has not confirmed. It is past the normal wait.', lease:''},
   {id:'c4', ref:'HB 1213 0011 0188', who:'Satish Kumar', to:'Maria G*** (United States)', kind:'Overseas, SWIFT', amt:'US$1,000.00', age:'2d 3h', why:'Past its resolution deadline', whyLong:'No tracking update for 2 days. The deadline for this payment has passed.', lease:''}
 ];
@@ -315,9 +315,9 @@ const REQS = [
   {id:'r2', kind:'Limit change', title:'Daily PayNow limit, all customers', maker:'Aisha Tan', when:'Yesterday, 4:10 pm',
    rows:[['Daily PayNow limit','S$5,000.00','S$3,000.00',1],['Applies to','All retail customers','All retail customers',0],['Starts','','At once after approval',1]],
    effect:['New limit applies to payments made after approval.','Payments already sent are not changed.','Customers see the new limit in the app.'], reason:'Lower limit while the new proxy checks settle in.'},
-  {id:'r3', kind:'Payment block', title:'Block payments from Siti Rahman', maker:'Rina Lau', when:'Today, 8:50 am',
-   rows:[['Payments from Everyday','Allowed','Blocked',1],['Applied','','At once, 8:50 am',1],['Review by','','Within 24 hours',1]],
-   effect:['The block is already on. A second person confirms it.','If nobody confirms, it lapses and goes to review.','The customer sees "Payments are paused".'], reason:'Customer asked us to stop payments after a lost phone.'}
+  {id:'r3', kind:'Payment block', title:'Block payments from Siti Rahman, lapses in 21 hours', maker:'Rina Lau', when:'Today, 8:50 am',
+   rows:[['Payments from Everyday','Allowed','Blocked',1],['Applied','','At once, 8:50 am',1],['Lapses','','In 21 hours',1]],
+   effect:['The block is already on. A second person confirms it.','If nobody confirms, it lapses in 21 hours and goes to review.','The customer sees "Payments are paused".'], reason:'Customer asked us to stop payments after a lost phone.'}
 ];
 const EVENTS = [
   {id:'e1', day:'Tue 15 Dec', t:'11:02:01 pm', k:'Process', title:'Payment created', line:'Everyday ••• 0011 to Ben L*** by PayNow', f:'process'},
@@ -355,7 +355,7 @@ const user = () => USERS[S.role || 'maker'];
 const sent = () => S.sub.c1 !== 'open';
 const pendingReqs = () => { const l = [...REQS.filter(r => !S.reqDec[r.id])]; if (S.sub.c1 === 'sent') l.unshift(R1); return l; };
 const R1 = {id:'r1', kind:'Repair', title:'Resolve as settled: HB 1215 0011 0042', maker:'Aisha Tan', when:'Today, 9:36 am', repair:true,
-  rows:[['Payment status','Unknown','Settled',1],['Money set aside','S$250.00 held','Spent',1],['Hub evidence','None','HUB-7731-A',1],['Customer told','Nothing yet','Arrived, by alert',1],['Sent to the hub again','','Never',0]],
+  rows:[['Payment status','Unknown','Settled',1],['Money set aside','S$250.00 held','Spent',1],['Hub response','None','HUB-7731-A, settled',1],['Customer told','Nothing yet','Arrived, by alert',1],['Sent to the hub again','','Never',0]],
   effect:['The payment shows as settled in every view.','The customer gets an alert: S$250.00 arrived.','Nothing is sent to the hub again.'], reason:'The hub confirmed it settled. Our status was lost.'};
 const openCount = () => CASES.filter(c => !(c.id==='c1' && S.sub.c1==='approved') && !(c.id==='c3' && S.sub.c3==='approved')).length - (S.sub.c1==='sent'?0:0);
 const approvalCount = () => pendingReqs().length;
@@ -418,7 +418,7 @@ V.home = () => {
 };
 
 /* Repair queue */
-const lease = c => c.lease ? (c.lease==='You' ? 'Yours' : 'With '+c.lease) : 'Not claimed';
+const lease = c => c.lease ? (c.lease==='You' ? 'Yours, 15 min' : 'Held by '+c.lease+', 11 min left') : 'Not claimed';
 function repairList(){
   const tabs = `<div class="tabs">${[['mine','Mine'],['all','All'],['wait','Waiting for approval']].map(([k,l]) => `<button class="${S.q===k?'on':''}" data-act="q" data-arg="${k}">${l}</button>`).join('')}</div>`;
   let cs = CASES; if (S.q==='mine') cs = CASES.filter(c => c.lease==='You'); if (S.q==='wait') cs = CASES.filter(c => (c.id==='c1' && S.sub.c1==='sent') || (c.id==='c3' && S.sub.c3==='sent'));
@@ -434,7 +434,7 @@ V.repair = () => {
   const mid = mh('Repair case', 'One payment, one decision, two people.') +
     `<div class="card pad"><div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start"><div><div class="caps">${c.kind}</div><div style="font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.2;font-variant-numeric:tabular-nums">${c.amt}</div><div class="muted">${esc(c.who)} to ${esc(c.to)}</div></div>
     <div style="text-align:right">${sub==='open'?st(c.id==='c4'?'bad':'wait',c.why):sub==='sent'?st('wait','Waiting for approval'):st('ok','Resolved')}<div class="hint">${c.age} in the queue</div></div></div>
-    <div style="margin-top:var(--s4)">${kv([['Reference',`<span class="num">${c.ref}</span>`],['Why it is here',c.whyLong],['Money',isC1?'S$250.00 set aside in Everyday ••• 0011':'Set aside, not yet spent'],['Claimed',lease(c)]])}</div></div>
+    <div style="margin-top:var(--s4)">${kv([['Reference',`<span class="num">${c.ref}</span>`],['Why it is here',c.whyLong],['Money',isC1?'S$250.00 set aside in Everyday ••• 0011':'Set aside, not yet spent'],['Claimed by a maker',lease(c)]])}</div></div>
     <div class="card" style="margin-top:var(--s4)"><div class="ch"><div><h2>What we know</h2><p>From our records and the hub.</p></div><button class="btn ghost" data-act="trace" data-arg="${c.id}">Open the full trace${ic('chev','sm')}</button></div>
     <div class="tl">${isC1 ? [['Tue 11:02 pm','Sent to the hub, once','We never send it again.'],['Tue 11:02 pm','No answer in 30 seconds','Status set to Unknown.'],['Wed 9:31 am','Hub status check','Settled at 11:02:09 pm, ref HUB-7731-A.']].map(([t,b,s],i) => `<div class="ev ${i===2?'on':''}"><span class="tm">${t}</span><div><b>${b}</b><small>${s}</small></div></div>`).join('')
     : `<div class="ev"><span class="tm">Sent</span><div><b>Sent to the hub, once</b><small>${c.whyLong}</small></div></div><div class="ev"><span class="tm">Now</span><div><b>No hub evidence yet</b><small>Ask the hub for the status first.</small></div></div>`}</div></div>`;
@@ -443,10 +443,10 @@ V.repair = () => {
   else if (sub==='sent') side = `<div><h2 class="sh">Sent for approval</h2><p class="hint">Resolve as settled, with hub evidence.</p></div>${fourEyes([['done','Aisha Tan prepared','Today, 9:36 am'],['wait','Second person','Waiting for a checker']])}
       <div class="note stop">${ic('lock','sm')}<span>${S.role==='maker'?'You cannot approve your own request.':'You are the second person. Open Approvals.'}</span></div>${S.role==='checker'?btn('primary block','openReq','Review the request','r1'):''}`;
   else if (sub==='approved') side = `<div><h2 class="sh">Resolved</h2><p class="hint">Two people agreed.</p></div>${fourEyes([['done','Aisha Tan prepared','Today, 9:36 am'],['done','Daniel Koh approved','Today, 9:41 am']])}${btn('secondary block','trace','Open the trace','c1')}`;
-  else if (S.role==='checker') side = `<div class="note stop">${ic('eye')}<span>A maker prepares repairs. You approve them in Approvals.</span></div>${btn('secondary block','go','Open Approvals','approvals')}`;
+  else if (S.role==='checker') side = `<div class="note stop">${ic('eye')}<span>Only a maker claims a case. You approve in Approvals, and you may release a lease that has run out.</span></div>${btn('secondary block','go','Open Approvals','approvals')}`;
   else side = `<div><h2 class="sh">Resolve this payment</h2><p class="hint">Pick one. A checker approves it.</p></div>
     <div class="opts">${ACTIONS.map(([k,t,s]) => `<button class="opt${S.act===k?' on':''}" data-act="act" data-arg="${k}"><span class="r"></span><span><b>${t}</b><small>${s}</small></span></button>`).join('')}</div>
-    ${S.act==='settled'||S.act==='failed' ? `<div class="field"><label>Hub evidence</label>${isC1?`<div class="note">${ic('check')}<span><b>HUB-7731-A</b>, settled 11:02:09 pm. Asked at 9:31 am.</span></div>`:`<button class="btn secondary block" data-act="toast" data-arg="Asked the hub for its status">Ask the hub for its status</button><p class="hint">Evidence is needed to resolve.</p>`}</div>` : ''}
+    ${S.act==='settled'||S.act==='failed' ? `<div class="field"><label>Hub evidence</label>${isC1?`<div class="note">${ic('check')}<span>Hub response stored: <b>HUB-7731-A</b>, settled, hub time 11:02:09 pm. Checked 9:31 am.</span></div>`:`<button class="btn secondary block" data-act="toast" data-arg="Asked the hub for its status">Ask the hub for its status</button><p class="hint">Only the hub's answer can resolve. You cannot type it.</p>`}</div>` : ''}
     <div class="field"><label for="why">Note for the checker</label><textarea class="input" id="why" rows="2">${isC1?'Hub confirmed settled. Our status was lost.':''}</textarea></div>
     <p class="hint" style="display:flex;gap:8px;align-items:center">${ic('lock','sm')}Nothing is sent to the hub again.</p>
     ${btn('primary block','send','Send for approval', c.id, (!isC1 && (S.act==='settled'||S.act==='failed')) ? 'disabled':'')}
@@ -484,7 +484,7 @@ V.approvals = () => {
   if (dec) side = `<div><h2 class="sh">${dec==='ok'?'Approved':'Rejected'}</h2><p class="hint">${dec==='ok'?'The change is live.':'The maker is told why.'}</p></div>${fourEyes([['done',r.maker+' prepared',r.when],[dec==='ok'?'done':'bad','Daniel Koh '+(dec==='ok'?'approved':'rejected'),'Today, 9:41 am']])}${r.repair?btn('secondary block','trace','Open the trace','c1'):''}`;
   else if (can && !mine) side = S.rej ? `<div><h2 class="sh">Reject this request</h2><p class="hint">The maker sees your reason.</p></div><div class="field"><label for="rr">Reason</label><textarea class="input" id="rr" rows="3" placeholder="What should change?"></textarea></div>${fourEyes([['done',r.maker+' prepared',r.when],['bad','You reject','Now']])}${btn('reject block','reject',ic('x','sm')+'Reject with this reason',r.id)}${btn('ghost block','unreject','Go back')}`
     : `<div><h2 class="sh">Your decision</h2><p class="hint">You are the second person.</p></div>${fourEyes([['done',r.maker+' prepared',r.when],['wait','You decide','Now']])}
-      ${r.repair?`<div class="note">${ic('check')}<span>Hub evidence <b>HUB-7731-A</b> is attached.</span></div>`:''}${btn('primary block','approve',ic('check','sm')+'Approve',r.id)}${btn('reject block','rejectOpen',ic('x','sm')+'Reject',r.id)}`;
+      ${r.repair?`<div class="note">${ic('check')}<span>Hub response stored: <b>HUB-7731-A</b>, settled, 9:31 am. It is fetched again if over an hour old.</span></div>`:''}${btn('primary block','approve',ic('check','sm')+'Approve',r.id)}${btn('reject block','rejectOpen',ic('x','sm')+'Reject',r.id)}`;
   else if (can && mine) side = `<div><h2 class="sh">Your own request</h2><p class="hint">Another checker decides.</p></div>${fourEyes([['done','You prepared',r.when],['wait','Another checker','Waiting']])}<div class="note stop">${ic('lock','sm')}<span>You cannot approve what you prepared.</span></div>${btn('primary block','x','Approve','', 'disabled')}`;
   else if (S.role==='maker') side = `<div><h2 class="sh">${mine?'Your request':'Waiting for a checker'}</h2><p class="hint">Makers prepare. Checkers decide.</p></div>${fourEyes([['done',r.maker+' prepared',r.when],['wait','A checker approves','Waiting']])}<div class="note stop">${ic('lock','sm')}<span>${mine?'You cannot approve your own request.':'Your role cannot approve.'}</span></div>${btn('primary block','x','Approve','','disabled')}`;
   else side = `<div class="note stop">${ic('eye')}<span>You can read this request. Decisions are for checkers.</span></div>${fourEyes([['done',r.maker+' prepared',r.when],['wait','A checker approves','Waiting']])}`;
@@ -541,12 +541,12 @@ V['trace-loading'] = () => shell('search',['Operations','Search and trace'], phe
 
 /* Evidence */
 V.evidence = () => {
-  const list = phead('Evidence file','One payment, ready for audit.') + [['Process steps',5],['Rule decisions, with versions',3],['Hub messages',3],['Audit events',3]].map(([t,n]) => `<div class="check">${ic('check')}<span>${t}</span><span class="c">${n}</span></div>`).join('') + `<div style="padding:var(--s4) var(--s5)"><p class="hint">Nothing is left out. Customer data is masked as on screen.</p></div>`;
+  const list = phead('Evidence file','One payment, ready for audit.') + [['Process steps',5],['Rule decisions, with versions',3],['Hub messages',3],['Audit events',3]].map(([t,n]) => `<div class="check">${ic('check')}<span>${t}</span><span class="c">${n}</span></div>`).join('') + `<div style="padding:var(--s4) var(--s5)"><p class="hint">Names are masked. Unmasked needs a checker and is logged.</p></div>`;
   const mid = mh('Preview','This is the file you will download.') + `<div class="paper"><div class="caps">Harbour Bank · Payment evidence</div><h1 style="margin-top:6px">HB 1215 0011 0042</h1><div class="muted">S$250.00 · Satish Kumar to Ben L*** · PayNow</div><hr>
     ${kv([['Result','Settled, resolved by two people'],['Created','Tue 15 Dec 2026, 11:02 pm'],['Hub reference','HUB-7731-A'],['Rules that decided','Eligibility v7, Pay Anyone limits v14, Payment risk v9'],['Repair','Aisha Tan prepared, Daniel Koh approved, Wed 16 Dec, 9:41 am']])}
     <hr><div class="caps">Fingerprint</div><div class="hash" style="margin-top:6px">9f2c 41ab 77d0 e913 5b6a 0c28 d4f1 83e7 62aa 19bc 3d05 f7e4 a0b1 8c26 5d93 e71f</div><p class="hint" style="margin-top:8px">Any change to the file changes this fingerprint.</p></div>`;
   const side = `<div><h2 class="sh">Export</h2><p class="hint">A reason is kept with the export.</p></div>
-    <div class="field"><label for="rs">Reason</label><select class="select" id="rs"><option>Customer question</option><option>Internal audit</option><option>Regulator request</option></select></div>
+    <div class="field"><label for="rs">Reason</label><select class="select" id="rs"><option>Customer question</option><option>Internal audit</option><option>Regulator request</option></select></div><p class="hint">Viewers may export with a reason. Names stay masked.</p>
     ${btn('primary block','exp',ic('down','sm')+'Download the file')}
     <div class="note stop">${ic('eye','sm')}<span>Logged: ${user().name}, ${user().role}, Wed 16 Dec, 9:52 am.</span></div>
     ${btn('ghost block','trace','Back to the trace','c1')}`;
@@ -565,7 +565,7 @@ V.match = () => {
   const side = rows.length ? `<div><div class="caps">${df.kind}</div><div style="font-size:26px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${df.amt}</div><div class="muted">${df.to}</div></div>
     <div class="diff"><div class="dh" style="grid-template-columns:1fr 1fr"><span>We show</span><span>Hub shows</span></div><div class="dr" style="grid-template-columns:1fr 1fr"><span>${df.ours}</span><span style="font-weight:700">${df.hub}</span></div></div>
     <p style="font-size:var(--fs-label);color:var(--ink-2);line-height:1.5">${df.say}</p>
-    ${df.link ? btn('primary block','openCase',ic('tool','sm')+'Open in repair',df.link) : `<div class="note stop">${ic('info','sm')}<span>No repair case yet. A maker raises a money case from Search.</span></div>`}
+    ${df.link ? btn('primary block','openCase',ic('tool','sm')+'Open in repair',df.link) : `${df.kind==='Missing on our side' ? btn('primary block','toast',ic('tool','sm')+'Open a money case','Money case opened for Payments Operations') + `<div class="note stop">${ic('info','sm')}<span>Payments Operations owns it, with Finance. Target: one working day.</span></div>` : `<div class="note stop">${ic('info','sm')}<span>No repair case yet. A maker opens one from Search.</span></div>`}`}
     <div class="note stop">${ic('lock','sm')}<span>Nothing changes by itself. A person decides.</span></div>` : `<div class="note">${ic('check','sm')}<span>Nothing to review for this day.</span></div>`;
   return shell('match',['Operations','Match with the hub',d.label], list, mid, side);
 };

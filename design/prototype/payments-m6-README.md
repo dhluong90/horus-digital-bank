@@ -113,7 +113,7 @@ Tracking wording is a configurable table (#336). The app never shows a hub statu
 The quote is the heart of the flow, so it has one clear shape:
 
 - **Top card (green):** "You pay" in S$, and below it what the person gets in their currency. These two numbers are the answer.
-- **Hold:** one line and a bar. "We hold this rate for you" and a countdown from 1:00. When it reaches 0:00 the top card turns grey, the fee choices dim and the button becomes **Get a new rate**. Nothing is red: an expiry is normal, not a mistake.
+- **Hold:** one line and a bar. "We hold this rate for you" and a countdown from 1:00 for PayNow and 2:00 for bank transfer (D-133). When it reaches 0:00 the top card turns grey, the fee choices dim and the button becomes **Get a new rate**. Nothing is red: an expiry is normal, not a mistake.
 - **Fees (bank transfer):** three plain choices, each with the total you pay on its right. Share the fees (default), I pay all the fees, They pay the fees. The names OUR, SHA and BEN are never shown.
 - **Rows under it:** rate, amount, our fee, overseas bank fees, when it arrives. Money carries its currency everywhere (S$, US$, ₹).
 - **A new rate says so.** If the rate moved, one line says by how much, so the customer is not surprised.
@@ -156,6 +156,14 @@ Unchanged from M1 to M4: same tokens in `:root`, no new colour, size, radius or 
 5. **Tracking is three steps and one date.** Sent, with the intermediary, credited, and an "expected by" date on the step to come.
 6. **Late is calm.** Past the deadline the screen says "We are looking into it" and "your money is safe". The case goes to repair behind the scenes (M5 shows it).
 7. **Purpose is asked only where the corridor requires it.** India by PayNow does not; bank transfer does.
+
+## Rulings applied (D-131 to D-138)
+
+- Hold: 60 seconds for PayNow, 120 for bank transfer. Fee choices and an indicative amount come before the quote is requested.
+- Over the cap: a plain link, "Send by bank transfer instead", under the refusal; it carries the amount into the bank transfer flow.
+- "They pay the fees" says "about" on what the recipient gets.
+- Rupee is quoted "S$1 = ₹63.72"; US dollar "1 US$ = S$1.3412" (D-138).
+- Tracking stays at three steps, never a compliance step (D-137). Fee amounts are placeholders (D-134).
 
 ## Open questions for Mai
 
