@@ -33,6 +33,7 @@ Every backend maps its hub's or core's codes to one canonical HORUS code and pas
 | `CREDITOR_AGENT_OFFLINE` | `AB08` | OfflineCreditorAgent | `rejected` | The recipient's bank is not available |
 | `CUT_OFF_PASSED` | none (HORUS; mapped from the vendor's cut-off codes) | | Submit `422`, `rejected` | Too late for today's cut-off |
 | `FRAUD_SUSPECTED` | `FRAD`, `FR01` | FraudulentOrigin, Fraud | `rejected`, recall reason | Generic `PAYMENT_BLOCKED` text only (no tipping-off) |
+| `NO_MANDATE` | `MD01` | NoMandate | `debit.advised` only (`DebitReasonCode`, a subset plus this code; the shared enum is unchanged in 1.x) | The company has no valid direct debit on this account (cancelled, expired or not approved) |
 | `REQUESTED_BY_CUSTOMER` | `CUST` | RequestedByCustomer | Recall reason, `returned` | Returned at the request of a customer |
 | `TECHNICAL_PROBLEM` | `TECH`, `MS03` | TechnicalProblem, NotSpecifiedReasonAgentGenerated | Recall reason, `rejected` | A technical problem at a bank |
 | `NOT_RECEIVED_BY_HUB` | none (HORUS) | | `payments.order.failed.v1` after a `NOT_FOUND` with `final: true`, given only where the hub honours `validUntil` or the ACL never forwarded the order (D-083) | Your bank never received the payment; no money moved |
@@ -65,6 +66,7 @@ Each backend declares these capabilities. When a backend lacks one, the ACL comp
 | 10 | Recall request | hub | None | Recall (DBK-F-052) | Yes; accepted and rejected answers are control settings |
 | 11 | Proxy lookup and registration (register, list and remove a customer's own MOBILE, NRIC or UEN) | hub | None | PayNow by proxy, cross-border proxy payments; PayNow registration (DBK #295) | Yes; a live directory per tenant, seeded with MOBILE, UEN and NRIC entries at other banks; registration and removal change what lookups answer, and a control call renames an entry (#346) |
 | 12 | Return events | hub | Polls returns where the hub offers an extract | Return notifications (customer still sees the credit in the core) | Yes |
+| 13 | GIRO direct-debit mandates with eDDA (`/hub/v1/mandates`: list, get, approve, set-limit, reject, cancel; valid until cancelled (D-117), limit capped at the organisation's requested maximum (D-112); events `mandate.requested`, `mandate.changed`, `debit.advised`; #350) | hub | None; a mandate cannot be emulated in the channel | GIRO direct debit set-up and cancel (D-095, DBK #313, #314) | Yes; the control API raises a mandate request and a debit, a debit under a cancelled or never-approved mandate is refused `NO_MANDATE`, above the limit `LIMIT_EXCEEDED`, and an approved, limit-changed, rejected, cancelled or lapsed request is shown ([design](../../../docs/architecture/giro-mandate-contract-design.md)) |
 
 ## 3. Controls of the `simulated` backends
 

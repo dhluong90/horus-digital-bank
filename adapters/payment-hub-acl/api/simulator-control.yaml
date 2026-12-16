@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl simulator control API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Control API of the `simulated` hub backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.payment-hub.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the
@@ -162,6 +162,106 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/mandate-requests:
+    post:
+      operationId: raiseMandateRequest
+      tags: [simulator]
+      summary: A biller asks a customer of the test bank for a direct debit (eDDA)
+      description: |
+        Creates a mandate in `PENDING_APPROVAL` and emits `payment-hub.mandate.requested.v1`. The customer then
+        approves, rejects or cancels through `/hub/v1/mandates`. A request not answered within `requestTtlSeconds`
+        (the organisation's own expiry of the request; default 604800, seven days; use a few seconds to show it lapsing)
+        becomes `EXPIRED` and emits
+        `payment-hub.mandate.changed.v1`.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateRequestScript'
+      responses:
+        '201':
+          description: The request was raised; the mandate id is in the body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaisedMandate'
+        '400':
+          description: Missing field, unknown account, or a limit that is not a positive amount.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/mandates/{mandateId}:biller-cancel:
+    post:
+      operationId: cancelMandateAsBiller
+      tags: [simulator]
+      summary: The biller ends an active mandate
+      description: 'Moves an `ACTIVE` mandate to `CANCELLED` with changedBy BILLER and emits `payment-hub.mandate.changed.v1`.'
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      parameters:
+        - name: mandateId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Cancelled.
+        '404':
+          description: No such mandate in this tenant.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The mandate is not ACTIVE.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/debits:
+    post:
+      operationId: raiseDebit
+      tags: [simulator]
+      summary: A biller collects an amount under a mandate
+      description: |
+        The hub decides and emits `payment-hub.debit.advised.v1` once per `debitId`; the same answer is returned
+        here. `ACCEPTED` when the mandate is `ACTIVE` (valid until cancelled, D-117) and the amount is within `perDebitLimit`.
+        `REFUSED` with `NO_MANDATE` (`MD01`) when the mandate is not `ACTIVE` (pending, rejected, cancelled or
+        expired); with `LIMIT_EXCEEDED` (`AM14`) above the limit; with `INSUFFICIENT_FUNDS` (`AM04`) when the core
+        link is on and the available balance is short. With the core link on, an accepted debit is booked in the
+        simulated core once, keyed by `debitId`. A repeated `debitId` changes nothing and returns the first advice.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebitScript'
+      responses:
+        '200':
+          description: The hub's advice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitOutcome'
+        '400':
+          description: Missing field, or a currency that differs from the mandate's.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: No such mandate in this tenant.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /hub/v1/simulator/credits:
     post:
       operationId: creditHubAccount
@@ -245,7 +345,7 @@ paths:
     post:
       operationId: resetHub
       tags: [simulator]
-      summary: Forget every order, script and window of the tenant, restore the default mode and the seeded proxy directory
+      summary: Forget every order, script and window of the tenant, restore the default mode, the seeded proxy directory and drop every mandate
       security:
         - oidc: [svc:payment-hub-acl.simulate]
       responses:
@@ -370,6 +470,83 @@ components:
           type: string
           maxLength: 11
           description: The participant that holds the proxy; required for a new entry, unchanged when absent.
+    Money:
+      type: object
+      required: [currency, amountMinor]
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+    MandateRequestScript:
+      type: object
+      required: [customerId, accountId, billerId, billerName, requestedLimit]
+      properties:
+        customerId:
+          type: string
+          maxLength: 64
+        accountId:
+          type: string
+          maxLength: 64
+        billerId:
+          type: string
+          maxLength: 64
+        billerName:
+          type: string
+          maxLength: 140
+        billerReference:
+          type: string
+          maxLength: 64
+        requestedLimit:
+          $ref: '#/components/schemas/Money'
+        requestTtlSeconds:
+          type: integer
+          minimum: 1
+          default: 604800
+      example:
+        customerId: C-1001
+        accountId: 100-200001-1
+        billerId: B-INS-0042
+        billerName: Harbour Life Insurance
+        billerReference: POL-8841
+        requestedLimit:
+          currency: SGD
+          amountMinor: 50000
+    RaisedMandate:
+      type: object
+      required: [mandateId]
+      properties:
+        mandateId:
+          type: string
+    DebitScript:
+      type: object
+      required: [mandateId, amount]
+      properties:
+        mandateId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        debitId:
+          type: string
+          maxLength: 64
+          description: Optional; the hub makes one up when absent. A repeat returns the first advice.
+    DebitOutcome:
+      type: object
+      required: [debitId, outcome]
+      properties:
+        debitId:
+          type: string
+        outcome:
+          type: string
+          enum: [ACCEPTED, REFUSED]
+        reasonCode:
+          type: string
+          enum: [NO_MANDATE, LIMIT_EXCEEDED, INSUFFICIENT_FUNDS]
+        isoReasonCode:
+          type: string
     Mode:
       type: object
       description: A missing field leaves the setting unchanged.
