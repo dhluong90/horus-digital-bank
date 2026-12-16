@@ -37,8 +37,10 @@ public class ServiceTokenProvider {
     }
 
     /**
-     * As above, but asks the realm for exactly these scopes (space separated, optional client scopes included). A service
-     * uses one provider per downstream audience, so a token sent to one downstream carries no scope meant for another.
+     * As above, but also asks the realm for these optional client scopes (space separated). Keycloak adds them to the
+     * client's default scopes, so the token carries the defaults plus these. A service that uses one provider per downstream
+     * keeps an optional scope (for example {@code svc:on-behalf}) off the tokens that did not ask for it; it does not remove
+     * the default scopes, and their audiences, from any of them.
      */
     public ServiceTokenProvider(String tokenUri, String clientId, String clientSecret, String scope, RestClient.Builder builder,
                                 Clock clock) {
