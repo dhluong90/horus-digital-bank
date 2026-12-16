@@ -629,8 +629,6 @@ components:
                 enum:
                   - payments.order.initiated.v2
                   - payments.order.scheduled.v2
-                  - payments.order.activated.v2
-                  - payments.order.cancelled.v2
                   - payments.order.validated.v2
                   - payments.order.screening-hold.v2
                   - payments.order.screened.v2
@@ -649,6 +647,8 @@ components:
                   - payments.order.status-unknown.v2
                   - payments.order.returned.v2
                   - payments.order.compensated.v2
+                  - payments.order.activated.v2
+                  - payments.order.cancelled.v2
               data:
                 $ref: '#/components/schemas/OrderV2'
       examples:

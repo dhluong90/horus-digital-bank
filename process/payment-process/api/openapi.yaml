@@ -774,7 +774,7 @@ components:
               - FOLLOWING
               - PRECEDING
               - MODIFIED_FOLLOWING
-              description: Where a weekend or holiday date moves. The plan keeps its own date: one moved payment does not move the next.
+              description: Where a weekend or holiday date moves. The plan keeps its own date, so one moved payment does not move the next.
     PaymentCaseAccepted:
       type: object
       required:
