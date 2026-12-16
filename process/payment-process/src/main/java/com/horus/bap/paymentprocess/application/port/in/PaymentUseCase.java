@@ -13,14 +13,23 @@ public interface PaymentUseCase {
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
                         String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId,
-                        String billerCode, String billReference) {
+                        String billerCode, String billReference, com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule) {
+
+        /** A request with no schedule: a payment for today. */
+        public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
+                            String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
+                            String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId,
+                            String billerCode, String billReference) {
+            this(tenantId, customerId, paymentType, debtorAccountId, creditorAccountId, creditorAccount, amount, remittanceInformation,
+                    endToEndId, payeeId, proxyLookupId, qrPayload, channel, deviceId, billerCode, billReference, null);
+        }
 
         /** A request with no biller named. */
         public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                             String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
                             String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId) {
             this(tenantId, customerId, paymentType, debtorAccountId, creditorAccountId, creditorAccount, amount, remittanceInformation,
-                    endToEndId, payeeId, proxyLookupId, qrPayload, channel, deviceId, null, null);
+                    endToEndId, payeeId, proxyLookupId, qrPayload, channel, deviceId, null, null, null);
         }
 
         /** A request with no device named; the new-device cooling-off then treats the device as new. */

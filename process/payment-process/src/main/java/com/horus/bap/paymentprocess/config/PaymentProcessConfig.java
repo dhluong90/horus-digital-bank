@@ -66,6 +66,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
+import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase;
 import tools.jackson.databind.ObjectMapper;
 
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
@@ -216,6 +217,33 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    com.horus.bap.paymentprocess.application.port.out.StandingInstructions standingInstructions(DownstreamProperties props,
+                                                                                               ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentprocess.adapter.out.http.RestStandingInstructions(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts occurrenceStarts(JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcOccurrenceStarts(jdbc, clock);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.OccurrenceStarter occurrenceStarter(
+            com.horus.bap.paymentprocess.application.port.out.StandingInstructions instructions,
+            com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, PaymentUseCase payments, ObjectMapper json,
+            OrderEventsProperties props) {
+        return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments, json,
+                props.occurrenceLimitChannel());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
+    com.horus.bap.paymentprocess.adapter.in.kafka.StandingInstructionEventConsumer standingInstructionEventConsumer(
+            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter) {
+        return new com.horus.bap.paymentprocess.adapter.in.kafka.StandingInstructionEventConsumer(starter);
+    }
+
+    @Bean
     LimitDecisionLookup limitDecisionLookup(DecisionLogService log) {
         return new EngineLimitDecisionLookup(log);
     }
@@ -313,6 +341,11 @@ class PaymentProcessConfig {
     ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
                                      com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences) {
         return OrderV2ProcessSteps.create(steps, qrVault, billReferences);
+    }
+
+    @Bean
+    ServiceAdapter readOrderStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.readOrder(steps);
     }
 
     @Bean

@@ -20,7 +20,8 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     /** The 422 codes of payments that refuse an order at creation (QR, proxy, kill switch, freeze, block); the order does not exist then. */
     static final java.util.Set<String> PROXY_REFUSALS = java.util.Set.of("QR_AMOUNT_MISMATCH", "QR_REFERENCE_MISMATCH", "QR_EXPIRED",
             "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
-            "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED");
+            "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED",
+            "SCHEDULE_NOT_ALLOWED", "EXECUTION_DATE_IN_PAST", "EXECUTION_DATE_TOO_FAR", "STANDING_INSTRUCTION_STOPPED");
     static final String REFUSED = "REFUSED";
 
     private final RestClient client;
@@ -97,6 +98,7 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         }
         body.put("uetr", o.uetr());
         body.put("endToEndId", o.endToEndId());
+        addSchedule(body, o.schedule());
         try {
             return post(BASE, tenantId, key, body);
         } catch (RestClientResponseException e) {
@@ -106,6 +108,41 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
                 return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), p.code(), null, null);
             }
             throw e;
+        }
+    }
+
+    /** The date to pay on and the repeat, as the order contract names them; nothing is sent for a payment made now. */
+    static void addSchedule(Map<String, Object> body, com.horus.bap.paymentprocess.domain.model.ScheduleSpec s) {
+        if (s == null || s.isEmpty() && s.occurrence() == null) {
+            return;
+        }
+        if (s.executionDate() != null) {
+            body.put("requestedExecutionDate", s.executionDate().toString());
+        }
+        Map<String, Object> schedule = new LinkedHashMap<>();
+        if (s.recurs()) {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("frequency", s.frequency());
+            if (s.interval() != null) {
+                r.put("interval", s.interval());
+            }
+            if (s.count() != null) {
+                r.put("count", s.count());
+            }
+            if (s.endDate() != null) {
+                r.put("endDate", s.endDate().toString());
+            }
+            if (s.businessDayRule() != null) {
+                r.put("businessDayRule", s.businessDayRule());
+            }
+            schedule.put("recurrence", r);
+        }
+        if (s.standingInstructionId() != null) {
+            schedule.put("standingInstructionId", s.standingInstructionId());
+            schedule.put("occurrence", s.occurrence());
+        }
+        if (!schedule.isEmpty()) {
+            body.put("schedule", schedule);
         }
     }
 

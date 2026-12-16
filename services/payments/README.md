@@ -29,6 +29,10 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_HOLD_PATTERN` | A | `holds.pattern` of the bank profile: A, the hub checks funds; B, a channel hold through core-acl at authorise |
 | `PAYMENTS_HOLD_RELEASE_LEASE` | PT1M | pattern B: how long one replica owns a hold it claimed for release before another replica may claim it |
 | `PAYMENTS_VALID_UNTIL_INSTANT`, `PAYMENTS_CLOCK_SKEW_GRACE` | PT15M, PT60S | `validUntil` of an instant submission and the grace before a "not found" is final |
+| `PAYMENTS_SCHEDULING_WEEKEND`, `PAYMENTS_SCHEDULING_HOLIDAYS` | SATURDAY,SUNDAY; the bank's holidays (sample dates) | the working-day calendar (D-111): a payment dated on a weekend or holiday runs on the next working day; a repeat keeps its own date. Holidays are ISO dates, comma-separated |
+| `PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD` | 366 | how far ahead a payment may be dated; later answers `422 EXECUTION_DATE_TOO_FAR` |
+| `PAYMENTS_SCHEDULING_ACTIVATION_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the job that moves a scheduled order to INITIATED on its day and publishes `payments.order.activated.v2` |
+| `PAYMENTS_SCHEDULING_OCCURRENCES_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the job that publishes `payments.standing-instruction.occurrence-due.v1` when a repeating payment's next day comes |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | 1000 | lookups all parties of one tenant may make together in one window; a client that rotates party ids meets it and gets the same `429` (#390) |
 | `PAYMENTS_PROXY_RECHECK_MAX` | 3 | how many times one order may re-check its proxy payee at the hub on `:submit-to-hub` (#384); the next submit answers `409 PROXY_LOOKUP_MISMATCH` without calling the hub. Counted per order in `pay_proxy_lookup_budget` under the reserved party id `~recheck:<paymentId>`, one row per order |
@@ -105,6 +109,12 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
   -H "Authorization: Bearer $SERVICE_TOKEN" -H "Idempotency-Key: sign-1" -H "Content-Type: application/json" \
   -d '{"stepUpToken":"sut_..."}'
 ```
+
+## Scheduled and repeating payments (#311, #312, D-089, D-111)
+
+Which payment types may be dated or repeated is configuration: `payments.v2.payment-types.<TYPE>.schedule` is `NONE` (default), `ONE_OFF` or `RECURRING`; a type that does not allow it answers `422 SCHEDULE_NOT_ALLOWED`. An order with a later `requestedExecutionDate` is stored `SCHEDULED` and counts towards the daily total of its own day. On that day the activation job moves it to `INITIATED` and publishes `payments.order.activated.v2`; the Process layer then runs every check again, so nothing is trusted from the day it was asked for. `POST /api/v2/payment-orders/{paymentId}:cancel` (the customer's own order, by its id) ends a scheduled order before its day (`payments.order.cancelled.v2`).
+
+A request with `schedule.recurrence` also creates a standing instruction (`sti_<ULID>`) owned by this service: its first order is occurrence 1, the occurrence job announces each later one (`occurrence-due.v1`, no personal data in the event), and the Process layer makes that payment through the standard process. `GET /api/v1/standing-instructions`, `:skip` (the next one only) and `:stop` are for the owner; every change writes an append-only audit row. Amending a plan is not built: stop it and make a new one.
 
 ## Repeat-payment lookup (#303)
 

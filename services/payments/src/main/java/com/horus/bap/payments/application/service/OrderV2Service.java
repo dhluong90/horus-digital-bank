@@ -34,7 +34,11 @@ import com.horus.bap.payments.domain.model.v2.PaymentOrderV2.Change;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2.IllegalTransition;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import com.horus.bap.payments.domain.model.v2.SubmissionV2;
+import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
+import com.horus.bap.payments.domain.model.v2.Recurrence;
+import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -79,6 +83,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private final String orderSignAction;
     private final ControlGate gate;
     private final BillerDirectory billers;
+    private final Scheduling scheduling;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
@@ -113,6 +118,16 @@ public class OrderV2Service implements OrderV2UseCase {
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
                           String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
                           BillerDirectory billers) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees, gate,
+                billers, Scheduling.OFF);
+    }
+
+    /** @param scheduling what the profile and the calendar say about dated and recurring orders (#311, #312); OFF refuses a dated order */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
+                          BillerDirectory billers, Scheduling scheduling) {
+        this.scheduling = scheduling;
         this.billers = billers;
         this.gate = gate;
         this.payees = payees;
@@ -156,15 +171,106 @@ public class OrderV2Service implements OrderV2UseCase {
         if (store.find(c.tenantId(), c.paymentId()).isPresent()) {
             throw conflict("Payment order " + c.paymentId() + " already exists.");
         }
-        Map<String, Object> creditor = "PROXY".equals(kind) ? proxyCreditor(c) : "BILLER".equals(kind) ? billerCreditor(c) : c.creditor();
+        Map<String, Object> creditor = switch (kind.toString()) {
+            case "PROXY" -> proxyCreditor(c);
+            case "BILLER" -> billerCreditor(c);
+            default -> c.creditor();
+        };
         Instant now = clock.instant();
+        LocalDate today = now.atZone(businessZone).toLocalDate();
+        StandingInstruction existing = occurrenceOf(c);
+        LocalDate runOn = existing != null ? c.requestedExecutionDate() : executionDate(c, today);
         PaymentOrderV2 order = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
                 c.debtorAccountId(), c.amount(), creditor, c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
-                c.requestedExecutionDate(), now.atZone(businessZone).toLocalDate(), now);
+                runOn, today, now);
         store.insert(order, c.debtorName());
+        Schedule link = null;
+        if (existing != null) {
+            int occurrence = c.schedule().occurrence();
+            if (!scheduling.instructions().linkOrder(c.tenantId(), existing.instructionId(), occurrence, c.paymentId(), now)) {
+                throw conflict("Occurrence " + occurrence + " of " + existing.instructionId() + " already has an order.");
+            }
+            link = new Schedule(null, existing.instructionId(), occurrence);
+        } else if (c.schedule() != null && c.schedule().recurrence() != null) {
+            link = startInstruction(c, order, now);
+        }
         String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
         events.orderV2Changed(type, order, null, c.correlationId());
-        return view(order);
+        return new View(order, view(order).projectedDailyTotal(), link);
+    }
+
+    /**
+     * The day a dated order runs. The type's profile setting decides whether a date is allowed at all (D-089); a date that is not a
+     * working day moves to the next one (D-111). An order with no date, or dated today, runs now.
+     */
+    private LocalDate executionDate(Create c, LocalDate today) {
+        LocalDate date = c.requestedExecutionDate();
+        String mode = scheduling.modeOf(c.paymentType());
+        boolean recurring = c.schedule() != null && c.schedule().recurrence() != null;
+        if (c.schedule() != null && c.schedule().standingInstructionId() != null) {
+            throw scheduleNotAllowed();
+        }
+        if (recurring && !"RECURRING".equals(mode)) {
+            throw scheduleNotAllowed();
+        }
+        if (recurring && date == null) {
+            throw ProblemException.validation("requestedExecutionDate", "is required when schedule.recurrence is set");
+        }
+        if (date == null) {
+            return null;
+        }
+        if ("NONE".equals(mode)) {
+            if (date.isAfter(today)) {
+                throw scheduleNotAllowed();
+            }
+            return date; // a date that is not in the future changes nothing: the order runs now, as it always did
+        }
+        if (date.isBefore(today)) {
+            throw ProblemException.unprocessable("EXECUTION_DATE_IN_PAST", "Date has passed", "The date to pay on has already passed.");
+        }
+        if (date.isAfter(today.plusDays(scheduling.maxDaysAhead()))) {
+            throw ProblemException.unprocessable("EXECUTION_DATE_TOO_FAR", "Date is too far ahead",
+                    "A payment can be dated at most " + scheduling.maxDaysAhead() + " days ahead.");
+        }
+        BusinessCalendar.Rule rule = recurring ? c.schedule().recurrence().rule() : BusinessCalendar.Rule.FOLLOWING;
+        return scheduling.calendar().roll(date, rule);
+    }
+
+    private static ProblemException scheduleNotAllowed() {
+        return ProblemException.unprocessable("SCHEDULE_NOT_ALLOWED", "Not available for this payment",
+                "This payment type cannot be scheduled this way.");
+    }
+
+    /** The plan an occurrence order belongs to, checked for the order's own customer; null when the order names no plan. */
+    private StandingInstruction occurrenceOf(Create c) {
+        Schedule sch = c.schedule();
+        if (sch == null || sch.standingInstructionId() == null) {
+            return null;
+        }
+        if (!scheduling.on() || sch.occurrence() == null || sch.occurrence() < 2 || sch.recurrence() != null) {
+            throw ProblemException.validation("schedule", "names a standing instruction and its occurrence number, from 2, and no recurrence");
+        }
+        StandingInstruction si = scheduling.instructions().find(c.tenantId(), sch.standingInstructionId())
+                .filter(i -> i.partyId().equals(c.partyId()))
+                .orElseThrow(() -> ProblemException.notFound("STANDING_INSTRUCTION_NOT_FOUND", "Standing instruction not found."));
+        if (si.status() == StandingInstruction.Status.STOPPED) {
+            throw ProblemException.unprocessable("STANDING_INSTRUCTION_STOPPED", "Plan has stopped", "This repeating payment was stopped.");
+        }
+        return si;
+    }
+
+    /** This order is the first occurrence of a new plan; the plan keeps the first date as the customer gave it (D-111). */
+    private Schedule startInstruction(Create c, PaymentOrderV2 first, Instant now) {
+        Recurrence r = c.schedule().recurrence();
+        String id = scheduling.instructionIds().get();
+        StandingInstruction plan = StandingInstruction.start(c.tenantId(), id, c.partyId(), c.paymentType(), c.debtorAccountId(),
+                c.amount(), first.creditor(), c.remittance(), c.creditorReference(), r, c.requestedExecutionDate(),
+                scheduling.calendar(), now);
+        scheduling.instructions().insert(plan, "customer:" + c.partyId());
+        scheduling.instructions().linkOrder(c.tenantId(), id, 1, c.paymentId(), now);
+        events.standingInstructionChanged("payments.standing-instruction.created.v1", c.tenantId(), id, c.correlationId(),
+                StandingInstructionEvents.data(plan, null));
+        return new Schedule(r, id, 1);
     }
 
     /**
@@ -287,7 +393,36 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View get(String tenantId, String paymentId) {
-        return view(load(tenantId, paymentId));
+        PaymentOrderV2 o = load(tenantId, paymentId);
+        View v = view(o);
+        return scheduling.on() ? new View(o, v.projectedDailyTotal(), scheduling.instructions().linkOf(tenantId, paymentId).orElse(null)) : v;
+    }
+
+    @Override
+    public View cancel(String tenantId, String paymentId, String partyId, String correlationId) {
+        PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
+        if (!order.partyId().equals(partyId)) {
+            throw notFound(paymentId); // another customer's order looks like no order
+        }
+        if (order.status() != OrderStateV2.SCHEDULED) {
+            throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");
+        }
+        Instant now = clock.instant();
+        return view(commit(apply(order, o -> o.cancelled("CANCELLED_BY_CUSTOMER", now)), correlationId));
+    }
+
+    @Override
+    public int activateDue(int batch) {
+        LocalDate today = clock.instant().atZone(businessZone).toLocalDate();
+        return tx.inTransaction(() -> {
+            int started = 0;
+            for (PaymentOrderV2 o : store.claimScheduledDue(today, batch)) {
+                Instant now = clock.instant();
+                commit(apply(o, x -> x.activated(now)), null);
+                started++;
+            }
+            return started;
+        });
     }
 
     @Override
@@ -310,7 +445,7 @@ public class OrderV2Service implements OrderV2UseCase {
         PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
         Instant now = clock.instant();
         Function<PaymentOrderV2, Change> step = switch (t.step()) {
-            case ACTIVATE -> o -> o.move(OrderStateV2.INITIATED, "payments.order.initiated.v2", now);
+            case ACTIVATE -> o -> o.activated(now);
             case VALIDATE, CLEAR_REVIEW -> o -> o.validated(t.creditorDisplayName(), now);
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
             case BLOCK -> o -> o.blocked(t.reasonCode(), now);

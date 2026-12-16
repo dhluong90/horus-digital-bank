@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.8.0
+  version: 0.9.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -548,6 +548,13 @@ components:
           format: date-time
         hold:
           $ref: '#/components/schemas/CallBackHold'
+        scheduledFor:
+          type: string
+          format: date
+          description: The day a scheduled payment was asked to run on; present while the case waits for it and after.
+        standingInstructionId:
+          type: string
+          description: The repeating payment this case belongs to, when it is one of its payments.
     CallBackHold:
       type: object
       description: >-
@@ -718,12 +725,56 @@ components:
           minLength: 1
           maxLength: 1024
           description: The scanned SGQR payload (`SG_P2P` only). Personal data; never logged and never returned. It must be the payload the lookup was made from.
+        requestedExecutionDate:
+          type: string
+          format: date
+          description: The day to pay on (#311). Absent or today means now. A weekend or holiday moves to the next working day (D-111). The case stays `PENDING` until then; on the day every check runs again, so a limit or an account that changed in between can refuse it. The date must be allowed for the payment type (`422 SCHEDULE_NOT_ALLOWED`), not in the past and not too far ahead.
+        schedule:
+          $ref: '#/components/schemas/PaymentSchedule'
         channel:
           type: string
           enum:
           - MOBILE
           - WEB
           description: The channel the payment was made on, `MOBILE` or `WEB`. The payment BFF derives it from the client of the customer's token and always sends it; a customer never names it. The bank's channel cap and its ALL cap both apply, the stricter wins. Optional on the wire so services deploy independently; without it payments applies the strictest channel cap as well as the ALL cap (fail closed).
+    PaymentSchedule:
+      type: object
+      description: Makes the payment repeat (#312). The first payment runs on `requestedExecutionDate`; each later one is its own case, started on its day.
+      properties:
+        recurrence:
+          type: object
+          required:
+          - frequency
+          properties:
+            frequency:
+              type: string
+              x-extensible-enum:
+              - DAILY
+              - WEEKLY
+              - MONTHLY
+              - YEARLY
+            interval:
+              type: integer
+              format: int32
+              minimum: 1
+              maximum: 12
+              description: Every n-th period; 1 when absent.
+            count:
+              type: integer
+              format: int32
+              minimum: 1
+              maximum: 999
+              description: How many payments in all, the first included. Send `count` or `endDate`, or neither for no end.
+            endDate:
+              type: string
+              format: date
+            businessDayRule:
+              type: string
+              x-extensible-enum:
+              - FOLLOWING
+              - PRECEDING
+              - MODIFIED_FOLLOWING
+              description: Where a weekend or holiday date moves. The plan keeps its own date: one moved payment does not move the next.
     PaymentCaseAccepted:
       type: object
       required:

@@ -1,0 +1,125 @@
+package com.horus.bap.paymentsbff;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.commons.session.SessionStore;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
+import com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
+import com.horus.bap.paymentsbff.domain.model.StandingInstruction;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+/**
+ * #311, #312: Satish Kumar (C-1001) pays his rent of S$500.00 to Tan Mei Ling on the 1st of each month, cancels a payment that waits for
+ * its day, and skips one month. The customer is always the session's, the payee is shown as a label only, and what the app sends and
+ * reads matches the contract.
+ */
+@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false"})
+@AutoConfigureMockMvc
+class ScheduledPaymentsBffApiTest {
+
+    static final String SPEC = "api/openapi.yaml";
+    static final String PMT = "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
+    static final String STI = "sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA";
+    static final String RENT = "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"100-200001-1\","
+            + "\"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Tan Mei Ling\"},"
+            + "\"amount\":{\"currency\":\"SGD\",\"amountMinor\":50000},\"reference\":\"Rent\",\"requestedExecutionDate\":\"2027-01-01\","
+            + "\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":12}}";
+
+    @Autowired MockMvc mvc;
+    @MockitoBean PaymentProcess process;
+    @MockitoBean ScheduledPaymentsGateway scheduled;
+    @MockitoBean SessionStore store;
+    @MockitoBean JwtDecoder decoder;
+
+    static RequestPostProcessor satish() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+    }
+
+    static StandingInstruction rent(String status) {
+        return new StandingInstruction(STI, status, "SG_FAST_ACCOUNT", "100-200001-1", Money.ofMinor("SGD", 50_000),
+                StandingInstruction.labelOf("ACCOUNT", "0123456789", null), "Rent", "MONTHLY", 1, 12, null, 2, LocalDate.parse("2027-02-01"));
+    }
+
+    @Test
+    void theDateAndTheRepeatReachTheProcessAndNothingElseDoes() throws Exception {
+        when(process.start(any(), any(), any(), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "k-rent").contentType(MediaType.APPLICATION_JSON).content(RENT))
+                .andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+
+        ArgumentCaptor<Start> sent = ArgumentCaptor.forClass(Start.class);
+        verify(process).start(any(), any(), any(), sent.capture());
+        assertThat(sent.getValue().requestedExecutionDate()).isEqualTo(LocalDate.parse("2027-01-01"));
+        assertThat(sent.getValue().recurrence().frequency()).isEqualTo("MONTHLY");
+        assertThat(sent.getValue().recurrence().count()).isEqualTo(12);
+    }
+
+    @Test
+    void aRepeatWithNoFirstDateOrWithBothACountAndAnEndDateIsRefusedBeforeAnythingIsSent() throws Exception {
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "k-nodate").contentType(MediaType.APPLICATION_JSON)
+                        .content(RENT.replace("\"requestedExecutionDate\":\"2027-01-01\",", "")))
+                .andExpect(status().isUnprocessableContent());
+        mvc.perform(post("/v1/payments").with(satish()).header("Idempotency-Key", "k-both").contentType(MediaType.APPLICATION_JSON)
+                        .content(RENT.replace("\"count\":12", "\"count\":12,\"endDate\":\"2027-12-01\"")))
+                .andExpect(status().isUnprocessableContent());
+        verifyNoInteractions(process);
+    }
+
+    @Test
+    void cancellingUsesTheSessionsCustomerWhateverTheBodySays() throws Exception {
+        mvc.perform(post("/v1/payments/" + PMT + ":cancel").with(satish()).header("Idempotency-Key", "k-cancel")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"partyId\":\"C-9999\",\"tenantId\":\"bank-z\"}"))
+                .andExpect(status().isNoContent());
+        verify(scheduled).cancel("bank-a", "C-1001", "k-cancel", PMT);
+    }
+
+    @Test
+    void anotherCustomersPaymentLooksLikeNoPayment() throws Exception {
+        org.mockito.Mockito.doThrow(new Refused(404, "PAYMENT_NOT_FOUND", "There is no such payment for you."))
+                .when(scheduled).cancel("bank-a", "C-1001", "k-other", PMT);
+        mvc.perform(post("/v1/payments/" + PMT + ":cancel").with(satish()).header("Idempotency-Key", "k-other"))
+                .andExpect(status().isNotFound()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
+    }
+
+    @Test
+    void thePlanShowsThePayeeAsALabelOnlyAndSkipReturnsThePlan() throws Exception {
+        when(scheduled.list("bank-a", "C-1001")).thenReturn(List.of(rent("ACTIVE")));
+        mvc.perform(get("/v1/payments/standing-instructions").with(satish()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].payeeLabel").value(StandingInstruction.labelOf("ACCOUNT", "0123456789", null)))
+                .andExpect(jsonPath("$.data[0].nextRun").value("2027-02-01"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("0123456789"))));
+
+        when(scheduled.skip("bank-a", "C-1001", "k-skip", STI)).thenReturn(rent("ACTIVE"));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.instructionId").value(STI));
+    }
+}

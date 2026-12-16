@@ -207,6 +207,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public List<PaymentOrderV2> claimScheduledDue(LocalDate today, int limit) {
+            return List.of();
+        }
+
+        @Override
         public List<PaymentOrderV2> claimHoldsToRelease(int limit, Instant now, Instant leaseUntil) {
             return List.of();
         }

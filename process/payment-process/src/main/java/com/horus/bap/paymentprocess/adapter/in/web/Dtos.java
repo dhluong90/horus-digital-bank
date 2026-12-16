@@ -35,15 +35,31 @@ final class Dtos {
         }
     }
 
+    /** A repeat: how often, and when it ends (a count, an end date, or neither for no end). */
+    record RecurrenceDto(String frequency, Integer interval, Integer count, java.time.LocalDate endDate, String businessDayRule) {
+    }
+
+    record ScheduleDto(RecurrenceDto recurrence) {
+    }
+
     record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
                           MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId, String proxyLookupId, String qrPayload,
-                          String channel, String billerCode, String billReference) {
+                          String channel, String billerCode, String billReference, java.time.LocalDate requestedExecutionDate,
+                          ScheduleDto schedule) {
+        /** A command with no schedule: a payment for today. */
+        public PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
+                              MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
+                              String proxyLookupId, String qrPayload, String channel, String billerCode, String billReference) {
+            this(paymentType, debtorAccountId, creditorAccountId, creditorAccount, instructedAmount, remittanceInformation, endToEndId,
+                    payeeId, proxyLookupId, qrPayload, channel, billerCode, billReference, null, null);
+        }
+
         /** A command with no biller named. */
         public PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
                               MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
                               String proxyLookupId, String qrPayload, String channel) {
             this(paymentType, debtorAccountId, creditorAccountId, creditorAccount, instructedAmount, remittanceInformation, endToEndId,
-                    payeeId, proxyLookupId, qrPayload, channel, null, null);
+                    payeeId, proxyLookupId, qrPayload, channel, null, null, null, null);
         }
 
 
@@ -150,7 +166,8 @@ final class Dtos {
     record CaseDto(String paymentId, String status, String paymentType, String debtorAccountId, String creditorAccountId,
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                   AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate, HoldDto hold) {
+                   AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate, HoldDto hold,
+                   java.time.LocalDate scheduledFor, String standingInstructionId) {
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }
@@ -174,7 +191,8 @@ final class Dtos {
                     c.reasonCode(), c.reasonMessage(), LimitDecisionDto.of(c.limitDecision()), LimitDetailDto.of(c), c.uetr(), c.createdAt(), c.completedAt(), c.qrRef() == null ? null : Boolean.TRUE,
                     status.equals("PENDING_AUTH") ? authentication : null, "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
                     c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? duplicate : null,
-                    c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? hold : null);
+                    c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? hold : null,
+                    c.schedule().executionDate(), c.schedule().standingInstructionId());
         }
     }
 }

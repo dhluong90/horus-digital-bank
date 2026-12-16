@@ -51,15 +51,26 @@ public interface PaymentProcess {
     record Creditor(String accountNumber, String bankCode, String name) {
     }
 
+    /** How a payment repeats (#312): the frequency, every n-th period, and when it ends (a count, an end date, or neither). */
+    record Recurrence(String frequency, Integer interval, Integer count, java.time.LocalDate endDate, String businessDayRule) {
+    }
+
     record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId,
-                 String proxyLookupId, String qrPayload, String billerCode, String billReference) {
+                 String proxyLookupId, String qrPayload, String billerCode, String billReference, java.time.LocalDate requestedExecutionDate,
+                 Recurrence recurrence) {
+        public Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId,
+                     String proxyLookupId, String qrPayload, String billerCode, String billReference) {
+            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, proxyLookupId, qrPayload, billerCode, billReference,
+                    null, null);
+        }
+
         public Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId) {
-            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, null, null, null, null);
+            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, null, null, null, null, null, null);
         }
 
         public Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId,
                      String proxyLookupId, String qrPayload) {
-            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, proxyLookupId, qrPayload, null, null);
+            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, proxyLookupId, qrPayload, null, null, null, null);
         }
 
         /** The scanned QR payload is personal data; it is never printed. */

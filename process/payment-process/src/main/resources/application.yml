@@ -172,4 +172,6 @@ payment-process:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
     topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}
     group-id: ${ORDER_EVENTS_GROUP_ID:payment-process}
+    occurrence-group-id: ${OCCURRENCE_EVENTS_GROUP_ID:payment-process-occurrences}
+    occurrence-limit-channel: ${OCCURRENCE_LIMIT_CHANNEL:}
     retry-backoffs: [500ms, 1500ms, 3000ms]

@@ -67,9 +67,18 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record RecurrenceDto(String frequency, Integer interval, Integer count, java.time.LocalDate endDate, String businessDayRule) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record ScheduleDto(RecurrenceDto recurrence) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                    MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
-                   String proxyLookupId, String qrPayload, String channel, String billerCode, String billReference) {
+                   String proxyLookupId, String qrPayload, String channel, String billerCode, String billReference,
+                   java.time.LocalDate requestedExecutionDate, ScheduleDto schedule) {
         /** The scanned QR payload and the bill reference are personal data; they are never printed. */
         @Override
         public String toString() {
@@ -85,7 +94,7 @@ public class RestPaymentProcess implements PaymentProcess {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate) {
+                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate, java.time.LocalDate scheduledFor) {
     }
 
     /** The two times of a call-back hold (#304); the process shows no reason and neither does this. */
@@ -131,7 +140,9 @@ public class RestPaymentProcess implements PaymentProcess {
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
                 proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient(),
-                bill ? c.billerCode() : null, bill ? c.billReference() : null);
+                bill ? c.billerCode() : null, bill ? c.billReference() : null, c.requestedExecutionDate(),
+                c.recurrence() == null ? null : new ScheduleDto(new RecurrenceDto(c.recurrence().frequency(), c.recurrence().interval(),
+                        c.recurrence().count(), c.recurrence().endDate(), c.recurrence().businessDayRule())));
         String exchanged = exchangedToken();
         try {
             // The start call carries the exchanged token only: no service token and no on-behalf headers (ADR-0011).
@@ -207,7 +218,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
                     c.hold() == null || c.hold().callBackBy() == null || c.hold().holdExpiresAt() == null ? null
                             : new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()),
-                    earlierOf(c)));
+                    earlierOf(c), c.scheduledFor()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

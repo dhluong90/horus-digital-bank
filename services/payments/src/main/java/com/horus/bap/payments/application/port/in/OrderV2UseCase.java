@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.port.in;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.Recurrence;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.LocalDate;
 import java.util.List;
@@ -13,11 +14,29 @@ public interface OrderV2UseCase {
 
     record Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                   String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
-                  String uetr, String endToEndId, LocalDate requestedExecutionDate, String correlationId) {
+                  String uetr, String endToEndId, LocalDate requestedExecutionDate, Schedule schedule, String correlationId) {
+
+        public Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
+                      String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
+                      String uetr, String endToEndId, LocalDate requestedExecutionDate, String correlationId) {
+            this(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor, remittance,
+                    creditorReference, uetr, endToEndId, requestedExecutionDate, null, correlationId);
+        }
+    }
+
+    /**
+     * The order's place in a schedule. {@code recurrence} makes the order the first occurrence of a new standing instruction;
+     * {@code standingInstructionId} and {@code occurrence} say the order is one occurrence of an instruction that exists.
+     */
+    record Schedule(Recurrence recurrence, String standingInstructionId, Integer occurrence) {
     }
 
     /** The order and, while it counts toward the limit, the party's projected daily total with it. */
-    record View(PaymentOrderV2 order, Money projectedDailyTotal) {
+    record View(PaymentOrderV2 order, Money projectedDailyTotal, Schedule schedule) {
+
+        public View(PaymentOrderV2 order, Money projectedDailyTotal) {
+            this(order, projectedDailyTotal, null);
+        }
     }
 
     record Page(List<View> data, String nextCursor) {
@@ -38,6 +57,19 @@ public interface OrderV2UseCase {
     View create(Create command);
 
     View get(String tenantId, String paymentId);
+
+    /**
+     * The customer cancels an order that is still SCHEDULED (D-089). Only the customer named by {@code partyId} may; any other
+     * caller, and an order that does not exist, get the same 404. An order past SCHEDULED answers 409 PAYMENT_STATE_CONFLICT.
+     * Nothing was reserved or held yet, so nothing is released. Emits {@code payments.order.cancelled.v2}.
+     */
+    View cancel(String tenantId, String paymentId, String partyId, String correlationId);
+
+    /**
+     * Starts the SCHEDULED orders whose execution date is today or earlier in the bank's time zone: SCHEDULED to INITIATED, with
+     * {@code payments.order.activated.v2}, which wakes the Process layer to run every check again. Returns how many started.
+     */
+    int activateDue(int batch);
 
     Page page(String tenantId, String partyId, List<OrderStateV2> states, String cursor, int limit);
 
