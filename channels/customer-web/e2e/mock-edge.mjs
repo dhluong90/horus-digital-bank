@@ -4,6 +4,7 @@
 // Daily limit SGD 3,000 across the day; a LIMIT_EXCEEDED rejection carries the `limit` object (payments-bff contract).
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { createM4 } from './mock-m4.mjs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
 const DAILY_LIMIT = 300000;
@@ -68,6 +69,7 @@ const DUPLICATE_ACCOUNT = '4444444444';
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
+const m4 = createM4();
 const sessions = new Set();
 function reset() {
   accounts = [
@@ -95,6 +97,7 @@ function reset() {
   payments.clear();
   keys.clear();
   sessions.clear();
+  m4.reset();
 }
 reset();
 
@@ -162,8 +165,10 @@ createServer(async (req, res) => {
     res.writeHead(204, { 'Set-Cookie': 'hb_session=; Max-Age=0; Path=/' });
     return res.end();
   }
+  if (path.startsWith('/__m4/')) { await m4.handle(req, res, { path, url, json, problem, body }); return; }
   if (!path.startsWith('/v1/')) { res.writeHead(404); return res.end(); }
   if (!authed(req)) return problem(res, 401, 'UNAUTHENTICATED', 'Unauthorized');
+  if (await m4.handle(req, res, { path, url, json, problem, body })) return;
 
   if (path === '/v1/home') return json(res, 200, { displayName: 'Satish', accounts });
   if (path === '/v1/accounts') return json(res, 200, { data: accounts, hasNext: false });

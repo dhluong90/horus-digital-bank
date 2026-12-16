@@ -68,6 +68,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/billers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the billers the customer can pay
+         * @description The registered billers and, as billers too, the bank's own card and loan. `kind` is an open list; a client treats an unknown value as a plain biller. The biller's settlement account is never shown.
+         */
+        get: operations["listBillers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/billers/{billerCode}:check-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a bill reference
+         * @description Checks the format and, for a card, the check digit. It never says whether the account exists; a wrong format and a wrong check digit answer the same `422 BILLER_REFERENCE_INVALID`. The reference travels in the body, never in the URL.
+         */
+        post: operations["checkBillReference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/billers/{billerCode}:read-figures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show what is due on the bank's own card or loan
+         * @description Returns only the figures the processor returned for the signed-in customer's own card or loan (D-114). A figure the processor did not return is absent, and the app shows no row for it. `204` when it returned nothing, for another customer's reference too; the payment is still allowed. Arrears are not requested. The number of reads per customer is limited.
+         */
+        post: operations["readBillerFigures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/proxy-lookups": {
         parameters: {
             query?: never;
@@ -470,6 +530,190 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My payment alerts
+         * @description Money that has arrived for the signed-in customer, newest first, by cursor. The customer is the session one; nothing in the request names one.
+         */
+        get: operations["listPaymentAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/accounts/{accountId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity of one account
+         * @description The core entries for the account, 20 per page and 12 months, with the payment each entry belongs to. Each payment carries progress (headline and detail) worded by this service. A core that cannot answer gives 503 ACTIVITY_UNAVAILABLE; nothing is copied or cached.
+         */
+        get: operations["listAccountActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/accounts/{accountId}/activity/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One entry of an account
+         * @description One core entry by its reference, with its payment and the same progress wording. Payer notes appear here only.
+         */
+        get: operations["getActivityEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{paymentId}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Receipt of a payment
+         * @description The receipt of the customer own payment as JSON, or as plain text with Accept text/plain. A payment of someone else answers 404 PAYMENT_NOT_FOUND.
+         */
+        get: operations["getPaymentReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{paymentId}/recall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where my recall stands
+         * @description The recall case of the customer payment, without evidence or operator details.
+         */
+        get: operations["getPaymentRecall"];
+        put?: never;
+        /**
+         * Ask for a payment back
+         * @description Asks the bank to recall the customer own settled payment within the recall window. An operator approves it, the hub is asked once, and the answer arrives as an alert. Repeat with the same Idempotency-Key to get the original case. 422 RECALL_NOT_ALLOWED, 422 RECALL_WINDOW_PASSED, 409 RECALL_ALREADY_OPEN.
+         */
+        post: operations["requestPaymentRecall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/{paymentId}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a payment that is waiting for its day
+         * @description Only my own payment, and only while it waits (`PENDING` with `scheduledFor`). Another customer's payment and an unknown id answer `404 PAYMENT_NOT_FOUND`; one that has already started answers `409 PAYMENT_NOT_SCHEDULED`. Nothing was checked, held or sent, so no money moved. The payment then reads `REJECTED` with `SCHEDULE_CANCELLED`.
+         */
+        post: operations["cancelScheduledPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/standing-instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My repeating payments
+         * @description Every repeating payment of the signed-in customer, newest first, stopped and complete ones included.
+         */
+        get: operations["listStandingInstructions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/standing-instructions/{instructionId}:skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip the next payment of a repeat
+         * @description Skips the next payment only; the plan goes on after it. Another customer's plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+         */
+        post: operations["skipStandingInstructionOccurrence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/standing-instructions/{instructionId}:stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a repeat
+         * @description Ends the plan. Payments already made stay; no later one starts. Errors as for skip.
+         */
+        post: operations["stopStandingInstruction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{paymentId}": {
         parameters: {
             query?: never;
@@ -590,13 +834,24 @@ export interface components {
          */
         PaymentType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT" | "PAYNOW_PROXY" | "SGQR";
         /**
+         * @description What the customer pays. The four values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.
+         * @enum {string}
+         */
+        PayType: "OWN_TRANSFER" | "SG_FAST_ACCOUNT" | "PAYNOW_PROXY" | "SGQR" | "BILL";
+        /**
          * @description PENDING until the process ends. PENDING_AUTH means the payment waits for the customer to confirm it with step-up ("Confirm it's you"); the app reacts to this state only and then calls `createStepUp`, `verifyStepUp` and `sendStepUpToken`. COMPLETED means money moved. REJECTED means no money moved (a held amount is released). Clients treat an unknown value as PENDING.
          * @enum {string}
          */
         PaymentState: "PENDING" | "PENDING_AUTH" | "COMPLETED" | "REJECTED";
         /** @description Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; any other combination answers `422 VALIDATION_FAILED`. */
         PaymentRequest: {
-            type: components["schemas"]["PaymentType"];
+            /**
+             * Format: date
+             * @description Pay on this day instead of now. A weekend or holiday moves to the next working day, and the answer to `GET /v1/payments/{paymentId}` shows the day asked for in `scheduledFor`. The date can be refused (a date that has passed, too far ahead, or a payment type that cannot wait) and the payment is then declined in the usual neutral words.
+             */
+            requestedExecutionDate?: string;
+            recurrence?: components["schemas"]["Recurrence"];
+            type: components["schemas"]["PayType"];
             fromAccountId: string;
             toAccountId?: string;
             creditorAccount?: components["schemas"]["CreditorAccount"];
@@ -607,6 +862,10 @@ export interface components {
             payeeId?: string;
             /** @description The `lookupId` of the name check the customer confirmed (`POST /v1/payments/proxy-lookups`). Required for `PAYNOW_PROXY` and `SGQR`. No account number or bank code is sent. A used or expired name check is refused. */
             lookupId?: string;
+            /** @description The biller to pay (`GET /v1/payments/billers`). Required for `BILL`, refused for any other type. No account is sent. */
+            billerCode?: string;
+            /** @description The customer's reference with the biller, or the card number or loan reference. Required for `BILL`. Personal data, forwarded and never logged or echoed. */
+            billReference?: string;
             /** @description The scanned SGQR payload, the same one the name check was made from. Required for `SGQR`, refused for any other type. Personal data: forwarded to payments, never logged and never echoed. A QR that fixes the amount or the reference cannot be edited: another value ends the payment REJECTED with `QR_AMOUNT_MISMATCH` or `QR_REFERENCE_MISMATCH` and fixed wording; an expired QR with `QR_EXPIRED`. */
             qrPayload?: string;
         };
@@ -621,6 +880,54 @@ export interface components {
         StepUpTokenRequest: {
             /** @description The one-time token from `verifyStepUp`. */
             stepUpToken: string;
+        };
+        /** @description Repeats the payment. It needs `requestedExecutionDate`, the day of the first payment. A plan keeps its own date, so a payment moved off a weekend does not move the next one. */
+        Recurrence: {
+            frequency: string;
+            /**
+             * Format: int32
+             * @description Every n-th period; 1 when absent.
+             */
+            interval?: number;
+            /**
+             * Format: int32
+             * @description How many payments in all, the first included. Send `count` or `endDate`, not both; neither means no end.
+             */
+            count?: number;
+            /** Format: date */
+            endDate?: string;
+            businessDayRule?: string;
+        };
+        /** @description A repeating payment of mine. The payee is a label only, the last four digits of an account or the biller's code. */
+        StandingInstruction: {
+            instructionId: string;
+            status: string;
+            paymentType: string;
+            fromAccountId?: string;
+            amount: components["schemas"]["Money"];
+            /** @example ••••6789 */
+            payeeLabel?: string;
+            reference?: string;
+            frequency: string;
+            /** Format: int32 */
+            interval: number;
+            /** Format: int32 */
+            count?: number;
+            /** Format: date */
+            endDate?: string;
+            /**
+             * Format: int32
+             * @description The number of the next payment that has not started.
+             */
+            nextOccurrence: number;
+            /**
+             * Format: date
+             * @description The day it runs, after the calendar moved it. Absent once stopped or complete.
+             */
+            nextRun?: string;
+        };
+        StandingInstructionList: {
+            data: components["schemas"]["StandingInstruction"][];
         };
         PaymentAccepted: {
             paymentId: string;
@@ -672,6 +979,11 @@ export interface components {
              */
             opensAt?: string;
             hold?: components["schemas"]["CallBackHold"];
+            /**
+             * Format: date
+             * @description The day a payment for a later date was asked to run on. While it waits the status is `PENDING`; on the day every check runs again, so it can still be refused.
+             */
+            scheduledFor?: string;
         };
         HeldPaymentList: {
             data: components["schemas"]["HeldPayment"][];
@@ -804,6 +1116,36 @@ export interface components {
             type: string;
             /** @description False when the bank's profile or an operator has the type off. The app hides the method or shows it as not available. */
             available: boolean;
+        };
+        Biller: {
+            /** @example OWN-CARD */
+            billerCode: string;
+            /** @example HORUS Card */
+            billerName: string;
+            /** @description What the biller is. An open list; an unknown value is a plain biller. */
+            kind: string;
+            /**
+             * @description The format a reference must have, for a hint while the customer types.
+             * @example ^[0-9]{16}$
+             */
+            referenceRegex: string;
+            /** @description An extra check-digit rule, when the biller has one. */
+            referenceCheck?: string;
+        };
+        BillerList: {
+            data: components["schemas"]["Biller"][];
+        };
+        BillerReference: {
+            /** @description The customer's reference with the biller, or the card number or loan reference. Personal data; never logged. */
+            reference: string;
+        };
+        /** @description Only the figures the processor returned. A card has a statement balance, a minimum due and a due date; a loan has an instalment and a due date. */
+        BillerFigures: {
+            statementBalance?: components["schemas"]["Money"];
+            minimumDue?: components["schemas"]["Money"];
+            instalment?: components["schemas"]["Money"];
+            /** Format: date */
+            dueDate?: string;
         };
         ParticipantList: {
             data: components["schemas"]["Participant"][];
@@ -1078,6 +1420,15 @@ export interface components {
              */
             unlockWaitHours: number;
         };
+        /** @description A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.19.0. */
+        ActivityResult: {
+            [key: string]: unknown;
+        };
+        RecallRequest: {
+            /** @description A reason code from the payments recall reasons. */
+            reason: string;
+            evidence?: string;
+        };
         Problem: {
             /** Format: uri */
             type: string;
@@ -1200,13 +1551,15 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The `instructionId` of a repeating payment. */
+        InstructionId: string;
         /** @description The payment type of the limit, as listed by `GET /v1/payments/limits`, for example SG_P2P. */
         CustomerLimitType: string;
         /** @description Payment id, type-prefixed ULID. */
         PaymentId: string;
         /** @description The `lockId` from the lock. */
         MoneyLockId: string;
-        /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+        /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
         IdempotencyKey: string;
         /** @description Set by the edge, passed unchanged (AP-15). */
         CorrelationId: string;
@@ -1221,7 +1574,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1314,11 +1667,112 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    listBillers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The billers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillerList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    checkBillReference: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                billerCode: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillerReference"];
+            };
+        };
+        responses: {
+            /** @description The reference fits the biller. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    readBillerFigures: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                billerCode: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillerReference"];
+            };
+        };
+        responses: {
+            /** @description The figures the processor returned. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillerFigures"];
+                };
+            };
+            /** @description Nothing to show. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+            429: components["responses"]["Problem429"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     createProxyLookup: {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1356,7 +1810,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1416,7 +1870,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1465,7 +1919,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1523,7 +1977,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1563,7 +2017,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1629,7 +2083,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1764,7 +2218,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1804,7 +2258,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -1905,7 +2359,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_ADD`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here. */
                 "X-Step-Up-Token"?: string;
@@ -1971,7 +2425,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_DELETE`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here. */
                 "X-Step-Up-Token"?: string;
@@ -2006,7 +2460,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description The one-time token from a verified step-up (`POST /v1/payments/step-ups`, action `PAYEE_RENAME`). Without it the answer is `422 STEP_UP_REQUIRED`. It is passed on once, never stored or logged here. */
                 "X-Step-Up-Token"?: string;
@@ -2093,6 +2547,332 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    listPaymentAlerts: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of alerts. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listAccountActivity: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of entries and the payments still in progress. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getActivityEntry: {
+        parameters: {
+            query: {
+                reference: string;
+            };
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPaymentReceipt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The receipt. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getPaymentRecall: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recall case. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    requestPaymentRecall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Payment id, type-prefixed ULID. */
+                paymentId: components["parameters"]["PaymentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecallRequest"];
+            };
+        };
+        responses: {
+            /** @description The recall case opened. */
+            201: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResult"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    cancelScheduledPayment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                paymentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listStandingInstructions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list; empty when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingInstructionList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    skipStandingInstructionOccurrence: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `instructionId` of a repeating payment. */
+                instructionId: components["parameters"]["InstructionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingInstruction"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    stopStandingInstruction: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The `instructionId` of a repeating payment. */
+                instructionId: components["parameters"]["InstructionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StandingInstruction"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
+        };
+    };
     getPayment: {
         parameters: {
             query?: never;
@@ -2129,7 +2909,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -2171,7 +2951,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -2212,7 +2992,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
@@ -2261,7 +3041,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Set by the edge, passed unchanged (AP-15). */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];

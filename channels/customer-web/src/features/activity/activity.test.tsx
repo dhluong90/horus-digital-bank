@@ -1,0 +1,129 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { ActivityHub } from './ActivityHub';
+import { payerNoteOf } from '../../api/activityApi';
+import { groupByDay, signed } from './format';
+
+const PMT = `pmt_${'7'.padStart(26, '0')}`;
+const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
+const accounts = [
+  { accountId: '100-1', name: 'Everyday', maskedNumber: '0011', balance: sgd(600000), availableBalance: sgd(600000) },
+  { accountId: '100-2', name: 'Savings', maskedNumber: '0029', balance: sgd(1000000), availableBalance: sgd(1000000) },
+];
+const progress = { headline: 'Sent', detail: 'The money reached the receiving bank.' };
+const payment = { paymentId: PMT, paymentType: 'SG_P2P', status: 'SETTLED', payeeName: 'Ben L***', amount: sgd(25000), createdAt: '2026-12-15T12:44:00Z', settledAt: '2026-12-15T12:44:05Z', progress };
+
+const asked: string[] = [];
+let recall: () => Response | Promise<Response> = () => HttpResponse.json({ recallId: 'rcl_1', status: 'REQUESTED' }, { status: 201 });
+const server = setupServer(
+  http.get('*/v1/payments/held', () => HttpResponse.json({ data: [] })),
+  http.get('*/v1/payments/accounts/:accountId/activity', ({ params, request }) => {
+    const cursor = new URL(request.url).searchParams.get('cursor');
+    asked.push(`${String(params['accountId'])}${cursor ? `?cursor=${cursor}` : ''}`);
+    if (params['accountId'] === '100-2') return HttpResponse.json({ data: [{ entryId: 'e9', direction: 'CREDIT', amount: sgd(342), postedAt: '2026-12-11T06:00:00+08:00', description: 'Savings interest' }], hasNext: false });
+    if (cursor === 'c2') return HttpResponse.json({ data: [{ entryId: 'e2', direction: 'DEBIT', amount: sgd(9215), postedAt: '2026-12-10T09:02:00+08:00', description: 'Utilities' }], hasNext: false });
+    return HttpResponse.json({
+      data: [{ entryId: 'e1', direction: 'DEBIT', amount: sgd(25000), postedAt: '2026-12-15T12:44:00Z', reference: 'R1', payment }, { entryId: 'e3', direction: 'CREDIT', amount: sgd(5000), postedAt: '2026-12-15T13:00:00Z', reference: 'R3', counterpartyNameMasked: 'Tan W*** J***' }],
+      hasNext: true,
+      nextCursor: 'c2',
+    });
+  }),
+  http.get('*/v1/payments/accounts/:accountId/activity/entry', () => HttpResponse.json({ entry: { entryId: 'e3', direction: 'CREDIT', amount: sgd(5000), postedAt: '2026-12-15T13:00:00Z', counterpartyNameMasked: 'Tan W*** J***' }, payerNote: '<b>Dinner with the whole family tonight at eight</b>' })),
+  http.get('*/v1/payments/:paymentId/receipt', () => HttpResponse.json({ payment, fromAccountId: '100-1' })),
+  http.post('*/v1/payments/:paymentId/recall', () => recall()),
+  http.get('*/v1/payments/:paymentId/recall', () => HttpResponse.json({ recallId: 'rcl_1', status: 'REQUESTED', requestedAt: '2026-12-16T01:00:00Z' })),
+);
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterAll(() => server.close());
+afterEach(() => {
+  cleanup();
+  server.resetHandlers();
+  asked.length = 0;
+});
+
+function renderHub() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <ActivityHub root="activity" accounts={accounts} />
+    </QueryClientProvider>,
+  );
+}
+
+describe('activity per account (D-118) and paging (D-116)', () => {
+  it('opens on the main account, pages by the server cursor and reloads for another account', async () => {
+    const user = userEvent.setup();
+    renderHub();
+    expect(await screen.findByText('Ben L***')).toBeInTheDocument();
+    expect(asked).toEqual(['100-1']);
+    expect(screen.getByText('−S$250.00')).toBeInTheDocument();
+    expect(screen.getByText('+S$50.00')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show earlier' }));
+    expect(await screen.findByText('Utilities')).toBeInTheDocument();
+    expect(asked).toEqual(['100-1', '100-1?cursor=c2']);
+    await user.click(screen.getByRole('button', { name: /Account: Everyday/ }));
+    await user.click(screen.getByRole('radio', { name: /Savings/ }));
+    expect(await screen.findByText('Savings interest')).toBeInTheDocument();
+    expect(asked[asked.length - 1]).toBe('100-2');
+    expect(screen.queryByText('Ben L***')).not.toBeInTheDocument();
+  });
+});
+
+describe('the payer note (D-115)', () => {
+  it('is cut at 35 characters and shown as plain text on the entry only', async () => {
+    expect(payerNoteOf('x'.repeat(80))).toHaveLength(35);
+    const user = userEvent.setup();
+    renderHub();
+    await screen.findByText('Ben L***');
+    await user.click(screen.getByRole('button', { name: /Tan W\*\*\* J\*\*\*/ }));
+    expect(await screen.findByText('Money received')).toBeInTheDocument();
+    expect(screen.getByText('<b>Dinner with the whole family tonight at eight</b>'.slice(0, 35))).toBeInTheDocument();
+    expect(document.querySelector('dl b')).toBeNull();
+  });
+});
+
+describe('ask for it back (D-113, D-105)', () => {
+  async function openAsk() {
+    const user = userEvent.setup();
+    renderHub();
+    await user.click(await screen.findByRole('button', { name: /Ben L\*\*\*/ }));
+    await user.click(await screen.findByRole('button', { name: 'Ask for it back' }));
+    return user;
+  }
+
+  it('sends the chosen reason once and shows the request as sent', async () => {
+    const user = await openAsk();
+    await user.click(await screen.findByRole('radio', { name: 'I paid the wrong amount' }));
+    await user.click(screen.getByRole('button', { name: 'Send request' }));
+    expect(await screen.findByRole('heading', { name: 'Request sent' })).toBeInTheDocument();
+  });
+
+  it('refuses in neutral words that never name a cause', async () => {
+    recall = () => HttpResponse.json({ type: 'about:blank', title: 'x', status: 422, code: 'RECALL_WINDOW_PASSED' }, { status: 422, headers: { 'Content-Type': 'application/problem+json' } });
+    const user = await openAsk();
+    await user.click(await screen.findByRole('button', { name: 'Send request' }));
+    expect(await screen.findByText('We cannot ask for this one back')).toBeInTheDocument();
+    expect(screen.getByText(/Nothing has changed/)).toBeInTheDocument();
+    expect(screen.getByRole('alert').textContent).not.toMatch(/scam|fraud|risk|window|days|30/i);
+    recall = () => HttpResponse.json({ recallId: 'rcl_1', status: 'REQUESTED' }, { status: 201 });
+  });
+});
+
+describe('words and money', () => {
+  it('signs money from integer minor units and groups by the bank day', () => {
+    expect(signed(sgd(1234567), 'DEBIT')).toBe('−S$12,345.67');
+    expect(signed(sgd(5000), 'CREDIT')).toBe('+S$50.00');
+    const g = groupByDay(
+      [
+        { entryId: 'a', direction: 'DEBIT', amount: sgd(1), postedAt: '2026-12-15T12:44:00Z' },
+        { entryId: 'b', direction: 'DEBIT', amount: sgd(1), postedAt: '2026-12-14T12:44:00Z' },
+      ],
+      new Date('2026-12-15T13:00:00Z'),
+    );
+    expect(g.map((x) => x.label)).toEqual(['Today', 'Yesterday']);
+  });
+});
