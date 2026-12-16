@@ -348,7 +348,7 @@ components:
     MandateChanged:
       name: payment-hub.mandate.changed.v1
       title: A mandate changed state
-      summary: The mandate was approved, its limit changed, or it was rejected, cancelled or (as a request) expired: by the customer through this API, by the biller, or by the organisation's own request expiry. Emitted for the customer's own changes too, so payments converges on one source. Drop an event whose version is not higher than the held one.
+      summary: The mandate was approved, its limit changed, or it was rejected, cancelled or (as a request) expired, by the customer through this API, by the biller, or by the organisation's own request expiry. Emitted for the customer's own changes too, so payments converges on one source. Drop an event whose version is not higher than the held one.
       contentType: application/json
       bindings:
         kafka:
