@@ -166,6 +166,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public void auditStepUpSpentUnsigned(String tenantId, String auditId, String paymentId, String partyId, String authorisationRef,
+                                             String cause, Instant at) {
+        }
+
+        @Override
         public Optional<PaymentOrderV2> find(String tenantId, String paymentId) {
             return Optional.ofNullable(rows.get(tenantId + "/" + paymentId));
         }

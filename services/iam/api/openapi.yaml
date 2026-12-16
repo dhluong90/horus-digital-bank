@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.1.0
+  version: 0.2.0
   description: 'System domain service: device binding facts for cooling-off checks and party step-up authentication.'
 tags:
 - name: devices
@@ -66,7 +66,11 @@ paths:
         `display` (amount and masked payee) is handed to the step-up method so an out-of-band code or prompt can show what is
         approved (dynamic linking); it is not stored. A replay with the same key and body returns the same challenge and starts
         nothing new. Within a window a customer may start a configured number of challenges (`429 STEP_UP_RATE_LIMITED`);
-        after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`).
+        after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`),
+        and the customer's other pending challenges expire at once. For an action listed in `horus.iam.step-up.amount-bound-actions`
+        (`PAYMENT_ORDER_SIGN`) the amount and currency shown come from `binding` (`currency`, `amountMinor`); a `display` amount that
+        differs is refused (`422 STEP_UP_DISPLAY_MISMATCH`). A refused start while locked out is audited once per rate window and
+        counted after that. A missing body answers `400 MALFORMED_REQUEST`.
       security:
       - oidc:
         - svc:iam.write
@@ -128,6 +132,7 @@ paths:
       - STEP_UP_METHOD_UNSUPPORTED
       - STEP_UP_RATE_LIMITED
       - STEP_UP_CUSTOMER_LOCKED
+      - STEP_UP_DISPLAY_MISMATCH
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/step-ups/{challengeId}/verify:

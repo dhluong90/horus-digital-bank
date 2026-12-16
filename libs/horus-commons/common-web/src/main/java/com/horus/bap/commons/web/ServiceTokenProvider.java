@@ -26,15 +26,26 @@ public class ServiceTokenProvider {
     private final String tokenUri;
     private final String clientId;
     private final String clientSecret;
+    private final String scope;
     private final RestClient client;
     private final Clock clock;
     private String token;
     private Instant expiresAt = Instant.MIN;
 
     public ServiceTokenProvider(String tokenUri, String clientId, String clientSecret, RestClient.Builder builder, Clock clock) {
+        this(tokenUri, clientId, clientSecret, null, builder, clock);
+    }
+
+    /**
+     * As above, but asks the realm for exactly these scopes (space separated, optional client scopes included). A service
+     * uses one provider per downstream audience, so a token sent to one downstream carries no scope meant for another.
+     */
+    public ServiceTokenProvider(String tokenUri, String clientId, String clientSecret, String scope, RestClient.Builder builder,
+                                Clock clock) {
         this.tokenUri = tokenUri;
         this.clientId = clientId;
         this.clientSecret = clientSecret;
+        this.scope = scope;
         this.client = builder.build();
         this.clock = clock;
     }
@@ -49,6 +60,9 @@ public class ServiceTokenProvider {
             form.add("grant_type", "client_credentials");
             form.add("client_id", clientId);
             form.add("client_secret", clientSecret);
+            if (scope != null && !scope.isBlank()) {
+                form.add("scope", scope);
+            }
             TokenResponse r = client.post().uri(tokenUri).contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form)
                     .retrieve().body(TokenResponse.class);
             if (r == null || r.access_token() == null) {

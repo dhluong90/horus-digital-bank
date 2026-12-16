@@ -55,9 +55,13 @@ class StepUpController {
     @PostMapping
     @PreAuthorize("hasAuthority('SCOPE_svc:iam.write')")
     ResponseEntity<Challenge> challenge(@RequestHeader("Idempotency-Key") String key, @RequestBody ChallengeRequest body) {
+        if (body == null) {
+            throw new ProblemException(400, "MALFORMED_REQUEST", "Malformed request", "The request body is required.",
+                    java.util.List.of(new com.horus.bap.commons.web.ProblemBody.Violation("body", "REQUIRED", "The request body is required.")));
+        }
         Actor actor = actor();
         String idempotencyKey = requireKey(key);
-        StepUpBinding binding = binding(body == null ? null : body.action(), body == null ? null : body.binding());
+        StepUpBinding binding = binding(body.action(), body.binding());
         StepUpDisplay display = display(body.display());
         // Keyed fingerprint: no binding fact or display value lands in the idempotency table (L1).
         String requestText = stepUps.requestFingerprint("challenge|" + actor.partyId() + "|" + body.method() + "|"

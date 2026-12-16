@@ -140,6 +140,15 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
+    public void auditStepUpSpentUnsigned(String tenantId, String auditId, String paymentId, String partyId, String authorisationRef,
+                                         String cause, Instant at) {
+        jdbc.sql("INSERT INTO pay_control_audit (tenant_id, audit_id, control_kind, subject_id, party_id, action, actor, reason, occurred_at) "
+                        + "VALUES (?, ?, 'STEP_UP_SPENT_UNSIGNED', ?, ?, 'step-up spent, order not signed', 'payments-svc', ?, ?)")
+                .params(tenantId, auditId, paymentId, partyId, "authorisationRef=" + authorisationRef + "; " + cause, Timestamp.from(at))
+                .update();
+    }
+
+    @Override
     public boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt) {
         return jdbc.sql("INSERT INTO pay_step_up_use (tenant_id, authorisation_ref, payment_id, used_at) VALUES (?, ?, ?, ?) "
                         + "ON CONFLICT (tenant_id, authorisation_ref) DO NOTHING")

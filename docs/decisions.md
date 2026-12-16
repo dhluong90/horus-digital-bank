@@ -295,6 +295,8 @@ Decided by the product owner on 12 Dec 2026 on #402 (option C of the decision br
 |---|---|---|
 | D-100 | Token exchange on payment submit only in M1 (#402) | Amends D-021. The payments BFF exchanges the logged-in customer's token (RFC 8693) for a short-lived token bound to the `payment-process` audience on the payment **submission** path only, and `payment-process` takes the customer and tenant from that verified token, not from `X-Customer-Id` or `X-Tenant-Id`. Async downstream work keeps the process's own service token. Reads (balances, payment status, payees) keep the on-behalf headers until after M1; moving them is a named follow-up (#456) that must be finished **before any bank pilot or customer demo outside HORUS**. Estimate about 1 AI-day on top of M1. Implementation issue: #455. See [ADR-0011](adr/0011-token-exchange-on-payment-submit.md) |
 
+Step-up scope (#398): the step-up design and the rule that `svc:on-behalf` is for iam only are in [ADR-0010](adr/0010-customer-step-up-behind-a-port.md).
+
 ## M2 product answers (12 Dec 2026)
 
 Answered by Mai as product owner for use cases, on #307 and Tiến's M2 assumptions. Every value is a bank-profile value with the stated default and a named profile key; none is hard-coded. Each value is marked by source: **regulatory floor**, **market practice** or **our choice**. The Singapore wording (MAS E-Payments User Protection Guidelines and the MAS/IMDA Shared Responsibility Framework, SRF) is from Mai's and Bảo's recollection and must be checked against the published MAS and SRF texts before the bank profile is frozen [ASSUMPTION].

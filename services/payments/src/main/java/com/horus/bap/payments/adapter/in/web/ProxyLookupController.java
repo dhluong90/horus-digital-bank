@@ -62,7 +62,7 @@ class ProxyLookupController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')")
     ResponseEntity<ProxyLookupDto> create(
         @RequestHeader("Idempotency-Key") String key,
         @RequestBody CreateProxyLookupRequest b
@@ -183,13 +183,13 @@ class ProxyLookupController {
     }
 
     @GetMapping("/{lookupId}")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     ProxyLookupDto get(@PathVariable String lookupId) {
         return ProxyLookupDto.of(lookups.get(Caller.current().tenantId(), lookupId));
     }
 
     @PostMapping("/{lookupId}:confirm")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')")
     ResponseEntity<ProxyLookupDto> confirm(
         @PathVariable String lookupId,
         @RequestHeader("Idempotency-Key") String key
