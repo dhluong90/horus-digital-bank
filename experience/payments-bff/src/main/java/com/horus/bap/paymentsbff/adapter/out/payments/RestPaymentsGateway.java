@@ -120,6 +120,27 @@ public class RestPaymentsGateway implements PaymentsGateway {
         }
     }
 
+    private record PaymentTypeRow(String paymentType, boolean available) {
+    }
+
+    private record PaymentTypeList(List<PaymentTypeRow> data) {
+    }
+
+    @Override
+    public java.util.Map<String, Boolean> listPaymentTypes(String tenantId, String partyId) {
+        try {
+            PaymentTypeList list = client.get().uri("/api/v2/payment-types")
+                    .headers(h -> tokens.apply(h, tenantId, partyId)).retrieve().body(PaymentTypeList.class);
+            java.util.Map<String, Boolean> out = new java.util.HashMap<>();
+            list.data().forEach(t -> out.put(t.paymentType(), t.available()));
+            return out;
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
     @Override
     public List<FastParticipant> listParticipants(String tenantId, String partyId, Boolean active) {
         try {

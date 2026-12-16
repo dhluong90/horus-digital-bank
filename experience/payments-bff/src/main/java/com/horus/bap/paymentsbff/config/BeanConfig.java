@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class})
+@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, MethodsProperties.class})
 class BeanConfig {
 
     @Bean
@@ -70,6 +70,11 @@ class BeanConfig {
                                   com.horus.bap.paymentsbff.application.port.out.TokenExchange exchange, TokenExchangeProperties exchangeProps, ChannelProperties channels) {
         return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds(), channels.byClient(), exchangeProps.duplicateAnswerScope(),
                 exchangeProps.heldReadScope());
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.MethodsUseCase methodsUseCase(PaymentsGateway payments, MethodsProperties methods) {
+        return new com.horus.bap.paymentsbff.application.service.MethodsService(payments, methods.channelTypes());
     }
 
     @Bean
