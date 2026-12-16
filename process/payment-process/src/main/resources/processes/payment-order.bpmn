@@ -402,6 +402,7 @@
         <horus:input name="amount" value="${instance.amount}"/>
         <horus:input name="payeeNew" value="${instance.payeeNew}"/>
         <horus:input name="payeeAgeHours" value="${instance.payeeAgeHours}"/>
+        <horus:input name="scheduleOccurrence" value="${instance.scheduleOccurrence}"/>
         <horus:input name="scamHint" value="${instance.scamDecision.scamHint}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>

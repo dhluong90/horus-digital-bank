@@ -34,4 +34,22 @@ public interface StandingInstructionStore {
 
     /** Links the order of an occurrence; false when that occurrence already has one. */
     boolean linkOrder(String tenantId, String instructionId, int occurrence, String paymentId, Instant at);
+
+    /** Appends an audit row without changing the plan (a read of the bill reference, a missed occurrence). */
+    void audit(String tenantId, String instructionId, String action, String actor, String detail, Instant at);
+
+    /** True when the occurrence was announced with occurrence-due; a skipped, missed or never-reached occurrence was not. */
+    boolean occurrenceAnnounced(String tenantId, String instructionId, int occurrence);
+
+    /** True when an audit row with this action and detail exists, so a repeated call can answer as the first did. */
+    boolean audited(String tenantId, String instructionId, String action, String detail);
+
+    /** The order of this occurrence, if one was linked. */
+    Optional<String> orderOf(String tenantId, String instructionId, int occurrence);
+
+    /** Deletes the sealed bill reference of the plan. Returns whether one was there. */
+    boolean purgeReference(String tenantId, String instructionId);
+
+    /** Deletes the sealed bill reference of every plan that is not ACTIVE and last changed before {@code cutoff}; the retention rule. */
+    int purgeReferencesBefore(Instant cutoff);
 }

@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Standing instructions (#312, ADR-0009). An instruction is made with the first order that names a recurrence; from then the
@@ -26,4 +27,17 @@ public interface StandingInstructionUseCase {
      * Returns how many were announced.
      */
     int announceDue(int batch);
+
+    /**
+     * The Process layer could not start an announced occurrence (the plan was stopped meanwhile, or the creditor cannot repeat). Records
+     * it and emits {@code payments.standing-instruction.occurrence-missed.v1} so the customer is told; repeating the report changes
+     * nothing. 409 when the occurrence was never announced or already has a payment.
+     */
+    StandingInstruction missed(String tenantId, String instructionId, String partyId, int occurrence, String reason, String correlationId);
+
+    /**
+     * The customer's bill reference of a BILLER plan, opened for the Process layer on the day an occurrence starts; empty once the plan
+     * stopped or its reference was deleted. Every read is audited.
+     */
+    Optional<String> billReference(String tenantId, String instructionId, String partyId);
 }

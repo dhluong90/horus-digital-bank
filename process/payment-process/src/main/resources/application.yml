@@ -178,4 +178,6 @@ payment-process:
     group-id: ${ORDER_EVENTS_GROUP_ID:payment-process}
     occurrence-group-id: ${OCCURRENCE_EVENTS_GROUP_ID:payment-process-occurrences}
     occurrence-limit-channel: ${OCCURRENCE_LIMIT_CHANNEL:}
+    occurrence-claim-lease: ${OCCURRENCE_CLAIM_LEASE:2m}
+    occurrence-sweep-interval: ${OCCURRENCE_SWEEP_INTERVAL:1m}
     retry-backoffs: [500ms, 1500ms, 3000ms]

@@ -35,8 +35,16 @@ class StandingInstructionController {
     private static final String WRITE = "hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write')";
     private static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read')";
     private static final Pattern ID = Pattern.compile("^sti_[0-9A-Z]{26}$");
+    private static final Pattern REASON = Pattern.compile("^[A-Z][A-Z_]{1,63}$");
 
     record ActorV1(String partyId) {
+    }
+
+    record MissedV1(String partyId, String reason) {
+    }
+
+    /** The bill reference in clear, for the Process layer only, on the day an occurrence starts. */
+    record BillReferenceDto(String billReference) {
     }
 
     record RecurrenceDto(String frequency, int interval, Integer count, LocalDate endDate, String businessDayRule) {
@@ -102,6 +110,36 @@ class StandingInstructionController {
         return answer(idempotent.execute(caller.tenantId(), "stopStandingInstruction", key, "stop|" + instructionId + "|" + party, 200,
                 StandingInstructionDto.class,
                 () -> StandingInstructionDto.of(instructions.stop(caller.tenantId(), id(instructionId), party, Correlation.current()))));
+    }
+
+    /** A service that could not start an announced occurrence says so; the customer is told with {@code occurrence-missed.v1}. */
+    @PostMapping("/{instructionId}/occurrences/{occurrence}:miss")
+    @PreAuthorize(WRITE)
+    ResponseEntity<StandingInstructionDto> miss(@PathVariable String instructionId, @PathVariable int occurrence,
+                                                @RequestHeader("Idempotency-Key") String key, @RequestBody MissedV1 b) {
+        if (b == null || b.partyId() == null || b.partyId().isBlank() || b.reason() == null || !REASON.matcher(b.reason()).matches()) {
+            throw ProblemException.validation("reason", "is required: a code of capital letters and underscores");
+        }
+        if (occurrence < 1) {
+            throw ProblemException.validation("occurrence", "must be 1 or more");
+        }
+        Caller caller = Caller.current();
+        return answer(idempotent.execute(caller.tenantId(), "missStandingInstruction", key,
+                "miss|" + instructionId + "|" + occurrence + "|" + b.partyId() + "|" + b.reason(), 200, StandingInstructionDto.class,
+                () -> StandingInstructionDto.of(instructions.missed(caller.tenantId(), id(instructionId), b.partyId(), occurrence,
+                        b.reason(), Correlation.current()))));
+    }
+
+    /**
+     * The sealed bill reference opened, so the Process layer can start the next occurrence of a bill plan. Only the Process layer's
+     * client holds the write scope this needs; the answer is never cached and every read is audited. 404 once the plan stopped.
+     */
+    @GetMapping("/{instructionId}/bill-reference")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    ResponseEntity<BillReferenceDto> billReference(@PathVariable String instructionId, @RequestParam String partyId) {
+        return instructions.billReference(Caller.current().tenantId(), id(instructionId), partyId)
+                .map(r -> ResponseEntity.ok().header("Cache-Control", "no-store").body(new BillReferenceDto(r)))
+                .orElseThrow(() -> ProblemException.notFound("STANDING_INSTRUCTION_NOT_FOUND", "Standing instruction not found."));
     }
 
     private static String id(String instructionId) {

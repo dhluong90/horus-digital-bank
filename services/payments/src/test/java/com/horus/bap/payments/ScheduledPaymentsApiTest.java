@@ -199,7 +199,10 @@ class ScheduledPaymentsApiTest {
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("REJECTED"))
                 .andExpect(jsonPath("$.reasonCode").value("CANCELLED_BY_CUSTOMER"));
         assertThat(events("payments.order.cancelled.v2")).isEqualTo(1);
-        send("/api/v2/payment-orders/" + id + ":cancel", "c3", "{\"partyId\":\"C-1001\"}").andExpect(status().isConflict());
+        // Cancelling again, with a new key, is the same answer and no second event (a customer who taps twice is not refused).
+        send("/api/v2/payment-orders/" + id + ":cancel", "c3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+        assertThat(events("payments.order.cancelled.v2")).isEqualTo(1);
 
         NOW.set(day("2026-12-23"));
         assertThat(orders.activateDue(10)).isEqualTo(1); // the cancelled order never starts; the other one does
@@ -272,6 +275,7 @@ class ScheduledPaymentsApiTest {
         String schedule = "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}";
 
         NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1); // an order is made only for an occurrence payments announced
         String second = pmt();
         create(second, "SG_INTERNAL_OWN", "2027-02-01", schedule).andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.status").value("INITIATED")).andExpect(jsonPath("$.schedule.occurrence").value(2));
@@ -288,5 +292,109 @@ class ScheduledPaymentsApiTest {
                          "uetr":"%s","endToEndId":"E2EOTHER","requestedExecutionDate":"2027-02-01",
                          "schedule":{"standingInstructionId":"%s","occurrence":3}}""".formatted(other, UUID.randomUUID(), sti)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void anOutageShorterThanTheCatchUpWindowRunsTheOccurrenceLateAndALongerOneMarksItMissedWithAnEvent() throws Exception {
+        String first = pmt();
+        String body = create(first, "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString();
+        String sti = com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+
+        // Run 2 is due on Monday 1 Feb 2027. The service was down for two days (catch-up window is three): it still runs, flagged late.
+        NOW.set(day("2027-02-03"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        String payload = jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.occurrence-due.v1'")
+                .query(String.class).single();
+        assertThat(payload).contains("\"occurrence\": 2").contains("\"late\": true");
+        assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isZero();
+
+        // Run 3 is due on Monday 1 Mar. The outage lasts nine days: past the window, the occurrence is not paid and the customer is told.
+        NOW.set(day("2027-03-10"));
+        assertThat(instructions.announceDue(10)).isZero();
+        assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
+        String missed = jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.occurrence-missed.v1'")
+                .query(String.class).single();
+        assertThat(missed).contains("\"occurrence\": 3").contains("OUTAGE_PAST_CATCH_UP").contains("MANDATORY").doesNotContain("100-300001-1");
+        mvc.perform(get("/api/v1/standing-instructions/" + sti).param("partyId", "C-1001").with(service()))
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+    }
+
+    @Test
+    void theProcessLayerReportsAnAnnouncedOccurrenceItCouldNotStartOnceAndTheCustomerIsToldOnce() throws Exception {
+        String body = create(pmt(), "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString();
+        String sti = com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+        String miss = "/api/v1/standing-instructions/" + sti + "/occurrences/2:miss";
+
+        send(miss, "m0", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isConflict()); // not announced yet
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        send(miss, "m1", "{\"partyId\":\"C-2002\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isNotFound());
+        send(miss, "m2", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        send(miss, "m3", "{\"partyId\":\"C-1001\",\"reason\":\"PLAN_STOPPED\"}").andExpect(status().isOk());
+        assertThat(events("payments.standing-instruction.occurrence-missed.v1")).isEqualTo(1);
+    }
+
+    @Test
+    void anOccurrenceOrderThatDiffersFromItsPlanInAmountDebitAccountOrCreditorIsRefusedNeutrally() throws Exception {
+        String body = create(pmt(), "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString();
+        String sti = com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        String schedule = "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}";
+        String[][] variants = {
+                {"\"amountMinor\":50000", "\"amountMinor\":5000000"},
+                {"acc_01JD00000000000000000000A1", "acc_01JD00000000000000000000A9"},
+                {"100-300001-1", "100-999999-9"}};
+        for (String[] v : variants) {
+            String paymentId = pmt();
+            String payload = """
+                    {"paymentId":"%s","paymentType":"SG_INTERNAL_OWN","partyId":"C-1001",
+                     "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
+                     "amount":{"currency":"SGD","amountMinor":50000},
+                     "creditor":{"kind":"ACCOUNT","accountNumber":"100-300001-1"},
+                     "uetr":"%s","endToEndId":"E2E%s","requestedExecutionDate":"2027-02-01","schedule":%s}"""
+                    .formatted(paymentId, UUID.randomUUID(), paymentId.substring(4, 20), schedule).replace(v[0], v[1]);
+            mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", "k-" + paymentId)
+                            .contentType(MediaType.APPLICATION_JSON).content(payload))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("OCCURRENCE_MISMATCH"));
+        }
+        // None of the refusals left an order behind: the occurrence is still free for the right payment.
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", schedule).andExpect(status().isCreated());
+    }
+
+    @Test
+    void twoCancelsAtTheSameTimeMakeOneTransitionAndOneEventAndACancelRacingTheStartNeverCancelsARoutedOrder() throws Exception {
+        String id = pmt();
+        create(id, "SG_INTERNAL_OWN", "2026-12-23", null).andExpect(status().isCreated());
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+        for (int n = 0; n < 2; n++) {
+            String key = "race-" + n;
+            results.add(pool.submit(() -> {
+                go.await();
+                return send("/api/v2/payment-orders/" + id + ":cancel", key, "{\"partyId\":\"C-1001\"}").andReturn().getResponse().getStatus();
+            }));
+        }
+        go.countDown();
+        for (var r : results) {
+            assertThat(r.get()).isEqualTo(200);
+        }
+        pool.shutdown();
+        assertThat(statusOf(id)).isEqualTo("REJECTED");
+        assertThat(events("payments.order.cancelled.v2")).isEqualTo(1);
+
+        // A routed order cannot be cancelled: the transition is conditional on the state, so the cancel loses the race to the start.
+        String routed = pmt();
+        create(routed, "SG_INTERNAL_OWN", "2026-12-23", null).andExpect(status().isCreated());
+        NOW.set(day("2026-12-23"));
+        assertThat(orders.activateDue(10)).isEqualTo(1);
+        jdbc.sql("UPDATE pay_order SET status = 'ROUTED' WHERE payment_id = ?").param(routed).update();
+        send("/api/v2/payment-orders/" + routed + ":cancel", "late", "{\"partyId\":\"C-1001\"}").andExpect(status().isConflict());
+        assertThat(statusOf(routed)).isEqualTo("ROUTED");
     }
 }

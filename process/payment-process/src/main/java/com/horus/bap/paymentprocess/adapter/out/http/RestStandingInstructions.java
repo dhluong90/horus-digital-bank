@@ -33,6 +33,35 @@ public class RestStandingInstructions implements StandingInstructions {
         }
     }
 
+    record ReferenceReply(String billReference) {
+    }
+
+    record MissedBody(String partyId, String reason) {
+    }
+
+    @Override
+    public Optional<String> billReference(String tenantId, String instructionId, String partyId) {
+        try {
+            ReferenceReply r = HttpSupport.call("payments", () -> client.get().uri(BASE + "/{id}/bill-reference?partyId={p}", instructionId, partyId)
+                    .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(ReferenceReply.class));
+            return Optional.ofNullable(r).map(ReferenceReply::billReference).filter(s -> !s.isBlank());
+        } catch (RestClientResponseException e) {
+            if (HttpSupport.is(e, 404)) {
+                return Optional.empty();
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public void reportMissed(String tenantId, String instructionId, String partyId, int occurrence, String reason) {
+        // The key is stable: the same occurrence and reason is one report, however often the event is delivered.
+        String key = "miss-" + instructionId + "-" + occurrence + "-" + reason;
+        HttpSupport.call("payments", () -> client.post().uri(BASE + "/{id}/occurrences/{o}:miss", instructionId, occurrence)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, key)).body(new MissedBody(partyId, reason))
+                .retrieve().toBodilessEntity());
+    }
+
     @Override
     public Optional<Instruction> find(String tenantId, String instructionId, String partyId) {
         try {

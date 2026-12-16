@@ -18,6 +18,11 @@ public interface StandingInstructions {
             return "ACTIVE".equals(status);
         }
 
+        /** An announced occurrence can still be paid while the plan runs, and after the last one was announced (COMPLETED); never after a stop. */
+        public boolean runnable() {
+            return "ACTIVE".equals(status) || "COMPLETED".equals(status);
+        }
+
         @Override
         public String toString() {
             return "Instruction[instructionId=" + instructionId + ", paymentType=" + paymentType + ", status=" + status + "]";
@@ -25,4 +30,10 @@ public interface StandingInstructions {
     }
 
     Optional<Instruction> find(String tenantId, String instructionId, String partyId);
+
+    /** The bill reference in clear for one occurrence of a bill plan; empty once the plan stopped or when it has none. Never logged. */
+    Optional<String> billReference(String tenantId, String instructionId, String partyId);
+
+    /** Tells payments that an announced occurrence will not be paid, so the customer is told. {@code reason} is a code. Safe to repeat. */
+    void reportMissed(String tenantId, String instructionId, String partyId, int occurrence, String reason);
 }

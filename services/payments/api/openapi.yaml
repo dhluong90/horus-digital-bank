@@ -991,7 +991,8 @@ paths:
       description: >-
         SCHEDULED to REJECTED with reason `CANCELLED_BY_CUSTOMER`, for the customer named in the body. Nothing was reserved, held or sent yet, so nothing is
         released. An order of another customer, and an order that does not exist, both answer `404 PAYMENT_NOT_FOUND`. An order past SCHEDULED answers
-        `409 PAYMENT_STATE_CONFLICT`. Emits `payments.order.cancelled.v2`. A repeat with the same key is a replay.
+        `409 PAYMENT_STATE_CONFLICT`. Cancelling an order that is already cancelled answers `200` with that order and emits nothing, whatever key is used. Emits
+        `payments.order.cancelled.v2`. A repeat with the same key is a replay.
       security:
       - oidc:
         - payments:write
@@ -1175,6 +1176,93 @@ paths:
       - STANDING_INSTRUCTION_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}/occurrences/{occurrence}:miss:
+    post:
+      operationId: reportMissedOccurrence
+      tags:
+      - standing-instructions
+      summary: Report an announced occurrence that could not be started
+      description: >-
+        The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat).
+        It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report
+        changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: occurrence
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissedOccurrence'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}/bill-reference:
+    get:
+      operationId: readStandingInstructionBillReference
+      tags:
+      - standing-instructions
+      summary: Open the bill reference of a repeating bill payment
+      description: >-
+        For the Process layer only (scope `svc:payments.write`), on the day an occurrence starts. The reference can be a card number, so the plan keeps it sealed
+        and answers it here in clear with `Cache-Control: no-store`. Every read is audited. Once the plan is stopped, or its sealed reference was deleted (when it stops,
+        completes or passes `payments.scheduling.reference-retention`), the answer is `404`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '200':
+          description: The reference in clear. Never logged, never cached.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingInstructionBillReference'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
   /api/v2/payment-orders/{paymentId}:submit-to-hub:
     post:
       operationId: submitPaymentOrderToHubV2
@@ -5855,6 +5943,28 @@ components:
           minLength: 1
           maxLength: 64
           description: The customer acting. Only the customer who owns the instruction may change it.
+    MissedOccurrence:
+      type: object
+      required:
+      - partyId
+      - reason
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        reason:
+          type: string
+          pattern: ^[A-Z][A-Z_]{1,63}$
+          description: Why the occurrence was not started, as a code, for example `PLAN_STOPPED` or `CREDITOR_CANNOT_REPEAT`.
+    StandingInstructionBillReference:
+      type: object
+      required:
+      - billReference
+      properties:
+        billReference:
+          type: string
+          description: The customer's reference with the biller. It can be a card number.
     StandingInstructionStatus:
       type: string
       description: Open set; a consumer treats a value it does not know as not payable.

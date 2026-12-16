@@ -8,7 +8,7 @@ import java.util.Set;
  * The working days of the bank's calendar (D-111): every day except the weekend days and the listed holidays. A date that is not a
  * working day moves by the rule the order or plan names; the default is FOLLOWING, the next working day.
  */
-public record BusinessCalendar(Set<DayOfWeek> weekend, Set<LocalDate> holidays) {
+public record BusinessCalendar(Set<DayOfWeek> weekend, Set<LocalDate> holidays, LocalDate coveredThrough) {
 
     /** What happens to a date that is not a working day. */
     public enum Rule { FOLLOWING, PRECEDING, MODIFIED_FOLLOWING }
@@ -16,9 +16,19 @@ public record BusinessCalendar(Set<DayOfWeek> weekend, Set<LocalDate> holidays) 
     /** Looks no further than this many days for a working day, so a calendar that is all holidays cannot loop. */
     private static final int HORIZON_DAYS = 31;
 
+    /** @param coveredThrough the last date the holiday list is known to cover, or null; past it every holiday looks like a working day */
     public BusinessCalendar {
         weekend = Set.copyOf(weekend);
         holidays = Set.copyOf(holidays);
+    }
+
+    public BusinessCalendar(Set<DayOfWeek> weekend, Set<LocalDate> holidays) {
+        this(weekend, holidays, null);
+    }
+
+    /** False when the date is past the end of the holiday list, so a holiday there would go unnoticed. */
+    public boolean covers(LocalDate d) {
+        return coveredThrough == null || !d.isAfter(coveredThrough);
     }
 
     /** A calendar where every day works; used where no calendar is configured. */

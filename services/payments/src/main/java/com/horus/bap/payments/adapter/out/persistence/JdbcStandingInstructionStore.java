@@ -95,7 +95,39 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
                 .query((rs, n) -> new OrderV2UseCase.Schedule(null, rs.getString("instruction_id"), rs.getInt("occurrence"))).optional();
     }
 
-    private void audit(String tenantId, String instructionId, String action, String actor, String detail, Instant at) {
+    @Override
+    public boolean occurrenceAnnounced(String tenantId, String instructionId, int occurrence) {
+        return audited(tenantId, instructionId, "OCCURRENCE_DUE", "occurrence " + occurrence);
+    }
+
+    @Override
+    public boolean audited(String tenantId, String instructionId, String action, String detail) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pay_standing_instruction_audit WHERE tenant_id = ? AND instruction_id = ? "
+                        + "AND action = ? AND detail = ?)").params(tenantId, instructionId, action, detail).query(Boolean.class).single();
+    }
+
+    @Override
+    public Optional<String> orderOf(String tenantId, String instructionId, int occurrence) {
+        return jdbc.sql("SELECT payment_id FROM pay_standing_instruction_order WHERE tenant_id = ? AND instruction_id = ? AND occurrence = ?")
+                .params(tenantId, instructionId, occurrence).query(String.class).optional();
+    }
+
+    @Override
+    public boolean purgeReference(String tenantId, String instructionId) {
+        return jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? "
+                        + "AND instruction_id = ? AND jsonb_exists(creditor, 'billReferenceEnc')")
+                .params(tenantId, instructionId).update() == 1;
+    }
+
+    @Override
+    public int purgeReferencesBefore(Instant cutoff) {
+        return jdbc.sql("UPDATE pay_standing_instruction SET creditor = creditor - 'billReferenceEnc' WHERE status <> 'ACTIVE' "
+                        + "AND updated_at < ? AND jsonb_exists(creditor, 'billReferenceEnc')")
+                .params(Timestamp.from(cutoff)).update();
+    }
+
+    @Override
+    public void audit(String tenantId, String instructionId, String action, String actor, String detail, Instant at) {
         jdbc.sql("INSERT INTO pay_standing_instruction_audit (tenant_id, audit_id, instruction_id, action, actor, detail, at) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?)")
                 .params(tenantId, com.horus.bap.commons.web.Ulid.next(), instructionId, action, actor, detail, Timestamp.from(at))

@@ -12,6 +12,10 @@ info:
     order payload `OrderV2`: payment type as a bank profile code, the ADR-0008 states, a creditor summary without personal data, and
     `holdReference` instead of `holdId` and `journalId`. `payments` publishes v1 and v2 side by side on this topic, with the same key, until
     every consumer has moved; the v1 order events are deprecated and sunset on 2027-03-31 (AP-22).
+
+    Consumer note (0.9.0): an order made with a future date is SCHEDULED, and when its day comes it moves to INITIATED with
+    `payments.order.activated.v2`; `payments.order.initiated.v2` is no longer published for that move, only for an order made INITIATED.
+    A consumer that woke on `initiated.v2` for a scheduled order must now wake on `activated.v2`.
 defaultContentType: application/json
 channels:
   payments_events_v1:
@@ -569,7 +573,7 @@ components:
     StandingInstructionChanged:
       name: payments.standing-instruction.changed.v1
       title: A repeating payment changed
-      summary: Published on every change of a standing instruction (payments.standing-instruction.created.v1, .occurrence-due.v1, .skipped.v1, .stopped.v1); the same transaction writes the append-only audit row. occurrence-due says the day of occurrence n has come; the Process layer then makes that payment through the standard process, so every check runs again. The payload carries no creditor.
+      summary: Published on every change of a standing instruction (payments.standing-instruction.created.v1, .occurrence-due.v1, .occurrence-missed.v1, .skipped.v1, .stopped.v1); the same transaction writes the append-only audit row. occurrence-due says the day of occurrence n has come; the Process layer then makes that payment through the standard process, so every check runs again. The payload carries no creditor. occurrence-missed says an announced or overdue occurrence will not be paid (an outage longer than the catch-up window, or a plan stopped before the Process layer started it); skipped, stopped and occurrence-missed carry `customerAlert: MANDATORY`, an alert the customer cannot switch off (D-122).
       contentType: application/json
       bindings:
         kafka:
@@ -1448,6 +1452,17 @@ components:
         skippedOccurrence:
           type: integer
           description: On skipped, the number of the occurrence that will not be paid.
+        late:
+          type: boolean
+          description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
+        reason:
+          type: string
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+        customerAlert:
+          type: string
+          enum:
+          - MANDATORY
+          description: On skipped, stopped and occurrence-missed, the customer must be told whatever their alert settings (D-122).
     EnvelopeStandingInstructionChanged:
       type: object
       required:
@@ -1472,6 +1487,7 @@ components:
           enum:
           - payments.standing-instruction.created.v1
           - payments.standing-instruction.occurrence-due.v1
+          - payments.standing-instruction.occurrence-missed.v1
           - payments.standing-instruction.skipped.v1
           - payments.standing-instruction.stopped.v1
           description: A consumer must tolerate a type it does not know.

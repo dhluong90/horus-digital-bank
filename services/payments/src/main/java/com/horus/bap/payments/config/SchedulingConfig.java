@@ -36,7 +36,7 @@ class SchedulingConfig {
 
     @Bean
     BusinessCalendar businessCalendar(SchedulingProperties p) {
-        return new BusinessCalendar(p.weekend(), java.util.Set.copyOf(p.holidays()));
+        return new BusinessCalendar(p.weekend(), java.util.Set.copyOf(p.holidays()), p.calendarThrough());
     }
 
     @Bean
@@ -48,8 +48,11 @@ class SchedulingConfig {
 
     @Bean
     StandingInstructionUseCase standingInstructionUseCase(StandingInstructionStore store, EventPublisher events, Transactions tx,
-                                                          BusinessCalendar calendar, Clock clock, PaymentsProperties props) {
-        return new StandingInstructionService(store, events, tx, calendar, clock, ZoneId.of(props.businessZone()));
+                                                          BusinessCalendar calendar, Clock clock, PaymentsProperties props,
+                                                          SchedulingProperties p,
+                                                          com.horus.bap.payments.application.port.out.BillReferenceProtector references) {
+        return new StandingInstructionService(store, events, tx, calendar, clock, ZoneId.of(props.businessZone()), p.catchUpDays(),
+                p.referenceRetention(), references);
     }
 
     @Configuration

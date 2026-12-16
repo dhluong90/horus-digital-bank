@@ -8,6 +8,7 @@ inputs:
   - { name: amount, type: money, description: "Instructed payment amount" }
   - { name: payeeNew, type: boolean, description: "Whether payee has not been paid before" }
   - { name: payeeAgeHours, type: integer, description: "Hours elapsed since payee was added" }
+  - { name: scheduleOccurrence, type: string, description: "Empty for a payment made now or the first payment of a plan; the number (2, 3, ...) for a later occurrence of a repeating payment, started on its day with nobody there (D-122)" }
   - { name: scamHint, type: string, description: "NONE or hint raised by anti-scam rules (SCAM_WARN, from pay-scam-outcome, #304)" }
 
 outputs:
@@ -18,6 +19,15 @@ outputs:
   - { name: reasonMessage, type: string }
 
 rules:
+  - id: SU-PLAN-OCCURRENCE-NO-PROMPT
+    description: A later occurrence of a plan the customer approved when it was created is never prompted on the day; limits, screening and fraud checks still run before this step (D-122).
+    when: { scheduleOccurrence: "not in ['', '1']" }
+    then:
+      outcome: "'NOT_REQUIRED'"
+      authMethod: "'NONE'"
+      authKind: "'NONE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'No confirmation is needed.'"
   - id: SU-OWN-TRANSFER-SKIP
     when: { paymentType: "in ['OWN_TRANSFER', 'SG_INTERNAL_OWN']" }
     then:

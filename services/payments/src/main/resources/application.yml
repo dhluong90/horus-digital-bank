@@ -93,7 +93,14 @@ payments:
   # list; these are the Singapore public holidays that the demo needs.
   scheduling:
     weekend: ${PAYMENTS_SCHEDULING_WEEKEND:SATURDAY,SUNDAY}
-    holidays: ${PAYMENTS_SCHEDULING_HOLIDAYS:2026-12-25,2027-01-01,2027-02-08,2027-02-09}
+    # [ASSUMPTION] A sample Singapore list for the demo, through the end of 2027; the bank's operations set the real one from the
+    # MOM gazette and move calendar-through with it. A date rolled past calendar-through is logged as a warning.
+    holidays: ${PAYMENTS_SCHEDULING_HOLIDAYS:2026-12-25,2027-01-01,2027-02-08,2027-02-09,2027-03-10,2027-03-26,2027-05-17,2027-05-20,2027-08-09,2027-10-28,2027-12-27}
+    calendar-through: ${PAYMENTS_SCHEDULING_CALENDAR_THROUGH:2027-12-31}
+    # After an outage an occurrence at most this many days overdue is still paid; an older one is marked missed (event) and not paid.
+    catch-up-days: ${PAYMENTS_SCHEDULING_CATCH_UP_DAYS:3}
+    # A stopped or completed plan keeps its sealed bill reference at most this long (the sweep deletes it; stop deletes it at once).
+    reference-retention: ${PAYMENTS_SCHEDULING_REFERENCE_RETENTION:P7D}
     max-days-ahead: ${PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD:366}
     activation:
       enabled: ${PAYMENTS_SCHEDULING_ACTIVATION_ENABLED:true}

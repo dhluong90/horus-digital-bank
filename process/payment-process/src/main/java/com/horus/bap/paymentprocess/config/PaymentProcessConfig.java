@@ -239,7 +239,7 @@ class PaymentProcessConfig {
             com.horus.bap.paymentprocess.application.port.out.OccurrenceStarts starts, PaymentUseCase payments, ObjectMapper json,
             OrderEventsProperties props) {
         return new com.horus.bap.paymentprocess.application.service.OccurrenceStarter(instructions, starts, payments, json,
-                props.occurrenceLimitChannel());
+                props.occurrenceLimitChannel(), props.occurrenceClaimLease());
     }
 
     @Bean
@@ -247,6 +247,13 @@ class PaymentProcessConfig {
     com.horus.bap.paymentprocess.adapter.in.kafka.StandingInstructionEventConsumer standingInstructionEventConsumer(
             com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter) {
         return new com.horus.bap.paymentprocess.adapter.in.kafka.StandingInstructionEventConsumer(starter);
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
+    com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep occurrenceSweep(
+            com.horus.bap.paymentprocess.application.service.OccurrenceStarter starter, OrderEventsProperties props) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.OccurrenceSweep(starter, props.occurrenceSweepInterval());
     }
 
     @Bean

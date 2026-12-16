@@ -236,24 +236,76 @@ public class OrderV2Service implements OrderV2UseCase {
         Instant now = clock.instant();
         LocalDate today = now.atZone(businessZone).toLocalDate();
         StandingInstruction existing = occurrenceOf(c);
-        LocalDate runOn = existing != null ? c.requestedExecutionDate() : executionDate(c, today);
+        LocalDate runOn = existing != null ? occurrenceDate(c, existing) : executionDate(c, today);
+        if (existing != null) {
+            requireSamePlan(existing, c, creditor);
+        }
         PaymentOrderV2 order = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
                 c.debtorAccountId(), c.amount(), creditor, c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
                 runOn, today, now);
-        store.insert(order, c.debtorName());
-        Schedule link = null;
-        if (existing != null) {
-            int occurrence = c.schedule().occurrence();
-            if (!scheduling.instructions().linkOrder(c.tenantId(), existing.instructionId(), occurrence, c.paymentId(), now)) {
-                throw conflict("Occurrence " + occurrence + " of " + existing.instructionId() + " already has an order.");
+        // The order, its link to the plan, the plan itself and the event commit together: a refused occurrence leaves nothing behind.
+        Schedule link = tx.inTransaction(() -> {
+            store.insert(order, c.debtorName());
+            Schedule made = null;
+            if (existing != null) {
+                int occurrence = c.schedule().occurrence();
+                if (!scheduling.instructions().linkOrder(c.tenantId(), existing.instructionId(), occurrence, c.paymentId(), now)) {
+                    throw ProblemException.conflict("OCCURRENCE_ALREADY_PAID", "This occurrence already has a payment.");
+                }
+                made = new Schedule(null, existing.instructionId(), occurrence);
+                if (existing.status() == StandingInstruction.Status.COMPLETED && occurrence == existing.nextOccurrence() - 1) {
+                    // the last occurrence has its payment: the plan has no further use for the sealed bill reference
+                    scheduling.instructions().purgeReference(c.tenantId(), existing.instructionId());
+                }
+            } else if (c.schedule() != null && c.schedule().recurrence() != null) {
+                made = startInstruction(c, order, now);
             }
-            link = new Schedule(null, existing.instructionId(), occurrence);
-        } else if (c.schedule() != null && c.schedule().recurrence() != null) {
-            link = startInstruction(c, order, now);
-        }
-        String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
-        events.orderV2Changed(type, order, null, c.correlationId());
+            String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
+            events.orderV2Changed(type, order, null, c.correlationId());
+            return made;
+        });
         return new View(order, view(order).projectedDailyTotal(), link);
+    }
+
+    /**
+     * An occurrence is announced for one day; the order must be for that day, so a caller cannot move it. The day is the plan's own
+     * date for that occurrence after the calendar, never the request's word. Occurrence numbers other than the one announced and not
+     * yet paid are refused, so a skipped or missed number can never be linked.
+     */
+    private LocalDate occurrenceDate(Create c, StandingInstruction plan) {
+        int n = c.schedule().occurrence();
+        if (n != plan.nextOccurrence() - 1 || !scheduling.instructions().occurrenceAnnounced(c.tenantId(), plan.instructionId(), n)) {
+            throw occurrenceMismatch();
+        }
+        LocalDate expected = scheduling.calendar().roll(plan.recurrence().dateOf(plan.firstDate(), n), plan.recurrence().rule());
+        if (!expected.equals(c.requestedExecutionDate())) {
+            throw occurrenceMismatch();
+        }
+        return expected;
+    }
+
+    /** The order of an occurrence pays what the plan says: the same type, account, amount and creditor. */
+    private void requireSamePlan(StandingInstruction plan, Create c, Map<String, Object> creditor) {
+        boolean same = plan.paymentType().equals(c.paymentType()) && plan.debtorAccountId().equals(c.debtorAccountId())
+                && plan.amount().equals(c.amount()) && sameCreditor(plan.creditor(), creditor);
+        if (!same) {
+            throw occurrenceMismatch();
+        }
+    }
+
+    private static boolean sameCreditor(Map<String, Object> plan, Map<String, Object> order) {
+        if (!java.util.Objects.equals(plan.get("kind"), order.get("kind"))) {
+            return false;
+        }
+        List<String> fields = "BILLER".equals(plan.get("kind")) ? List.of("billerCode", "billReferenceKey")
+                : List.of("accountNumber", "bankCode");
+        return fields.stream().allMatch(f -> java.util.Objects.equals(plan.get(f), order.get(f)));
+    }
+
+    /** One neutral answer for every way an occurrence order can differ from its plan; it names neither the plan nor the field. */
+    private static ProblemException occurrenceMismatch() {
+        return ProblemException.unprocessable("OCCURRENCE_MISMATCH", "Order does not match",
+                "This order does not match the repeating payment it was made for.");
     }
 
     /**
@@ -460,6 +512,9 @@ public class OrderV2Service implements OrderV2UseCase {
         PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
         if (!order.partyId().equals(partyId)) {
             throw notFound(paymentId); // another customer's order looks like no order
+        }
+        if (order.status() == OrderStateV2.REJECTED && "CANCELLED_BY_CUSTOMER".equals(order.reasonCode())) {
+            return view(order); // cancelling a cancelled order is the answer the first cancel gave, with no second event
         }
         if (order.status() != OrderStateV2.SCHEDULED) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");

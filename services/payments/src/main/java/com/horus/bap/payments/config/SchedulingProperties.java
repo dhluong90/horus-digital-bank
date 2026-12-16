@@ -19,7 +19,11 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param weekend      the days of the week that are not working days
  * @param holidays     the dates that are not working days; the bank's operations keep the list for the calendar its profile names
+ * @param calendarThrough the last date the holiday list covers; a date rolled past it is logged as a warning, because holidays there are unknown
  * @param maxDaysAhead how far ahead a payment may be dated
+ * @param catchUpDays  after an outage, an occurrence still due within this many days of its run day is paid late; an older one is marked
+ *                     missed with {@code payments.standing-instruction.occurrence-missed.v1} and is not paid
+ * @param referenceRetention how long after a plan stops or completes its sealed bill reference may stay before the sweep deletes it
  * @param activation   the job that starts a scheduled order on its day
  * @param occurrences  the job that announces the occurrences of standing instructions on their day
  */
@@ -27,7 +31,10 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("payments.scheduling")
 public record SchedulingProperties(@NotNull @DefaultValue({"SATURDAY", "SUNDAY"}) Set<DayOfWeek> weekend,
                                    @NotNull @DefaultValue List<LocalDate> holidays,
+                                   LocalDate calendarThrough,
                                    @Min(1) @Max(1100) @DefaultValue("366") int maxDaysAhead,
+                                   @Min(0) @Max(365) @DefaultValue("3") int catchUpDays,
+                                   @NotNull @DefaultValue("P7D") Duration referenceRetention,
                                    @Valid @NotNull @DefaultValue Job activation,
                                    @Valid @NotNull @DefaultValue Job occurrences) {
 
