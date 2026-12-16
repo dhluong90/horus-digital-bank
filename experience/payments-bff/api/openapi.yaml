@@ -260,6 +260,7 @@ paths:
   /v1/payments/billers/{billerCode}:check-reference:
     post:
       operationId: checkBillReference
+      x-horus-query: true
       tags:
       - billers
       summary: Check a bill reference
@@ -306,6 +307,7 @@ paths:
   /v1/payments/billers/{billerCode}:read-figures:
     post:
       operationId: readBillerFigures
+      x-horus-query: true
       tags:
       - billers
       summary: Show what is due on the bank's own card or loan
@@ -2205,10 +2207,18 @@ components:
       - SG_FAST_ACCOUNT
       - PAYNOW_PROXY
       - SGQR
-      - BILL
       description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
         `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR
-        (`lookupId` and `qrPayload`). `BILL` pays a biller, including the bank''s own card or loan (`billerCode` and `billReference`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.'
+        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.'
+    PayType:
+      type: string
+      description: What the customer pays. The four values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.
+      enum:
+      - OWN_TRANSFER
+      - SG_FAST_ACCOUNT
+      - PAYNOW_PROXY
+      - SGQR
+      - BILL
     PaymentState:
       type: string
       enum:
@@ -2234,7 +2244,7 @@ components:
         recurrence:
           $ref: '#/components/schemas/Recurrence'
         type:
-          $ref: '#/components/schemas/PaymentType'
+          $ref: '#/components/schemas/PayType'
         fromAccountId:
           type: string
           pattern: ^[0-9A-Za-z][0-9A-Za-z-]{0,33}$
