@@ -96,8 +96,11 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `PORT` | 8081 | HTTP port |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payment_process database | PostgreSQL connection |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
+| `PROCESS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters. The customer's bill reference (it can be a card number) is sealed with AES-256-GCM in `prc_payment_case.attrs` and deleted when the case ends; the process variables and logs never hold it. Changing the key makes the reference of a case still open unreadable |
 | `PAYMENTS_URL` | localhost:8082 | the payments service. The process makes no hold or posting call. Account facts and the own-account check are read from `payments` (`GET /api/v1/accounts/{id}/facts`), which reads the bank's core through `core-acl` (D-080) |
 | `KAFKA_BOOTSTRAP`, `ORDER_EVENTS_CONSUMER_ENABLED`, `PAYMENTS_EVENTS_TOPIC` | localhost:9092, false, `payments.events.v1` | the order events that end the hub wait |
+| `OCCURRENCE_EVENTS_GROUP_ID`, `OCCURRENCE_LIMIT_CHANNEL` | `payment-process-occurrences`, empty | scheduled and repeating payments (#311, #312): the consumer group that starts a repeating payment's occurrences, and the channel (`MOBILE` or `WEB`) whose bank cap applies to a payment no customer is making; empty applies the strictest cap. They need `ORDER_EVENTS_CONSUMER_ENABLED=true`. |
+| `OCCURRENCE_CLAIM_LEASE`, `OCCURRENCE_SWEEP_INTERVAL` | `2m`, `1m` | recovery of a repeat's occurrence whose start died after it was claimed: a claim with no payment older than the lease is taken over by the sweep (or the next delivery); the payment id of an occurrence is fixed, so a second start finds the first case |
 | `HUB_STATUS_TIMEOUT`, `HUB_MAX_QUERIES`, `HUB_PENDING_DEADLINE` | PT20S, 3, PT30M | the hub wait: when to start querying (at most PT10M), how many queries before UNKNOWN (at most 10), how long a PDNG order may wait (at most PT24H). A value out of bounds stops the service at startup |
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
@@ -114,6 +117,10 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `COCKPIT_ENVIRONMENT` | demo | label shown in the cockpit |
 
 The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resources/rules/pay-limits.yaml`; change it through the rule engine, not in code.
+
+## Scheduled and repeating payments (#311, #312)
+
+`requestedExecutionDate` (and `schedule.recurrence`) on `POST /process/v1/payments` hold the payment for a later day. Payments keeps the order `SCHEDULED`; the case waits for `payments.order.activated.v2` or `payments.order.cancelled.v2`. On the day the process reads the order again and joins the standard flow at eligibility, so limits, screening and the other checks run again with that day's rules; a payment the bank would refuse today is refused, with the usual reason. A cancel ends the case `REJECTED` with `SCHEDULE_CANCELLED`. Each later payment of a repeat is its own case, started when payments publishes `payments.standing-instruction.occurrence-due.v1` (marker table `prc_occurrence_start`, so a second delivery starts nothing). A payee behind a PayNow proxy is not repeated. A bill plan's reference is read from payments on the day and never travels in the event. A plan stopped between the announcement and the start is reported to payments (`:miss`, reason `PLAN_STOPPED`) so the customer is told; the last occurrence of a plan that just turned COMPLETED is still paid.
 
 ## Sample
 

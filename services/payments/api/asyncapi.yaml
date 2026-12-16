@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -12,6 +12,10 @@ info:
     order payload `OrderV2`: payment type as a bank profile code, the ADR-0008 states, a creditor summary without personal data, and
     `holdReference` instead of `holdId` and `journalId`. `payments` publishes v1 and v2 side by side on this topic, with the same key, until
     every consumer has moved; the v1 order events are deprecated and sunset on 2027-03-31 (AP-22).
+
+    Consumer note (0.9.0): an order made with a future date is SCHEDULED, and when its day comes it moves to INITIATED with
+    `payments.order.activated.v2`; `payments.order.initiated.v2` is no longer published for that move, only for an order made INITIATED.
+    A consumer that woke on `initiated.v2` for a scheduled order must now wake on `activated.v2`.
 defaultContentType: application/json
 channels:
   payments_events_v1:
@@ -77,6 +81,8 @@ channels:
         $ref: '#/components/messages/HoldChanged'
       OrderEventV2:
         $ref: '#/components/messages/OrderEventV2'
+      StandingInstructionChanged:
+        $ref: '#/components/messages/StandingInstructionChanged'
 operations:
   publishPaymentsEvents:
     action: send
@@ -582,6 +588,20 @@ components:
                   - payments.hold.consumed.v1
               data:
                 $ref: '#/components/schemas/HoldEvent'
+    StandingInstructionChanged:
+      name: payments.standing-instruction.changed.v1
+      title: A repeating payment changed
+      summary: Published on every change of a standing instruction (payments.standing-instruction.created.v1, .occurrence-due.v1, .occurrence-missed.v1, .skipped.v1, .stopped.v1); the same transaction writes the append-only audit row. occurrence-due says the day of occurrence n has come; the Process layer then makes that payment through the standard process, so every check runs again. The payload carries no creditor. occurrence-missed says an announced or overdue occurrence will not be paid (an outage longer than the catch-up window, or a plan stopped before the Process layer started it); skipped, stopped and occurrence-missed carry `customerAlert` set to MANDATORY, an alert the customer cannot switch off (D-122).
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:instructionId
+          bindingVersion: 0.5.0
+      payload:
+        $ref: '#/components/schemas/EnvelopeStandingInstructionChanged'
     OrderEventV2:
       name: payments.order.v2
       title: Payment Order v2 lifecycle event
@@ -589,8 +609,10 @@ components:
       description: |
         | Type | Transition |
         |---|---|
-        | `payments.order.initiated.v2` | none or SCHEDULED to INITIATED |
-        | `payments.order.scheduled.v2` | created in SCHEDULED for a later execution date |
+        | `payments.order.initiated.v2` | none to INITIATED |
+        | `payments.order.scheduled.v2` | created in SCHEDULED for a later execution date (a weekend or holiday date already moved to the next working day, D-111) |
+        | `payments.order.activated.v2` | SCHEDULED to INITIATED: the execution date came, and the Process layer runs every check again |
+        | `payments.order.cancelled.v2` | SCHEDULED to REJECTED: the customer cancelled before the day (`reasonCode` CANCELLED_BY_CUSTOMER) |
         | `payments.order.validated.v2` | INITIATED to VALIDATED |
         | `payments.order.screening-hold.v2` | VALIDATED to PENDING_REVIEW |
         | `payments.order.screened.v2` | PENDING_REVIEW to VALIDATED |
@@ -647,6 +669,8 @@ components:
                   - payments.order.status-unknown.v2
                   - payments.order.returned.v2
                   - payments.order.compensated.v2
+                  - payments.order.activated.v2
+                  - payments.order.cancelled.v2
               data:
                 $ref: '#/components/schemas/OrderV2'
       examples:
@@ -1393,6 +1417,115 @@ components:
           - WAIT_ELAPSED
           - CORE
           description: On released, who freed the lien; CORE is a release inside the bank's core, reconciled here.
+    StandingInstructionEvent:
+      type: object
+      required:
+      - instructionId
+      - partyId
+      - paymentType
+      - status
+      - amount
+      - frequency
+      - interval
+      - nextOccurrence
+      properties:
+        instructionId:
+          type: string
+          pattern: ^sti_[0-9A-Z]{26}$
+        partyId:
+          type: string
+        paymentType:
+          type: string
+        status:
+          type: string
+          description: The state after the change. Consumers must tolerate values they do not know yet.
+          enum:
+          - ACTIVE
+          - STOPPED
+          - COMPLETED
+        amount:
+          $ref: '#/components/schemas/Money'
+        frequency:
+          type: string
+        interval:
+          type: integer
+        nextOccurrence:
+          type: integer
+          description: The number of the next occurrence that has not started, after the change.
+        nextRun:
+          type: string
+          format: date
+          description: The day that occurrence runs; absent when the plan is stopped or complete.
+        occurrence:
+          type: integer
+          description: On occurrence-due, the number of the occurrence whose day has come.
+        executionDate:
+          type: string
+          format: date
+          description: On occurrence-due, the day it runs (after the calendar moved it).
+        planDate:
+          type: string
+          format: date
+          description: On occurrence-due, the plan's own date for it, before the calendar moved it.
+        skippedOccurrence:
+          type: integer
+          description: On skipped, the number of the occurrence that will not be paid.
+        late:
+          type: boolean
+          description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
+        reason:
+          type: string
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+        customerAlert:
+          type: string
+          enum:
+          - MANDATORY
+          description: On skipped, stopped and occurrence-missed, the customer must be told whatever their alert settings (D-122).
+    EnvelopeStandingInstructionChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.standing-instruction.created.v1
+          - payments.standing-instruction.occurrence-due.v1
+          - payments.standing-instruction.occurrence-missed.v1
+          - payments.standing-instruction.skipped.v1
+          - payments.standing-instruction.stopped.v1
+          description: A consumer must tolerate a type it does not know.
+        subject:
+          type: string
+          description: The instructionId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/StandingInstructionEvent'
     CallBackHoldEvent:
       type: object
       required:

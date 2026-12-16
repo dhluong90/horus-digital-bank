@@ -52,6 +52,9 @@ horus:
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
 
 payments:
+  # The bill reference may be a card number: it is sealed, never stored in clear (#310). No default; the service refuses to start without it.
+  bill-reference:
+    key: ${PAYMENTS_BILL_REFERENCE_KEY:}
   # Repeat-payment check (#303, D-103). window mirrors the profile value duplicateCheck.windowMinutes (10 minutes, our choice).
   duplicate-check:
     window: ${PAYMENTS_DUPLICATE_WINDOW:PT10M}
@@ -85,6 +88,30 @@ payments:
       initial-delay: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_INITIAL_DELAY:PT30S}
       batch: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_BATCH:100}
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
+  # Scheduled and recurring payments (#311, #312, D-111): the working-day calendar of the bank profile (sg-banking) and the two jobs.
+  # A date on a weekend day or a holiday moves to the next working day; a recurring plan keeps its own date. Operations keep the holiday
+  # list; these are the Singapore public holidays that the demo needs.
+  scheduling:
+    weekend: ${PAYMENTS_SCHEDULING_WEEKEND:SATURDAY,SUNDAY}
+    # [ASSUMPTION] A sample Singapore list for the demo, through the end of 2027; the bank's operations set the real one from the
+    # MOM gazette and move calendar-through with it. A date rolled past calendar-through is logged as a warning.
+    holidays: ${PAYMENTS_SCHEDULING_HOLIDAYS:2026-12-25,2027-01-01,2027-02-08,2027-02-09,2027-03-10,2027-03-26,2027-05-17,2027-05-20,2027-08-09,2027-10-28,2027-12-27}
+    calendar-through: ${PAYMENTS_SCHEDULING_CALENDAR_THROUGH:2027-12-31}
+    # After an outage an occurrence at most this many days overdue is still paid; an older one is marked missed (event) and not paid.
+    catch-up-days: ${PAYMENTS_SCHEDULING_CATCH_UP_DAYS:3}
+    # A stopped or completed plan keeps its sealed bill reference at most this long (the sweep deletes it; stop deletes it at once).
+    reference-retention: ${PAYMENTS_SCHEDULING_REFERENCE_RETENTION:P7D}
+    max-days-ahead: ${PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD:366}
+    activation:
+      enabled: ${PAYMENTS_SCHEDULING_ACTIVATION_ENABLED:true}
+      interval: ${PAYMENTS_SCHEDULING_ACTIVATION_INTERVAL:PT30S}
+      initial-delay: ${PAYMENTS_SCHEDULING_ACTIVATION_INITIAL_DELAY:PT30S}
+      batch: ${PAYMENTS_SCHEDULING_ACTIVATION_BATCH:100}
+    occurrences:
+      enabled: ${PAYMENTS_SCHEDULING_OCCURRENCES_ENABLED:true}
+      interval: ${PAYMENTS_SCHEDULING_OCCURRENCES_INTERVAL:PT30S}
+      initial-delay: ${PAYMENTS_SCHEDULING_OCCURRENCES_INITIAL_DELAY:PT30S}
+      batch: ${PAYMENTS_SCHEDULING_OCCURRENCES_BATCH:100}
   proxy-lookup:
     # How long a proxy or QR lookup stays usable; at most PT24H (contract cap).
     validity: ${PAYMENTS_PROXY_LOOKUP_VALIDITY:PT15M}
@@ -119,14 +146,14 @@ payments:
     # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
     # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
     payment-types:
-      OWN_TRANSFER: { service-level: INSTANT }
-      INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD" }
-      SG_INTERNAL_OWN: { service-level: INSTANT }
-      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD" }
-      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD" }
+      OWN_TRANSFER: { service-level: INSTANT, schedule: RECURRING }
+      INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD", schedule: RECURRING }
+      SG_INTERNAL_OWN: { service-level: INSTANT, schedule: RECURRING }
+      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
+      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD" }
+      SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD", schedule: RECURRING }
+      SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
       BILL_PAYMENT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_XB_PAYNOW: { service-level: XB_PAYNOW, signature-required-from: "3000.00 SGD" }
       SG_SWIFT_OUT: { service-level: SWIFT, signature-required-from: "3000.00 SGD" }

@@ -17,6 +17,8 @@ import com.horus.bap.coreacl.application.port.out.CoreBackend.ReleaseOutcome;
 import com.horus.bap.coreacl.application.port.out.CoreBackend.Released;
 import com.horus.bap.coreacl.application.port.out.MessageLog;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreBiller;
+import com.horus.bap.coreacl.domain.model.CoreBillerFigures;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.HoldStatus;
@@ -77,6 +79,17 @@ public final class CoreService implements CoreUseCase {
     public CoreAccount account(String tenantId, String accountId) {
         return guarded(() -> backend.account(tenantId, accountId))
                 .orElseThrow(() -> ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + "."));
+    }
+
+    @Override
+    public List<CoreBiller> billers(String tenantId) {
+        return guarded(() -> backend.billers(tenantId));
+    }
+
+    @Override
+    public CoreBillerFigures billerFigures(String tenantId, String billerCode, String reference) {
+        return guarded(() -> backend.billerFigures(tenantId, billerCode, reference)).orElseThrow(
+                () -> ProblemException.notFound("CORE_BILLER_REFERENCE_NOT_FOUND", "The processor does not know this reference."));
     }
 
     @Override

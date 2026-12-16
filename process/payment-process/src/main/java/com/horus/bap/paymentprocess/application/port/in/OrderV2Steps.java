@@ -15,6 +15,9 @@ public interface OrderV2Steps {
     /** Creates the order with the debtor's KYC name from the customer service. */
     Order create(String tenantId, String key, NewOrder order);
 
+    /** Reads the order as payments holds it now: the process reads it again on the day a scheduled payment runs (#311). */
+    Order read(String tenantId, String paymentId);
+
     Order validate(String tenantId, String key, String paymentId);
 
     Order reject(String tenantId, String key, String paymentId, String reasonCode, String reasonMessage);

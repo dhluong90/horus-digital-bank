@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Optional;
+import com.horus.bap.paymentprocess.domain.model.ScheduleSpec;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -56,19 +57,68 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
                 () -> new PaymentFailure("PAYMENT_TYPE_INACTIVE", "This payment type is not active."));
         OwnedAccount debtor = accounts.ownedAccount(c.tenantId(), c.customerId(), c.debtorAccountId())
                 .orElseThrow(() -> new PaymentFailure("ACCOUNT_NOT_OWNED", "The account to pay from is not one of your accounts."));
+        PaymentCase already = occurrenceCase(c);
+        if (already != null) {
+            return already; // the same occurrence started again after a crash: one case, and the process is launched if the crash came first
+        }
         PaymentCase created = switch (type.creditor()) {
             case OWN_ACCOUNT -> toOwnAccount(c);
             case OTHER_BANK_ACCOUNT -> toOtherBank(c);
             case PROXY -> toProxy(c);
+            case BILLER -> toBiller(c);
         };
         if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
             throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
         }
         created = created.withDevice(c.deviceId());
+        if (c.schedule() != null && !c.schedule().isEmpty()) {
+            created = created.withAttrs(c.schedule().toAttrs());
+        }
         cases.insert(created);
         String instanceId = launcher.start(created, c.channel());
         cases.setInstanceId(c.tenantId(), created.paymentId(), instanceId);
         return created;
+    }
+
+    /**
+     * The payment id of an occurrence is fixed by its plan and number, so starting it twice (a crash, a redelivery, the sweep) cannot make two
+     * cases: the second start finds the first. Any other payment takes the next id.
+     */
+    private String idFor(StartPayment c) {
+        ScheduleSpec s = c.schedule();
+        if (s == null || s.standingInstructionId() == null || s.occurrence() == null) {
+            return paymentIds.get();
+        }
+        return occurrenceId(c.tenantId(), s.standingInstructionId(), s.occurrence());
+    }
+
+    /** {@code pmt_} and 26 characters of 0-9 A-Z drawn from a SHA-256 of tenant, plan and occurrence. */
+    static String occurrenceId(String tenant, String instruction, int occurrence) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((tenant + "|" + instruction + "|" + occurrence).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            StringBuilder b = new StringBuilder("pmt_");
+            for (int i = 0; i < 26; i++) {
+                b.append(alphabet.charAt((d[i] & 0xff) % alphabet.length()));
+            }
+            return b.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private PaymentCase occurrenceCase(StartPayment c) {
+        ScheduleSpec s = c.schedule();
+        if (s == null || s.standingInstructionId() == null || s.occurrence() == null) {
+            return null;
+        }
+        PaymentCase found = cases.find(c.tenantId(), occurrenceId(c.tenantId(), s.standingInstructionId(), s.occurrence())).orElse(null);
+        if (found != null && found.instanceId() == null) {
+            String instanceId = launcher.start(found, c.channel());
+            cases.setInstanceId(c.tenantId(), found.paymentId(), instanceId);
+        }
+        return found;
     }
 
     private PaymentCase toOwnAccount(StartPayment c) {
@@ -81,7 +131,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (c.debtorAccountId().equals(c.creditorAccountId())) {
             throw new PaymentFailure("SAME_ACCOUNT", "Choose a different account to pay into.");
         }
-        return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
+        return PaymentCase.open(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 c.creditorAccountId(), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 
@@ -95,7 +145,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
             throw new PaymentFailure("VALIDATION_FAILED",
                     "This payment type pays an account at another bank: send creditorAccount with accountNumber, bankCode and name.");
         }
-        return PaymentCase.open(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
+        return PaymentCase.open(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 to.accountNumber(), to.bankCode(), to.name(), c.payeeId(), c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
@@ -108,13 +158,27 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (isBlank(c.proxyLookupId()) || c.creditorAccountId() != null || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a PayNow proxy or QR: send proxyLookupId and no account.");
         }
-        String paymentId = paymentIds.get();
+        String paymentId = idFor(c);
         // The payload waits in the vault under an opaque reference; the case and the process only hold the reference.
         String qrRef = isBlank(c.qrPayload()) ? null
                 : qrVault.put(c.tenantId(), paymentId, c.qrPayload(), clock.instant().plus(qrPayloadTtl));
         return PaymentCase.openProxy(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(),
                 c.proxyLookupId().trim(), qrRef, c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
+    }
+
+    /**
+     * A bill payment (#310): the biller and the customer's reference, no account. Whether the biller exists and the reference fits its
+     * format and check digit is decided by payments when the order is created, from its directory; a refusal ends the case.
+     */
+    private PaymentCase toBiller(StartPayment c) {
+        if (isBlank(c.billerCode()) || isBlank(c.billReference()) || c.creditorAccountId() != null || c.creditorAccount() != null
+                || c.proxyLookupId() != null) {
+            throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a biller: send billerCode and billReference and no account.");
+        }
+        return PaymentCase.openBiller(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
+                c.billerCode().trim(), c.billReference().trim(), c.amount(), c.remittanceInformation(), c.endToEndId(),
+                UUID.randomUUID().toString(), clock.instant());
     }
 
     private static boolean isBlank(String s) {

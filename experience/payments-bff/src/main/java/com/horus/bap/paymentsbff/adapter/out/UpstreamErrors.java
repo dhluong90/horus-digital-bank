@@ -65,6 +65,13 @@ public final class UpstreamErrors {
             Map.entry("PAYMENT_NOT_FOUND", new Known(404, "PAYMENT_NOT_FOUND", "There is no such payment for you.")),
             Map.entry("ENTRY_NOT_FOUND", new Known(404, "ENTRY_NOT_FOUND", "There is no such entry on this account.")),
             Map.entry("CORE_UNAVAILABLE", new Known(503, "ACTIVITY_UNAVAILABLE", "We cannot show your account activity right now. Try again shortly.")),
+            Map.entry("BILLER_NOT_FOUND", new Known(404, "BILLER_NOT_FOUND", "This biller is not available. Choose another.")),
+            Map.entry("BILLER_REFERENCE_INVALID", new Known(422, "BILLER_REFERENCE_INVALID", "Check the reference and try again.")),
+            Map.entry("BILLER_LOOKUPS_LIMITED", new Known(429, "RATE_LIMITED", "Too many checks in a short time. Wait a minute, then try again.")),
+            Map.entry("BILLER_DIRECTORY_UNAVAILABLE", new Known(503, "BILLER_DIRECTORY_UNAVAILABLE", "We could not load the billers right now. Try again in a moment.")),
+            Map.entry("STANDING_INSTRUCTION_NOT_FOUND", new Known(404, "STANDING_INSTRUCTION_NOT_FOUND", "There is no such repeating payment for you.")),
+            Map.entry("STANDING_INSTRUCTION_STATE_CONFLICT", new Known(409, "STANDING_INSTRUCTION_STATE_CONFLICT", "This repeating payment has already ended.")),
+            Map.entry("PAYMENT_STATE_CONFLICT", new Known(409, "PAYMENT_NOT_SCHEDULED", "This payment is no longer waiting for its day, so it cannot be cancelled.")),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
 

@@ -55,6 +55,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        orders.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
         exemptionAuditDown = false;
@@ -181,12 +182,15 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return o;
     }
 
+    public final Map<String, OrdersV2Gateway.NewOrder> orders = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
         if (v2.containsKey(o.paymentId())) {
             return view(o.paymentId(), v2.get(o.paymentId()));
         }
         calls.add("createOrder");
+        orders.put(o.paymentId(), o);
         Money total = o.amount();
         for (Money earlier : orderAmount.values()) {
             total = total.plus(earlier);
@@ -194,6 +198,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orderAmount.put(o.paymentId(), o.amount());
         V2 created = new V2();
         created.total = total;
+        // payments holds an order for a later date SCHEDULED; the test says when its day came (#311)
+        if (o.schedule() != null && o.schedule().executionDate() != null) {
+            created.status = "SCHEDULED";
+        }
         v2.put(o.paymentId(), created);
         return view(o.paymentId(), created);
     }
@@ -216,6 +224,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             }
         }
         return view(paymentId, o);
+    }
+
+    /** What payments does on the day of a scheduled order: SCHEDULED to INITIATED. The test then sends the event it would publish. */
+    synchronized void activate(String paymentId) {
+        order(paymentId).status = "INITIATED";
     }
 
     @Override

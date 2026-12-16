@@ -88,6 +88,11 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.in.BillersUseCase billersUseCase(PaymentsGateway payments) {
+        return new com.horus.bap.paymentsbff.application.service.BillersService(payments);
+    }
+
+    @Bean
     LookupsUseCase lookupsUseCase(PaymentsGateway payments) {
         return new LookupsService(payments);
     }
@@ -138,6 +143,18 @@ class BeanConfig {
     ProxyRegistrationsUseCase proxyRegistrationsUseCase(ProxyRegistrationsGateway gateway,
                                                         com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
         return new ProxyRegistrationsService(gateway, limiter);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway scheduledPaymentsGateway(ProcessProperties props, ObjectMapper json,
+                                                                                                       ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestScheduledPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduledPaymentsUseCase(
+            com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway gateway) {
+        return new com.horus.bap.paymentsbff.application.service.ScheduledPaymentsService(gateway);
     }
 
     @Bean

@@ -66,7 +66,15 @@ class PaymentsController {
                 throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"
                         : "send lookupId from the name check, and no account or qrPayload");
             }
+        } else if ("BILL".equals(b.type())) {
+            if (blank(b.billerCode()) || blank(b.billReference()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null
+                    || b.lookupId() != null || b.qrPayload() != null) {
+                throw ProblemException.validation("billerCode", "send billerCode and billReference, and no account");
+            }
         } else {
+            if (b.billerCode() != null || b.billReference() != null) {
+                throw ProblemException.validation("billerCode", "a biller applies to a bill payment only");
+            }
             if (b.lookupId() != null || b.qrPayload() != null) {
                 throw ProblemException.validation("lookupId", "a name check applies to a PayNow or QR payment only");
             }
@@ -85,7 +93,8 @@ class PaymentsController {
         try {
             s = payments.send(caller.tenantId(), caller.requireCustomer(), key,
                     new Start(b.type(), b.fromAccountId(), b.toAccountId(), creditor, Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
-                            b.reference(), b.payeeId(), b.lookupId(), b.qrPayload()));
+                            b.reference(), b.payeeId(), b.lookupId(), b.qrPayload(), b.billerCode(), b.billReference(), b.requestedExecutionDate(),
+                            recurrence(b)));
         } catch (Refused e) {
             // The refusal is told in the BFF's own words only: the upstream detail and any code without fixed wording never reach the client.
             if (RefusalWording.isBffOwned(e.code())) {
@@ -102,6 +111,23 @@ class PaymentsController {
             out.header("Idempotency-Replayed", "true");
         }
         return out.body(new PaymentAccepted(s.paymentId(), s.status().name()));
+    }
+
+    /** The repeat of a request. The frequency and the bounds are checked here; whether the type may repeat, and the dates, are payments' to decide. */
+    private static com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Recurrence recurrence(PaymentRequest b) {
+        var r = b.recurrence();
+        if (r == null) {
+            return null;
+        }
+        if (blank(r.frequency()) || r.interval() != null && (r.interval() < 1 || r.interval() > 12)
+                || r.count() != null && (r.count() < 1 || r.count() > 999) || r.count() != null && r.endDate() != null) {
+            throw ProblemException.validation("recurrence", "send a frequency, an interval from 1 to 12, and a count or an end date, not both");
+        }
+        if (b.requestedExecutionDate() == null) {
+            throw ProblemException.validation("requestedExecutionDate", "a repeating payment needs the date of its first payment");
+        }
+        return new com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Recurrence(r.frequency(), r.interval(), r.count(),
+                r.endDate(), r.businessDayRule());
     }
 
     record StepUpTokenRequest(String stepUpToken) {

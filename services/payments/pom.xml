@@ -150,6 +150,16 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
       </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <!-- a throwaway key for the tests only; a real deployment sets PAYMENTS_BILL_REFERENCE_KEY from its vault -->
+            <payments.bill-reference.key>test-only-bill-reference-key-0123456789</payments.bill-reference.key>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
     </plugins>
   </build>
 </project>

@@ -93,6 +93,11 @@ public class JdbcOrderV2Store implements OrderV2Store {
                         o.authMethod(), ts(o.signedAt()), ts(o.updatedAt()), ts(o.authorisedAt()), ts(o.settledAt()),
                         ts(o.status().isFinal() ? o.updatedAt() : null), o.tenantId(), o.paymentId())
                 .update();
+        if (o.status().isFinal()) {
+            // The sealed bill reference is needed only until the order ends (#310); the masked form and the blind index stay.
+            jdbc.sql("UPDATE pay_order SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? AND payment_id = ? "
+                    + "AND jsonb_exists(creditor, 'billReferenceEnc')").params(o.tenantId(), o.paymentId()).update();
+        }
     }
 
     @Override
@@ -145,6 +150,13 @@ public class JdbcOrderV2Store implements OrderV2Store {
                  WHERE o.tenant_id = c.tenant_id AND o.payment_id = c.payment_id
                 RETURNING o.*""")
                 .params(Timestamp.from(leaseUntil), Timestamp.from(now), limit).query(this::map).list();
+    }
+
+    @Override
+    public List<PaymentOrderV2> claimScheduledDue(java.time.LocalDate today, int limit) {
+        return jdbc.sql("SELECT * FROM pay_order WHERE status = 'SCHEDULED' AND api_version = 2 AND requested_execution_date <= ? "
+                        + "ORDER BY requested_execution_date, payment_id LIMIT ? FOR UPDATE SKIP LOCKED")
+                .params(Date.valueOf(today), limit).query(this::map).list();
     }
 
     @Override
@@ -205,7 +217,7 @@ public class JdbcOrderV2Store implements OrderV2Store {
 
     private static String creditorKey(PaymentOrderV2 o) {
         String kind = o.creditorKind();
-        for (String field : List.of("accountNumber", "value", "billReference", "iban", "accountId")) {
+        for (String field : List.of("accountNumber", "value", "billReferenceKey", "iban", "accountId")) {
             String v = o.creditorField(field);
             if (v != null) {
                 return "ACCOUNT".equals(kind) ? v : kind + ":" + v;

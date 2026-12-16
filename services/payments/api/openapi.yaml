@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.17.0
+  version: 0.19.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -50,6 +50,8 @@ tags:
   description: What the customer is told when money arrives or a payment comes back (#320, #321).
 - name: activity
   description: Account activity, entry detail and receipts, read from the bank's core through core-acl; nothing is copied (DB-Q-08, #322).
+- name: standing-instructions
+  description: Repeating payments (D-089, #312). An instruction is made with the first order that names a recurrence; the customer can skip its next payment or stop it. Each payment is an ordinary order made through the standard process on its day.
 - name: accounts
   description: Account facts and balances read from the bank's core through core-acl (D-080, D-098); nothing is stored.
 paths:
@@ -341,7 +343,11 @@ paths:
       description: |
         One request for every payment type (ADR-0009). `paymentType` is a code from the bank profile's `paymentTypes`; `creditor.kind` must be
         one the type allows, and a proxy, biller or overseas creditor needs the plug-in method the type names. The order starts in `INITIATED`,
-        or in `SCHEDULED` when `requestedExecutionDate` is after today's business date in the bank's time zone. With `schedule.recurrence` and no
+        or in `SCHEDULED` when `requestedExecutionDate` is after today's business date in the bank's time zone. A date that is not a working day of
+        the profile's calendar moves to the next working day (D-111, `businessDayRule` of a recurrence changes the direction), and the order answers with the
+        date it will run. The payment type's `schedule` setting says whether a date (`ONE_OFF`) or a recurrence (`RECURRING`) is allowed (`422 SCHEDULE_NOT_ALLOWED`);
+        a date that has passed answers `422 EXECUTION_DATE_IN_PAST` and one too far ahead `422 EXECUTION_DATE_TOO_FAR`. A scheduled order does nothing until its
+        day (`payments.order.activated.v2`), and then every check runs again. With `schedule.recurrence` and no
         `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
         Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
         `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
@@ -387,6 +393,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
         '422':
@@ -395,6 +403,10 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STOPPED
+      - EXECUTION_DATE_IN_PAST
+      - EXECUTION_DATE_TOO_FAR
       - PAYMENT_TYPE_UNKNOWN
       - PAYMENT_TYPE_INACTIVE
       - PAYMENT_TYPE_SUSPENDED
@@ -405,6 +417,9 @@ paths:
       - PAYMENT_METHOD_NOT_ALLOWED
       - SCHEDULE_NOT_ALLOWED
       - CURRENCY_NOT_ALLOWED
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_DIRECTORY_UNAVAILABLE
       - NAME_CHECK_REQUIRED
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
@@ -575,7 +590,7 @@ paths:
       - payment-orders-v2
       summary: Start a scheduled order on its execution date
       description: >-
-        SCHEDULED to INITIATED when the execution-date timer fires; every check runs again from the start. Emits `payments.order.initiated.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        SCHEDULED to INITIATED when the execution date comes; every check runs again from the start. `payments` does this itself on the day, so the call is for an operator. Emits `payments.order.activated.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -973,6 +988,287 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:cancel:
+    post:
+      operationId: cancelPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Cancel a scheduled order before its day
+      description: >-
+        SCHEDULED to REJECTED with reason `CANCELLED_BY_CUSTOMER`, for the customer named in the body. Nothing was reserved, held or sent yet, so nothing is
+        released. An order of another customer, and an order that does not exist, both answer `404 PAYMENT_NOT_FOUND`. An order past SCHEDULED answers
+        `409 PAYMENT_STATE_CONFLICT`. Cancelling an order that is already cancelled answers `200` with that order and emits nothing, whatever key is used. Emits
+        `payments.order.cancelled.v2`. A repeat with the same key is a replay.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions:
+    get:
+      operationId: listStandingInstructions
+      tags:
+      - standing-instructions
+      summary: List a customer's repeating payments
+      description: Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's instructions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingInstructionList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/standing-instructions/{instructionId}:
+    get:
+      operationId: getStandingInstruction
+      tags:
+      - standing-instructions
+      summary: Read a repeating payment
+      description: Another customer's instruction answers the same `404` as one that does not exist.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+  /api/v1/standing-instructions/{instructionId}:skip:
+    post:
+      operationId: skipStandingInstruction
+      tags:
+      - standing-instructions
+      summary: Skip the next payment of a repeating payment
+      description: >-
+        The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is
+        `COMPLETED`. An instruction that is not `ACTIVE` answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1`
+        and writes an audit row.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionActor'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}:stop:
+    post:
+      operationId: stopStandingInstruction
+      tags:
+      - standing-instructions
+      summary: Stop a repeating payment
+      description: >-
+        No occurrence is made from now on. A payment already made, or an order already scheduled, is not touched (cancel a scheduled order by its own id).
+        Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits
+        `payments.standing-instruction.stopped.v1` and writes an audit row.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionActor'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}/occurrences/{occurrence}:miss:
+    post:
+      operationId: reportMissedOccurrence
+      tags:
+      - standing-instructions
+      summary: Report an announced occurrence that could not be started
+      description: >-
+        The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat).
+        It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report
+        changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: occurrence
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissedOccurrence'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}/bill-reference:
+    get:
+      operationId: readStandingInstructionBillReference
+      tags:
+      - standing-instructions
+      summary: Open the bill reference of a repeating bill payment
+      description: >-
+        For the Process layer only (scope `svc:payments.write`), on the day an occurrence starts. The reference can be a card number, so the plan keeps it sealed
+        and answers it here in clear with `Cache-Control: no-store`. Every read is audited. Once the plan is stopped, or its sealed reference was deleted (when it stops,
+        completes or passes `payments.scheduling.reference-retention`), the answer is `404`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '200':
+          description: The reference in clear. Never logged, never cached.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingInstructionBillReference'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
   /api/v2/payment-orders/{paymentId}:submit-to-hub:
     post:
       operationId: submitPaymentOrderToHubV2
@@ -4090,6 +4386,100 @@ paths:
       - PAYMENT_NOT_FOUND
       - CORE_UNAVAILABLE
       - CUSTOMER_MISSING
+  /api/v1/billers/{billerCode}:check-reference:
+    post:
+      operationId: checkBillerReference
+      x-horus-query: true
+      tags:
+      - billers
+      summary: Check a reference against the biller's format and check digit
+      description: |
+        The check the screen makes before it asks for an amount. It tests the biller's reference format and, where the biller has one, its
+        check digit rule. It never asks the biller whether the account exists, so it cannot be used to find accounts. One refusal,
+        `422 BILLER_REFERENCE_INVALID`, covers a wrong format and a wrong check digit. Creating an order with a `BILLER` creditor runs the
+        same check, so this call is a convenience for the customer and not the control. Covers the bank's own billers and those of the
+        card and loan processor, including the bank's own card and loan.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '204':
+          description: The reference fits the biller's rule.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_DIRECTORY_UNAVAILABLE
+  /api/v1/billers/{billerCode}:read-figures:
+    post:
+      operationId: readBillerFigures
+      x-horus-query: true
+      tags:
+      - billers
+      summary: Read the card or loan figures for a reference
+      description: |
+        For the bank's own card and loan (`kind` OWN_CARD, OWN_LOAN): what the processor returns for the reference, shown only to the
+        customer the calling service acts for (D-114). A card may carry `statementBalance`, `minimumDue` and `dueDate`; a loan
+        `instalment` and `dueDate`. A figure the processor does not return is absent and the screen shows no row for it; arrears are not
+        requested. `204` means there is nothing to show: a utility biller, a reference that is not this customer's, or a processor that
+        returns nothing or cannot be reached. The payment itself is not affected. Each read counts against the customer's budget
+        (`payments.billers.figures`); the next one answers `429 BILLER_LOOKUPS_LIMITED`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '200':
+          description: The figures the processor returned for this customer's reference.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerFigures'
+        '204':
+          description: Nothing to show.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_LOOKUPS_LIMITED
+      - BILLER_DIRECTORY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -4210,6 +4600,13 @@ components:
       description: ETag version of the resource being modified (AP-09).
       schema:
         type: string
+    InstructionId:
+      name: instructionId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^sti_[0-9A-Z]{26}$
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -4270,6 +4667,16 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    StandingInstruction:
+      description: The instruction after the change, or as stored on a replay (header Idempotency-Replayed true).
+      headers:
+        Idempotency-Replayed:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandingInstruction'
     OrderV2:
       description: The order after the transition, or the stored order on a replay (header Idempotency-Replayed true).
       headers:
@@ -6087,6 +6494,53 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/BillerStatus'
+        kind:
+          type: string
+          x-extensible-enum:
+          - UTILITY
+          - OWN_CARD
+          - OWN_LOAN
+          description: UTILITY for a biller of the bank's own directory; OWN_CARD and OWN_LOAN for the billers the card and loan processor serves. Clients must tolerate a value they do not know.
+        referenceCheck:
+          type: string
+          x-extensible-enum:
+          - LUHN
+          description: An extra check digit rule on the reference beside `referenceRegex`; absent when there is none.
+    BillerReference:
+      type: object
+      required:
+      - reference
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, or the card number or loan reference. It is personal data and is never logged.
+          example: '8812345678'
+    BillerFigures:
+      type: object
+      description: What the processor returned. Every figure is optional; show a row only for a figure that is present (D-114). The owner's id is not passed on.
+      required:
+      - billerCode
+      - kind
+      properties:
+        billerCode:
+          type: string
+          example: OWN-CARD
+        kind:
+          type: string
+          x-extensible-enum:
+          - OWN_CARD
+          - OWN_LOAN
+        statementBalance:
+          $ref: '#/components/schemas/Money'
+        minimumDue:
+          $ref: '#/components/schemas/Money'
+        instalment:
+          $ref: '#/components/schemas/Money'
+        dueDate:
+          type: string
+          format: date
     BillerList:
       type: object
       required:
@@ -6270,13 +6724,19 @@ components:
           type: string
           minLength: 1
           maxLength: 35
-          example: SPSERVICES
+          example: SP-SERVICES
         billReference:
           type: string
           minLength: 1
           maxLength: 35
-          description: The customer's reference with the biller, checked against the biller's reference rule.
+          description: The customer's reference with the biller, checked against the biller's reference rule. An order shows it masked to its last four characters.
           example: '8812345678'
+        name:
+          type: string
+          maxLength: 140
+          readOnly: true
+          description: The biller's display name, set by the service from the biller directory and shown on the order.
+          example: SP Services Ltd
     OverseasCreditor:
       type: object
       description: |
@@ -6389,6 +6849,120 @@ components:
         country:
           type: string
           pattern: ^[A-Z]{2}$
+    CancelOrderV2:
+      type: object
+      required:
+      - partyId
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer cancelling. Only the customer who made the order may cancel it.
+    StandingInstructionActor:
+      type: object
+      required:
+      - partyId
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer acting. Only the customer who owns the instruction may change it.
+    MissedOccurrence:
+      type: object
+      required:
+      - partyId
+      - reason
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        reason:
+          type: string
+          pattern: ^[A-Z][A-Z_]{1,63}$
+          description: Why the occurrence was not started, as a code, for example `PLAN_STOPPED` or `CREDITOR_CANNOT_REPEAT`.
+    StandingInstructionBillReference:
+      type: object
+      required:
+      - billReference
+      properties:
+        billReference:
+          type: string
+          description: The customer's reference with the biller. It can be a card number.
+    StandingInstructionStatus:
+      type: string
+      description: Open set; a consumer treats a value it does not know as not payable.
+      x-extensible-enum:
+      - ACTIVE
+      - STOPPED
+      - COMPLETED
+    StandingInstruction:
+      type: object
+      description: A repeating payment. The first occurrence is the order that created it; each later one is an ordinary order made on its day.
+      required:
+      - instructionId
+      - partyId
+      - paymentType
+      - status
+      - debtorAccount
+      - amount
+      - creditor
+      - recurrence
+      - firstDate
+      - nextOccurrence
+      - createdAt
+      - updatedAt
+      properties:
+        instructionId:
+          type: string
+          pattern: ^sti_[0-9A-Z]{26}$
+        partyId:
+          type: string
+        paymentType:
+          $ref: '#/components/schemas/PaymentTypeCode'
+        status:
+          $ref: '#/components/schemas/StandingInstructionStatus'
+        debtorAccount:
+          $ref: '#/components/schemas/DebtorAccount'
+        amount:
+          $ref: '#/components/schemas/Money'
+        creditor:
+          $ref: '#/components/schemas/Creditor'
+        remittance:
+          type: string
+          maxLength: 140
+        recurrence:
+          $ref: '#/components/schemas/RecurrenceRule'
+        firstDate:
+          type: string
+          format: date
+          description: The date the customer gave for the first payment, before the calendar moved it. The plan counts from it.
+        nextOccurrence:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The number of the next payment that has not started yet.
+        nextRun:
+          type: string
+          format: date
+          description: The day that payment runs, after the calendar moved it. Absent once the instruction is stopped or complete.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StandingInstructionList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StandingInstruction'
     Schedule:
       type: object
       description: |
@@ -7072,7 +7646,7 @@ components:
           amountMinor: 12345
         creditor:
           kind: BILLER
-          billerCode: SPSERVICES
+          billerCode: SP-SERVICES
           billReference: '8812345678'
         uetr: 7c9e6679-7425-40de-944b-e07fc1f90ae7
         endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CG

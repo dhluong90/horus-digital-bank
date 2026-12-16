@@ -39,6 +39,12 @@ public interface OrderV2Store {
     List<PaymentOrderV2> claimHoldsToRelease(int limit, Instant now, Instant leaseUntil);
 
     /**
+     * Claims, oldest date first, SCHEDULED orders of every tenant whose execution date is on or before {@code today}; an order
+     * another replica holds is skipped ({@code FOR UPDATE SKIP LOCKED}). Call inside a transaction.
+     */
+    List<PaymentOrderV2> claimScheduledDue(LocalDate today, int limit);
+
+    /**
      * Records that a customer step-up ({@code authorisationRef} from iam) signed this order. False when the reference was
      * already used, for this or any other order of the tenant: a reference is accepted once (#381).
      */

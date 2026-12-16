@@ -15,6 +15,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc,payments-operator` | token audience and the clients (`azp`) that may call |
+| `PAYMENTS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters; the customer's bill reference (it can be a card number) is sealed with AES-256-GCM under a key derived from it, never stored in clear. Set it from the vault; changing it makes sealed references of orders still in flight unreadable |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
@@ -29,6 +30,13 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_HOLD_PATTERN` | A | `holds.pattern` of the bank profile: A, the hub checks funds; B, a channel hold through core-acl at authorise |
 | `PAYMENTS_HOLD_RELEASE_LEASE` | PT1M | pattern B: how long one replica owns a hold it claimed for release before another replica may claim it |
 | `PAYMENTS_VALID_UNTIL_INSTANT`, `PAYMENTS_CLOCK_SKEW_GRACE` | PT15M, PT60S | `validUntil` of an instant submission and the grace before a "not found" is final |
+| `PAYMENTS_SCHEDULING_WEEKEND`, `PAYMENTS_SCHEDULING_HOLIDAYS` | SATURDAY,SUNDAY; the bank's holidays (sample dates) | the working-day calendar (D-111): a payment dated on a weekend or holiday runs on the next working day; a repeat keeps its own date. Holidays are ISO dates, comma-separated |
+| `PAYMENTS_SCHEDULING_CALENDAR_THROUGH` | 2027-12-31 | the last day the holiday list is known to cover; a repeat that falls after it logs a warning (the list must be extended before then) |
+| `PAYMENTS_SCHEDULING_CATCH_UP_DAYS` | 3 | catch-up after an outage: an occurrence overdue by up to this many days still runs, flagged `late`; an older one is not paid and `occurrence-missed.v1` tells the customer |
+| `PAYMENTS_SCHEDULING_REFERENCE_RETENTION` | P7D | how long the sealed bill reference of a finished repeating payment is kept after it ends before the job deletes it |
+| `PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD` | 366 | how far ahead a payment may be dated; later answers `422 EXECUTION_DATE_TOO_FAR` |
+| `PAYMENTS_SCHEDULING_ACTIVATION_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the job that moves a scheduled order to INITIATED on its day and publishes `payments.order.activated.v2` |
+| `PAYMENTS_SCHEDULING_OCCURRENCES_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the job that publishes `payments.standing-instruction.occurrence-due.v1` when a repeating payment's next day comes |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | 1000 | lookups all parties of one tenant may make together in one window; a client that rotates party ids meets it and gets the same `429` (#390) |
 | `PAYMENTS_PROXY_RECHECK_MAX` | 3 | how many times one order may re-check its proxy payee at the hub on `:submit-to-hub` (#384); the next submit answers `409 PROXY_LOOKUP_MISMATCH` without calling the hub. Counted per order in `pay_proxy_lookup_budget` under the reserved party id `~recheck:<paymentId>`, one row per order |
@@ -107,6 +115,14 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
   -d '{"stepUpToken":"sut_..."}'
 ```
 
+## Scheduled and repeating payments (#311, #312, D-089, D-111)
+
+Which payment types may be dated or repeated is configuration: `payments.v2.payment-types.<TYPE>.schedule` is `NONE` (default), `ONE_OFF` or `RECURRING`; a type that does not allow it answers `422 SCHEDULE_NOT_ALLOWED`. An order with a later `requestedExecutionDate` is stored `SCHEDULED` and counts towards the daily total of its own day. On that day the activation job moves it to `INITIATED` and publishes `payments.order.activated.v2`; the Process layer then runs every check again, so nothing is trusted from the day it was asked for. `POST /api/v2/payment-orders/{paymentId}:cancel` (the customer's own order, by its id) ends a scheduled order before its day (`payments.order.cancelled.v2`).
+
+A request with `schedule.recurrence` also creates a standing instruction (`sti_<ULID>`) owned by this service: its first order is occurrence 1, the occurrence job announces each later one (`occurrence-due.v1`, no personal data in the event), and the Process layer makes that payment through the standard process. `GET /api/v1/standing-instructions`, `:skip` (the next one only) and `:stop` are for the owner; every change writes an append-only audit row. Amending a plan is not built: stop it and make a new one. A repeat of a bill is kept with its reference sealed (AES-256-GCM, key from `PAYMENTS_BILL_REFERENCE_KEY`), cleared when the plan stops or completes, and read back only by the Process layer on the day (`GET .../bill-reference`, audited).
+
+Catch-up policy after an outage: an occurrence overdue by at most `catch-up-days` is announced late (`late: true`) and paid; an older one is marked missed (audit row plus `occurrence-missed.v1` with `customerAlert: MANDATORY`) and the plan moves on. Skip, stop and a missed occurrence always alert the customer (D-122). A Process-layer start that cannot run an announced occurrence reports it with `POST .../occurrences/{n}:miss`. A repeated `:cancel` on an order returns the first answer (200). Follow-up: a per-tenant holiday calendar (today one list for the whole service) is not built; each tenant needs its own list.
+
 ## Repeat-payment lookup (#303)
 
 `GET /api/v2/payment-orders/{paymentId}/duplicate` tells the payment process whether the same customer already sent the same payee, amount and type from the same debtor account inside the bank's window. Dedicated scope `svc:payments.duplicate-check`, held by `payment-process-svc` only; a customer token or `payments-bff-svc` gets `403`. The tenant comes from the token and the customer from the stored order; another user's payment is never matched or shown. Only the customer's own earlier order summary is returned (masked payee, amount, createdAt). Orders in `INITIATED`, `VALIDATED` (so two identical payments sent at once cannot both pass), `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED` and `UNKNOWN` count. A PayNow proxy payee is compared by its real value. The window is `payments.duplicate-check.window` (env `PAYMENTS_DUPLICATE_WINDOW`, default `PT10M`, between `PT1S` and `P1D`), mirroring the profile's `duplicateCheck.windowMinutes`; the caller cannot set it.
@@ -129,6 +145,20 @@ A payment the process scores for a call-back is held at `POST /api/v1/callback-h
 - **No echo.** Problem `detail` and violations of every lookup error are fixed texts. They never contain the proxy value, the QR payload, a merchant name or a payee name, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the supported proxy types. `QR_PAYLOAD_INVALID` names only `FORMAT`, `CRC` or `LENGTH`, in the violation code.
 - **Closed QR decoder** (`SgqrDecoder`). Length bound (1024), CRC-16/CCITT-FALSE of tag 63 before any tag is read, every TLV length inside its value, two levels at most, no I/O.
 - **Party binding.** An order may use only a lookup of its own `partyId` (`422 PROXY_LOOKUP_MISMATCH`). A record-mode, unconfirmed or expired lookup never counts where the payment type has `nameCheck: REQUIRED` (`422 NAME_CHECK_REQUIRED`).
+
+## Billers, including the bank's own card and loan (#310)
+
+- `GET /api/v1/billers` lists the bank's registered billers and the processor's, read from core-acl (`CORE_ACL_URL`). A processor outage shows the bank's own list only.
+- `POST /api/v1/billers/{code}:check-reference` checks format and, where the biller says so (`referenceCheck: LUHN`), the check digit. One refusal for both.
+- `POST /api/v1/billers/{code}:read-figures` returns what the processor returned for the caller's own reference; `204` for anyone else's or when it has nothing. Reads per customer are limited.
+- An order with a `BILLER` creditor (kinds: D-087) stores the settlement destination from the directory at creation; the request never names it, and the response hides it and masks the reference. The reference is kept sealed while the order is in flight, with a masked form and a keyed blind index; the sealed copy is deleted when the order ends. The hub gets `REF <reference>` for a utility, and only the masked reference for the bank's own card or loan.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `payments.billers.processor-directory` | `true` | Read the processor's billers from core-acl; `false` for a bank with none |
+| `payments.billers.figures.max-reads` | `10` | Figure reads per customer in the window |
+| `payments.billers.figures.window` | `PT1M` | The window |
+| `payments.billers.processor-cache-ttl` | `PT30S` | How long the processor's biller list is reused. An order resolves its biller before its transaction opens and never calls the core inside it |
 
 ## Paying a PayNow proxy
 
@@ -192,7 +222,7 @@ Known limits of this slice: where no bank cap exists for a type, payments does n
 
 ## Returns, recalls, alerts and activity (#318 to #322, D-113 to D-118)
 
-Flyway V40 adds `pay_order_return`, `pay_recall`, `pay_recall_audit` (append-only) and `pay_alert`. Contract: openapi 0.17.0, asyncapi 0.9.0.
+Flyway V40 adds `pay_order_return`, `pay_recall`, `pay_recall_audit` (append-only) and `pay_alert`. Contract: openapi 0.19.0, asyncapi 0.10.0.
 
 - **Return** (#320). A hub return applies to the order only after it settles; an early one waits in `pay_order_return` and is applied when the order settles. Applied once per hub reference.
 - **Recall** (#319). `POST /api/v1/payment-recalls` (customer, `Idempotency-Key`) for a settled payment inside `payments.recall.window-days` (30). An operator approves or rejects with the scope `svc:payments.recall-approve` (held by the `payments-operator` client only; `svc:payments.callback-ops` does not open recalls). Four eyes compares more than the token subject: the token must carry the claim named by `payments.recall.linked-customer-claim` (default `linked_customer_id`, the customer ids the same person holds, or `payments.recall.no-link-marker`, default `NONE`, for a person who is no customer). The decision is refused when the list holds the customer who asked (`422 FOUR_EYES_REQUIRED`) or when the token has no such claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). The realm adds the claim through the scope and seeds `NONE` for `op-maker` and `op-checker`; set the user attribute `linked_customer_id` for a staff member who also banks with us. Approval asks the hub once. Evidence is plain text of at most `payments.recall.max-evidence` characters (letters, digits, spaces and `. , ; : ! ? ' " ( ) - / & @ # % + _`); anything else is `422`. A hub answer that names a recall id applies to that case only. Events `payments.recall.*.v1`.

@@ -359,12 +359,12 @@ class OtherBankPaymentFlowTest {
 
     @Test
     void aTypeThatIsNotConfiguredIsInactive() throws Exception {
-        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_BILL");
+        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_UNKNOWN");
         MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-p2p")
                         .contentType(MediaType.APPLICATION_JSON).content(p2p))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE")).andReturn();
         // The refusal does not echo what the caller sent as the type.
-        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_BILL");
+        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_UNKNOWN");
     }
 
     private static String toDbs(String accountNumber, String bankCode, String name, String remittance, String endToEndId) {

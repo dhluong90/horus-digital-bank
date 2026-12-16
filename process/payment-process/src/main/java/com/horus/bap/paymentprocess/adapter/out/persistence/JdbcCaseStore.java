@@ -1,6 +1,7 @@
 package com.horus.bap.paymentprocess.adapter.out.persistence;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
 import com.horus.bap.paymentprocess.domain.model.CaseStatus;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
@@ -8,6 +9,7 @@ import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -20,17 +22,18 @@ public class JdbcCaseStore implements CaseStore {
     private static final TypeReference<Map<String, Integer>> ATTEMPTS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<String, String>> RESERVATIONS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> RESULT_TYPE = new TypeReference<>() {};
+    private static final TypeReference<Map<String, String>> ATTRS_TYPE = new TypeReference<>() {};
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
 
-    public JdbcCaseStore(JdbcClient jdbc) {
-        this(jdbc, JsonMapper.builder().build());
-    }
+    private final BillReferenceCipher cipher;
 
-    public JdbcCaseStore(JdbcClient jdbc, ObjectMapper json) {
+    /** @param cipher seals the bill reference of a case (#310); it can be a card number, so it never reaches the table in clear */
+    public JdbcCaseStore(JdbcClient jdbc, ObjectMapper json, BillReferenceCipher cipher) {
         this.jdbc = jdbc;
         this.json = json;
+        this.cipher = cipher;
     }
 
     @Override
@@ -38,13 +41,13 @@ public class JdbcCaseStore implements CaseStore {
         jdbc.sql("INSERT INTO prc_payment_case (tenant_id, payment_id, customer_id, payment_type, debtor_account_id, "
                         + "creditor_account_id, amount_minor, currency, remittance_info, end_to_end_id, uetr, status, created_at, "
                         + "stage, profile_version, attempts, reservations, limit_result, reserve_result, screen_result, "
-                        + "creditor_bank_code, creditor_name, payee_id, proxy_lookup_id, qr_ref, device_id) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        + "creditor_bank_code, creditor_name, payee_id, proxy_lookup_id, qr_ref, device_id, attrs) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 .params(c.tenantId(), c.paymentId(), c.customerId(), c.paymentType(), c.debtorAccountId(), c.creditorAccountId(),
                         c.amount().minorUnits(), c.amount().currency().getCurrencyCode(), c.remittanceInformation(), c.endToEndId(),
                         c.uetr(), c.status().name(), Timestamp.from(c.createdAt()), c.stage(), c.profileVersion(),
                         writeJson(c.attempts()), writeJson(c.reservations()), writeJson(c.limit()),
-                        writeJson(c.reserve()), writeJson(c.screen()), c.creditorBankCode(), c.creditorName(), c.payeeId(), c.proxyLookupId(), c.qrRef(), c.deviceId())
+                        writeJson(c.reserve()), writeJson(c.screen()), c.creditorBankCode(), c.creditorName(), c.payeeId(), c.proxyLookupId(), c.qrRef(), c.deviceId(), writeJson(sealedAttrs(c)))
                 .update();
     }
 
@@ -72,6 +75,35 @@ public class JdbcCaseStore implements CaseStore {
                         writeJson(c.limit()), writeJson(c.reserve()), writeJson(c.screen()),
                         c.opensAt() == null ? null : Timestamp.from(c.opensAt()), c.tenantId(), c.paymentId())
                 .update();
+        if (c.isFinished() && c.billReference() != null) {
+            // The case ended: the reference is no longer needed anywhere (#310), so the sealed copy goes with it.
+            Map<String, String> kept = new LinkedHashMap<>(c.attrs());
+            kept.remove(PaymentCase.BILL_REFERENCE);
+            jdbc.sql("UPDATE prc_payment_case SET attrs = ? WHERE tenant_id = ? AND payment_id = ?")
+                    .params(writeJson(kept), c.tenantId(), c.paymentId()).update();
+        }
+    }
+
+    private Map<String, String> sealedAttrs(PaymentCase c) {
+        String reference = c.attrs().get(PaymentCase.BILL_REFERENCE);
+        if (reference == null || c.isFinished()) {
+            Map<String, String> kept = new LinkedHashMap<>(c.attrs());
+            kept.remove(PaymentCase.BILL_REFERENCE);
+            return kept;
+        }
+        Map<String, String> sealed = new LinkedHashMap<>(c.attrs());
+        sealed.put(PaymentCase.BILL_REFERENCE, cipher.isSealed(reference) ? reference : cipher.seal(c.tenantId(), c.paymentId(), reference));
+        return sealed;
+    }
+
+    private Map<String, String> openedAttrs(String tenantId, String paymentId, Map<String, String> stored) {
+        String sealed = stored.get(PaymentCase.BILL_REFERENCE);
+        if (sealed == null || !cipher.isSealed(sealed)) {
+            return stored;
+        }
+        Map<String, String> opened = new LinkedHashMap<>(stored);
+        opened.put(PaymentCase.BILL_REFERENCE, cipher.open(tenantId, paymentId, sealed));
+        return opened;
     }
 
     @Override
@@ -143,6 +175,7 @@ public class JdbcCaseStore implements CaseStore {
                 readJson(rs.getString("screen_result"), RESULT_TYPE),
                 rs.getString("creditor_bank_code"), rs.getString("creditor_name"), rs.getString("payee_id"),
                 rs.getString("proxy_lookup_id"), rs.getString("qr_ref"), rs.getString("device_id"),
-                rs.getTimestamp("opens_at") == null ? null : rs.getTimestamp("opens_at").toInstant());
+                rs.getTimestamp("opens_at") == null ? null : rs.getTimestamp("opens_at").toInstant(),
+                openedAttrs(rs.getString("tenant_id"), rs.getString("payment_id"), readJson(rs.getString("attrs"), ATTRS_TYPE)));
     }
 }

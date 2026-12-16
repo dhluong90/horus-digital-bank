@@ -6,7 +6,12 @@ import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.in.OrderReturnHooks;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
+import com.horus.bap.payments.application.port.out.BillReferenceProtector;
+import com.horus.bap.payments.application.port.out.BillerDirectory;
+import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.domain.model.Biller;
+import com.horus.bap.payments.domain.model.BillerStatus;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.PayeeRegistry;
 import com.horus.bap.payments.application.port.out.EventPublisher;
@@ -31,7 +36,11 @@ import com.horus.bap.payments.domain.model.v2.PaymentOrderV2.Change;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2.IllegalTransition;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import com.horus.bap.payments.domain.model.v2.SubmissionV2;
+import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
+import com.horus.bap.payments.domain.model.v2.Recurrence;
+import com.horus.bap.payments.domain.model.v2.StandingInstruction;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -61,6 +70,24 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final String RECHECK_LIMIT_DETAIL = "The payee of this order was re-checked too many times. Nothing was sent. Look the proxy up again and start a new order.";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
 
+    /** No key: a bill reference is refused rather than stored in clear. */
+    private static final BillReferenceProtector UNCONFIGURED = new BillReferenceProtector() {
+        @Override
+        public String seal(String tenantId, String reference) {
+            throw new IllegalStateException("no bill reference key is configured");
+        }
+
+        @Override
+        public String open(String tenantId, String sealed) {
+            throw new IllegalStateException("no bill reference key is configured");
+        }
+
+        @Override
+        public String blindIndex(String tenantId, String reference) {
+            throw new IllegalStateException("no bill reference key is configured");
+        }
+    };
+
     private final OrderV2Store store;
     private final EventPublisher events;
     private final PaymentHub hub;
@@ -75,6 +102,9 @@ public class OrderV2Service implements OrderV2UseCase {
     private final PayeeRegistry payees;
     private final String orderSignAction;
     private final ControlGate gate;
+    private final BillerDirectory billers;
+    private final Scheduling scheduling;
+    private final BillReferenceProtector references;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
@@ -100,6 +130,36 @@ public class OrderV2Service implements OrderV2UseCase {
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
                           String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees, gate,
+                BillerDirectory.NONE);
+    }
+
+    /** @param billers the directory a BILLER creditor is checked and routed by (#310); the shorter constructors make no BILLER order */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
+                          BillerDirectory billers) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees, gate,
+                billers, UNCONFIGURED, Scheduling.OFF);
+    }
+
+    /** @param references seals the bill reference of a BILLER creditor (#310); the shorter constructors make no BILLER order that needs it */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
+                          BillerDirectory billers, BillReferenceProtector references) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees, gate,
+                billers, references, Scheduling.OFF);
+    }
+
+    /** @param scheduling what the profile and the calendar say about dated and recurring orders (#311, #312); OFF refuses a dated order */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
+                          BillerDirectory billers, BillReferenceProtector references, Scheduling scheduling) {
+        this.scheduling = scheduling;
+        this.references = references;
+        this.billers = billers;
         this.gate = gate;
         this.payees = payees;
         this.lookups = lookups;
@@ -123,6 +183,38 @@ public class OrderV2Service implements OrderV2UseCase {
     /** Wires the return handling of #320: an early return is held, and an applied one alerts the customer. Not set in unit tests. */
     public void useReturnHooks(OrderReturnHooks hooks) {
         this.returnHooks = hooks;
+    }
+
+    /**
+     * Finds the biller of a BILLER creditor before any transaction opens (#310): the directory may call the card and loan processor,
+     * and that call must not hold a pooled connection or the idempotency claim. Other creditors come back unchanged.
+     */
+    @Override
+    public Create resolve(Create c) {
+        Object kind = c.creditor() == null ? null : c.creditor().get("kind");
+        if (!"BILLER".equals(kind) || c.biller() != null) {
+            return c;
+        }
+        // The same refusals create makes before it looks at the creditor, so the answer does not depend on which call meets them first.
+        if (policy.serviceLevel(c.paymentType()).isEmpty() || policy.inactiveTypes().contains(c.paymentType())
+                || policy.nameCheckRequired(c.paymentType())) {
+            return c;
+        }
+        Object code = c.creditor().get("billerCode");
+        if (blank(code)) {
+            throw ProblemException.validation("creditor.billerCode", "is required for a BILLER creditor");
+        }
+        Biller biller;
+        try {
+            biller = billers.find(c.tenantId(), code.toString().trim()).filter(b -> b.status() == BillerStatus.ACTIVE).orElse(null);
+        } catch (CoreAccounts.CoreUnavailable e) {
+            LOG.warn("order {} not created: the biller directory could not be read ({})", c.paymentId(), e.getMessage());
+            throw ProblemException.unavailable("BILLER_DIRECTORY_UNAVAILABLE", "The biller could not be checked, so nothing was created. Repeat the call.");
+        }
+        if (biller == null) {
+            throw ProblemException.unprocessable("BILLER_NOT_FOUND", "Biller not found", "This biller is not available.");
+        }
+        return c.withBiller(biller);
     }
 
     @Override
@@ -149,15 +241,158 @@ public class OrderV2Service implements OrderV2UseCase {
         if (store.find(c.tenantId(), c.paymentId()).isPresent()) {
             throw conflict("Payment order " + c.paymentId() + " already exists.");
         }
-        Map<String, Object> creditor = "PROXY".equals(kind) ? proxyCreditor(c) : c.creditor();
+        Map<String, Object> creditor = switch (kind.toString()) {
+            case "PROXY" -> proxyCreditor(c);
+            case "BILLER" -> billerCreditor(resolve(c));
+            default -> c.creditor();
+        };
         Instant now = clock.instant();
+        LocalDate today = now.atZone(businessZone).toLocalDate();
+        StandingInstruction existing = occurrenceOf(c);
+        LocalDate runOn = existing != null ? occurrenceDate(c, existing) : executionDate(c, today);
+        if (existing != null) {
+            requireSamePlan(existing, c, creditor);
+        }
         PaymentOrderV2 order = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
                 c.debtorAccountId(), c.amount(), creditor, c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
-                c.requestedExecutionDate(), now.atZone(businessZone).toLocalDate(), now);
-        store.insert(order, c.debtorName());
-        String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
-        events.orderV2Changed(type, order, null, c.correlationId());
-        return view(order);
+                runOn, today, now);
+        // The order, its link to the plan, the plan itself and the event commit together: a refused occurrence leaves nothing behind.
+        Schedule link = tx.inTransaction(() -> {
+            store.insert(order, c.debtorName());
+            Schedule made = null;
+            if (existing != null) {
+                int occurrence = c.schedule().occurrence();
+                if (!scheduling.instructions().linkOrder(c.tenantId(), existing.instructionId(), occurrence, c.paymentId(), now)) {
+                    throw ProblemException.conflict("OCCURRENCE_ALREADY_PAID", "This occurrence already has a payment.");
+                }
+                made = new Schedule(null, existing.instructionId(), occurrence);
+                if (existing.status() == StandingInstruction.Status.COMPLETED && occurrence == existing.nextOccurrence() - 1) {
+                    // the last occurrence has its payment: the plan has no further use for the sealed bill reference
+                    scheduling.instructions().purgeReference(c.tenantId(), existing.instructionId());
+                }
+            } else if (c.schedule() != null && c.schedule().recurrence() != null) {
+                made = startInstruction(c, order, now);
+            }
+            String type = order.status() == OrderStateV2.SCHEDULED ? "payments.order.scheduled.v2" : "payments.order.initiated.v2";
+            events.orderV2Changed(type, order, null, c.correlationId());
+            return made;
+        });
+        return new View(order, view(order).projectedDailyTotal(), link);
+    }
+
+    /**
+     * An occurrence is announced for one day; the order must be for that day, so a caller cannot move it. The day is the plan's own
+     * date for that occurrence after the calendar, never the request's word. Occurrence numbers other than the one announced and not
+     * yet paid are refused, so a skipped or missed number can never be linked.
+     */
+    private LocalDate occurrenceDate(Create c, StandingInstruction plan) {
+        int n = c.schedule().occurrence();
+        if (n != plan.nextOccurrence() - 1 || !scheduling.instructions().occurrenceAnnounced(c.tenantId(), plan.instructionId(), n)) {
+            throw occurrenceMismatch();
+        }
+        LocalDate expected = scheduling.calendar().roll(plan.recurrence().dateOf(plan.firstDate(), n), plan.recurrence().rule());
+        if (!expected.equals(c.requestedExecutionDate())) {
+            throw occurrenceMismatch();
+        }
+        return expected;
+    }
+
+    /** The order of an occurrence pays what the plan says: the same type, account, amount and creditor. */
+    private void requireSamePlan(StandingInstruction plan, Create c, Map<String, Object> creditor) {
+        boolean same = plan.paymentType().equals(c.paymentType()) && plan.debtorAccountId().equals(c.debtorAccountId())
+                && plan.amount().equals(c.amount()) && sameCreditor(plan.creditor(), creditor);
+        if (!same) {
+            throw occurrenceMismatch();
+        }
+    }
+
+    private static boolean sameCreditor(Map<String, Object> plan, Map<String, Object> order) {
+        if (!java.util.Objects.equals(plan.get("kind"), order.get("kind"))) {
+            return false;
+        }
+        List<String> fields = "BILLER".equals(plan.get("kind")) ? List.of("billerCode", "billReferenceKey")
+                : List.of("accountNumber", "bankCode");
+        return fields.stream().allMatch(f -> java.util.Objects.equals(plan.get(f), order.get(f)));
+    }
+
+    /** One neutral answer for every way an occurrence order can differ from its plan; it names neither the plan nor the field. */
+    private static ProblemException occurrenceMismatch() {
+        return ProblemException.unprocessable("OCCURRENCE_MISMATCH", "Order does not match",
+                "This order does not match the repeating payment it was made for.");
+    }
+
+    /**
+     * The day a dated order runs. The type's profile setting decides whether a date is allowed at all (D-089); a date that is not a
+     * working day moves to the next one (D-111). An order with no date, or dated today, runs now.
+     */
+    private LocalDate executionDate(Create c, LocalDate today) {
+        LocalDate date = c.requestedExecutionDate();
+        String mode = scheduling.modeOf(c.paymentType());
+        boolean recurring = c.schedule() != null && c.schedule().recurrence() != null;
+        if (c.schedule() != null && c.schedule().standingInstructionId() != null) {
+            throw scheduleNotAllowed();
+        }
+        if (recurring && !"RECURRING".equals(mode)) {
+            throw scheduleNotAllowed();
+        }
+        if (recurring && date == null) {
+            throw ProblemException.validation("requestedExecutionDate", "is required when schedule.recurrence is set");
+        }
+        if (date == null) {
+            return null;
+        }
+        if ("NONE".equals(mode)) {
+            if (date.isAfter(today)) {
+                throw scheduleNotAllowed();
+            }
+            return date; // a date that is not in the future changes nothing: the order runs now, as it always did
+        }
+        if (date.isBefore(today)) {
+            throw ProblemException.unprocessable("EXECUTION_DATE_IN_PAST", "Date has passed", "The date to pay on has already passed.");
+        }
+        if (date.isAfter(today.plusDays(scheduling.maxDaysAhead()))) {
+            throw ProblemException.unprocessable("EXECUTION_DATE_TOO_FAR", "Date is too far ahead",
+                    "A payment can be dated at most " + scheduling.maxDaysAhead() + " days ahead.");
+        }
+        BusinessCalendar.Rule rule = recurring ? c.schedule().recurrence().rule() : BusinessCalendar.Rule.FOLLOWING;
+        return scheduling.calendar().roll(date, rule);
+    }
+
+    private static ProblemException scheduleNotAllowed() {
+        return ProblemException.unprocessable("SCHEDULE_NOT_ALLOWED", "Not available for this payment",
+                "This payment type cannot be scheduled this way.");
+    }
+
+    /** The plan an occurrence order belongs to, checked for the order's own customer; null when the order names no plan. */
+    private StandingInstruction occurrenceOf(Create c) {
+        Schedule sch = c.schedule();
+        if (sch == null || sch.standingInstructionId() == null) {
+            return null;
+        }
+        if (!scheduling.on() || sch.occurrence() == null || sch.occurrence() < 2 || sch.recurrence() != null) {
+            throw ProblemException.validation("schedule", "names a standing instruction and its occurrence number, from 2, and no recurrence");
+        }
+        StandingInstruction si = scheduling.instructions().find(c.tenantId(), sch.standingInstructionId())
+                .filter(i -> i.partyId().equals(c.partyId()))
+                .orElseThrow(() -> ProblemException.notFound("STANDING_INSTRUCTION_NOT_FOUND", "Standing instruction not found."));
+        if (si.status() == StandingInstruction.Status.STOPPED) {
+            throw ProblemException.unprocessable("STANDING_INSTRUCTION_STOPPED", "Plan has stopped", "This repeating payment was stopped.");
+        }
+        return si;
+    }
+
+    /** This order is the first occurrence of a new plan; the plan keeps the first date as the customer gave it (D-111). */
+    private Schedule startInstruction(Create c, PaymentOrderV2 first, Instant now) {
+        Recurrence r = c.schedule().recurrence();
+        String id = scheduling.instructionIds().get();
+        StandingInstruction plan = StandingInstruction.start(c.tenantId(), id, c.partyId(), c.paymentType(), c.debtorAccountId(),
+                c.amount(), first.creditor(), c.remittance(), c.creditorReference(), r, c.requestedExecutionDate(),
+                scheduling.calendar(), now);
+        scheduling.instructions().insert(plan, "customer:" + c.partyId());
+        scheduling.instructions().linkOrder(c.tenantId(), id, 1, c.paymentId(), now);
+        events.standingInstructionChanged("payments.standing-instruction.created.v1", c.tenantId(), id, c.correlationId(),
+                StandingInstructionEvents.data(plan, null));
+        return new Schedule(r, id, 1);
     }
 
     /**
@@ -225,6 +460,45 @@ public class OrderV2Service implements OrderV2UseCase {
         return stored;
     }
 
+    /**
+     * A BILLER creditor is the biller of the directory, never an account the client named (#310): the code must be an active biller and
+     * the customer's reference must fit its format and check digit, the same check the screen makes before it asks. The biller's own
+     * settlement account and bank are read here and kept on the order, so submission needs no call to the processor. One refusal covers a
+     * wrong format and a wrong check digit.
+     */
+    private Map<String, Object> billerCreditor(Create c) {
+        Object code = c.creditor().get("billerCode");
+        Object reference = c.creditor().get("billReference");
+        if (blank(code)) {
+            throw ProblemException.validation("creditor.billerCode", "is required for a BILLER creditor");
+        }
+        if (blank(reference)) {
+            throw ProblemException.validation("creditor.billReference", "is required for a BILLER creditor");
+        }
+        Biller biller = c.biller(); // resolved before the transaction (resolve); never read from the processor here
+        if (biller == null) {
+            throw new IllegalStateException("the biller of order " + c.paymentId() + " was not resolved before the transaction");
+        }
+        if (!biller.accepts(reference.toString())) {
+            throw BillerService.referenceInvalid();
+        }
+        // The reference may be a card number: only a sealed copy (dropped when the order ends), the masked form and a keyed
+        // blind index are kept, never the clear value.
+        String clear = reference.toString().trim();
+        Map<String, Object> stored = new LinkedHashMap<>();
+        stored.put("kind", "BILLER");
+        stored.put("billerCode", biller.billerCode());
+        stored.put("billerKind", biller.kind());
+        stored.put("billReference", BillReferenceProtector.mask(clear));
+        stored.put("billReferenceEnc", references.seal(c.tenantId(), clear));
+        stored.put("billReferenceKey", references.blindIndex(c.tenantId(), clear));
+        stored.put("name", biller.billerName());
+        stored.put("settlementMode", biller.settlementMode().name());
+        stored.put("settlementAccountId", biller.settlementAccountId());
+        stored.put("settlementBankCode", biller.settlementBankCode());
+        return stored;
+    }
+
     /** What a scanned QR fixed binds the order: another amount or reference is refused, and nothing says which was expected. */
     private static void requireQrFacts(ProxyLookup lookup, Create c) {
         QrFacts qr = lookup.qr();
@@ -241,7 +515,39 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View get(String tenantId, String paymentId) {
-        return view(load(tenantId, paymentId));
+        PaymentOrderV2 o = load(tenantId, paymentId);
+        View v = view(o);
+        return scheduling.on() ? new View(o, v.projectedDailyTotal(), scheduling.instructions().linkOf(tenantId, paymentId).orElse(null)) : v;
+    }
+
+    @Override
+    public View cancel(String tenantId, String paymentId, String partyId, String correlationId) {
+        PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
+        if (!order.partyId().equals(partyId)) {
+            throw notFound(paymentId); // another customer's order looks like no order
+        }
+        if (order.status() == OrderStateV2.REJECTED && "CANCELLED_BY_CUSTOMER".equals(order.reasonCode())) {
+            return view(order); // cancelling a cancelled order is the answer the first cancel gave, with no second event
+        }
+        if (order.status() != OrderStateV2.SCHEDULED) {
+            throw conflict("Order " + paymentId + " is " + order.status() + ", not SCHEDULED.");
+        }
+        Instant now = clock.instant();
+        return view(commit(apply(order, o -> o.cancelled("CANCELLED_BY_CUSTOMER", now)), correlationId));
+    }
+
+    @Override
+    public int activateDue(int batch) {
+        LocalDate today = clock.instant().atZone(businessZone).toLocalDate();
+        return tx.inTransaction(() -> {
+            int started = 0;
+            for (PaymentOrderV2 o : store.claimScheduledDue(today, batch)) {
+                Instant now = clock.instant();
+                commit(apply(o, x -> x.activated(now)), null);
+                started++;
+            }
+            return started;
+        });
     }
 
     @Override
@@ -264,7 +570,7 @@ public class OrderV2Service implements OrderV2UseCase {
         PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
         Instant now = clock.instant();
         Function<PaymentOrderV2, Change> step = switch (t.step()) {
-            case ACTIVATE -> o -> o.move(OrderStateV2.INITIATED, "payments.order.initiated.v2", now);
+            case ACTIVATE -> o -> o.activated(now);
             case VALIDATE, CLEAR_REVIEW -> o -> o.validated(t.creditorDisplayName(), now);
             case HOLD_FOR_REVIEW -> o -> o.move(OrderStateV2.PENDING_REVIEW, "payments.order.screening-hold.v2", now);
             case BLOCK -> o -> o.blocked(t.reasonCode(), now);
@@ -703,6 +1009,12 @@ public class OrderV2Service implements OrderV2UseCase {
      * goes as the hub's own lookup reference; a record-mode lookup goes as the account it stored. Nothing comes from the request.
      */
     private Route route(PaymentOrderV2 o) {
+        if ("BILLER".equals(o.creditorKind())) {
+            // The hub pays an account: the biller's own settlement account kept on the order. An on-us biller has no bank code to send.
+            boolean onUs = "ONUS".equals(o.creditorField("settlementMode"));
+            return new Route("ACCOUNT", o.creditorField("settlementAccountId"), onUs ? null : o.creditorField("settlementBankCode"),
+                    o.creditorField("name"), null);
+        }
         if (!"PROXY".equals(o.creditorKind())) {
             return new Route(o.creditorKind(), o.creditorField("accountNumber"), o.creditorField("bankCode"), o.creditorField("name"),
                     o.creditorField("proxyLookupId"));
@@ -725,7 +1037,22 @@ public class OrderV2Service implements OrderV2UseCase {
         String debtorName = store.debtorName(o.tenantId(), o.paymentId()).orElse(null);
         return new Instruction(o.paymentId(), o.endToEndId(), o.uetr(), o.submission().serviceLevel(), o.amount(),
                 o.requestedExecutionDate(), o.submission().validUntil(), o.debtorAccountId(), debtorName, r.kind(),
-                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), o.remittance(), o.holdReference());
+                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), remittanceFor(o), o.holdReference());
+    }
+
+    /**
+     * A bill carries the customer's reference to the biller first, then the note the customer typed, within the hub's 140 characters.
+     * The hub never gets the number of the bank's own card or loan: it gets the masked form, and the order's own ids tie the payment.
+     */
+    private String remittanceFor(PaymentOrderV2 o) {
+        if (!"BILLER".equals(o.creditorKind())) {
+            return o.remittance();
+        }
+        boolean own = Biller.OWN_CARD.equals(o.creditorField("billerKind")) || Biller.OWN_LOAN.equals(o.creditorField("billerKind"));
+        String sealed = o.creditorField("billReferenceEnc");
+        String reference = own || sealed == null ? o.creditorField("billReference") : references.open(o.tenantId(), sealed);
+        String text = "REF " + reference + (o.remittance() == null ? "" : " " + o.remittance());
+        return text.codePointCount(0, text.length()) > 140 ? text.substring(0, text.offsetByCodePoints(0, 140)) : text;
     }
 
     private Change apply(PaymentOrderV2 order, Function<PaymentOrderV2, Change> step) {

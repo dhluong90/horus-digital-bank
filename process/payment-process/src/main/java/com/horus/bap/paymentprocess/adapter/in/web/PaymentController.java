@@ -143,7 +143,7 @@ class PaymentController {
                 fingerprint(b, remittance, creditorAccount) + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId()))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId(), b.billerCode(), b.billReference(), schedule(b)))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -205,8 +205,36 @@ class PaymentController {
         String base = fingerprintBase(b, remittance, to);
         String withPayee = b.payeeId() == null ? base : base + "#payee=" + b.payeeId();
         // The QR payload only enters the fingerprint as a hash, so the stored key row never holds it.
-        return b.proxyLookupId() == null && b.qrPayload() == null ? withPayee
+        String withProxy = b.proxyLookupId() == null && b.qrPayload() == null ? withPayee
                 : withPayee + "#proxy=" + b.proxyLookupId() + "#qr=" + (b.qrPayload() == null ? "-" : sha256(b.qrPayload()));
+        // The bill reference can be a card number: it enters the fingerprint as a hash only.
+        withProxy = withProxy + scheduleFingerprint(b);
+        return b.billerCode() == null && b.billReference() == null ? withProxy
+                : withProxy + "#biller=" + b.billerCode() + "#ref=" + (b.billReference() == null ? "-" : sha256(b.billReference()));
+    }
+
+    /** A body that names no date and no repeat keeps its earlier fingerprint, so keys stored before this release still match. */
+    private static String scheduleFingerprint(PaymentCommand b) {
+        var r = b.schedule() == null ? null : b.schedule().recurrence();
+        if (b.requestedExecutionDate() == null && r == null) {
+            return "";
+        }
+        return "#on=" + b.requestedExecutionDate() + (r == null ? "" : "#every=" + r.frequency() + "/" + r.interval() + "/" + r.count()
+                + "/" + r.endDate() + "/" + r.businessDayRule());
+    }
+
+    /** The schedule of a request; an occurrence of a plan is made by the process itself, never by a customer's request. */
+    static com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule(PaymentCommand b) {
+        var r = b.schedule() == null ? null : b.schedule().recurrence();
+        if (b.requestedExecutionDate() == null && r == null) {
+            return null;
+        }
+        if (r != null && (r.frequency() == null || r.frequency().isBlank())) {
+            throw ProblemException.validation("schedule.recurrence.frequency", "is required");
+        }
+        return new com.horus.bap.paymentprocess.domain.model.ScheduleSpec(b.requestedExecutionDate(), r == null ? null : r.frequency(),
+                r == null ? null : r.interval(), r == null ? null : r.count(), r == null ? null : r.endDate(),
+                r == null ? null : r.businessDayRule(), null, null);
     }
 
     private static String fingerprintBase(PaymentCommand b, String remittance, ExternalCreditor to) {

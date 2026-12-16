@@ -1,6 +1,8 @@
 package com.horus.bap.coreacl.application.port.out;
 
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreBiller;
+import com.horus.bap.coreacl.domain.model.CoreBillerFigures;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.Lien;
@@ -22,6 +24,12 @@ public interface CoreBackend {
     CoreCapabilities capabilities(String tenantId);
 
     Optional<CoreAccount> account(String tenantId, String accountId);
+
+    /** The billers the processor serves; empty when it serves none. */
+    List<CoreBiller> billers(String tenantId);
+
+    /** The figures of one reference, or empty when the biller or the reference is unknown. The reference is personal data. */
+    Optional<CoreBillerFigures> billerFigures(String tenantId, String billerCode, String reference);
 
     PlaceOutcome place(String tenantId, String key, PlaceHold request);
 

@@ -18,5 +18,11 @@ public interface EventPublisher {
 
     void controlChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data);
 
+    /** A standing instruction changed ({@code payments.standing-instruction.<event>.v1}); the same outbox as the other control events. */
+    default void standingInstructionChanged(String type, String tenantId, String instructionId, String correlationId,
+                                            Map<String, Object> data) {
+        controlChanged(type, tenantId, instructionId, correlationId, data);
+    }
+
     void limitChanged(String type, String tenantId, String subjectId, String correlationId, Map<String, Object> data);
 }

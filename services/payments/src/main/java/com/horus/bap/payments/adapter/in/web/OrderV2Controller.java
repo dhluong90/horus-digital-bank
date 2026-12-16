@@ -9,6 +9,7 @@ import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.AuthoriseV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.BlockV2;
+import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.CancelV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.CreateV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.OrderPageV2;
 import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.OrderV2Dto;
@@ -20,7 +21,11 @@ import com.horus.bap.payments.adapter.in.web.OrderV2Dtos.ValidateV2;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Step;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Transition;
+import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.Recurrence;
+import java.time.LocalDate;
+import java.util.Map;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -74,9 +79,11 @@ class OrderV2Controller {
                 b.debtorAccount().accountId(), debtorName, Money.ofMinor(b.amount().currency(), b.amount().amountMinor()), b.creditor(),
                 b.remittance() == null ? null : b.remittance().unstructured(),
                 b.remittance() == null ? null : b.remittance().creditorReference(), b.uetr(), b.endToEndId(),
-                b.requestedExecutionDate(), Correlation.current());
+                b.requestedExecutionDate(), schedule(b.schedule()), Correlation.current());
+        // The biller is read before the transaction opens: the directory may call the processor, and that call must hold no connection.
+        var resolved = orders.resolve(command);
         return answer(idempotent.execute(caller.tenantId(), "createOrderV2", key, "create|" + json.writeValueAsString(b), 201,
-                OrderV2Dto.class, () -> OrderV2Dto.of(orders.create(command))));
+                OrderV2Dto.class, () -> OrderV2Dto.of(orders.create(resolved))));
     }
 
     @GetMapping
@@ -107,6 +114,17 @@ class OrderV2Controller {
     @PreAuthorize(WRITE)
     ResponseEntity<OrderV2Dto> activate(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key) {
         return step(paymentId, key, "activate", Transition.of(Step.ACTIVATE));
+    }
+
+    /** The customer cancels an order that is still SCHEDULED. The caller names the customer; any other customer's order answers 404. */
+    @PostMapping("/{paymentId}:cancel")
+    @PreAuthorize(WRITE)
+    ResponseEntity<OrderV2Dto> cancel(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
+                                      @RequestBody CancelV2 b) {
+        require(b != null && b.partyId() != null && !b.partyId().isBlank(), "partyId");
+        Caller caller = Caller.current();
+        return answer(idempotent.execute(caller.tenantId(), "cancelOrderV2", key, "cancel|" + paymentId + "|" + b.partyId(), 200,
+                OrderV2Dto.class, () -> OrderV2Dto.of(orders.cancel(caller.tenantId(), paymentId, b.partyId(), Correlation.current()))));
     }
 
     @PostMapping("/{paymentId}:validate")
@@ -281,10 +299,40 @@ class OrderV2Controller {
         } catch (IllegalArgumentException e) {
             throw ProblemException.validation("uetr", "must be a UUID");
         }
-        if (b.schedule() != null && b.schedule().get("recurrence") != null) {
-            throw ProblemException.unprocessable("SCHEDULE_NOT_ALLOWED", "Recurring orders not available",
-                    "Standing instructions are not available yet; send a one-off order.");
+        schedule(b.schedule()); // refuses a malformed schedule before anything is stored
+    }
+
+    /** The {@code schedule} object of the request as the use case reads it; null when the order is not scheduled. */
+    @SuppressWarnings("unchecked")
+    static OrderV2UseCase.Schedule schedule(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
         }
+        Recurrence recurrence = null;
+        if (raw.get("recurrence") != null) {
+            if (!(raw.get("recurrence") instanceof Map<?, ?> r)) {
+                throw ProblemException.validation("schedule.recurrence", "must be an object");
+            }
+            Map<String, Object> m = (Map<String, Object>) r;
+            try {
+                recurrence = new Recurrence(Recurrence.Frequency.valueOf(String.valueOf(m.get("frequency"))),
+                        m.get("interval") == null ? 1 : ((Number) m.get("interval")).intValue(),
+                        m.get("count") == null ? null : ((Number) m.get("count")).intValue(),
+                        m.get("endDate") == null ? null : LocalDate.parse(m.get("endDate").toString()),
+                        m.get("businessDayRule") == null ? null : BusinessCalendar.Rule.valueOf(m.get("businessDayRule").toString()));
+            } catch (RuntimeException e) {
+                throw ProblemException.validation("schedule.recurrence", "frequency, interval, count, endDate or businessDayRule is not valid");
+            }
+            if (recurrence.interval() > 12 || recurrence.count() != null && recurrence.count() > 999) {
+                throw ProblemException.validation("schedule.recurrence", "interval is at most 12 and count at most 999");
+            }
+        }
+        String id = raw.get("standingInstructionId") == null ? null : raw.get("standingInstructionId").toString();
+        Integer occurrence = raw.get("occurrence") instanceof Number n ? n.intValue() : null;
+        if (recurrence == null && id == null) {
+            return null;
+        }
+        return new OrderV2UseCase.Schedule(recurrence, id, occurrence);
     }
 
     private static void require(boolean ok, String field) {
