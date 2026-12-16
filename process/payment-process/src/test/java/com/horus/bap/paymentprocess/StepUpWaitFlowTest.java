@@ -153,6 +153,48 @@ class StepUpWaitFlowTest {
         return json.readTree(mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString());
     }
 
+    /**
+     * #310: Satish pays SP Services S$45.00 with his account reference. SG_BILL is not listed in pay-step-up, so it fails closed and
+     * asks for step-up; once he confirms, the order is sent. The order names the biller, and the reference is held sealed in the case
+     * only while it is open: not in a process variable, not in a case read, and gone when the payment completes.
+     */
+    @Test
+    void satishPaysABillerAndTheReferenceStaysOutOfTheEngineState() throws Exception {
+        String body = "{\"paymentType\":\"SG_BILL\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY + "\","
+                + "\"billerCode\":\"SP-SERVICES\",\"billReference\":\"8812345678\","
+                + "\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":4500}}";
+        MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-bill")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        assertThat(r.getResponse().getStatus()).isEqualTo(202);
+        String id = json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+
+        assertThat(sendTokenWhenWaiting(id, "t-bill", "sut_valid_faceid")).isEqualTo(202);
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(done.toString()).doesNotContain("8812345678");
+        var order = downstream.orders.get(id);
+        assertThat(order.billerCode()).isEqualTo("SP-SERVICES");
+        assertThat(order.billReference()).isEqualTo("8812345678");
+        assertThat(order.creditorAccountNumber()).isNull();
+        java.util.List<String> holding = new java.util.ArrayList<>();
+        for (String t : jdbc.sql("select table_name from information_schema.tables where table_schema = 'payment_process' "
+                + "and table_type = 'BASE TABLE'").query(String.class).list()) {
+            long n = jdbc.sql("select count(*) from payment_process.\"" + t + "\" x where x::text like '%8812345678%'")
+                    .query(Long.class).single();
+            if (n > 0) {
+                holding.add(t);
+            }
+        }
+        // the case sealed it while open and deleted it when the payment completed (#310): no table of the schema holds it now
+        assertThat(holding).isEmpty();
+        assertThat(downstream.calls).containsSubsequence("createOrder", "biller", "validateOrder", "reserveLimit", "requestAuthorisation",
+                "sign", "authorise", "submitToHub");
+        // A bill payment that names an account too is refused before anything starts
+        String mixed = body.replace("\"billerCode\"", "\"creditorAccountId\":\"" + FakeDownstreams.SAVINGS + "\",\"billerCode\"");
+        assertThat(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-bill-mixed")
+                .contentType(MediaType.APPLICATION_JSON).content(mixed)).andReturn().getResponse().getStatus()).isEqualTo(422);
+    }
+
     @Test
     void satishConfirmsS1000WithFaceIdAndThePaymentIsSent() throws Exception {
         String id = startPayment("k-1000-ok", 100_000);

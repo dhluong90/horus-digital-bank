@@ -29,6 +29,7 @@ import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
@@ -70,6 +71,7 @@ import tools.jackson.databind.ObjectMapper;
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
 @Configuration
 @EnableConfigurationProperties({
+    BillReferenceProperties.class,
     DownstreamProperties.class,
     HubWaitProperties.class,
     StepUpWaitProperties.class,
@@ -101,8 +103,18 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    CaseStore caseStore(JdbcClient jdbc, ObjectMapper json) {
-        return new JdbcCaseStore(jdbc, json);
+    com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences(CaseStore cases) {
+        return (tenantId, paymentId) -> cases.find(tenantId, paymentId).map(PaymentCase::billReference);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher billReferenceCipher(BillReferenceProperties properties) {
+        return new com.horus.bap.paymentprocess.adapter.out.crypto.AesGcmBillReferenceCipher(properties.key());
+    }
+
+    @Bean
+    CaseStore caseStore(JdbcClient jdbc, ObjectMapper json, com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
+        return new JdbcCaseStore(jdbc, json, cipher);
     }
 
     @Bean
@@ -304,8 +316,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault) {
-        return OrderV2ProcessSteps.create(steps, qrVault);
+    ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
+                                     com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences) {
+        return OrderV2ProcessSteps.create(steps, qrVault, billReferences);
     }
 
     @Bean
@@ -462,8 +475,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceAdapter billerStep(AccountValidationSteps steps) {
-        return SubprocessProcessSteps.biller(steps);
+    ServiceAdapter billerStep(AccountValidationSteps steps, com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences) {
+        return SubprocessProcessSteps.biller(steps, billReferences);
     }
 
     @Bean

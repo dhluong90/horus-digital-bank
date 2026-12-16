@@ -5,7 +5,12 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlGate;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
+import com.horus.bap.payments.application.port.out.BillReferenceProtector;
+import com.horus.bap.payments.application.port.out.BillerDirectory;
+import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.domain.model.Biller;
+import com.horus.bap.payments.domain.model.BillerStatus;
 import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.PayeeRegistry;
 import com.horus.bap.payments.application.port.out.EventPublisher;
@@ -60,6 +65,24 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final String RECHECK_LIMIT_DETAIL = "The payee of this order was re-checked too many times. Nothing was sent. Look the proxy up again and start a new order.";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
 
+    /** No key: a bill reference is refused rather than stored in clear. */
+    private static final BillReferenceProtector UNCONFIGURED = new BillReferenceProtector() {
+        @Override
+        public String seal(String tenantId, String reference) {
+            throw new IllegalStateException("no bill reference key is configured");
+        }
+
+        @Override
+        public String open(String tenantId, String sealed) {
+            throw new IllegalStateException("no bill reference key is configured");
+        }
+
+        @Override
+        public String blindIndex(String tenantId, String reference) {
+            throw new IllegalStateException("no bill reference key is configured");
+        }
+    };
+
     private final OrderV2Store store;
     private final EventPublisher events;
     private final PaymentHub hub;
@@ -74,6 +97,8 @@ public class OrderV2Service implements OrderV2UseCase {
     private final PayeeRegistry payees;
     private final String orderSignAction;
     private final ControlGate gate;
+    private final BillerDirectory billers;
+    private final BillReferenceProtector references;
 
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
@@ -99,6 +124,26 @@ public class OrderV2Service implements OrderV2UseCase {
     public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                           Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
                           String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees, gate,
+                BillerDirectory.NONE);
+    }
+
+    /** @param billers the directory a BILLER creditor is checked and routed by (#310); the shorter constructors make no BILLER order */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
+                          BillerDirectory billers) {
+        this(store, events, hub, holds, limits, tx, policy, clock, businessZone, stepUp, orderSignAction, lookups, payees, gate, billers,
+                UNCONFIGURED);
+    }
+
+    /** @param references seals the bill reference of a BILLER creditor (#310); the shorter constructors make no BILLER order that needs it */
+    public OrderV2Service(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
+                          Transactions tx, OrderV2Policy policy, Clock clock, ZoneId businessZone, CustomerStepUp stepUp,
+                          String orderSignAction, ProxyLookupUseCase lookups, PayeeRegistry payees, ControlGate gate,
+                          BillerDirectory billers, BillReferenceProtector references) {
+        this.references = references;
+        this.billers = billers;
         this.gate = gate;
         this.payees = payees;
         this.lookups = lookups;
@@ -116,6 +161,38 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     // ---- create and read --------------------------------------------------------------------------------------------
+
+    /**
+     * Finds the biller of a BILLER creditor before any transaction opens (#310): the directory may call the card and loan processor,
+     * and that call must not hold a pooled connection or the idempotency claim. Other creditors come back unchanged.
+     */
+    @Override
+    public Create resolve(Create c) {
+        Object kind = c.creditor() == null ? null : c.creditor().get("kind");
+        if (!"BILLER".equals(kind) || c.biller() != null) {
+            return c;
+        }
+        // The same refusals create makes before it looks at the creditor, so the answer does not depend on which call meets them first.
+        if (policy.serviceLevel(c.paymentType()).isEmpty() || policy.inactiveTypes().contains(c.paymentType())
+                || policy.nameCheckRequired(c.paymentType())) {
+            return c;
+        }
+        Object code = c.creditor().get("billerCode");
+        if (blank(code)) {
+            throw ProblemException.validation("creditor.billerCode", "is required for a BILLER creditor");
+        }
+        Biller biller;
+        try {
+            biller = billers.find(c.tenantId(), code.toString().trim()).filter(b -> b.status() == BillerStatus.ACTIVE).orElse(null);
+        } catch (CoreAccounts.CoreUnavailable e) {
+            LOG.warn("order {} not created: the biller directory could not be read ({})", c.paymentId(), e.getMessage());
+            throw ProblemException.unavailable("BILLER_DIRECTORY_UNAVAILABLE", "The biller could not be checked, so nothing was created. Repeat the call.");
+        }
+        if (biller == null) {
+            throw ProblemException.unprocessable("BILLER_NOT_FOUND", "Biller not found", "This biller is not available.");
+        }
+        return c.withBiller(biller);
+    }
 
     @Override
     public View create(Create c) {
@@ -141,7 +218,7 @@ public class OrderV2Service implements OrderV2UseCase {
         if (store.find(c.tenantId(), c.paymentId()).isPresent()) {
             throw conflict("Payment order " + c.paymentId() + " already exists.");
         }
-        Map<String, Object> creditor = "PROXY".equals(kind) ? proxyCreditor(c) : c.creditor();
+        Map<String, Object> creditor = "PROXY".equals(kind) ? proxyCreditor(c) : "BILLER".equals(kind) ? billerCreditor(resolve(c)) : c.creditor();
         Instant now = clock.instant();
         PaymentOrderV2 order = PaymentOrderV2.create(c.tenantId(), c.paymentId(), c.paymentType(), c.partyId(), c.payeeId(),
                 c.debtorAccountId(), c.amount(), creditor, c.remittance(), c.creditorReference(), c.uetr(), c.endToEndId(),
@@ -214,6 +291,45 @@ public class OrderV2Service implements OrderV2UseCase {
         if (lookup.payeeNameMasked() != null) {
             stored.put("name", lookup.payeeNameMasked());
         }
+        return stored;
+    }
+
+    /**
+     * A BILLER creditor is the biller of the directory, never an account the client named (#310): the code must be an active biller and
+     * the customer's reference must fit its format and check digit, the same check the screen makes before it asks. The biller's own
+     * settlement account and bank are read here and kept on the order, so submission needs no call to the processor. One refusal covers a
+     * wrong format and a wrong check digit.
+     */
+    private Map<String, Object> billerCreditor(Create c) {
+        Object code = c.creditor().get("billerCode");
+        Object reference = c.creditor().get("billReference");
+        if (blank(code)) {
+            throw ProblemException.validation("creditor.billerCode", "is required for a BILLER creditor");
+        }
+        if (blank(reference)) {
+            throw ProblemException.validation("creditor.billReference", "is required for a BILLER creditor");
+        }
+        Biller biller = c.biller(); // resolved before the transaction (resolve); never read from the processor here
+        if (biller == null) {
+            throw new IllegalStateException("the biller of order " + c.paymentId() + " was not resolved before the transaction");
+        }
+        if (!biller.accepts(reference.toString())) {
+            throw BillerService.referenceInvalid();
+        }
+        // The reference may be a card number: only a sealed copy (dropped when the order ends), the masked form and a keyed
+        // blind index are kept, never the clear value.
+        String clear = reference.toString().trim();
+        Map<String, Object> stored = new LinkedHashMap<>();
+        stored.put("kind", "BILLER");
+        stored.put("billerCode", biller.billerCode());
+        stored.put("billerKind", biller.kind());
+        stored.put("billReference", BillReferenceProtector.mask(clear));
+        stored.put("billReferenceEnc", references.seal(c.tenantId(), clear));
+        stored.put("billReferenceKey", references.blindIndex(c.tenantId(), clear));
+        stored.put("name", biller.billerName());
+        stored.put("settlementMode", biller.settlementMode().name());
+        stored.put("settlementAccountId", biller.settlementAccountId());
+        stored.put("settlementBankCode", biller.settlementBankCode());
         return stored;
     }
 
@@ -686,6 +802,12 @@ public class OrderV2Service implements OrderV2UseCase {
      * goes as the hub's own lookup reference; a record-mode lookup goes as the account it stored. Nothing comes from the request.
      */
     private Route route(PaymentOrderV2 o) {
+        if ("BILLER".equals(o.creditorKind())) {
+            // The hub pays an account: the biller's own settlement account kept on the order. An on-us biller has no bank code to send.
+            boolean onUs = "ONUS".equals(o.creditorField("settlementMode"));
+            return new Route("ACCOUNT", o.creditorField("settlementAccountId"), onUs ? null : o.creditorField("settlementBankCode"),
+                    o.creditorField("name"), null);
+        }
         if (!"PROXY".equals(o.creditorKind())) {
             return new Route(o.creditorKind(), o.creditorField("accountNumber"), o.creditorField("bankCode"), o.creditorField("name"),
                     o.creditorField("proxyLookupId"));
@@ -708,7 +830,22 @@ public class OrderV2Service implements OrderV2UseCase {
         String debtorName = store.debtorName(o.tenantId(), o.paymentId()).orElse(null);
         return new Instruction(o.paymentId(), o.endToEndId(), o.uetr(), o.submission().serviceLevel(), o.amount(),
                 o.requestedExecutionDate(), o.submission().validUntil(), o.debtorAccountId(), debtorName, r.kind(),
-                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), o.remittance(), o.holdReference());
+                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), remittanceFor(o), o.holdReference());
+    }
+
+    /**
+     * A bill carries the customer's reference to the biller first, then the note the customer typed, within the hub's 140 characters.
+     * The hub never gets the number of the bank's own card or loan: it gets the masked form, and the order's own ids tie the payment.
+     */
+    private String remittanceFor(PaymentOrderV2 o) {
+        if (!"BILLER".equals(o.creditorKind())) {
+            return o.remittance();
+        }
+        boolean own = Biller.OWN_CARD.equals(o.creditorField("billerKind")) || Biller.OWN_LOAN.equals(o.creditorField("billerKind"));
+        String sealed = o.creditorField("billReferenceEnc");
+        String reference = own || sealed == null ? o.creditorField("billReference") : references.open(o.tenantId(), sealed);
+        String text = "REF " + reference + (o.remittance() == null ? "" : " " + o.remittance());
+        return text.codePointCount(0, text.length()) > 140 ? text.substring(0, text.offsetByCodePoints(0, 140)) : text;
     }
 
     private Change apply(PaymentOrderV2 order, Function<PaymentOrderV2, Change> step) {

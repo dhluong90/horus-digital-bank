@@ -5,6 +5,8 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.coreacl.application.port.in.CoreSimulatorControl;
 import com.horus.bap.coreacl.application.port.out.CoreBackend;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreBiller;
+import com.horus.bap.coreacl.domain.model.CoreBillerFigures;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.HoldStatus;
@@ -75,6 +77,32 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             return Optional.of(new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, c.restrictions(a, clock.instant()),
                     Money.ofMinor(a.currency, a.balanceMinor), Money.ofMinor(a.currency, c.available(a, now)), businessDate(), a.holderName, c.activeLiens(a, now)));
         }
+    }
+
+    @Override
+    public List<CoreBiller> billers(String tenantId) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            return props.billers().stream().map(b -> new CoreBiller(b.code(), b.name(), b.kind(), b.settlementAccountId(),
+                    b.settlementBankCode(), b.referenceRegex(), b.referenceCheck())).toList();
+        }
+    }
+
+    @Override
+    public Optional<CoreBillerFigures> billerFigures(String tenantId, String billerCode, String reference) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            return props.billers().stream().filter(b -> b.code().equals(billerCode)).findFirst()
+                    .flatMap(b -> b.references().stream().filter(r -> r.reference().equals(reference)).findFirst()
+                            .map(r -> new CoreBillerFigures(b.code(), b.kind(), r.customerId(), money(r.currency(), r.statementBalanceMinor()),
+                                    money(r.currency(), r.minimumDueMinor()), money(r.currency(), r.instalmentMinor()), r.dueDate())));
+        }
+    }
+
+    private static Money money(String currency, Long minor) {
+        return minor == null ? null : Money.ofMinor(currency, minor);
     }
 
     @Override

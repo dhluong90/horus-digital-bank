@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.15.0
+  version: 0.17.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -399,6 +399,9 @@ paths:
       - PAYMENT_METHOD_NOT_ALLOWED
       - SCHEDULE_NOT_ALLOWED
       - CURRENCY_NOT_ALLOWED
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_DIRECTORY_UNAVAILABLE
       - NAME_CHECK_REQUIRED
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
@@ -3509,6 +3512,100 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - BILLER_NOT_FOUND
+  /api/v1/billers/{billerCode}:check-reference:
+    post:
+      operationId: checkBillerReference
+      x-horus-query: true
+      tags:
+      - billers
+      summary: Check a reference against the biller's format and check digit
+      description: |
+        The check the screen makes before it asks for an amount. It tests the biller's reference format and, where the biller has one, its
+        check digit rule. It never asks the biller whether the account exists, so it cannot be used to find accounts. One refusal,
+        `422 BILLER_REFERENCE_INVALID`, covers a wrong format and a wrong check digit. Creating an order with a `BILLER` creditor runs the
+        same check, so this call is a convenience for the customer and not the control. Covers the bank's own billers and those of the
+        card and loan processor, including the bank's own card and loan.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '204':
+          description: The reference fits the biller's rule.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_DIRECTORY_UNAVAILABLE
+  /api/v1/billers/{billerCode}:read-figures:
+    post:
+      operationId: readBillerFigures
+      x-horus-query: true
+      tags:
+      - billers
+      summary: Read the card or loan figures for a reference
+      description: |
+        For the bank's own card and loan (`kind` OWN_CARD, OWN_LOAN): what the processor returns for the reference, shown only to the
+        customer the calling service acts for (D-114). A card may carry `statementBalance`, `minimumDue` and `dueDate`; a loan
+        `instalment` and `dueDate`. A figure the processor does not return is absent and the screen shows no row for it; arrears are not
+        requested. `204` means there is nothing to show: a utility biller, a reference that is not this customer's, or a processor that
+        returns nothing or cannot be reached. The payment itself is not affected. Each read counts against the customer's budget
+        (`payments.billers.figures`); the next one answers `429 BILLER_LOOKUPS_LIMITED`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '200':
+          description: The figures the processor returned for this customer's reference.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerFigures'
+        '204':
+          description: Nothing to show.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_LOOKUPS_LIMITED
+      - BILLER_DIRECTORY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -5161,6 +5258,53 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/BillerStatus'
+        kind:
+          type: string
+          x-extensible-enum:
+          - UTILITY
+          - OWN_CARD
+          - OWN_LOAN
+          description: UTILITY for a biller of the bank's own directory; OWN_CARD and OWN_LOAN for the billers the card and loan processor serves. Clients must tolerate a value they do not know.
+        referenceCheck:
+          type: string
+          x-extensible-enum:
+          - LUHN
+          description: An extra check digit rule on the reference beside `referenceRegex`; absent when there is none.
+    BillerReference:
+      type: object
+      required:
+      - reference
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, or the card number or loan reference. It is personal data and is never logged.
+          example: '8812345678'
+    BillerFigures:
+      type: object
+      description: What the processor returned. Every figure is optional; show a row only for a figure that is present (D-114). The owner's id is not passed on.
+      required:
+      - billerCode
+      - kind
+      properties:
+        billerCode:
+          type: string
+          example: OWN-CARD
+        kind:
+          type: string
+          x-extensible-enum:
+          - OWN_CARD
+          - OWN_LOAN
+        statementBalance:
+          $ref: '#/components/schemas/Money'
+        minimumDue:
+          $ref: '#/components/schemas/Money'
+        instalment:
+          $ref: '#/components/schemas/Money'
+        dueDate:
+          type: string
+          format: date
     BillerList:
       type: object
       required:
@@ -5344,13 +5488,19 @@ components:
           type: string
           minLength: 1
           maxLength: 35
-          example: SPSERVICES
+          example: SP-SERVICES
         billReference:
           type: string
           minLength: 1
           maxLength: 35
-          description: The customer's reference with the biller, checked against the biller's reference rule.
+          description: The customer's reference with the biller, checked against the biller's reference rule. An order shows it masked to its last four characters.
           example: '8812345678'
+        name:
+          type: string
+          maxLength: 140
+          readOnly: true
+          description: The biller's display name, set by the service from the biller directory and shown on the order.
+          example: SP Services Ltd
     OverseasCreditor:
       type: object
       description: |
@@ -6146,7 +6296,7 @@ components:
           amountMinor: 12345
         creditor:
           kind: BILLER
-          billerCode: SPSERVICES
+          billerCode: SP-SERVICES
           billReference: '8812345678'
         uetr: 7c9e6679-7425-40de-944b-e07fc1f90ae7
         endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CG

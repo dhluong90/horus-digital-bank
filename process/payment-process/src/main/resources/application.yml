@@ -84,6 +84,10 @@ horus:
           ROLE_PAYMENT_OPS: [rules:read, rules:log:read]
 
 payment-process:
+  # The customer's bill reference can be a card number: sealed in the case, deleted when the case ends (#310). No default; the service
+  # refuses to start without it.
+  bill-reference:
+    key: ${PROCESS_BILL_REFERENCE_KEY:}
   # The payment types this process runs (profile paymentTypes, ADR-0009); a type not listed answers PAYMENT_TYPE_INACTIVE.
   # method-kind picks the creditor check of pay-account-validation-v1; creditor says what the command carries.
   payment-types:
@@ -91,6 +95,8 @@ payment-process:
     SG_FAST_ACCOUNT: { method-kind: FAST_ACCOUNT, creditor: OTHER_BANK_ACCOUNT }
     # PayNow proxy and SGQR (#437): paid by a confirmed name check; the method kind only routes the validation to the proxy check.
     SG_P2P: { method-kind: PAYNOW_MOBILE, creditor: PROXY }
+    # Bills (#310), including the bank's own card and loan: the biller and the customer's reference, no account.
+    SG_BILL: { method-kind: BILLER, creditor: BILLER }
   start-token:
     # POST /process/v1/payments takes only a token the BFF exchanged for the customer's (ADR-0011): customer and tenant from its
     # claims, a jti used once, a lifetime no longer than max-lifetime. A header naming another customer or tenant is refused.

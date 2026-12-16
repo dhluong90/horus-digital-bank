@@ -51,6 +51,7 @@ class PaymentCaseStoreTest {
     }
 
     @Autowired CaseStore cases;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient jdbc;
 
     @Test
     void persistsAndUpdatesStageAttemptsReservationsAndResultMapsInPostgres() {
@@ -125,5 +126,25 @@ class PaymentCaseStoreTest {
         assertThat(back.deviceId()).isEqualTo("dev_new");
         assertThat(back.opensAt()).isEqualTo(opens);
         assertThat(back.reasonCode()).isEqualTo("COOLING_OFF_ACTIVE");
+    }
+
+    /** An's review of #510: a card number kept in the case is sealed while the case is open and gone when it ends. */
+    @Test
+    void aBillReferenceIsSealedInTheTableAndDeletedWhenTheCaseEnds() {
+        String card = "5555555555554444";
+        Instant now = Instant.parse("2026-12-16T03:00:00Z");
+        cases.insert(PaymentCase.openBiller("bank-a", "pmt_store_bill", "C-1001", "BILL_PAYMENT", "acc-1", "OWN-CARD", card,
+                Money.ofMinor("SGD", 2_500L), null, "e2e-store-bill", "uetr-store-bill", now));
+
+        assertThat(jdbc.sql("SELECT attrs FROM prc_payment_case WHERE payment_id = 'pmt_store_bill'").query(String.class).single())
+                .doesNotContain(card).contains("enc.v1.").contains("OWN-CARD");
+        assertThat(cases.find("bank-a", "pmt_store_bill").orElseThrow().billReference()).isEqualTo(card);
+
+        PaymentCase open = cases.find("bank-a", "pmt_store_bill").orElseThrow();
+        cases.update(open.rejected("CUSTOMER_REQUEST", "stopped", now.plusSeconds(5)));
+
+        assertThat(jdbc.sql("SELECT attrs FROM prc_payment_case WHERE payment_id = 'pmt_store_bill'").query(String.class).single())
+                .doesNotContain(card, "enc.v1.").contains("OWN-CARD");
+        assertThat(cases.find("bank-a", "pmt_store_bill").orElseThrow().billReference()).isNull();
     }
 }

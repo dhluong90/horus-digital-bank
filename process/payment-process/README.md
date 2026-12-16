@@ -96,6 +96,7 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `PORT` | 8081 | HTTP port |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payment_process database | PostgreSQL connection |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
+| `PROCESS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters. The customer's bill reference (it can be a card number) is sealed with AES-256-GCM in `prc_payment_case.attrs` and deleted when the case ends; the process variables and logs never hold it. Changing the key makes the reference of a case still open unreadable |
 | `PAYMENTS_URL` | localhost:8082 | the payments service. The process makes no hold or posting call. Account facts and the own-account check are read from `payments` (`GET /api/v1/accounts/{id}/facts`), which reads the bank's core through `core-acl` (D-080) |
 | `KAFKA_BOOTSTRAP`, `ORDER_EVENTS_CONSUMER_ENABLED`, `PAYMENTS_EVENTS_TOPIC` | localhost:9092, false, `payments.events.v1` | the order events that end the hub wait |
 | `HUB_STATUS_TIMEOUT`, `HUB_MAX_QUERIES`, `HUB_PENDING_DEADLINE` | PT20S, 3, PT30M | the hub wait: when to start querying (at most PT10M), how many queries before UNKNOWN (at most 10), how long a PDNG order may wait (at most PT24H). A value out of bounds stops the service at startup |

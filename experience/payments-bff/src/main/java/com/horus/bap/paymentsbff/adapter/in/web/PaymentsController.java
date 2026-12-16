@@ -66,7 +66,15 @@ class PaymentsController {
                 throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"
                         : "send lookupId from the name check, and no account or qrPayload");
             }
+        } else if ("BILL".equals(b.type())) {
+            if (blank(b.billerCode()) || blank(b.billReference()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null
+                    || b.lookupId() != null || b.qrPayload() != null) {
+                throw ProblemException.validation("billerCode", "send billerCode and billReference, and no account");
+            }
         } else {
+            if (b.billerCode() != null || b.billReference() != null) {
+                throw ProblemException.validation("billerCode", "a biller applies to a bill payment only");
+            }
             if (b.lookupId() != null || b.qrPayload() != null) {
                 throw ProblemException.validation("lookupId", "a name check applies to a PayNow or QR payment only");
             }
@@ -85,7 +93,7 @@ class PaymentsController {
         try {
             s = payments.send(caller.tenantId(), caller.requireCustomer(), key,
                     new Start(b.type(), b.fromAccountId(), b.toAccountId(), creditor, Money.ofMinor(b.amount().currency(), b.amount().amountMinor()),
-                            b.reference(), b.payeeId(), b.lookupId(), b.qrPayload()));
+                            b.reference(), b.payeeId(), b.lookupId(), b.qrPayload(), b.billerCode(), b.billReference()));
         } catch (Refused e) {
             // The refusal is told in the BFF's own words only: the upstream detail and any code without fixed wording never reach the client.
             if (RefusalWording.isBffOwned(e.code())) {

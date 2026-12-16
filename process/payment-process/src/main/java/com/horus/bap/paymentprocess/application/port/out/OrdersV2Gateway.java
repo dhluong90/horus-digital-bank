@@ -17,23 +17,31 @@ public interface OrdersV2Gateway {
      */
     record NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
                     String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
-                    String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload) {
+                    String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload, String billerCode, String billReference) {
+
+        /** An order with no biller named. */
+        public NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
+                        String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
+                        String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload) {
+            this(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode, creditorName,
+                    amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, null, null);
+        }
 
         public NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
                         String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
                         String endToEndId, String uetr, String payeeId) {
             this(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode, creditorName,
-                    amount, remittance, endToEndId, uetr, payeeId, null, null);
+                    amount, remittance, endToEndId, uetr, payeeId, null, null, null, null);
         }
 
         public NewOrder withDebtorName(String name) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, name, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload);
+                    creditorName, amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference);
         }
 
         public NewOrder withEndToEndId(String id) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, id, uetr, payeeId, proxyLookupId, qrPayload);
+                    creditorName, amount, remittance, id, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference);
         }
 
         /** Names and account numbers appear masked only, so an order never prints them in a log. */
@@ -42,7 +50,8 @@ public interface OrdersV2Gateway {
             return "NewOrder[paymentId=" + paymentId + ", paymentType=" + paymentType + ", debtorAccountId=" + debtorAccountId
                     + ", creditorAccountNumber=" + (creditorAccountNumber == null ? null : ExternalCreditor.maskAccountNumber(creditorAccountNumber)) + ", creditorBankCode="
                     + creditorBankCode + ", amount=" + amount + ", uetr=" + uetr + ", proxyLookupId=" + proxyLookupId + ", qrPayload="
-                    + (qrPayload == null ? null : "****") + "]";
+                    + (qrPayload == null ? null : "****") + ", billerCode=" + billerCode + ", billReference="
+                    + (billReference == null ? null : "****") + "]";
         }
     }
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.7.0
+  version: 0.8.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -600,9 +600,10 @@ components:
       - INTERNAL_TRANSFER
       - SG_FAST_ACCOUNT
       - SG_P2P
+      - SG_BILL
       description: 'Payment type code of the bank profile (ADR-0009). `INTERNAL_TRANSFER`: to another account of the customer here.
         `SG_FAST_ACCOUNT`: to an account at another bank in Singapore. The service accepts only the types it is configured for
-        (`payment-process.payment-types`). `SG_P2P`: to a PayNow proxy or a scanned SGQR (`proxyLookupId`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
+        (`payment-process.payment-types`). `SG_P2P`: to a PayNow proxy or a scanned SGQR (`proxyLookupId`). `SG_BILL`: to a biller, including the bank''s own card or loan (`billerCode` and `billReference`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
         unknown value as other (AP-05).'
     PaymentState:
       type: string
@@ -702,6 +703,16 @@ components:
           type: string
           maxLength: 64
           description: The confirmed name check of a PayNow proxy or QR (`SG_P2P` only, required there). No account is sent.
+        billerCode:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The biller to pay (`SG_BILL` only, required there; no account is sent). The bank's own card and loan are billers too.
+        billReference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, or the card number or loan reference (`SG_BILL` only, required there). Personal data; never logged and never returned.
         qrPayload:
           type: string
           minLength: 1

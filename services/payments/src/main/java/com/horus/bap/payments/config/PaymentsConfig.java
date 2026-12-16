@@ -50,7 +50,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class})
+@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class, BillerProperties.class,
+        BillReferenceProperties.class})
 class PaymentsConfig {
 
     @Bean
@@ -153,8 +154,34 @@ class PaymentsConfig {
     }
 
     @Bean
-    BillerUseCase billerUseCase(BillerStore store) {
-        return new BillerService(store);
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.CoreBillers coreBillers(BillerProperties billers, PaymentsV2Properties v2,
+            com.horus.bap.commons.web.ServiceTokenProvider aclTokenProvider, ProxyLookupProperties lookups) {
+        if (!billers.processorDirectory()) {
+            return com.horus.bap.payments.application.port.out.CoreBillers.NONE;
+        }
+        return new com.horus.bap.payments.adapter.out.acl.RestCoreBillers(org.springframework.web.client.RestClient.builder(),
+            v2.core().url(), v2.core().connectTimeout(), v2.core().readTimeout(), aclTokenProvider, lookups.onUsBankCodes());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.BillerDirectory billerDirectory(BillerStore store,
+            com.horus.bap.payments.application.port.out.CoreBillers processor, BillerProperties billers, Clock clock) {
+        return new com.horus.bap.payments.application.service.ProcessorAwareBillerDirectory(store, processor, billers.processorCacheTtl(), clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.BillReferenceProtector billReferenceProtector(BillReferenceProperties properties) {
+        return new com.horus.bap.payments.adapter.out.crypto.AesGcmBillReferenceProtector(properties.key());
+    }
+
+    @Bean
+    BillerUseCase billerUseCase(com.horus.bap.payments.application.port.out.BillerDirectory directory,
+            com.horus.bap.payments.application.port.out.CoreBillers processor, ProxyLookupBudget budget, BillerProperties billers,
+            Clock clock) {
+        return new BillerService(directory, processor, budget, billers.figures().maxReads(), billers.figures().window(), clock);
     }
 
     @Bean

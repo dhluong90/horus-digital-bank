@@ -37,11 +37,21 @@ final class Dtos {
 
     record PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
                           MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId, String proxyLookupId, String qrPayload,
-                          String channel) {
+                          String channel, String billerCode, String billReference) {
+        /** A command with no biller named. */
+        public PaymentCommand(String paymentType, String debtorAccountId, String creditorAccountId, CreditorAccount creditorAccount,
+                              MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
+                              String proxyLookupId, String qrPayload, String channel) {
+            this(paymentType, debtorAccountId, creditorAccountId, creditorAccount, instructedAmount, remittanceInformation, endToEndId,
+                    payeeId, proxyLookupId, qrPayload, channel, null, null);
+        }
+
+
         /** The scanned QR payload is personal data and never printed. */
         @Override
         public String toString() {
-            return "PaymentCommand[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+            return "PaymentCommand[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
         }
     }
 

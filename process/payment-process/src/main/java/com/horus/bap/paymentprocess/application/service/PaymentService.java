@@ -60,6 +60,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
             case OWN_ACCOUNT -> toOwnAccount(c);
             case OTHER_BANK_ACCOUNT -> toOtherBank(c);
             case PROXY -> toProxy(c);
+            case BILLER -> toBiller(c);
         };
         if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
             throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
@@ -115,6 +116,20 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         return PaymentCase.openProxy(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(),
                 c.proxyLookupId().trim(), qrRef, c.amount(), c.remittanceInformation(),
                 c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
+    }
+
+    /**
+     * A bill payment (#310): the biller and the customer's reference, no account. Whether the biller exists and the reference fits its
+     * format and check digit is decided by payments when the order is created, from its directory; a refusal ends the case.
+     */
+    private PaymentCase toBiller(StartPayment c) {
+        if (isBlank(c.billerCode()) || isBlank(c.billReference()) || c.creditorAccountId() != null || c.creditorAccount() != null
+                || c.proxyLookupId() != null) {
+            throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a biller: send billerCode and billReference and no account.");
+        }
+        return PaymentCase.openBiller(c.tenantId(), paymentIds.get(), c.customerId(), c.paymentType(), c.debtorAccountId(),
+                c.billerCode().trim(), c.billReference().trim(), c.amount(), c.remittanceInformation(), c.endToEndId(),
+                UUID.randomUUID().toString(), clock.instant());
     }
 
     private static boolean isBlank(String s) {
