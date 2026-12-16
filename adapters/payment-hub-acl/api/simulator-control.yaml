@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl simulator control API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Control API of the `simulated` hub backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.payment-hub.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the
@@ -218,6 +218,37 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: The mandate is not ACTIVE.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/orders:
+    post:
+      operationId: injectHubOrder
+      tags: [simulator]
+      summary: Put an order in the hub's log that the ACL never forwarded
+      description: |
+        For the reconciliation demo (#351): the hub holds an order our side never recorded, for example a payment settled
+        at the hub whose answer was lost. It appears in `getHubOrderReport` with `submissionSeen: false`, in the status
+        `hubStatus` given (default `ACSC`) and on the business date given (default today). Orders submitted through
+        `/hub/v1/payment-orders` appear in the report with `submissionSeen: true` without any call here.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InjectedOrder'
+      responses:
+        '201':
+          description: The order is in the hub's log; the hub reference is in the body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InjectedOrderAnswer'
+        '400':
+          description: Missing field, unknown status or service level, or an end-to-end id the hub already holds.
           content:
             application/problem+json:
               schema:
@@ -452,6 +483,37 @@ components:
         proposedLimit:
           currency: SGD
           amountMinor: 50000
+    InjectedOrder:
+      type: object
+      required: [endToEndId, amount]
+      properties:
+        endToEndId:
+          type: string
+          maxLength: 35
+        amount:
+          $ref: '#/components/schemas/Money'
+        hubStatus:
+          type: string
+          enum: [ACTC, ACCP, PDNG, ACSP, ACSC, RJCT]
+          default: ACSC
+        serviceLevel:
+          type: string
+          enum: [INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT]
+          default: INSTANT
+        businessDate:
+          type: string
+          format: date
+      example:
+        endToEndId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        amount:
+          currency: SGD
+          amountMinor: 12000
+    InjectedOrderAnswer:
+      type: object
+      required: [hubReference]
+      properties:
+        hubReference:
+          type: string
     RaisedMandate:
       type: object
       required: [mandateId]
