@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.9.0
+  version: 0.10.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -140,17 +140,65 @@ paths:
       - PAYMENT_TYPE_UNSUPPORTED
       - RATE_LIMITED
       - SERVICE_UNAVAILABLE
+  /v1/payments/methods:
+    get:
+      operationId: listPayMethods
+      tags:
+      - lookups
+      summary: List the ways to pay the bank allows
+      description: >-
+        The ways to pay the app can offer on screen 03, in display order, for the signed-in customer's tenant. Each entry is a `type`
+        the app may send in `createPayment` and whether it is `available` now. The bank profile decides: a type is unavailable when
+        the profile has its payment type off, an operator switched it off (kill switch), or the profile does not know it. The set of
+        types and their order is configuration of this service (`payments-bff.methods.channel-types`), so a new type needs no app code
+        to be shown. The list says nothing about one customer: a freeze or an operator block still refuses a payment. The tenant is
+        the token's. The answer is not cached. If payments cannot be reached the answer is `503`; the app then hides no method and
+        lets `createPayment` decide.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The ways to pay.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MethodList'
+              examples:
+                satish:
+                  summary: Satish's bank has Pay anyone, PayNow and QR on and nothing else
+                  value:
+                    data:
+                    - type: OWN_TRANSFER
+                      available: true
+                    - type: SG_FAST_ACCOUNT
+                      available: true
+                    - type: PAYNOW_PROXY
+                      available: true
+                    - type: SGQR
+                      available: false
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
   /v1/payments/fast-participants:
     get:
       operationId: listFastParticipants
       tags:
       - lookups
       summary: List the banks the customer can pay
-      description: 'The Singapore FAST banks with the account format the app may check while the customer types. Screens 04 and 05.
-
-        TODO: the payment method list (`GET /v1/payments/methods`, #191) is not built; the app shows the four ways to pay itself until it is.
-
-        '
+      description: The Singapore FAST banks with the account format the app may check while the customer types. Screens 04 and 05.
       security:
       - oidc:
         - payments:read
@@ -2292,6 +2340,28 @@ components:
           format: int32
         active:
           type: boolean
+    MethodList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Method'
+    Method:
+      type: object
+      required:
+      - type
+      - available
+      properties:
+        type:
+          type: string
+          description: A channel type the app may send in `createPayment`, for example `PAYNOW_PROXY`.
+          example: PAYNOW_PROXY
+        available:
+          type: boolean
+          description: False when the bank's profile or an operator has the type off. The app hides the method or shows it as not available.
     ParticipantList:
       type: object
       required:
