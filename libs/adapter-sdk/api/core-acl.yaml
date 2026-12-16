@@ -73,7 +73,8 @@ paths:
         database (DB-Q-08): `payments` reads here for every view. Entries are in order of `postedAt`, newest first, with
         `entryId` as the tie-breaker, so a page never repeats or skips an entry when new ones are booked while the
         customer scrolls (AP-11). `from` and `to` are inclusive booking dates (the core's business date); the range is at
-        most 366 days. `reference` returns only the entries booked under that reference, which is how an order is
+        most 366 days; there is no direction filter (D-117), the caller reads `direction` of each entry. `reference`
+        returns only the entries booked under that reference, which is how an order is
         matched to the core's entry: the hub reference of a settled payment, the return reference, or the hub reference
         of an inbound credit. The core is the book of record; a core that does not know a reference answers an empty
         page, not an error.
@@ -846,6 +847,13 @@ components:
           description: Absent on the last page.
         hasNext:
           type: boolean
+        earliestAvailableDate:
+          type: string
+          format: date
+          description: >-
+            The oldest booking date this core can return for the account. A caller that wants to go back 12 months
+            (D-116) and gets a later date here shows "older entries are on your statements". Absent when the core
+            sets no limit.
     CoreEntry:
       type: object
       required:
@@ -905,11 +913,27 @@ components:
         holdId:
           type: string
           description: The hold a `HOLD_CAPTURE` entry consumed.
-        narrative:
+        counterpartyNameMasked:
           type: string
           maxLength: 140
           description: >-
-            The core's own text for the entry. Personal data: shown to the account's owner, never logged and never put in an event.
+            The other party's name, masked by the core or by the ACL before it leaves (for example `T** W** M***`),
+            when the core has it. Personal data: shown to the account's owner, never logged and never put in an event.
+          example: T** W** M***
+        payerNote:
+          type: string
+          maxLength: 35
+          description: >-
+            The payer's free text on an incoming credit, from another person (D-115). Plain text with control and
+            markup characters removed and cut at 35 characters by `core-acl` before it is returned, never longer. The
+            caller shows it as escaped text on the detail screen only, never in a push, an alert or an event. Absent
+            when there is none.
+        description:
+          type: string
+          maxLength: 140
+          description: >-
+            The core's own text for an entry that has no counterparty, such as interest or salary. Not the payer's
+            note. Personal data: shown to the account's owner, never logged and never put in an event.
         balanceAfter:
           $ref: '#/components/schemas/Money'
       example:
