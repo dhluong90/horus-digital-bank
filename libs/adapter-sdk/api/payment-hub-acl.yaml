@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     The HORUS contract of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub
     (ADR-0008, D-079). Every backend (`simulated` first, later one per hub family such as `aci`) serves
@@ -797,9 +797,15 @@ paths:
         until it answers, and until then the caller treats the account's mandates as suspended. Each mandate changed
         emits `payment-hub.mandate.changed.v1` with a higher `version`. An account with no mandate answers `200` with
         `affected: 0`. A replay with the same key and body returns the first answer.
+
+        The call needs its own scope, `svc:payment-hub-acl.account-state`, which a channel's write scope does not carry.
+        `ACTIVE` resumes only the mandates this call suspended; a mandate stopped by any other means is never resumed.
+        `stateVersion` orders the calls of one account: a call below the highest applied, or equal with another state, is
+        `409 ACCOUNT_STATE_STALE` and changes nothing, so a delayed `FROZEN` cannot undo a later `ACTIVE`. The call is all or
+        nothing: when more than 50 mandates would change it is `400 VALIDATION_FAILED` and none changes.
       security:
         - oidc:
-            - svc:payment-hub-acl.write
+            - svc:payment-hub-acl.account-state
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -836,6 +842,7 @@ paths:
         - VALIDATION_FAILED
         - IDEMPOTENCY_KEY_REUSE_MISMATCH
         - IDEMPOTENCY_IN_FLIGHT
+        - ACCOUNT_STATE_STALE
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
   /hub/v1/order-reports:
@@ -981,6 +988,7 @@ components:
           scopes:
             svc:payment-hub-acl.read: Query status, recalls, proxies, mandates, order reports and availability
             svc:payment-hub-acl.write: Submit payment orders and recall requests; register and remove proxies; approve, reject and cancel mandates
+            svc:payment-hub-acl.account-state: Tell the hub that a debit account was frozen, restored or closed (applyAccountStateToMandates)
   headers:
     IdempotencyReplayed:
       description: true when the answer is the stored answer of an earlier call with the same key.
@@ -1823,6 +1831,13 @@ components:
             - RESTRICTED
             - ACTIVE
             - CLOSED
+        stateVersion:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            The caller's own version of the account's state, rising with every change. A call below the highest applied for
+            the account, or equal with another state, is refused `409 ACCOUNT_STATE_STALE`. Absent: applied in arrival order.
       example:
         accountId: 100-200001-1
         accountState: FROZEN

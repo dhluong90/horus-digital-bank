@@ -215,6 +215,8 @@ services:
       ACL_SIMULATOR_CONTROL_ENABLED: "true"
       # One set of books with the simulated core (#348, #373): the hub checks and moves the balance core-acl shows.
       # Simulator-only and for this laptop demo; no bank profile sets it. The client holds svc:core-acl.simulate only.
+      # giro.eddaRequestMaxDays of profiles/bank-a/profile.yaml (D-121): the bank's maximum wait for a direct-debit request.
+      ACL_SIMULATOR_MANDATES_BANK_MAX_LIFETIME: P7D
       ACL_SIMULATOR_CORE_LINK_ENABLED: "true"
       ACL_SIMULATOR_CORE_LINK_BASE_URL: http://core-acl:8091
       ACL_SIMULATOR_CORE_LINK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token

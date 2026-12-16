@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.10.0
+  version: 0.12.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -23,6 +23,8 @@ tags:
   description: Check who a proxy or QR belongs to, and list the banks.
 - name: proxy-registrations
   description: Receive with PayNow. The customer links their own mobile number or NRIC to one of their accounts, and removes it.
+- name: direct-debits
+  description: "GIRO direct debits. The customer sees an organisation's request, approves it with a limit, changes the limit and cancels (#313, #314)."
 - name: limits
   description: My limits. The customer sets their own daily limit per payment type below the bank's maximum, and raises it with a step-up and a wait.
 - name: money-locks
@@ -516,6 +518,319 @@ paths:
       - PROXY_REGISTRATION_NOT_FOUND
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+  /v1/payments/direct-debits:
+    get:
+      operationId: listDirectDebits
+      tags:
+      - direct-debits
+      summary: My direct debits and the requests waiting for me
+      description: >-
+        The signed-in customer's direct debits in every status, newest request first, read from the bank each time (no stale copy), each with
+        the last few debits. A `PENDING_APPROVAL` one is an organisation's request waiting for the customer; `requestExpiresAt` is when it
+        lapses. An approved direct debit has no expiry (D-117). `cancelling` is true while a cancel is not yet confirmed.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's direct debits; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDebitList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_UNAVAILABLE
+      - MANDATE_RESULT_UNKNOWN
+      - SERVICE_UNAVAILABLE
+  /v1/payments/direct-debits/{mandateId}:
+    get:
+      operationId: getDirectDebit
+      tags:
+      - direct-debits
+      summary: One of my direct debits
+      description: Another customer's direct debit and an unknown id answer the same `404 MANDATE_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/DirectDebitId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The direct debit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDebit'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_NOT_FOUND
+      - MANDATE_UNAVAILABLE
+      - MANDATE_RESULT_UNKNOWN
+      - SERVICE_UNAVAILABLE
+  /v1/payments/direct-debits/{mandateId}:approve:
+    post:
+      operationId: approveDirectDebit
+      tags:
+      - direct-debits
+      summary: Approve a direct-debit request with a limit
+      description: >-
+        Needs the customer's step-up: start one with `POST /v1/payments/step-ups` (action `MANDATE_APPROVE`, binding mandateId, currency and
+        amountMinor of the limit being approved). The limit may not exceed what the organisation asked for (`422 MANDATE_LIMIT_EXCEEDS_REQUEST`);
+        a request that lapsed is `422 MANDATE_REQUEST_EXPIRED`. `504 MANDATE_RESULT_UNKNOWN` means the bank did not answer in time: open the
+        direct debit to see where it stands before repeating with the same key.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/DirectDebitId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectDebitLimitRequest'
+      responses:
+        '200':
+          description: The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDebit'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_REQUEST_EXPIRED
+      - MANDATE_LIMIT_EXCEEDS_REQUEST
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - MANDATE_RESULT_UNKNOWN
+      - MANDATE_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+      - STEP_UP_INVALID
+      - VALIDATION_FAILED
+      - RATE_LIMITED
+  /v1/payments/direct-debits/{mandateId}:reject:
+    post:
+      operationId: rejectDirectDebit
+      tags:
+      - direct-debits
+      summary: Reject a direct-debit request
+      description: >-
+        Declines the organisation's request. It needs no step-up. A request that lapsed is `422 MANDATE_REQUEST_EXPIRED`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/DirectDebitId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDebit'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_REQUEST_EXPIRED
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - MANDATE_RESULT_UNKNOWN
+      - MANDATE_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/direct-debits/{mandateId}:set-limit:
+    post:
+      operationId: setDirectDebitLimit
+      tags:
+      - direct-debits
+      summary: Change the limit per collection
+      description: >-
+        Lowering the limit needs no step-up; send no `stepUpToken`. Raising it needs the customer's step-up (action `MANDATE_LIMIT_RAISE`,
+        binding mandateId, currency and amountMinor of the new limit); without a token a raise is `400 VALIDATION_FAILED` and nothing changes.
+        The limit never exceeds what the organisation asked for. It applies from the next collection.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/DirectDebitId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectDebitLimitRequest'
+      responses:
+        '200':
+          description: The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDebit'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_LIMIT_EXCEEDS_REQUEST
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - MANDATE_RESULT_UNKNOWN
+      - MANDATE_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+      - STEP_UP_INVALID
+      - VALIDATION_FAILED
+      - RATE_LIMITED
+  /v1/payments/direct-debits/{mandateId}:cancel:
+    post:
+      operationId: cancelDirectDebit
+      tags:
+      - direct-debits
+      summary: Cancel a direct debit
+      description: >-
+        Needs the customer's step-up (action `MANDATE_CANCEL`, binding mandateId). A collection the bank had already accepted when the cancel
+        arrived stands: it shows in `recentDebits` with `disputeClaim: true`, and the customer disputes it or asks for a refund through the
+        usual routes. Until the bank confirms, the direct debit shows `cancelling`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/DirectDebitId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectDebitCancelRequest'
+      responses:
+        '200':
+          description: The direct debit as the bank now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectDebit'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - MANDATE_RESULT_UNKNOWN
+      - MANDATE_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+      - STEP_UP_INVALID
+      - VALIDATION_FAILED
+      - RATE_LIMITED
   /v1/payments/limits:
     get:
       operationId: listCustomerLimits
@@ -1783,6 +2098,14 @@ components:
             payments:read: Read payments and their status
             payments:write: Create payments and drive their order and ledger steps
   parameters:
+    DirectDebitId:
+      name: mandateId
+      in: path
+      required: true
+      description: The direct debit's id, as listed by `GET /v1/payments/direct-debits`.
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9._:-]{1,64}$
     CustomerLimitType:
       name: limitType
       in: path
@@ -2616,6 +2939,124 @@ components:
         accountId: 100-200001-1
         maskedName: S***** K****
         registeredAt: '2026-12-11T09:12:45Z'
+    DirectDebitLimitRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - perDebitLimit
+      properties:
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The one-time token from a verified step-up. Required to approve and to raise the limit; send none to lower it.
+    DirectDebitCancelRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The one-time token from a verified `MANDATE_CANCEL` step-up.
+    DirectDebitDebit:
+      type: object
+      required:
+      - debitId
+      - amount
+      - outcome
+      - advisedAt
+      properties:
+        debitId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        outcome:
+          type: string
+          enum:
+          - ACCEPTED
+          - REFUSED
+        reasonCode:
+          type: string
+          description: Why the bank refused the collection (NO_MANDATE, LIMIT_EXCEEDED, INSUFFICIENT_FUNDS); absent when it was taken.
+        disputeClaim:
+          type: boolean
+          description: true when the collection was in flight as the customer cancelled; it stands and the bank decides a dispute claim.
+        advisedAt:
+          type: string
+          format: date-time
+    DirectDebit:
+      type: object
+      required:
+      - mandateId
+      - status
+      - accountId
+      - billerId
+      - billerName
+      - requestedLimit
+      - requestedAt
+      - requestExpiresAt
+      - suspended
+      - cancelling
+      - recentDebits
+      properties:
+        mandateId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - ACTIVE
+          - REJECTED
+          - EXPIRED
+          - CANCELLED
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+        billerReference:
+          type: string
+          description: The customer's own reference with the organisation, for example a policy number.
+        requestedLimit:
+          $ref: '#/components/schemas/Money'
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        requestedAt:
+          type: string
+          format: date-time
+        requestExpiresAt:
+          type: string
+          format: date-time
+          description: When an unanswered request lapses. An approved direct debit has no expiry (D-117).
+        decidedAt:
+          type: string
+          format: date-time
+        endedBy:
+          type: string
+          description: CUSTOMER, BILLER, BANK or EXPIRY once the direct debit is rejected, cancelled or lapsed.
+        suspended:
+          type: boolean
+          description: true while the debit account is frozen or restricted; collections are refused until it resumes.
+        cancelling:
+          type: boolean
+        recentDebits:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/DirectDebitDebit'
+    DirectDebitList:
+      type: object
+      required:
+      - directDebits
+      properties:
+        directDebits:
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectDebit'
     ProxyRegistrationList:
       type: object
       required:

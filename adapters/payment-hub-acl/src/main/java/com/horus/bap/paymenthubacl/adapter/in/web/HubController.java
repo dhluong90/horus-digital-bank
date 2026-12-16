@@ -5,6 +5,10 @@ import com.horus.bap.commons.web.Correlation;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.HubAvailabilityDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.HubProblemDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.MandateCustomerDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.MandateDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.MandateLimitDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.MandateListDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.PaymentInstructionDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.PaymentOrderStatusDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ProxyLookupDto;
@@ -17,6 +21,7 @@ import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.RecallRequestDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ServiceLevelAvailabilityDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.SubmitAckDto;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase;
+import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.MandateAnswer;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RecallAnswerView;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RegistrationAnswer;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RemovalAnswer;
@@ -156,6 +161,77 @@ class HubController {
             return ResponseEntity.noContent().header("Idempotency-Replayed", String.valueOf(answer.replayed())).build();
         }
         return problem(HubProblemDto.of(answer.refusal(), request.getRequestURI()));
+    }
+
+    @GetMapping("/hub/v1/mandates")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
+    MandateListDto mandates(@RequestParam(required = false) String customerId, @RequestParam(required = false) String status) {
+        return new MandateListDto(hub.mandates(Caller.current().tenantId(), HubDtos.customerId(customerId), HubDtos.parseMandateStatus(status))
+                .stream().map(MandateDto::of).toList());
+    }
+
+    @GetMapping("/hub/v1/mandates/{mandateId}")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
+    MandateDto mandate(@PathVariable String mandateId, @RequestParam(required = false) String customerId) {
+        return MandateDto.of(hub.mandate(Caller.current().tenantId(), HubDtos.customerId(customerId), mandateId));
+    }
+
+    @PostMapping("/hub/v1/mandates/{mandateId}:approve")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
+    ResponseEntity<MandateDto> approveMandate(@PathVariable String mandateId, @RequestHeader("Idempotency-Key") String key,
+                                              @RequestBody MandateLimitDto body) {
+        requireBody(body);
+        return mandateAnswer(hub.approveMandate(Caller.current().tenantId(), key, mandateId, body.customerId(), body.limit()));
+    }
+
+    @PostMapping("/hub/v1/mandates/{mandateId}:set-limit")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
+    ResponseEntity<MandateDto> setMandateLimit(@PathVariable String mandateId, @RequestHeader("Idempotency-Key") String key,
+                                               @RequestBody MandateLimitDto body) {
+        requireBody(body);
+        return mandateAnswer(hub.setMandateLimit(Caller.current().tenantId(), key, mandateId, body.customerId(), body.limit(), body.proved()));
+    }
+
+    @PostMapping("/hub/v1/mandates:apply-account-state")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.account-state')")
+    ResponseEntity<HubDtos.AccountStateResultDto> applyAccountState(@RequestHeader("Idempotency-Key") String key,
+                                                                    @RequestBody HubDtos.AccountStateDto body) {
+        requireBody(body);
+        body.validate();
+        PaymentHubUseCase.AccountStateAnswer a = hub.applyAccountState(Caller.current().tenantId(), key, body.accountId(),
+                body.accountState(), body.stateVersion());
+        ResponseEntity.BodyBuilder ok = ResponseEntity.ok();
+        if (a.replayed()) {
+            ok.header("Idempotency-Replayed", "true");
+        }
+        return ok.contentType(MediaType.APPLICATION_JSON).body(new HubDtos.AccountStateResultDto(a.mandateIds().size(), a.mandateIds()));
+    }
+
+    @PostMapping("/hub/v1/mandates/{mandateId}:reject")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
+    ResponseEntity<MandateDto> rejectMandate(@PathVariable String mandateId, @RequestHeader("Idempotency-Key") String key,
+                                             @RequestBody MandateCustomerDto body) {
+        requireBody(body);
+        return mandateAnswer(hub.rejectMandate(Caller.current().tenantId(), key, mandateId, body.customer()));
+    }
+
+    @PostMapping("/hub/v1/mandates/{mandateId}:cancel")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.write')")
+    ResponseEntity<MandateDto> cancelMandate(@PathVariable String mandateId, @RequestHeader("Idempotency-Key") String key,
+                                             @RequestBody MandateCustomerDto body) {
+        requireBody(body);
+        return mandateAnswer(hub.cancelMandate(Caller.current().tenantId(), key, mandateId, body.customer()));
+    }
+
+    private static void requireBody(Object body) {
+        if (body == null) {
+            throw HubDtos.badRequest(List.of(new ProblemBody.Violation("body", "REQUIRED", "is required")));
+        }
+    }
+
+    private static ResponseEntity<MandateDto> mandateAnswer(MandateAnswer answer) {
+        return ResponseEntity.ok().header("Idempotency-Replayed", String.valueOf(answer.replayed()))
+                .contentType(MediaType.APPLICATION_JSON).body(MandateDto.of(answer.mandate()));
     }
 
     @GetMapping("/hub/v1/availability")

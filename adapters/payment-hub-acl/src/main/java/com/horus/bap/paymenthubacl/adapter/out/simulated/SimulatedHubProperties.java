@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.ZoneId;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -25,13 +26,24 @@ import org.springframework.validation.annotation.Validated;
  * @param ownBankCode       the simulated bank's own participant code: a proxy registered through the hub is held there,
  *                          and a seeded entry with any other code is held at another bank
  * @param coreLink          share one set of books with the simulated core (#348); off unless a test or the demo turns it on
+ * @param mandates          GIRO mandate requests of the test bank (#313): how long a request lives
  */
 @Validated
 @ConfigurationProperties("acl.payment-hub.simulated")
 public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold,
                                      Duration stepDelay, Duration lateDelay, Duration recallDelay, Duration proxyLookupTtl,
-                                     ZoneId zone, @Valid List<Proxy> proxies, String ownBankCode, @Valid CoreLink coreLink) {
+                                     ZoneId zone, @Valid List<Proxy> proxies, String ownBankCode, @Valid CoreLink coreLink,
+                                     @Valid Mandates mandates) {
 
+    /** The shape before the mandate settings; every other value is the same. */
+    public SimulatedHubProperties(boolean controlEnabled, Boolean statusPush, Boolean honoursValidUntil, Boolean consumesHold,
+                                  Duration stepDelay, Duration lateDelay, Duration recallDelay, Duration proxyLookupTtl,
+                                  ZoneId zone, List<Proxy> proxies, String ownBankCode, CoreLink coreLink) {
+        this(controlEnabled, statusPush, honoursValidUntil, consumesHold, stepDelay, lateDelay, recallDelay, proxyLookupTtl, zone,
+                proxies, ownBankCode, coreLink, null);
+    }
+
+    @ConstructorBinding
     public SimulatedHubProperties {
         statusPush = statusPush == null || statusPush;
         honoursValidUntil = honoursValidUntil == null || honoursValidUntil;
@@ -44,6 +56,33 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
         proxies = proxies == null ? List.of() : List.copyOf(proxies);
         ownBankCode = ownBankCode == null || ownBankCode.isBlank() ? "HORUSSGSG" : ownBankCode;
         coreLink = coreLink == null ? new CoreLink(false, null, null, null, null, null) : coreLink;
+        mandates = mandates == null ? new Mandates(null, null, null) : mandates;
+    }
+
+    /**
+     * How long an eDDA request lives at the test bank. A request lapses at the lesser of the organisation's own expiry and the
+     * bank's maximum for the tenant; a mandate itself never expires (D-117). The bank maximum is a per-tenant profile value.
+     *
+     * @param organisationTtl   the organisation's expiry of a request when the control call names none; default seven days
+     * @param bankMaxLifetime   the bank's maximum life of a request, for tenants not named below; default seven days. The
+     *                          scheme's real approval window is for the bank to confirm against the scheme rules
+     * @param bankMaxByTenant   the bank's maximum per tenant id, overriding {@code bankMaxLifetime}
+     */
+    public record Mandates(Duration organisationTtl, Duration bankMaxLifetime, java.util.Map<String, Duration> bankMaxByTenant) {
+
+        public Mandates {
+            organisationTtl = organisationTtl == null ? Duration.ofDays(7) : organisationTtl;
+            bankMaxLifetime = bankMaxLifetime == null ? Duration.ofDays(7) : bankMaxLifetime;
+            bankMaxByTenant = bankMaxByTenant == null ? java.util.Map.of() : java.util.Map.copyOf(bankMaxByTenant);
+            if (organisationTtl.isZero() || organisationTtl.isNegative() || bankMaxLifetime.isZero() || bankMaxLifetime.isNegative()
+                    || bankMaxByTenant.values().stream().anyMatch(d -> d.isZero() || d.isNegative())) {
+                throw new IllegalArgumentException("mandate request lifetimes must be positive");
+            }
+        }
+
+        public Duration bankMax(String tenantId) {
+            return bankMaxByTenant.getOrDefault(tenantId, bankMaxLifetime);
+        }
     }
 
     /**

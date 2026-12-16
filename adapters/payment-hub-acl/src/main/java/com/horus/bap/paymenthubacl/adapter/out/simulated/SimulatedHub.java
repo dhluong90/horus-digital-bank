@@ -9,6 +9,8 @@ import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubCapabilities;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
+import com.horus.bap.paymenthubacl.domain.model.Mandate;
+import com.horus.bap.paymenthubacl.domain.model.MandateNotice;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
@@ -73,6 +75,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     private final Map<String, TenantHub> tenants = new ConcurrentHashMap<>();
     private final AtomicLong messages = new AtomicLong();
     private final SimulatedProxyDirectory directory;
+    private final SimulatedMandateBook mandates;
 
     public SimulatedHub(SimulatedHubProperties props, Supplier<HubInbound> inbound, Clock clock) {
         this(props, inbound, clock, SimulatedCoreLink.OFF);
@@ -84,6 +87,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         this.clock = clock;
         this.core = core;
         this.directory = new SimulatedProxyDirectory(props.proxies(), props.ownBankCode(), clock);
+        this.mandates = new SimulatedMandateBook(props.mandates(), props.zone(), clock, this::nextMessageId);
     }
 
     private TenantHub hub(String tenantId) {
@@ -298,6 +302,62 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         return directory.remove(tenantId, registrationId, customerId);
     }
 
+    // ---- GIRO mandates (#313, #314) ----------------------------------------------------------------------------------
+
+    @Override
+    public List<Mandate> mandates(String tenantId, String customerId, Mandate.Status status) {
+        SimulatedMandateBook.Applied<List<Mandate>> r = mandates.list(tenantId, customerId, status);
+        advise(tenantId, r.notices());
+        return r.answer();
+    }
+
+    @Override
+    public Optional<Mandate> mandate(String tenantId, String customerId, String mandateId) {
+        SimulatedMandateBook.Applied<Optional<Mandate>> r = mandates.get(tenantId, customerId, mandateId);
+        advise(tenantId, r.notices());
+        return r.answer();
+    }
+
+    @Override
+    public MandateOutcome approveMandate(String tenantId, String customerId, String mandateId, com.horus.bap.commons.money.Money limit) {
+        return advised(tenantId, mandates.approve(tenantId, customerId, mandateId, limit));
+    }
+
+    @Override
+    public MandateOutcome setMandateLimit(String tenantId, String customerId, String mandateId, com.horus.bap.commons.money.Money limit,
+                                          boolean stepUpProved) {
+        return advised(tenantId, mandates.setLimit(tenantId, customerId, mandateId, limit, stepUpProved));
+    }
+
+    @Override
+    public AccountStateOutcome applyAccountState(String tenantId, String accountId, String accountState, Long stateVersion) {
+        SimulatedMandateBook.Applied<AccountStateOutcome> r = mandates.applyAccountState(tenantId, accountId, accountState, stateVersion);
+        advise(tenantId, r.notices());
+        return r.answer();
+    }
+
+    @Override
+    public MandateOutcome rejectMandate(String tenantId, String customerId, String mandateId) {
+        return advised(tenantId, mandates.reject(tenantId, customerId, mandateId));
+    }
+
+    @Override
+    public MandateOutcome cancelMandate(String tenantId, String customerId, String mandateId) {
+        return advised(tenantId, mandates.cancel(tenantId, customerId, mandateId));
+    }
+
+    private MandateOutcome advised(String tenantId, SimulatedMandateBook.Applied<MandateOutcome> r) {
+        advise(tenantId, r.notices());
+        return r.answer();
+    }
+
+    /** Pushes the notices like a webhook, in order. */
+    private void advise(String tenantId, List<MandateNotice> notices) {
+        for (MandateNotice n : notices) {
+            deliver(() -> inbound.get().receive(tenantId, n));
+        }
+    }
+
     @Override
     public List<Availability> availability(String tenantId) {
         TenantHub th = hub(tenantId);
@@ -435,7 +495,67 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     @Override
+    public String raiseMandateRequest(String tenantId, MandateRequest request) {
+        SimulatedMandateBook.Applied<Mandate> r = mandates.raise(tenantId, request);
+        advise(tenantId, r.notices());
+        Mandate m = r.answer();
+        // The organisation's own expiry: an unanswered request lapses by itself, advised once.
+        later(Duration.between(clock.instant(), m.requestExpiresAt()).plusMillis(1), () -> advise(tenantId,
+                mandates.lapse(tenantId, m.mandateId()).notices()));
+        return m.mandateId();
+    }
+
+    @Override
+    public void cancelMandateAsBiller(String tenantId, String mandateId) {
+        SimulatedMandateBook.Applied<Optional<Mandate>> r = mandates.billerCancel(tenantId, mandateId);
+        advise(tenantId, r.notices());
+        Mandate m = r.answer().orElseThrow(() -> ProblemException.notFound("MANDATE_NOT_FOUND", "No mandate " + mandateId + "."));
+        if (m.status() != Mandate.Status.CANCELLED || !"BILLER".equals(m.endedBy())) {
+            throw ProblemException.conflict("MANDATE_STATE_CONFLICT", "The mandate is " + m.status() + ", not ACTIVE.");
+        }
+    }
+
+    @Override
+    public DebitResult raiseDebit(String tenantId, String mandateId, com.horus.bap.commons.money.Money amount, String debitId) {
+        String id = debitId == null || debitId.isBlank() ? "DBT-" + nextMessageId() : debitId;
+        SimulatedMandateBook.Applied<SimulatedMandateBook.Pre> pre = mandates.decideDebit(tenantId, mandateId, amount, id);
+        advise(tenantId, pre.notices());
+        return switch (pre.answer()) {
+            case SimulatedMandateBook.Unknown u -> throw ProblemException.notFound("MANDATE_NOT_FOUND", "No mandate " + mandateId + ".");
+            case SimulatedMandateBook.BadCurrency c -> throw ProblemException.validation("amount", "must be in the currency of the mandate");
+            case SimulatedMandateBook.Decided d -> d.result();
+            case SimulatedMandateBook.Pending p -> {
+                // Within the mandate: the bank's core is the last check. The core is booked once, keyed by the debit id.
+                String reason = null;
+                String iso = null;
+                switch (core.checkFunds(tenantId, p.mandate().accountId(), amount)) {
+                    case SimulatedCoreLink.Insufficient i -> {
+                        reason = "INSUFFICIENT_FUNDS";
+                        iso = "AM04";
+                    }
+                    // The control contract has no account-blocked reason for a debit, so a blocked account is refused as short of funds.
+                    case SimulatedCoreLink.Blocked b -> {
+                        reason = "INSUFFICIENT_FUNDS";
+                        iso = "AM04";
+                    }
+                    case SimulatedCoreLink.CoreUnreachable u -> throw ProblemException.unavailable("HUB_UNAVAILABLE",
+                            "The simulated core could not be asked, so the debit was not decided.");
+                    case SimulatedCoreLink.Sufficient s -> { }
+                    case SimulatedCoreLink.NotChecked n -> { }
+                }
+                SimulatedMandateBook.Applied<DebitResult> done = mandates.advise(tenantId, p.mandate(), amount, id, reason, iso);
+                if (reason == null && !done.notices().isEmpty()) {
+                    deliver(() -> core.debit(tenantId, p.mandate().accountId(), amount, "DD-" + id, null));
+                }
+                advise(tenantId, done.notices());
+                yield done.answer();
+            }
+        };
+    }
+
+    @Override
     public void reset(String tenantId) {
+        mandates.reset(tenantId);
         directory.reset(tenantId);
         TenantHub old = tenants.remove(tenantId);
         if (old != null && old.window != null && old.window.closer != null) {

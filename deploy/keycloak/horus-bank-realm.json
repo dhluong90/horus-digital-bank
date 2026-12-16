@@ -617,6 +617,27 @@
       ]
     },
     {
+      "name": "svc:payment-hub-acl.account-state",
+      "protocol": "openid-connect",
+      "description": "payment-hub-acl contract scope (#313): tell the hub that a debit account was frozen, restored or closed.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payment-hub-acl",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payment-hub-acl",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payment-hub-acl.simulate",
       "protocol": "openid-connect",
       "description": "Control API of the simulated hub (#269). Demo and test clients only.",
@@ -983,6 +1004,7 @@
         "roles",
         "svc:payment-hub-acl.read",
         "svc:payment-hub-acl.write",
+        "svc:payment-hub-acl.account-state",
         "svc:core-acl.read",
         "svc:core-acl.write",
         "svc:customer.read",
@@ -1053,6 +1075,7 @@
         "roles",
         "svc:payment-hub-acl.read",
         "svc:payment-hub-acl.write",
+        "svc:payment-hub-acl.account-state",
         "svc:payment-hub-acl.simulate",
         "svc:core-acl.read",
         "svc:core-acl.write",

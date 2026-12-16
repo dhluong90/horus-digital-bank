@@ -77,6 +77,13 @@ payments:
     initial-delay: ${PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY:PT30S}
     apply-interval: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_INTERVAL:PT1M}
     apply-batch: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_BATCH:50}
+  # GIRO direct debits (#313, #314). The step-up actions must be in iam's horus.iam.step-up.actions.
+  mandates:
+    approve-action: ${PAYMENTS_MANDATES_APPROVE_ACTION:MANDATE_APPROVE}
+    raise-limit-action: ${PAYMENTS_MANDATES_RAISE_LIMIT_ACTION:MANDATE_LIMIT_RAISE}
+    cancel-action: ${PAYMENTS_MANDATES_CANCEL_ACTION:MANDATE_CANCEL}
+    recent-debits: ${PAYMENTS_MANDATES_RECENT_DEBITS:3}
+    group-id: ${PAYMENTS_MANDATES_GROUP_ID:payments-mandates}
   # Expiry sweep of daily-limit reservations (#160): gives the limit back for reservations that expired and never reached the hub.
   limits:
     expiry-sweep:

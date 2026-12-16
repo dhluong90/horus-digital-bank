@@ -57,8 +57,34 @@ public interface HubSimulatorControl {
      */
     String creditAccount(String tenantId, Credit credit);
 
+    /**
+     * A biller asks a customer of the test bank for a direct debit (eDDA, #313): the mandate is PENDING_APPROVAL and one
+     * {@code payment-hub.mandate.requested.v1} event follows. The request lapses to EXPIRED at the lesser of {@code ttl} (the
+     * organisation's own expiry; the tenant's default when null) and the bank's maximum for the tenant.
+     *
+     * @return the mandate id
+     */
+    String raiseMandateRequest(String tenantId, MandateRequest request);
+
+    /** The biller ends an active mandate. @throws com.horus.bap.commons.web.ProblemException 404 when unknown, 409 when not ACTIVE */
+    void cancelMandateAsBiller(String tenantId, String mandateId);
+
+    /** A biller collects an amount under a mandate; the hub decides, advises once per debit id and answers the same again. */
+    DebitResult raiseDebit(String tenantId, String mandateId, com.horus.bap.commons.money.Money amount, String debitId);
+
     /** Forgets every order, script and window of the tenant, restores the default mode and the seeded proxy directory. */
     void reset(String tenantId);
+
+    /**
+     * @param ttl the organisation's own expiry of the request, or null for the tenant's default
+     */
+    record MandateRequest(String customerId, String accountId, String billerId, String billerName, String billerReference,
+                          com.horus.bap.commons.money.Money requestedLimit, Duration ttl) {
+    }
+
+    /** @param outcome ACCEPTED or REFUSED; the reason codes are set only for a refusal */
+    record DebitResult(String debitId, String outcome, String reasonCode, String isoReasonCode) {
+    }
 
     /**
      * @param hubMessageId  the hub's message id; generated when null. The same id again is a duplicate the ACL ignores

@@ -1,7 +1,9 @@
 package com.horus.bap.paymenthubacl.application.port.out;
 
 import com.horus.bap.paymenthubacl.domain.model.HubCapabilities;
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
+import com.horus.bap.paymenthubacl.domain.model.Mandate;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
@@ -42,6 +44,29 @@ public interface PaymentHubBackend {
 
     /** Unlinks a registration; only the customer who made it may. */
     RemovalOutcome removeProxy(String tenantId, String registrationId, String customerId);
+
+    /** The customer's mandates, newest request first, at most 50; {@code status} narrows them, null means every status. */
+    List<Mandate> mandates(String tenantId, String customerId, Mandate.Status status);
+
+    /** One mandate; empty when it is unknown, of another tenant or of another customer (a read never says which). */
+    Optional<Mandate> mandate(String tenantId, String customerId, String mandateId);
+
+    /** The customer approves a request with a per-debit limit. */
+    MandateOutcome approveMandate(String tenantId, String customerId, String mandateId, Money perDebitLimit);
+
+    /** The customer changes the limit of an active mandate. */
+    MandateOutcome setMandateLimit(String tenantId, String customerId, String mandateId, Money perDebitLimit, boolean stepUpProved);
+
+    /** Max mandates one account-state call may change; above it nothing changes. */
+    int MAX_ACCOUNT_STATE_MANDATES = 50;
+
+    AccountStateOutcome applyAccountState(String tenantId, String accountId, String accountState, Long stateVersion);
+
+    /** The customer declines a pending request. */
+    MandateOutcome rejectMandate(String tenantId, String customerId, String mandateId);
+
+    /** The customer cancels an active mandate. */
+    MandateOutcome cancelMandate(String tenantId, String customerId, String mandateId);
 
     /** The answer to a submission. */
     sealed interface SubmitOutcome {
@@ -134,6 +159,46 @@ public interface PaymentHubBackend {
 
     /** The registration belongs to another customer. */
     record NotOwned() implements RemovalOutcome {
+    }
+
+    /** What a mandate call did. A repeat of an action already done is {@link MandateDone} with no change. */
+    sealed interface MandateOutcome {
+    }
+
+    record MandateDone(Mandate mandate) implements MandateOutcome {
+    }
+
+    record MandateUnknown() implements MandateOutcome {
+    }
+
+    /** The limit is higher than the one in force and the call carries no step-up reference (hub contract 1.2). */
+    record MandateStepUpRequired() implements MandateOutcome {
+    }
+
+    sealed interface AccountStateOutcome {
+    }
+
+    record AccountStateApplied(List<String> mandateIds) implements AccountStateOutcome {
+    }
+
+    /** A later state of this account was already applied. */
+    record AccountStateStale() implements AccountStateOutcome {
+    }
+
+    /** More mandates would change than one call may change; nothing changed. */
+    record AccountStateTooMany() implements AccountStateOutcome {
+    }
+
+    /** The action does not fit the mandate's state, for example cancelling a request nobody approved. */
+    record MandateStateConflict(Mandate.Status status) implements MandateOutcome {
+    }
+
+    /** The request was not answered by the organisation's own expiry. */
+    record MandateRequestLapsed() implements MandateOutcome {
+    }
+
+    /** The limit is above what the organisation asked, not positive, or in another currency (D-112). */
+    record MandateLimitInvalid() implements MandateOutcome {
     }
 
     /** State is OPEN, STAND_IN, QUEUING or CLOSED. */

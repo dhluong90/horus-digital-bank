@@ -2,6 +2,7 @@ package com.horus.bap.paymenthubacl.application.port.in;
 
 import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
+import com.horus.bap.paymenthubacl.domain.model.MandateNotice;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 
 /**
@@ -18,4 +19,10 @@ public interface HubInbound {
 
     /** An inbound credit advice: one {@code payment-hub.credit.received.v1} event, once per hub message id. @return false for a duplicate */
     boolean receive(String tenantId, CreditAdvice advice);
+
+    /**
+     * A mandate request, a mandate change or a debit advice: one {@code payment-hub.mandate.*} or {@code payment-hub.debit.advised}
+     * event keyed {@code tenantId:mandateId}, once per hub message id. @return false for a duplicate
+     */
+    boolean receive(String tenantId, MandateNotice notice);
 }
