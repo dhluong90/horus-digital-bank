@@ -1,0 +1,256 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// Bills, pay later, repeats and direct debits (#316) against the stand-in edge. The demo step-up code is 246810.
+// SHOTS=1 also writes each screen at 1440x900 and 1440x1200 into SHOTS_DIR.
+const out = resolve(process.env['SHOTS_DIR'] ?? '../../design/pwa-build/payments-316');
+const code = process.env['E2E_STEP_UP_CODE'] ?? '246810';
+
+async function snap(page: Page, name: string) {
+  if (!process.env['SHOTS']) return;
+  mkdirSync(out, { recursive: true });
+  const keep = page.viewportSize();
+  for (const [w, h] of [[1440, 900], [1440, 1200]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: resolve(out, `${w}x${h}-${name}.png`) });
+  }
+  if (keep) await page.setViewportSize(keep);
+}
+
+async function signIn(page: Page, giro = false) {
+  if (!process.env['E2E_BASE_URL']) await page.request.post('http://127.0.0.1:8099/__reset');
+  if (giro) await page.addInitScript(() => localStorage.setItem('horus.feature.giro', 'on'));
+  await page.goto('/?hour=8');
+  await page.getByLabel('Username').fill('satish');
+  await page.getByLabel('Password').fill('Satish-demo-1');
+  await page.getByRole('button', { name: 'Log in' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
+}
+
+const type = async (page: Page, digits: string) => {
+  for (const d of digits) await page.getByRole('button', { name: d === '.' ? 'Decimal point' : d, exact: true }).click();
+};
+/** Clears the typed amount with the keyboard (the on-screen Back key shares its name with the bar's back button), then types the new one. */
+const retype = async (page: Page, digits: string) => {
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Backspace');
+  await page.keyboard.type(digits);
+};
+const confirm = async (page: Page) => {
+  await page.getByLabel('Code').fill(code);
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+};
+const openPay = async (page: Page, name: RegExp) => {
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name }).click();
+};
+async function startBill(page: Page, biller: RegExp, ref: string, label = 'Account number') {
+  await openPay(page, /^Pay a bill/);
+  await page.getByRole('button', { name: biller }).click();
+  await page.getByLabel(label).fill(ref);
+  await page.getByRole('button', { name: 'Continue' }).click();
+}
+/** Opens When, chooses a later day (the first one the calendar offers next month) and returns to the amount. */
+async function pickLaterDay(page: Page) {
+  await page.getByRole('button', { name: /^Today/ }).click();
+  await page.getByRole('radio', { name: /On a date/ }).click();
+  await page.getByRole('button', { name: 'Later month' }).click();
+  await page.locator('.cal button.d').nth(2).click();
+}
+
+test('pay a bill today, with the reference masked after it is typed', async ({ page }) => {
+  await signIn(page);
+  await openPay(page, /^Pay a bill/);
+  await expect(page.getByText('Your Harbour Bank')).toBeVisible();
+  await snap(page, 'b-01-billers');
+  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await page.getByLabel('Account number').fill('4821 0093 17');
+  await expect(page.getByText('Looks right')).toBeVisible();
+  await snap(page, 'b-02-reference');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await type(page, '85');
+  await expect(page.getByText('••• 9317')).toBeVisible();
+  await expect(page.getByText('4821')).toHaveCount(0);
+  await snap(page, 'b-03-amount');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await expect(page.getByText('••• 9317')).toBeVisible();
+  await snap(page, 'b-04-review');
+  await page.getByRole('button', { name: 'Pay S$85.00' }).click();
+  await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('4821')).toHaveCount(0);
+  await snap(page, 'b-05-paid');
+});
+
+test('a reference the biller does not know is refused in plain words', async ({ page }) => {
+  await signIn(page);
+  await startBill(page, /Sunrise Utilities/, '4821009300');
+  await expect(page.getByText('We could not find this account. Check your bill.')).toBeVisible();
+  await snap(page, 'b-06-not-found');
+  await expect(page.getByText('BILLER_REFERENCE_INVALID')).toHaveCount(0);
+});
+
+test('pay your own card from the statement balance, with step-up', async ({ page }) => {
+  await signIn(page);
+  await startBill(page, /Harbour Platinum Card/, '4111111111111111', 'Card number');
+  await expect(page.getByRole('radio', { name: /Statement balance/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByText('S$1,240.00')).toBeVisible();
+  await expect(page.getByText('S$50.00')).toBeVisible();
+  await snap(page, 'b-07-card');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('status', { name: 'Amount 1240' })).toContainText('1,240');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Pay S$1,240.00' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible({ timeout: 15_000 });
+  await confirm(page);
+  await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
+test('schedule a bill for a later day, see it upcoming, then cancel it', async ({ page }) => {
+  await signIn(page);
+  await startBill(page, /Sunrise Utilities/, '4821009317');
+  await type(page, '85');
+  await pickLaterDay(page);
+  await snap(page, 's-01-when');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await snap(page, 's-02-review');
+  await page.getByRole('button', { name: 'Schedule S$85.00' }).click();
+  await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
+  await snap(page, 's-03-scheduled');
+  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  await expect(page.getByRole('heading', { name: 'Upcoming payments' })).toBeVisible();
+  await snap(page, 's-04-upcoming');
+  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await page.getByRole('button', { name: 'Cancel this payment' }).click();
+  await snap(page, 's-05-cancel');
+  await page.getByRole('button', { name: 'Cancel payment' }).click();
+  await expect(page.getByRole('heading', { name: 'This payment is cancelled' })).toBeVisible();
+  await expect(page.getByText('Nothing was sent.')).toBeVisible();
+  await snap(page, 's-06-cancelled');
+  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  await expect(page.getByRole('button', { name: /Sunrise Utilities/ })).toHaveCount(0);
+});
+
+test('repeat a payment every month, then skip one and stop the plan', async ({ page }) => {
+  await signIn(page);
+  await startBill(page, /Island Telco/, 'AB12345678');
+  await type(page, '30');
+  await pickLaterDay(page);
+  await page.getByRole('button', { name: /^Repeat/ }).click();
+  await page.getByRole('radio', { name: 'Every month' }).click();
+  await snap(page, 's-07-repeat');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await expect(page.getByText(/Every month, after 6 payments/)).toBeVisible();
+  await page.getByRole('button', { name: 'Schedule S$30.00' }).click();
+  await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  // The plan the server holds for the seeded customer: S$500 every month, after 6 payments.
+  await page.getByRole('button', { name: /••••6789/ }).click();
+  await expect(page.getByText('Every month, after 6 payments').first()).toBeVisible();
+  await snap(page, 's-08-plan');
+  await page.getByRole('button', { name: /^Skip / }).click();
+  await snap(page, 's-09-skip');
+  await page.getByRole('button', { name: 'Skip this payment' }).click();
+  await expect(page.getByRole('status')).toContainText('Skipped. Next payment');
+  await expect(page.getByRole('status')).toContainText('18 Jan');
+  await page.getByRole('button', { name: 'Stop all payments' }).click();
+  await snap(page, 's-10-stop');
+  await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+  await expect(page.getByRole('heading', { name: 'Your payments have stopped' })).toBeVisible();
+  await snap(page, 's-11-stopped');
+});
+
+test('a scheduled payment refused on the day says nothing was sent', async ({ page }) => {
+  await signIn(page);
+  await startBill(page, /Sunrise Utilities/, '4821009317');
+  await type(page, '85');
+  await pickLaterDay(page);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Schedule S$85.00' }).click();
+  await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  await page.request.post('http://127.0.0.1:8099/__refuse-scheduled?reason=limit');
+  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await expect(page.getByRole('heading', { name: 'We could not send your payment today' })).toBeVisible();
+  await expect(page.getByText('Nothing was sent. Your limit is S$200.00 a day.')).toBeVisible();
+  await expect(page.getByText(/scam|fraud|risk/i)).toHaveCount(0);
+  await snap(page, 's-12-not-sent');
+});
+
+test('an empty Upcoming says so and offers to pay a bill', async ({ page }) => {
+  await signIn(page);
+  await openPay(page, /^Upcoming payments/);
+  // The seeded plan is there after a reset; stopping it leaves the list empty.
+  await page.getByRole('button', { name: /••••6789/ }).click();
+  await page.getByRole('button', { name: 'Stop all payments' }).click();
+  await page.getByRole('button', { name: 'Stop all payments' }).last().click();
+  await page.getByRole('button', { name: 'See upcoming payments' }).click();
+  await expect(page.getByRole('heading', { name: 'Nothing scheduled' })).toBeVisible();
+  await snap(page, 's-13-empty');
+});
+
+test('direct debits are not offered while the feature is off', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Upcoming payments/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Direct debits/ })).toHaveCount(0);
+});
+
+test('a direct debit limit above what the organisation asked for is refused', async ({ page }) => {
+  await signIn(page, true);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await expect(page.getByText('1 waiting for you')).toBeVisible();
+  await page.getByRole('button', { name: /^Direct debits/ }).click();
+  await expect(page.getByRole('heading', { name: 'Who can collect from you' })).toBeVisible();
+  await snap(page, 'g-01-list');
+  await page.getByRole('button', { name: /Greatline Insurance/ }).click();
+  await expect(page.getByText('Until you cancel it')).toBeVisible();
+  await snap(page, 'g-02-request');
+  await page.getByRole('button', { name: 'Change the most each time' }).click();
+  // Never above what the organisation asked for.
+  await retype(page, '350');
+  await expect(page.getByText('Choose S$300.00 or less.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await snap(page, 'g-03-limit-over');
+});
+
+test('approve with step-up, see the debits, lower the limit without step-up, raise with step-up, cancel with step-up', async ({ page }) => {
+  await signIn(page, true);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /^Direct debits/ }).click();
+  await page.getByRole('button', { name: /Greatline Insurance/ }).click();
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
+  await snap(page, 'g-04-stepup');
+  await confirm(page);
+  await expect(page.getByRole('heading', { name: 'Direct debit approved' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Greatline Insurance can collect up to S$300.00 each time.')).toBeVisible();
+  await snap(page, 'g-05-approved');
+  await page.getByRole('button', { name: 'See my direct debits' }).click();
+  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await expect(page.getByText('S$92.15').first()).toBeVisible();
+  await snap(page, 'g-06-detail');
+  // Lowering needs no Face ID or code.
+  await page.getByRole('button', { name: 'Change the most each time' }).click();
+  await retype(page, '250');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toHaveCount(0);
+  await expect(page.getByText('S$250.00').first()).toBeVisible();
+  // Raising it again asks for step-up.
+  await page.getByRole('button', { name: 'Change the most each time' }).click();
+  await retype(page, '300');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('heading', { name: 'Confirm it’s you' })).toBeVisible();
+  await confirm(page);
+  await expect(page.getByText('S$300.00').first()).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Cancel direct debit' }).click();
+  await snap(page, 'g-07-cancel');
+  await page.getByRole('button', { name: 'Cancel with Face ID' }).click();
+  await confirm(page);
+  await expect(page.getByRole('heading', { name: 'This direct debit is cancelled' })).toBeVisible({ timeout: 15_000 });
+  await snap(page, 'g-08-cancelled');
+});

@@ -11,6 +11,9 @@ const jobs = [
   ['customer-bff', resolve(root, '../../experience/customer-bff/api/openapi.yaml')],
   ['payments-bff', resolve(root, '../../experience/payments-bff/api/openapi.yaml')],
 ];
+// Direct debits (#313, #314): until PR #509 is merged, the routes are generated from that branch's contract.
+// GIRO_CONTRACT=/path/to/openapi.yaml npm run gen:api
+if (process.env.GIRO_CONTRACT) jobs.push(['payments-bff-giro', resolve(process.env.GIRO_CONTRACT)]);
 mkdirSync(resolve(root, 'src/api/generated'), { recursive: true });
 for (const [name, real] of jobs) {
   if (!existsSync(real)) throw new Error(`contract not found: ${real}`);

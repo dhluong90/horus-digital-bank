@@ -65,6 +65,26 @@ const HOLD_ACCOUNT = '6666666666';
 const HOLD_CANCELLED_ACCOUNT = '5555555555';
 // Repeat warning (#303): this payee's payments wait for the answer, with the customer's own earlier payment (masked payee, amount, time).
 const DUPLICATE_ACCOUNT = '4444444444';
+// Bills, pay later, repeats (#310 to #312) and direct debits (#313, #314, contract of #509).
+const BILLERS = [
+  { billerCode: 'OWN-CARD', billerName: 'Harbour Platinum Card', kind: 'OWN_CARD', referenceRegex: '^[0-9]{16}$', referenceCheck: 'LUHN' },
+  { billerCode: 'OWN-LOAN', billerName: 'Harbour Home Loan', kind: 'OWN_LOAN', referenceRegex: '^[0-9]{10}$' },
+  { billerCode: 'SUNRISE', billerName: 'Sunrise Utilities', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
+  { billerCode: 'ISLAND', billerName: 'Island Telco', kind: 'UTILITY', referenceRegex: '^[A-Z]{2}[0-9]{8}$' },
+  { billerCode: 'BAYFRONT', billerName: 'Bayfront Town Council', kind: 'UTILITY', referenceRegex: '^[0-9]{10}$' },
+];
+let instructions = [];
+let mandates = [];
+const addMonth = (iso) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 10); };
+/** A payment for a later day waits PENDING with the day it was asked for; a repeat also starts a plan the server lists. */
+function markScheduled(p) {
+  p.status = 'PENDING';
+  if (p.recurrence) {
+    const r = p.recurrence;
+    instructions.unshift({ instructionId: `sti_${ulid()}`, status: 'ACTIVE', paymentType: p.type, fromAccountId: p.fromAccountId, amount: p.amount, payeeLabel: p.billerCode, frequency: r.frequency, interval: r.interval ?? 1, ...(r.count ? { count: r.count } : {}), ...(r.endDate ? { endDate: r.endDate } : {}), nextOccurrence: 1, nextRun: p.scheduledFor });
+  }
+  push(p);
+}
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
@@ -95,6 +115,17 @@ function reset() {
   payments.clear();
   keys.clear();
   sessions.clear();
+  instructions = [
+    { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', runs: ['2026-12-18', '2027-01-18', '2027-02-18', '2027-03-18', '2027-04-18', '2027-05-18'] },
+  ];
+  mandates = [
+    { mandateId: 'mdt_greatline', status: 'PENDING_APPROVAL', accountId: '100-200001-1', billerId: 'GREATLINE', billerName: 'Greatline Insurance', billerReference: 'Policy 8841 2207', requestedLimit: sgd(30000), requestedAt: '2026-12-14T09:00:00Z', requestExpiresAt: '2026-12-21T09:00:00Z', suspended: false, cancelling: false, recentDebits: [] },
+    { mandateId: 'mdt_sunrise', status: 'ACTIVE', accountId: '100-200001-1', billerId: 'SUNRISE', billerName: 'Sunrise Utilities', billerReference: 'Account 4821 0093 17', requestedLimit: sgd(50000), perDebitLimit: sgd(50000), requestedAt: '2026-03-01T09:00:00Z', requestExpiresAt: '2026-03-08T09:00:00Z', decidedAt: '2026-03-03T09:00:00Z', suspended: false, cancelling: false, recentDebits: [
+      { debitId: 'dbt_3', amount: sgd(9215), outcome: 'ACCEPTED', advisedAt: '2026-12-02T01:00:00Z' },
+      { debitId: 'dbt_2', amount: sgd(8840), outcome: 'ACCEPTED', advisedAt: '2026-11-02T01:00:00Z' },
+      { debitId: 'dbt_1', amount: sgd(9005), outcome: 'ACCEPTED', advisedAt: '2026-10-02T01:00:00Z' },
+    ] },
+  ];
 }
 reset();
 
@@ -162,6 +193,12 @@ createServer(async (req, res) => {
     res.writeHead(204, { 'Set-Cookie': 'hb_session=; Max-Age=0; Path=/' });
     return res.end();
   }
+  // Test hook: the day a scheduled payment runs and a check refuses it.
+  if (req.method === 'POST' && path === '/__refuse-scheduled') {
+    const last = [...payments.values()].reverse().find((p) => p.scheduledFor && p.status === 'PENDING');
+    if (last) Object.assign(last, { status: 'REJECTED', reasonCode: new URL(req.url, EDGE).searchParams.get('reason') === 'funds' ? 'INSUFFICIENT_FUNDS' : 'LIMIT_EXCEEDED', reasonMessage: 'Not sent.', limit: { daily: sgd(20000), usedToday: sgd(0), remaining: sgd(20000), resetsAt: nextSgMidnight() } });
+    return json(res, 204, {});
+  }
   if (!path.startsWith('/v1/')) { res.writeHead(404); return res.end(); }
   if (!authed(req)) return problem(res, 401, 'UNAUTHENTICATED', 'Unauthorized');
 
@@ -186,8 +223,8 @@ createServer(async (req, res) => {
     const proxied = b.type === 'PAYNOW_PROXY' || b.type === 'SGQR';
     const lk = proxied ? lookups.get(b.lookupId) : null;
     if (proxied && !lk) { keys.delete(key); return problem(res, 409, 'PROXY_LOOKUP_EXPIRED', 'Lookup expired'); }
-    const fast = b.type === 'SG_FAST_ACCOUNT' || proxied;
-    const p = { paymentId, status: 'PENDING', type: b.type ?? 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString() };
+    const fast = b.type === 'SG_FAST_ACCOUNT' || proxied || b.type === 'BILL';
+    const p = { paymentId, status: 'PENDING', type: b.type ?? 'OWN_TRANSFER', fromAccountId: b.fromAccountId, toAccountId: b.toAccountId, amount: b.amount, createdAt: new Date().toISOString(), ...(b.billerCode ? { billerCode: b.billerCode } : {}), ...(b.requestedExecutionDate ? { scheduledFor: b.requestedExecutionDate, recurrence: b.recurrence } : {}) };
     payments.set(paymentId, p);
     if (fast) {
       // The payee's first payment (or a large one) waits for "Confirm it's you"; the mock stands in for the step-up rule set.
@@ -200,7 +237,8 @@ createServer(async (req, res) => {
       p.payeeId = b.payeeId;
       setTimeout(() => {
         if (needs) { p.status = 'PENDING_AUTH'; p.authentication = { kind: b.amount.amountMinor >= SIGNING_FROM ? 'SIGNING' : 'STEP_UP' }; push(p); return; }
-        finishFast(p);
+        if (p.scheduledFor) markScheduled(p);
+        else finishFast(p);
       }, 400);
       return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` });
     }
@@ -421,7 +459,7 @@ createServer(async (req, res) => {
     if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
     tokens.delete(b.stepUpToken);
     p.status = 'PENDING';
-    setTimeout(() => finishFast(p), 300);
+    setTimeout(() => (p.scheduledFor ? markScheduled(p) : finishFast(p)), 300);
     return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` });
   }
   const dm = path.match(/^\/v1\/payments\/(pmt_\w+)\/duplicate-answer$/);
@@ -434,6 +472,72 @@ createServer(async (req, res) => {
     if (b.confirmed) { p.duplicateAnswered = true; setTimeout(() => finishFast(p), 300); }
     else { Object.assign(p, { status: 'REJECTED', reasonCode: 'DUPLICATE_DECLINED', reasonMessage: 'You chose not to send it again.' }); push(p); }
     return json(res, 202, { paymentId: p.paymentId, status: p.status }, { Location: `/v1/payments/${p.paymentId}` });
+  }
+
+  // ---- Bills (#310) ----
+  if (path === '/v1/payments/billers' && req.method === 'GET') return json(res, 200, { data: BILLERS });
+  const bm = path.match(/^\/v1\/payments\/billers\/([\w-]+):(check-reference|read-figures)$/);
+  if (bm && req.method === 'POST') {
+    const b = await body(req);
+    const biller = BILLERS.find((x) => x.billerCode === bm[1]);
+    if (!biller) return problem(res, 404, 'BILLER_NOT_FOUND', 'Not found');
+    if (typeof b.reference === 'string' && b.reference.endsWith('00')) return problem(res, 422, 'BILLER_REFERENCE_INVALID', 'Invalid');
+    if (bm[2] === 'check-reference') { res.writeHead(204); return res.end(); }
+    if (biller.kind === 'OWN_CARD') return json(res, 200, { statementBalance: sgd(124000), minimumDue: sgd(5000), dueDate: '2026-12-28' });
+    if (biller.kind === 'OWN_LOAN') return json(res, 200, { instalment: sgd(186000), dueDate: '2027-01-01' });
+    res.writeHead(204); return res.end();
+  }
+  // ---- Scheduled and repeating payments (#311, #312) ----
+  const cm = path.match(/^\/v1\/payments\/(pmt_\w+):cancel$/);
+  if (cm && req.method === 'POST') {
+    const p = payments.get(cm[1]);
+    if (!p) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found');
+    if (!p.scheduledFor || p.status !== 'PENDING') return problem(res, 409, 'PAYMENT_NOT_SCHEDULED', 'Not scheduled');
+    Object.assign(p, { status: 'REJECTED', reasonCode: 'SCHEDULE_CANCELLED', reasonMessage: 'Cancelled.' });
+    res.writeHead(204); return res.end();
+  }
+  const pub = ({ runs: _r, ...i }) => i;
+  if (path === '/v1/payments/standing-instructions' && req.method === 'GET') return json(res, 200, { data: instructions.map(pub) });
+  const im = path.match(/^\/v1\/payments\/standing-instructions\/(sti_\w+):(skip|stop)$/);
+  if (im && req.method === 'POST') {
+    const i = instructions.find((x) => x.instructionId === im[1]);
+    if (!i) return problem(res, 404, 'STANDING_INSTRUCTION_NOT_FOUND', 'Not found');
+    if (i.status !== 'ACTIVE') return problem(res, 409, 'STANDING_INSTRUCTION_STATE_CONFLICT', 'Conflict');
+    if (im[2] === 'stop') { i.status = 'STOPPED'; delete i.nextRun; return json(res, 200, pub(i)); }
+    i.nextOccurrence += 1;
+    const next = i.runs ? i.runs[i.nextOccurrence - 1] : addMonth(i.nextRun);
+    if (next) i.nextRun = next; else { i.status = 'COMPLETED'; delete i.nextRun; }
+    return json(res, 200, pub(i));
+  }
+  // ---- Direct debits (#313, #314): the contract of pull request #509 ----
+  if (path === '/v1/payments/direct-debits' && req.method === 'GET') return json(res, 200, { directDebits: mandates });
+  const gm = path.match(/^\/v1\/payments\/direct-debits\/(mdt_\w+)(?::(approve|reject|set-limit|cancel))?$/);
+  if (gm) {
+    const d = mandates.find((x) => x.mandateId === gm[1]);
+    if (!d) return problem(res, 404, 'MANDATE_NOT_FOUND', 'Not found');
+    if (req.method === 'GET') return json(res, 200, d);
+    const b = await body(req);
+    const token = () => { if (!b.stepUpToken || !tokens.has(b.stepUpToken)) return false; tokens.delete(b.stepUpToken); return true; };
+    const wantMinor = b.perDebitLimit?.amountMinor;
+    if (gm[2] === 'approve') {
+      if (d.status !== 'PENDING_APPROVAL') return problem(res, 409, 'MANDATE_STATE_CONFLICT', 'Conflict');
+      if (!token()) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid');
+      if (wantMinor > d.requestedLimit.amountMinor) return problem(res, 422, 'MANDATE_LIMIT_EXCEEDS_REQUEST', 'Too much');
+      Object.assign(d, { status: 'ACTIVE', perDebitLimit: b.perDebitLimit, decidedAt: new Date().toISOString() });
+    } else if (gm[2] === 'reject') {
+      if (d.status !== 'PENDING_APPROVAL') return problem(res, 409, 'MANDATE_STATE_CONFLICT', 'Conflict');
+      Object.assign(d, { status: 'REJECTED', endedBy: 'CUSTOMER', decidedAt: new Date().toISOString() });
+    } else if (gm[2] === 'set-limit') {
+      if (d.status !== 'ACTIVE') return problem(res, 409, 'MANDATE_STATE_CONFLICT', 'Conflict');
+      if (wantMinor > d.requestedLimit.amountMinor) return problem(res, 422, 'MANDATE_LIMIT_EXCEEDS_REQUEST', 'Too much');
+      if (wantMinor > d.perDebitLimit.amountMinor && !token()) return problem(res, 400, 'VALIDATION_FAILED', 'Step-up needed');
+      d.perDebitLimit = b.perDebitLimit;
+    } else if (gm[2] === 'cancel') {
+      if (d.status !== 'ACTIVE') return problem(res, 409, 'MANDATE_STATE_CONFLICT', 'Conflict');
+      if (!token()) return problem(res, 400, 'VALIDATION_FAILED', 'Step-up needed');
+      Object.assign(d, { status: 'CANCELLED', endedBy: 'CUSTOMER' });
+    }
+    return json(res, 200, d);
   }
   problem(res, 404, 'NOT_FOUND', 'Not found');
 }).listen(PORT, '127.0.0.1', () => console.log(`mock edge on :${PORT}`));

@@ -14,7 +14,7 @@ describe('PayHub reads the ways to pay from the bank', () => {
       { type: 'NEW_RAIL', available: true },
       { type: 'OWN_TRANSFER', available: true },
     ]);
-    expect(rows).toEqual(['qr', 'transfer', 'payees', 'receive', 'bills']);
+    expect(rows).toEqual(['qr', 'transfer', 'payees', 'receive', 'bills', 'upcoming']);
   });
 
   it('shows an unavailable method as plain text that cannot be tapped', async () => {
@@ -29,7 +29,12 @@ describe('PayHub reads the ways to pay from the bank', () => {
   });
 
   it('offers every method when the list could not be read, so the payment decides', () => {
-    expect(ids(null)).toEqual(['transfer', 'account', 'paynow', 'qr', 'payees', 'receive', 'bills']);
+    expect(ids(null)).toEqual(['transfer', 'account', 'paynow', 'qr', 'payees', 'receive', 'bills', 'upcoming']);
+  });
+
+  it('offers direct debits only when the feature is on', () => {
+    expect(hubRows(null).map((r) => r.id)).not.toContain('giro');
+    expect(hubRows(null, { giro: true }).map((r) => r.id).at(-1)).toBe('giro');
   });
 
   it('shows no method while the list is loading', () => {

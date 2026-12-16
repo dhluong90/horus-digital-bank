@@ -1,6 +1,7 @@
 import createClient, { type Middleware } from 'openapi-fetch';
 import type { paths as CustomerPaths } from './generated/customer-bff';
 import type { paths as PaymentsPaths } from './generated/payments-bff';
+import type { paths as GiroPaths } from './generated/payments-bff-giro';
 
 /** RFC 9457 problem as returned by every BFF error. */
 export interface Problem {
@@ -73,7 +74,12 @@ export const retryAfter: Middleware = {
 
 export const customerApi = createClient<CustomerPaths>(common);
 export const paymentsApi = createClient<PaymentsPaths>(common);
+/** Direct-debit routes, typed from the #509 contract until it is merged into the payments contract. */
+export const giroApi = createClient<GiroPaths>(common);
 customerApi.use(traceparent);
+giroApi.use(traceparent);
+giroApi.use(unauthorized);
+giroApi.use(retryAfter);
 paymentsApi.use(traceparent);
 customerApi.use(unauthorized);
 paymentsApi.use(unauthorized);
