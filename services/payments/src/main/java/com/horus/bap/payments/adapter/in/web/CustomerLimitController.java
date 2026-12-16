@@ -31,8 +31,8 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api/v1/customer-limits")
 class CustomerLimitController {
 
-    private static final String WRITE = "hasAuthority('SCOPE_svc:payments.write')";
-    private static final String READ = "hasAuthority('SCOPE_svc:payments.read')";
+    private static final String WRITE = "hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
+    private static final String READ = "hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')";
     private static final int MAX_TOKEN = 100;
     private static final int MAX_TYPE = 40;
 

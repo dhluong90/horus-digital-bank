@@ -297,7 +297,33 @@ public class OrderV2Service implements OrderV2UseCase {
                 throw stepUpInvalid();
             }
         };
-        View signed = tx.inTransaction(() -> {
+        View signed;
+        try {
+            signed = signLocked(tenantId, paymentId, used, correlationId);
+        } catch (RuntimeException e) {
+            auditSpentUnsigned(order, used, e);
+            throw e;
+        }
+        rememberFirstPayment(order);
+        return signed;
+    }
+
+    /** The step-up is spent at iam; leave a trace, outside the failed transaction, that the order was not signed (#381 N1). */
+    private void auditSpentUnsigned(PaymentOrderV2 order, CustomerStepUp.Consumed used, RuntimeException cause) {
+        LOG.warn("order {} not signed: step-up {} was spent at iam ({})", order.paymentId(), used.authorisationRef(), cause.getMessage());
+        try {
+            tx.inTransaction(() -> {
+                store.auditStepUpSpentUnsigned(order.tenantId(), "aud_" + com.horus.bap.commons.web.Ulid.next(), order.paymentId(),
+                        order.partyId(), used.authorisationRef(), cause.getClass().getSimpleName(), clock.instant());
+                return null;
+            });
+        } catch (RuntimeException auditFailure) {
+            LOG.error("order {}: could not audit the spent step-up {}", order.paymentId(), used.authorisationRef(), auditFailure);
+        }
+    }
+
+    private View signLocked(String tenantId, String paymentId, CustomerStepUp.Consumed used, String correlationId) {
+        return tx.inTransaction(() -> {
             PaymentOrderV2 current = loadForUpdate(tenantId, paymentId);
             if (current.status() != OrderStateV2.PENDING_AUTH) {
                 throw conflict("Order " + paymentId + " is " + current.status() + ", not PENDING_AUTH.");
@@ -310,8 +336,6 @@ public class OrderV2Service implements OrderV2UseCase {
             return view(commit(apply(current, o -> o.signed(used.authorisationRef(), used.authMethod(), used.verifiedAt(), now)),
                     correlationId));
         });
-        rememberFirstPayment(order);
-        return signed;
     }
 
     /**

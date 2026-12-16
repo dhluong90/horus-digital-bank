@@ -42,6 +42,13 @@ public interface OrderV2Store {
      * Records that a customer step-up ({@code authorisationRef} from iam) signed this order. False when the reference was
      * already used, for this or any other order of the tenant: a reference is accepted once (#381).
      */
+    /**
+     * Writes the audit row for a step-up that iam spent but that did not sign the order (subject: the payment id, reason: the
+     * authorisation reference and why). Runs in its own transaction, so it survives the failed sign.
+     */
+    void auditStepUpSpentUnsigned(String tenantId, String auditId, String paymentId, String partyId, String authorisationRef,
+                                  String cause, Instant at);
+
     boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt);
 
     /** Records a hub event id; false when it was seen before (the inbox). */

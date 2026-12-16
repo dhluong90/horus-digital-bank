@@ -3,6 +3,7 @@ package com.horus.bap.iam.application.service;
 import com.horus.bap.iam.application.port.in.StepUpUseCase;
 import com.horus.bap.iam.application.port.out.StepUpHasher;
 import com.horus.bap.iam.application.port.out.StepUpJournal;
+import com.horus.bap.iam.application.port.out.StepUpMetrics;
 import com.horus.bap.iam.application.port.out.StepUpProofVerifier;
 import com.horus.bap.iam.application.port.out.StepUpProofVerifier.Context;
 import com.horus.bap.iam.application.port.out.StepUpProofVerifier.Prepared;
@@ -44,18 +45,20 @@ public class StepUpService implements StepUpUseCase {
     private final StepUpHasher hasher;
     private final Transactions tx;
     private final StepUpPolicy policy;
+    private final StepUpMetrics metrics;
     private final Clock clock;
     private final Supplier<String> ids;
     private final SecureRandom random = new SecureRandom();
 
     public StepUpService(StepUpStore store, StepUpJournal journal, StepUpProofVerifier verifier, StepUpHasher hasher,
-                         Transactions tx, StepUpPolicy policy, Clock clock, Supplier<String> ids) {
+                         Transactions tx, StepUpPolicy policy, StepUpMetrics metrics, Clock clock, Supplier<String> ids) {
         this.store = store;
         this.journal = journal;
         this.verifier = verifier;
         this.hasher = hasher;
         this.tx = tx;
         this.policy = policy;
+        this.metrics = metrics;
         this.clock = clock;
         this.ids = ids;
     }
@@ -64,9 +67,15 @@ public class StepUpService implements StepUpUseCase {
     public void admit(Actor actor) {
         tx.inTransaction(() -> {
             store.lockParty(actor.tenantId(), actor.partyId());
-            if (lockedOut(actor, clock.instant())) {
-                journal.record(new StepUpAudit(actor.tenantId(), ids.get(), null, actor.partyId(), "STEP_UP_START", null,
-                        Outcome.CUSTOMER_LOCKED, "LOCKED_CHALLENGES_IN_WINDOW", actor.client(), actor.correlationId(), clock.instant()));
+            Instant now = clock.instant();
+            if (lockedOut(actor, now)) {
+                // One audit row and event per rate window; a caller who loops on starts only moves the counter (N1).
+                if (journal.countSince(actor.tenantId(), actor.partyId(), Outcome.CUSTOMER_LOCKED, now.minus(policy.rateWindow())) == 0) {
+                    journal.record(new StepUpAudit(actor.tenantId(), ids.get(), null, actor.partyId(), "STEP_UP_START", null,
+                            Outcome.CUSTOMER_LOCKED, "LOCKED_CHALLENGES_IN_WINDOW", actor.client(), actor.correlationId(), now));
+                } else {
+                    metrics.refusedStartNotAudited();
+                }
                 return Result.refuse(423, "STEP_UP_CUSTOMER_LOCKED",
                         "Step-up is locked after too many wrong attempts. Contact the bank, or try again later.");
             }
@@ -83,6 +92,7 @@ public class StepUpService implements StepUpUseCase {
         if (!policy.methods().contains(chosen)) {
             throw new StepUpRefused(422, "STEP_UP_METHOD_UNSUPPORTED", "Step-up method " + chosen + " is not offered.");
         }
+        StepUpDisplay shown = shownFor(binding, display);
         Instant now = clock.instant();
         store.lockParty(actor.tenantId(), actor.partyId());
         if (lockedOut(actor, now)) {
@@ -94,7 +104,7 @@ public class StepUpService implements StepUpUseCase {
         }
         String challengeId = CHALLENGE_PREFIX + ids.get();
         Context context = new Context(actor.tenantId(), actor.partyId(), challengeId, binding.action(), chosen,
-                display == null ? StepUpDisplay.NONE : display);
+                shown);
         Prepared prepared = verifier.prepare(context);
         StepUpChallenge c = StepUpChallenge.issue(actor.tenantId(), challengeId, actor.partyId(), binding.action(), chosen,
                 hasher.hash(binding.canonical(challengeId)), prepared.storedState(), policy.maxAttempts(), now, now.plus(policy.challengeTtl()));
@@ -102,6 +112,33 @@ public class StepUpService implements StepUpUseCase {
         audit(actor, c, Outcome.ISSUED, null, now);
         tx.afterCommit(() -> verifier.deliver(context, prepared.deliveryPayload()));
         return new Challenge(challengeId, c.action(), chosen, c.status().name(), c.expiresAt(), c.attemptsRemaining(), prepared.methodData());
+    }
+
+    /**
+     * For an action in {@code amountBoundActions} the amount and currency shown to the customer are the ones in the signed
+     * facts: taken from them when the caller sent none, refused with 422 when they differ (S3).
+     */
+    private StepUpDisplay shownFor(StepUpBinding binding, StepUpDisplay display) {
+        StepUpDisplay given = display == null ? StepUpDisplay.NONE : display;
+        if (!policy.amountBoundActions().contains(binding.action())) {
+            return given;
+        }
+        String currency = binding.facts().get(policy.currencyFact());
+        String amount = binding.facts().get(policy.amountFact());
+        Long minor = null;
+        try {
+            minor = amount == null ? null : Long.valueOf(amount);
+        } catch (NumberFormatException e) {
+            // handled below as a missing amount
+        }
+        if (currency == null || minor == null || minor <= 0) {
+            throw new StepUpRefused(422, "STEP_UP_DISPLAY_MISMATCH",
+                    "Step-up for " + binding.action() + " needs " + policy.currencyFact() + " and " + policy.amountFact() + " in the binding.");
+        }
+        if (given.amountMinor() != null && (!currency.equals(given.currency()) || !minor.equals(given.amountMinor()))) {
+            throw new StepUpRefused(422, "STEP_UP_DISPLAY_MISMATCH", "The amount shown does not match the amount being approved.");
+        }
+        return new StepUpDisplay(currency, minor, given.payee());
     }
 
     private boolean lockedOut(Actor actor, Instant now) {
@@ -124,6 +161,8 @@ public class StepUpService implements StepUpUseCase {
 
     private Result<Verified> apply(Actor actor, String challengeId, boolean passed) {
         Instant now = clock.instant();
+        // Same order as a start (party lock, then row lock), so a lockout that expires sibling challenges cannot deadlock.
+        store.lockParty(actor.tenantId(), actor.partyId());
         StepUpChallenge c = store.lock(actor.tenantId(), challengeId).orElseThrow();
         StepUpRefused refusal = stateRefusal(c);
         if (refusal != null) {
@@ -139,6 +178,10 @@ public class StepUpService implements StepUpUseCase {
             store.update(failed);
             if (failed.status() == StepUpStatus.LOCKED) {
                 audit(actor, c, Outcome.LOCKED, "ATTEMPTS_EXHAUSTED", now);
+                if (lockedOut(actor, now)) {
+                    // The customer is now locked out: no other open challenge may still be answered (S2).
+                    store.expirePending(actor.tenantId(), actor.partyId());
+                }
                 return Result.refuse(422, "STEP_UP_LOCKED", "Too many wrong attempts. Start a new step-up.");
             }
             audit(actor, c, Outcome.VERIFY_FAILED, "PROOF_INVALID", now);

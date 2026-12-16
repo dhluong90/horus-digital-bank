@@ -19,7 +19,8 @@ class ServiceOnlyScopeTest {
 
     static final Path REALM = Path.of("../../deploy/keycloak/horus-bank-realm.json");
     static final List<String> SERVICE_SCOPES = List.of("svc:payments.read", "svc:payments.write", "svc:payments.proxy-record",
-            "svc:payments.balances.read", "svc:payments.duplicate-check");
+            "svc:payments.balances.read", "svc:payments.duplicate-check", "svc:payments.customer.read",
+            "svc:payments.customer.write");
 
     @Test
     void onlyServiceClientsHoldThePaymentsServiceScopes() throws Exception {
@@ -109,5 +110,56 @@ class ServiceOnlyScopeTest {
             }
         }));
         assertThat(holders).doesNotContain("satish", "rohan");
+    }
+
+    /**
+     * #381 S1 / #398: the token payments-svc sends to core-acl and payment-hub-acl carries no scope that reaches iam or names a
+     * customer. Those scopes are optional, asked for only by the iam and customer token providers.
+     */
+    @Test
+    void thePaymentsServiceDefaultTokenCarriesNoOnBehalfOrStepUpScope() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        JsonNode client = null;
+        for (JsonNode c : realm.path("clients")) {
+            if (c.path("clientId").asString().equals("payments-svc")) {
+                client = c;
+            }
+        }
+        assertThat(client).isNotNull();
+        List<String> defaults = new ArrayList<>();
+        client.path("defaultClientScopes").forEach(s -> defaults.add(s.asString()));
+        List<String> optional = new ArrayList<>();
+        client.path("optionalClientScopes").forEach(s -> optional.add(s.asString()));
+        assertThat(defaults).doesNotContain("svc:on-behalf", "svc:iam.step-up.consume", "svc:customer.read",
+                "svc:customer.payee.first-payment");
+        assertThat(defaults).contains("svc:core-acl.read", "svc:core-acl.write", "svc:payment-hub-acl.read", "svc:payment-hub-acl.write");
+        assertThat(optional).containsExactlyInAnyOrder("svc:on-behalf", "svc:iam.step-up.consume", "svc:customer.read",
+                "svc:customer.payee.first-payment");
+    }
+
+    /**
+     * #400: the payments BFF holds only the customer-facing scopes of payments. It holds neither {@code svc:payments.read}
+     * (account facts, controls, bank limits) nor {@code svc:payments.write} (orders, controls, call-back holds), and it asks for
+     * the duplicate-answer scope only when it exchanges a customer's token for that call.
+     */
+    @Test
+    void thePaymentsBffHoldsOnlyTheCustomerFacingPaymentsScopes() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        JsonNode client = null;
+        for (JsonNode c : realm.path("clients")) {
+            if (c.path("clientId").asString().equals("payments-bff-svc")) {
+                client = c;
+            }
+        }
+        assertThat(client).isNotNull();
+        List<String> defaults = new ArrayList<>();
+        client.path("defaultClientScopes").forEach(s -> defaults.add(s.asString()));
+        List<String> optional = new ArrayList<>();
+        client.path("optionalClientScopes").forEach(s -> optional.add(s.asString()));
+        assertThat(defaults).contains("svc:payments.customer.read", "svc:payments.customer.write", "svc:on-behalf", "svc:iam.write");
+        assertThat(defaults).doesNotContain("svc:payments.read", "svc:payments.write", "svc:payments.duplicate-check",
+                "svc:payments.balances.read", "svc:payment.duplicate-answer", "svc:iam.step-up.consume");
+        assertThat(optional).contains("svc:payment.duplicate-answer", "svc:payment.start");
+        assertThat(optional).doesNotContain("svc:payments.read", "svc:payments.write");
     }
 }
