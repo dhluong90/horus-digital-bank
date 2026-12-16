@@ -167,7 +167,7 @@ class CoreAclEntriesTest {
         entries("NO-SUCH", "?customerId=C-1001").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("CORE_ACCOUNT_NOT_FOUND"));
         entries(SATISH, "?customerId=C-1001").andExpect(status().isOk());
         // A customerId that is given but empty names nobody: refused, never read as "no owner check".
-        entries(SATISH, "?customerId=").andExpect(status().isUnprocessableEntity());
+        mvc.perform(get("/core/v1/accounts/" + SATISH + "/entries?customerId=").with(payments(tenant))).andExpect(status().isUnprocessableEntity());
     }
 
     @Test
