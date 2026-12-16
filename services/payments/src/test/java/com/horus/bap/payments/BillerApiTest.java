@@ -2,6 +2,9 @@ package com.horus.bap.payments;
 
 import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +14,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.out.CoreBillers;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.application.port.out.PaymentHub.Acknowledged;
+import com.horus.bap.payments.domain.model.v2.HubStatus;
+import com.horus.bap.payments.domain.model.v2.HubUpdate;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.BillerFigures;
@@ -44,7 +54,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * account without any request field choosing the destination.
  */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "payments.billers.figures.max-reads=3"})
+        "payments.billers.figures.max-reads=3", "payments.billers.processor-cache-ttl=PT0S"})
 @AutoConfigureMockMvc
 class BillerApiTest {
 
@@ -168,5 +178,96 @@ class BillerApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content(bad))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("BILLER_REFERENCE_INVALID"));
         assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    private static String billOrder(String paymentId, String code, String reference) {
+        return """
+                {"paymentId":"%s","paymentType":"SG_BILL","partyId":"C-1001",
+                 "debtorAccount":{"accountId":"acc_01JD00000000000000000000A1","name":"Tan Wei Ming"},
+                 "amount":{"currency":"SGD","amountMinor":2500},
+                 "creditor":{"kind":"BILLER","billerCode":"%s","billReference":"%s"},
+                 "uetr":"7c9e6679-7425-40de-944b-e07fc1f90ae7","endToEndId":"E2E%s"}"""
+                .formatted(paymentId, code, reference, paymentId.substring(4));
+    }
+
+    private void createBill(String paymentId, String code, String reference, String key) throws Exception {
+        mvc.perform(post("/api/v2/payment-orders").with(customer("C-1001")).header("X-Customer-Id", "C-1001").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(billOrder(paymentId, code, reference))).andExpect(status().isCreated());
+    }
+
+    private void toRouted(String paymentId) throws Exception {
+        String base = "/api/v2/payment-orders/" + paymentId;
+        mvc.perform(post(base + ":validate").with(customer("C-1001")).header("Idempotency-Key", "v-" + paymentId)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"creditorDisplayName\":\"HORUS C***\"}")).andExpect(status().isOk());
+        mvc.perform(post(base + ":authorise").with(customer("C-1001")).header("Idempotency-Key", "a-" + paymentId)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"limitReservationId\":\"lim_01JD00000000000000000000X1\"}")).andExpect(status().isOk());
+        when(hub.submit(eq("bank-a"), any())).thenReturn(new Acknowledged(new HubUpdate(HubStatus.ACCP, "HUB-1", null, null, Instant.now(), 1L, null)));
+        mvc.perform(post(base + ":submit-to-hub").with(customer("C-1001")).header("Idempotency-Key", "s-" + paymentId)).andExpect(status().isOk());
+    }
+
+    /** An's review of #510: a card number must not be readable from the table, a backup or the hub instruction. */
+    @Test
+    void aCardNumberIsNeverStoredInClearAndTheHubGetsOnlyTheMaskedCardNumber() throws Exception {
+        String id = "pmt_01JD00000000000000000000B3";
+        createBill(id, "OWN-CARD", CARD, "p1");
+
+        String creditor = jdbc.sql("SELECT creditor::text FROM pay_order WHERE payment_id = ?").param(id).query(String.class).single();
+        String key = jdbc.sql("SELECT creditor_account_id FROM pay_order WHERE payment_id = ?").param(id).query(String.class).single();
+        String everything = jdbc.sql("SELECT t::text FROM pay_order t WHERE payment_id = ?").param(id).query(String.class).single();
+        String idempotency = jdbc.sql("SELECT coalesce(string_agg(t::text, ' '), '') FROM pay_idempotency t").query(String.class).single();
+        assertThat(everything).doesNotContain(CARD);
+        assertThat(idempotency).doesNotContain(CARD);
+        assertThat(creditor).contains("billReferenceEnc", "************4444");
+        assertThat(key).startsWith("BILLER:").doesNotContain(CARD);
+
+        toRouted(id);
+        ArgumentCaptor<PaymentHub.Instruction> sent = ArgumentCaptor.forClass(PaymentHub.Instruction.class);
+        verify(hub).submit(eq("bank-a"), sent.capture());
+        assertThat(sent.getValue().remittance()).isEqualTo("REF ************4444");
+    }
+
+    @Test
+    void aUtilityBillCarriesItsOwnReferenceToTheHubWhichIsNotACardNumber() throws Exception {
+        String id = "pmt_01JD00000000000000000000B4";
+        createBill(id, "SP-SERVICES", "8812345678", "p2");
+        assertThat(jdbc.sql("SELECT creditor::text FROM pay_order WHERE payment_id = ?").param(id).query(String.class).single())
+                .doesNotContain("8812345678");
+        toRouted(id);
+        ArgumentCaptor<PaymentHub.Instruction> sent = ArgumentCaptor.forClass(PaymentHub.Instruction.class);
+        verify(hub).submit(eq("bank-a"), sent.capture());
+        assertThat(sent.getValue().remittance()).isEqualTo("REF 8812345678");
+    }
+
+    @Test
+    void theSealedCopyIsDeletedWhenTheOrderEnds() throws Exception {
+        String id = "pmt_01JD00000000000000000000B5";
+        createBill(id, "OWN-CARD", CARD, "p3");
+        mvc.perform(post("/api/v2/payment-orders/" + id + ":validate").with(customer("C-1001")).header("Idempotency-Key", "v5")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"creditorDisplayName\":\"HORUS C***\"}")).andExpect(status().isOk());
+        mvc.perform(post("/api/v2/payment-orders/" + id + ":reject").with(customer("C-1001")).header("Idempotency-Key", "r5")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"CUSTOMER_REQUEST\",\"reasonMessage\":\"stopped\"}"));
+        String status = jdbc.sql("SELECT status FROM pay_order WHERE payment_id = ?").param(id).query(String.class).single();
+        if ("REJECTED".equals(status)) {
+            String creditor = jdbc.sql("SELECT creditor::text FROM pay_order WHERE payment_id = ?").param(id).query(String.class).single();
+            assertThat(creditor).doesNotContain("billReferenceEnc", CARD).contains("************4444");
+        }
+        assertThat(status).isEqualTo("REJECTED");
+    }
+
+    /** Kiến's review of #510: the processor directory is read before the idempotent transaction opens, never inside it. */
+    @Test
+    void theProcessorIsAskedBeforeTheTransactionOpens() throws Exception {
+        AtomicBoolean inTransaction = new AtomicBoolean(false);
+        Biller ownCard = new Biller("bank-a", "OWN-CARD", "HORUS Card", SettlementMode.ONUS, "100-900001-0", "HORUSSGSG",
+                "^[0-9]{16}$", BillerStatus.ACTIVE, "OWN_CARD", "LUHN");
+        when(core.billers("bank-a")).thenAnswer(inv -> {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                inTransaction.set(true);
+            }
+            return List.of(ownCard);
+        });
+        createBill("pmt_01JD00000000000000000000B6", "OWN-CARD", CARD, "p6");
+        verify(core, org.mockito.Mockito.atLeastOnce()).billers("bank-a");
+        assertThat(inTransaction).isFalse();
     }
 }

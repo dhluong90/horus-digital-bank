@@ -15,6 +15,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc,payments-operator` | token audience and the clients (`azp`) that may call |
+| `PAYMENTS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters; the customer's bill reference (it can be a card number) is sealed with AES-256-GCM under a key derived from it, never stored in clear. Set it from the vault; changing it makes sealed references of orders still in flight unreadable |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
@@ -144,13 +145,14 @@ A payment the process scores for a call-back is held at `POST /api/v1/callback-h
 - `GET /api/v1/billers` lists the bank's registered billers and the processor's, read from core-acl (`CORE_ACL_URL`). A processor outage shows the bank's own list only.
 - `POST /api/v1/billers/{code}:check-reference` checks format and, where the biller says so (`referenceCheck: LUHN`), the check digit. One refusal for both.
 - `POST /api/v1/billers/{code}:read-figures` returns what the processor returned for the caller's own reference; `204` for anyone else's or when it has nothing. Reads per customer are limited.
-- An order with a `BILLER` creditor stores the settlement destination from the directory at creation; the request never names it, and the response hides it and masks the reference.
+- An order with a `BILLER` creditor (kinds: D-087) stores the settlement destination from the directory at creation; the request never names it, and the response hides it and masks the reference. The reference is kept sealed while the order is in flight, with a masked form and a keyed blind index; the sealed copy is deleted when the order ends. The hub gets `REF <reference>` for a utility, and only the masked reference for the bank's own card or loan.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `payments.billers.processor-directory` | `true` | Read the processor's billers from core-acl; `false` for a bank with none |
 | `payments.billers.figures.max-reads` | `10` | Figure reads per customer in the window |
 | `payments.billers.figures.window` | `PT1M` | The window |
+| `payments.billers.processor-cache-ttl` | `PT30S` | How long the processor's biller list is reused. An order resolves its biller before its transaction opens and never calls the core inside it |
 
 ## Paying a PayNow proxy
 

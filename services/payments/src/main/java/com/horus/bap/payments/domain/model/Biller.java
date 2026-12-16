@@ -27,6 +27,8 @@ public record Biller(
 ) {
 
     public static final String UTILITY = "UTILITY";
+    public static final String OWN_CARD = "OWN_CARD";
+    public static final String OWN_LOAN = "OWN_LOAN";
 
     public Biller {
         if (tenantId == null || tenantId.isBlank()) {

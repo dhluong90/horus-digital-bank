@@ -80,8 +80,10 @@ class OrderV2Controller {
                 b.remittance() == null ? null : b.remittance().unstructured(),
                 b.remittance() == null ? null : b.remittance().creditorReference(), b.uetr(), b.endToEndId(),
                 b.requestedExecutionDate(), schedule(b.schedule()), Correlation.current());
+        // The biller is read before the transaction opens: the directory may call the processor, and that call must hold no connection.
+        var resolved = orders.resolve(command);
         return answer(idempotent.execute(caller.tenantId(), "createOrderV2", key, "create|" + json.writeValueAsString(b), 201,
-                OrderV2Dto.class, () -> OrderV2Dto.of(orders.create(command))));
+                OrderV2Dto.class, () -> OrderV2Dto.of(orders.create(resolved))));
     }
 
     @GetMapping

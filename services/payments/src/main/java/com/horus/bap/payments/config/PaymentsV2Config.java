@@ -235,9 +235,10 @@ class PaymentsV2Config {
                                   PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees,
                                   com.horus.bap.payments.application.port.in.ControlGate gate,
                                   com.horus.bap.payments.application.port.out.BillerDirectory billers,
+                                  com.horus.bap.payments.application.port.out.BillReferenceProtector references,
                                   com.horus.bap.payments.application.service.Scheduling scheduling) {
         return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction(), lookups, payees, gate, billers, scheduling);
+                v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
     }
 
     @Bean

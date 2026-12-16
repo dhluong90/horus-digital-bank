@@ -1,6 +1,7 @@
 package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.Recurrence;
@@ -14,14 +15,36 @@ public interface OrderV2UseCase {
 
     record Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                   String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
-                  String uetr, String endToEndId, LocalDate requestedExecutionDate, Schedule schedule, String correlationId) {
+                  String uetr, String endToEndId, LocalDate requestedExecutionDate, Schedule schedule, String correlationId,
+                  Biller biller) {
+
+        public Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
+                      String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
+                      String uetr, String endToEndId, LocalDate requestedExecutionDate, Schedule schedule, String correlationId) {
+            this(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor, remittance,
+                    creditorReference, uetr, endToEndId, requestedExecutionDate, schedule, correlationId, null);
+        }
 
         public Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                       String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
                       String uetr, String endToEndId, LocalDate requestedExecutionDate, String correlationId) {
             this(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor, remittance,
-                    creditorReference, uetr, endToEndId, requestedExecutionDate, null, correlationId);
+                    creditorReference, uetr, endToEndId, requestedExecutionDate, null, correlationId, null);
         }
+
+        /** The same command with the biller the directory returned (#310), found before the transaction. */
+        public Create withBiller(Biller resolved) {
+            return new Create(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor,
+                    remittance, creditorReference, uetr, endToEndId, requestedExecutionDate, schedule, correlationId, resolved);
+        }
+    }
+
+    /**
+     * Resolves what a command needs from another system, so that it is done before {@link #create} runs inside the caller's
+     * transaction (a BILLER creditor's biller, #310). Returns the command unchanged when there is nothing to resolve.
+     */
+    default Create resolve(Create command) {
+        return command;
     }
 
     /**
