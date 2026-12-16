@@ -9,9 +9,9 @@ _Author: Kiến (program architect). Date: 16 Dec 2026. Issue: #347 (contract me
 | Finding | Evidence | Change in 1.3.0 |
 |---|---|---|
 | The simulated core refuses a lien on any account that is not `ACTIVE` or that carries a debit block. A restricted party's account has exactly that, so the compliance lien could never be placed. | `SimulatedCore.placeLien`, the `CORE_ACCOUNT_RESTRICTED` branch | A lien moves no money, so only a `CLOSED` account is refused. Text only; no schema change. |
-| No restriction fits a compliance lien. `STEP_UP` would let the customer free it with their own authenticator, `CORE_OPERATOR` is a bank operator with no maker-checker tie. | `ReleaseRestriction` enum | New value `COMPLIANCE_REVIEW`. `reason: COMPLIANCE` requires it, and it is accepted with no other reason. A `COMPLIANCE` lien takes no `expiresAt`, so a timer cannot free it. |
+| Nothing stops a compliance lien being tied to `STEP_UP`, which the customer satisfies with their own authenticator, or to a timer. | `ReleaseRestriction` enum, `expiresAt` | `reason: COMPLIANCE` requires `releaseRestriction: CORE_OPERATOR` (the bank's own control) and no `expiresAt`; any other pairing is `422 VALIDATION_FAILED`. |
 
-Both changes are additive (one enum value, descriptions). Existing callers send `MONEY_LOCK` with `STEP_UP` and are unaffected. The enum was already documented as closed in 1.x with new values in a minor version, and a client treats an unknown value as "not satisfied".
+Both changes are rules on existing fields; no schema change. Existing callers send `MONEY_LOCK` with `STEP_UP` and are unaffected. **A new enum value `COMPLIANCE_REVIEW` was tried first and dropped**: the contract gate (`oasdiff`, `response-property-enum-value-added`) counts a value added to a response enum as breaking, so it would need a 2.0 contract or an ignore entry. `CORE_OPERATOR` is the existing value that means the bank's operator, not the customer.
 
 ## 2. Main flow: inbound credit of a restricted party
 
@@ -29,7 +29,7 @@ sequenceDiagram
   rect rgba(232, 245, 233, 0.6)
     Note over PAY: TX1 lien intent row, key = credit hubMessageId, outbox audit event
   end
-  PAY->>CA: POST /core/v1/liens, key lck-{hubMessageId}, reason COMPLIANCE, COMPLIANCE_REVIEW, no expiry
+  PAY->>CA: POST /core/v1/liens, key lck-{hubMessageId}, reason COMPLIANCE, CORE_OPERATOR, no expiry
   alt funds still there
     CA->>CORE: place lien
     CORE-->>CA: LIN-000001, availableBalance reduced
@@ -46,7 +46,7 @@ sequenceDiagram
     Note over PAY: TX2 store lienId, audit event
   end
   Note over PAY,CA: Later, after a LIFT approved under maker-checker (ADR-0012)
-  PAY->>CA: POST /core/v1/liens/{lienId}:release, key rel-{lienId}, satisfiedRestriction COMPLIANCE_REVIEW
+  PAY->>CA: POST /core/v1/liens/{lienId}:release, key rel-{lienId}, satisfiedRestriction CORE_OPERATOR
   CA-->>PAY: 200 released
 ```
 
@@ -83,4 +83,4 @@ A compliance lien must not tip off the customer or the sender. `payments` filter
 
 ## 7. Follow-up for Hải (not in this pull request)
 
-`core-acl` simulator and tests: add `COMPLIANCE_REVIEW` to the `ReleaseRestriction` enum and the controller messages, relax the account-status check in `placeLien` to `CLOSED` only, enforce the `COMPLIANCE` pairing, and add the tests of section 5. The contract is merged first so the simulator follows it, as the contract-first rule requires.
+`core-acl` simulator and tests: relax the account-status check in `placeLien` to `CLOSED` only, enforce the `COMPLIANCE` pairing, and add the tests of section 5. The contract is merged first so the simulator follows it, as the contract-first rule requires.
