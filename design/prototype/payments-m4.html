@@ -296,6 +296,11 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .legrow{display:flex;justify-content:space-between;align-items:center;margin:-8px 0 -6px}
 .swapbtn{height:44px;padding:0 14px;border-radius:22px;display:flex;align-items:center;gap:6px;font-weight:700;font-size:14px;color:var(--c-accent);background:var(--c-mint)}
 
+/* activity account selector */
+.acsel{margin:var(--s-2) 0 var(--s-1);min-height:60px}
+.acsel:active{background:var(--c-mint)}
+.acstatic{font-size:14px;font-weight:600;color:var(--c-ink-3);padding:6px 2px 0;line-height:1.4}
+
 /* review */
 .big{font-size:var(--t-big);line-height:1.1;margin-top:var(--s-2);white-space:nowrap}
 .big small{font-size:.58em}
@@ -757,24 +762,31 @@ const GREET = 'morning';
 let S, timers = [];
 const PAID = {who:'Ben L***', c:25000, ref:'HB 0912 0011 7731', time:'8:44 pm', date:'Sat 12 Dec 2026', kind:'PayNow'};
 const CORE = [
-  {id:'e1', day:'Today', time:'9:19 am', desc:'PayNow received', who:'Tan W*** J***', amt:5000, order:'in'},
-  {id:'e2', day:'Today', time:'9:15 am', desc:'PayNow returned', who:'Siti R***', amt:12000, order:'ret'},
-  {id:'e3', day:'Yesterday', time:'8:44 pm', desc:'PayNow', who:'Ben L***', amt:-25000, order:'paid'},
-  {id:'e4', day:'Yesterday', time:'2:10 pm', desc:'PayNow', who:'Siti R***', amt:-12000, order:'ret'},
-  {id:'e5', day:'Yesterday', time:'9:02 am', desc:'Bill payment', who:'Sunrise Utilities', amt:-9215, order:'bill'},
-  {id:'e6', day:'Fri 11 Dec', time:'6:00 am', desc:'Savings interest', who:'Harbour Bank', amt:342, order:null}
+  {id:'e1', day:'Today', time:'9:19 am', desc:'PayNow received', who:'Tan W*** J***', amt:5000, order:'in', acct:'ev'},
+  {id:'e2', day:'Today', time:'9:15 am', desc:'PayNow returned', who:'Siti R***', amt:12000, order:'ret', acct:'ev'},
+  {id:'e3', day:'Yesterday', time:'8:44 pm', desc:'PayNow', who:'Ben L***', amt:-25000, order:'paid', acct:'ev'},
+  {id:'e4', day:'Yesterday', time:'2:10 pm', desc:'PayNow', who:'Siti R***', amt:-12000, order:'ret', acct:'ev'},
+  {id:'e5', day:'Yesterday', time:'9:02 am', desc:'Bill payment', who:'Sunrise Utilities', amt:-9215, order:'bill', acct:'ev'},
+  {id:'e6', day:'Fri 11 Dec', time:'6:00 am', desc:'Savings interest', who:'Harbour Bank', amt:342, order:null, acct:'sv'},
+  {id:'e10', day:'Wed 2 Dec', time:'10:05 am', desc:'Transfer in', who:'Everyday ••• 0011', amt:100000, order:null, acct:'sv'}
 ];
 const CORE_MORE = [
-  {id:'e7', day:'Thu 10 Dec', time:'9:30 am', desc:'Salary', who:'Northwind Pte Ltd', amt:420000, order:null},
-  {id:'e8', day:'Wed 9 Dec', time:'7:15 pm', desc:'Bill payment', who:'Island Telco', amt:-4800, order:'bill'},
-  {id:'e9', day:'Tue 8 Dec', time:'1:40 pm', desc:'PayNow', who:'Ben L***', amt:-3250, order:'paid'}
+  {id:'e7', day:'Thu 10 Dec', time:'9:30 am', desc:'Salary', who:'Northwind Pte Ltd', amt:420000, order:null, acct:'ev'},
+  {id:'e8', day:'Wed 9 Dec', time:'7:15 pm', desc:'Bill payment', who:'Island Telco', amt:-4800, order:'bill', acct:'ev'},
+  {id:'e9', day:'Tue 8 Dec', time:'1:40 pm', desc:'PayNow', who:'Ben L***', amt:-3250, order:'paid', acct:'ev'},
+  {id:'e12', day:'Wed 2 Dec', time:'10:05 am', desc:'Transfer', who:'Savings ••• 0029', amt:-100000, order:null, acct:'ev'},
+  {id:'e11', day:'Wed 11 Nov', time:'6:00 am', desc:'Savings interest', who:'Harbour Bank', amt:331, order:null, acct:'sv'}
 ];
+const ACC = {ev:{name:'Everyday', mask:'0011', main:true}, sv:{name:'Savings', mask:'0029'}};
+const accLabel = k => `${ACC[k].name} ••• ${ACC[k].mask}`;
+const accBal = k => fmt(S[k]);
+const evOnly = list => list.filter(x => x.acct==='ev');
 function fresh(){
   S = {
     next:'checking', ev:600000, sv:1000000,
     payees:[ {id:'ben', nick:'Ben Lim', name:'Ben L***', line:'PayNow · +65 9123 4567'}, {id:'siti', nick:'Siti', name:'Siti R***', line:'PayNow · +65 8234 1190'} ],
     p:null, d:{...PAID}, mode:'arrived', reason:'mistake', cs:null, more:false, inprog:true,
-    hist:[], cur:'login', toast:null, clock:0, seq:7730, unread:true
+    acct:'ev', accts:'two', hist:[], cur:'login', toast:null, clock:0, seq:7730, unread:true
   };
 }
 fresh();
@@ -801,7 +813,7 @@ R.home = () => view(`<header class="topbar"><div class="greet"><small>Good morni
       <button class="qa" data-act="tab" data-arg="payees"><span class="c">${ic('people')}</span>Payees</button>
     </div>
     <div class="sect"><h2 class="sh">Recent activity</h2><button class="link" data-act="tab" data-arg="activity">See all${ic('chev')}</button></div>
-    ${progRow()}${CORE.slice(0,S.inprog?2:3).map(aRow).join('')}
+    ${progRow()}${evOnly(CORE).slice(0,S.inprog?2:3).map(aRow).join('')}
   </main>${tabs('home')}`);
 R['push-resolved'] = () => withPush(R.home(), 'check', 'Island Telco', 'We checked: S$48.00 arrived.');
 R['in-push'] = () => withPush(R.home(), 'arrowdown', 'Tan W*** J*** sent you S$50.00', 'PayNow · into Everyday ••• 0011');
@@ -904,20 +916,28 @@ R['in-detail'] = () => outcome({label:'Money received', icon:'arrowdown', amount
 const clip = (t,n=35) => { t = String(t); return t.length>n ? t.slice(0,n-1)+'…' : t; };
 const acSkel = () => `<div class="skrow"><span class="sk"></span><span><span class="sk" style="width:70%;margin-bottom:10px"></span><span class="sk" style="width:45%;height:11px"></span></span><span class="sk"></span></div>`;
 function dayGroups(list){ let out = '', last = ''; list.forEach(x => { if (x.day!==last){ out += `<div class="dayh">${x.day}</div>`; last = x.day; } out += aRow(x); }); return out; }
-function acList(){ let list = [...CORE, ...(S.more?CORE_MORE:[])];
-  return view(`${appbar('Activity',{back:false})}<main class="content">
-    ${S.inprog ? `<div class="dayh">In progress</div>${progRow(false)}` : ''}
+const acPicker = () => S.accts==='two'
+  ? `<button class="acct acsel" data-act="go" data-arg="ac-account" aria-haspopup="dialog" aria-label="Account: ${accLabel(S.acct)}. Change account"><span><span class="n">${accLabel(S.acct)}</span><span class="s" style="display:block">${ACC[S.acct].main?'Main account':accBal(S.acct)+' balance'}</span></span>${ic('updown')}</button>`
+  : `<div class="acstatic">${accLabel('ev')}</div>`;
+const acHead = () => `${appbar('Activity',{back:false})}`;
+function acList(){ const pool = S.accts==='two' ? S.acct : 'ev';
+  const list = [...CORE, ...(S.more?CORE_MORE:[])].filter(x => x.acct===pool);
+  const hasMore = CORE_MORE.some(x => x.acct===pool);
+  return view(`${acHead()}<main class="content">
+    ${acPicker()}
+    ${S.inprog && pool==='ev' ? `<div class="dayh">In progress</div>${progRow(false)}` : ''}
     ${dayGroups(list)}
-    ${S.more ? `<p class="notice">That is everything from the last 12 months.</p>` : `<button class="btn quiet moreb" data-act="loadMore">Show earlier</button>`}
+    ${S.more||!hasMore ? `<p class="notice">That is everything from the last 12 months.</p>` : `<button class="btn quiet moreb" data-act="loadMore">Show earlier</button>`}
   </main>${tabs('activity')}`); }
-R.activity = acList; R['ac-list'] = acList; R['ac-more'] = acList;
-R['ac-loading'] = () => view(`${appbar('Activity',{back:false})}<main class="content" aria-busy="true">  <div class="dayh">&nbsp;</div>${acSkel().repeat(5)}</main>${tabs('activity')}`);
-R['ac-empty'] = () => view(`${appbar('Activity',{back:false})}<main class="content"><div class="emptyst"><span class="tile">${ic('clock')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">No activity yet</b><p style="margin-top:6px">Payments and money in will show here.</p></div></main>${tabs('activity')}`);
-R['ac-error'] = () => view(`${appbar('Activity',{back:false})}<main class="content"><div class="emptyst"><span class="tile">${ic('wifioff')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">We could not load your activity</b><p style="margin-top:6px">Your money is not affected.</p><button class="btn outline" data-act="tab" data-arg="activity" style="margin-top:20px">Try again</button></div></main>${tabs('activity')}`);
-R['ac-core-only'] = () => { const x = S.core || CORE[5]; return view(`${appbar('Entry')}<main class="content">
+R.activity = acList; R['ac-list'] = acList; R['ac-more'] = acList; R['ac-savings'] = acList; R['ac-single'] = acList;
+R['ac-account'] = () => withSheet(acList(), `<h2>Show activity for</h2><p>One account at a time.</p>${['ev','sv'].map(k => `<button class="opt${S.acct===k?' on':''}" data-act="pickAcct" data-arg="${k}" role="radio" aria-checked="${S.acct===k}"><span class="radio">${S.acct===k?ic('check'):''}</span><span class="tx">${accLabel(k)}<small>${ACC[k].main?'Main account':'Savings account'}</small></span><span class="r">${accBal(k)}</span></button>`).join('')}`, 'Choose an account');
+R['ac-loading'] = () => view(`${acHead()}<main class="content" aria-busy="true">${acPicker()}<div class="dayh">&nbsp;</div>${acSkel().repeat(5)}</main>${tabs('activity')}`);
+R['ac-empty'] = () => view(`${acHead()}<main class="content">${acPicker()}<div class="emptyst"><span class="tile">${ic('clock')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">No activity yet</b><p style="margin-top:6px">Payments and money in will show here.</p></div></main>${tabs('activity')}`);
+R['ac-error'] = () => view(`${acHead()}<main class="content">${acPicker()}<div class="emptyst"><span class="tile">${ic('wifioff')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">We could not load your activity</b><p style="margin-top:6px">Your money is not affected.</p><button class="btn outline" data-act="retry" style="margin-top:20px">Try again</button></div></main>${tabs('activity')}`);
+R['ac-core-only'] = () => { const x = S.core || CORE.find(e => e.id==='e6'); const an = accLabel(x.acct||'ev'); return view(`${appbar('Entry')}<main class="content">
   <div class="statehead"><span class="tile">${ic('bank')}</span><div><h2>${x.desc}</h2><p>${x.day}, ${x.time}</p></div></div>
-  <div class="paycard"><div class="who">${esc(x.who)}<small>Savings ••• 0029</small></div><div class="a hero-ok">+${fmt(x.amt)}</div></div>
-  <div class="panelcard" style="margin-top:16px">${kv([['Into','Savings ••• 0029'],['Date',x.day+', '+x.time],['Type',x.desc]])}</div></main>
+  <div class="paycard"><div class="who">${esc(x.who)}<small>${an}</small></div><div class="a ${x.amt>0?'hero-ok':''}">${x.amt>0?'+':''}${fmt(x.amt)}</div></div>
+  <div class="panelcard" style="margin-top:16px">${kv([[x.amt>0?'Into':'From',an],['Date',x.day+', '+x.time],['Type',x.desc]])}</div></main>
   <footer class="dock">${btn('primary','back','Done')}</footer>`); };
 
 /* ---------- screen index ---------- */
@@ -927,7 +947,7 @@ const JOURNEYS = [
   ['Receipt', [['d-arrived','Payment, arrived'],['rc-receipt','Receipt']]],
   ['Ask for it back', [['r-ask','Ask for it back'],['r-stepup',"Confirm it's you"],['r-sent','Request sent'],['r-case-wait','Request open'],['r-case-accepted','Bank agreed'],['r-case-refused','Not agreed']]],
   ['Returns and received', [['ret-push','Alert: it came back'],['d-returned','Payment, came back'],['in-push','Alert: money received'],['in-detail','Money received']]],
-  ['Activity', [['ac-list','Activity'],['ac-more','Activity, earlier'],['ac-loading','Loading'],['ac-empty','No activity yet'],['ac-error','Could not load'],['ac-core-only','Entry from the bank']]]
+  ['Activity', [['ac-list','Activity'],['ac-more','Activity, earlier'],['ac-loading','Loading'],['ac-empty','No activity yet'],['ac-error','Could not load'],['ac-core-only','Entry from the bank'],['ac-account','Choose an account'],['ac-savings','Activity, Savings'],['ac-single','Activity, one account']]]
 ];
 const PANEL = {
   title:'Status, receipt and activity', lede:'Harbour Bank app, M4. Tap the phone, or jump to a screen.',
@@ -948,7 +968,8 @@ const PRE = {
   'r-case-wait'(){ S.cs='wait'; }, 'r-case-accepted'(){ S.cs='ok'; }, 'r-case-refused'(){ S.cs='no'; },
   'r-sent'(){ S.cs='wait'; },
   'ac-more'(){ S.more = true; },
-  'ac-core-only'(){ S.core = CORE[5]; }
+  'ac-core-only'(){ S.core = CORE.find(e => e.id==='e6'); },
+  'ac-savings'(){ S.acct = 'sv'; }, 'ac-single'(){ S.accts = 'one'; }
 };
 Object.assign(PRE, {'push-resolved'(){ S.d = {who:'Island Telco', c:4800, ref:'HB 0912 0011 7732', time:'9:18 am', date:'Sun 13 Dec 2026', kind:'Bill payment'}; S.inprog = false; }});
 /* ---------- actions ---------- */
@@ -965,6 +986,9 @@ const A = {...BASE,
   openAlert(to){ if (to==='d-arrived-tel'){ S.d = {who:'Island Telco', c:4800, ref:'HB 0912 0011 7732', time:'9:18 am', date:'Sun 13 Dec 2026', kind:'Bill payment'}; S.inprog = false; return go('d-arrived'); }
     if (to==='d-returned'){ S.mode='returned'; S.d = {who:'Siti R***', c:12000, ref:'HB 0912 0011 7728', time:'2:10 pm', date:'Sat 12 Dec 2026', kind:'PayNow'}; }
     if (to==='d-arrived'){ S.d = {...PAID}; } S.unread = false; go(to); },
+  tab(k){ if (k==='activity'){ S.acct = 'ev'; S.more = false; } BASE.tab(k); },
+  pickAcct(k){ S.acct = k; S.more = false; back(); },
+  retry(){ root('activity'); },
   loadMore(){ S.more = true; draw(); setTimeout(() => {}, 0); },
   reason(k){ S.reason = k; draw(); },
   share(){ toast('Receipt saved as a PDF'); draw(); },
