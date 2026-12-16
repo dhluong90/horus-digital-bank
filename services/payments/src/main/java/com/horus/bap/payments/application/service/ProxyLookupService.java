@@ -124,6 +124,13 @@ public class ProxyLookupService implements ProxyLookupUseCase {
     }
 
     @Override
+    public boolean spendRecheck(String tenantId, String paymentId) {
+        // One row per order in the budget store, under the reserved prefix; a fixed window start means the count never resets.
+        return budget.recordAttempt(tenantId, ProxyLookupPolicy.RECHECK_PREFIX + paymentId, Instant.EPOCH)
+            <= policy.maxRechecksPerOrder();
+    }
+
+    @Override
     public Instant defaultExpiry() {
         return clock.instant().plus(policy.validity());
     }

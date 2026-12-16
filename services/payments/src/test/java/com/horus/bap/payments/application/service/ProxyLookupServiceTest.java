@@ -173,6 +173,23 @@ class ProxyLookupServiceTest {
     }
 
     @Test
+    void anOrderMayRecheckItsPayeeUpToTheConfiguredCapAndNeverResetsWithTheWindow() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:20Z"));
+        ProxyLookupService service = new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), POLICY,
+            new StubHub(), clock, () -> "X");
+
+        for (int i = 0; i < 3; i++) {
+            assertThat(service.spendRecheck("bank-a", "PAY-1")).isTrue();
+        }
+        assertThat(service.spendRecheck("bank-a", "PAY-1")).isFalse();
+        clock.advanceSeconds(3600);
+        assertThat(service.spendRecheck("bank-a", "PAY-1")).isFalse();
+        // another order and another tenant have their own count
+        assertThat(service.spendRecheck("bank-a", "PAY-2")).isTrue();
+        assertThat(service.spendRecheck("bank-b", "PAY-1")).isTrue();
+    }
+
+    @Test
     void aLookupMadeNowIsValidForTheConfiguredFifteenMinutes() {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:00Z"));
         assertThat(service(clock, new InMemoryProxyLookupStore()).defaultExpiry()).isEqualTo(Instant.parse("2026-12-09T09:15:00Z"));

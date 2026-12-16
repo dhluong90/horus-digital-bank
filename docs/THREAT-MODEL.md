@@ -33,4 +33,10 @@ Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-001
 
 ## Residual risk: read ceilings on account facts and balances (#390)
 
-Proxy and QR lookups, and own-bank name checks, are capped per party and now per tenant together (`PAYMENTS_PROXY_LOOKUP_TENANT_MAX`). The account-facts read and the `balances:query` call have no ceiling and no read audit yet: a stolen BFF or service token can read them at the speed of the network, but only for customers of its own tenant (the tenant comes from the token). Accepted until the M2 gate; the follow-up is a per-client ceiling keyed on client and tenant, and a read audit row that holds no account id and no balance.
+Proxy and QR lookups, and own-bank name checks, are capped per party and now per tenant together (`PAYMENTS_PROXY_LOOKUP_TENANT_MAX`). The account-facts read and the `balances:query` call have no ceiling and no read audit yet: a stolen BFF or service token can read them at the speed of the network, but only for customers of its own tenant (the tenant comes from the token). Proposed for acceptance until the M2 gate; the follow-up is a per-client ceiling keyed on client and tenant, and a read audit row that holds no account id and no balance.
+
+| Item | Detail |
+|---|---|
+| Owner | `backend-engineer` (Hải), in `services/payments`. |
+| Closing issue | #390 follow-up: per-client ceiling and read audit for `GET /api/v1/accounts/{accountId}/facts` and `POST /api/v1/accounts/balances:query`. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |

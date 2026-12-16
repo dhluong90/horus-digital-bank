@@ -128,7 +128,7 @@ class PaymentsConfig {
                                           PaymentHub hub, Clock clock, PaymentsProperties payments) {
         ProxyLookupPolicy policy = new ProxyLookupPolicy(props.validity(), props.rateLimit().maxLookups(),
             props.rateLimit().window(), props.methods(), props.onUsBankCodes(), props.qrMethods(),
-            props.rateLimit().tenantMaxLookups());
+            props.rateLimit().tenantMaxLookups(), props.rateLimit().maxRechecksPerOrder());
         return new ProxyLookupService(store, budget, policy, hub, clock, Ulid::next, ZoneId.of(payments.businessZone()));
     }
 

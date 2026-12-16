@@ -348,6 +348,29 @@ class ProxyPaymentApiTest {
         verify(hub, never()).submit(anyString(), any());
     }
 
+    /** #384, An's review of #502: one order may re-check its payee three times; the fourth submit is refused without asking the hub. */
+    @Test
+    void anAuthorisedOrderCannotBurnHubLookupsByRepeatingTheSubmit() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("r1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        createOrder(p2p("C-1001", id, "")).andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/proxy-lookups/" + id + ":confirm").with(service()).header("Idempotency-Key", "k1"))
+                .andExpect(status().isOk());
+        validatedAndAuthorised();
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenThrow(new PaymentHub.HubDown("down", null));
+
+        for (int i = 1; i <= 3; i++) {
+            call(":submit-to-hub", "s" + i, null).andExpect(status().isServiceUnavailable());
+        }
+        call(":submit-to-hub", "s4", null).andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
+        call(":submit-to-hub", "s5", null).andExpect(status().isConflict());
+
+        // one lookup when the customer resolved the name, three re-checks, nothing more
+        verify(hub, times(4)).lookupProxy("bank-a", "MOBILE", MOBILE);
+        verify(hub, never()).submit(anyString(), any());
+    }
+
     /**
      * #388: eight orders of Tan Wei Ming race for one lookup. Exactly one is made; the rest answer 422 PROXY_LOOKUP_MISMATCH,
      * never a server error, whether the usage check or the unique index stops them.

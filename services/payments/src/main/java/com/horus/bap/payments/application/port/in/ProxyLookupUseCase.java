@@ -48,6 +48,14 @@ public interface ProxyLookupUseCase {
      */
     void spendLookupBudget(String tenantId, String partyId);
 
+    /**
+     * Counts one submit-time re-check of the proxy payee of an order (#384). The count is kept per order for good, in the
+     * budget store, so it does not reset with a window.
+     *
+     * @return false when the order has used its configured number of re-checks; the caller then refuses without calling the hub
+     */
+    boolean spendRecheck(String tenantId, String paymentId);
+
     /** When a lookup made now expires, from configuration. */
     Instant defaultExpiry();
 

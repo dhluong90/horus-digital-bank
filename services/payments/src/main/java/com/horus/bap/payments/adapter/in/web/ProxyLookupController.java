@@ -11,6 +11,7 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.QrResolution;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
+import com.horus.bap.payments.application.service.ProxyLookupPolicy;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.http.ResponseEntity;
@@ -77,6 +78,7 @@ class ProxyLookupController {
         Expiry expiry = resolveExpiry(b);
         Caller caller = Caller.current();
         if (!isBlank(b.partyId())) {
+            requireNotReserved(b.partyId());
             // Counted before the idempotent effect and committed on its own, so a failed lookup still costs a unit (#364).
             lookups.spendLookupBudget(caller.tenantId(), b.partyId());
         }
@@ -129,6 +131,7 @@ class ProxyLookupController {
         Caller caller = Caller.current();
         String tenant = caller.tenantId();
         String partyId = b.partyId().trim();
+        requireNotReserved(partyId);
         String method = b.method().trim();
         lookups.spendLookupBudget(tenant, partyId);
         if (b.qrPayload() != null) {
@@ -230,6 +233,13 @@ class ProxyLookupController {
     }
 
     private record Expiry(Instant expiresAt, String fingerprintToken) {
+    }
+
+    /** The tilde prefix is reserved for the tenant-wide counter ({@link ProxyLookupPolicy#TENANT_COUNTER}); a client may not use it. */
+    private static void requireNotReserved(String partyId) {
+        if (partyId.trim().startsWith(ProxyLookupPolicy.RESERVED_PREFIX)) {
+            throw ProblemException.validation("partyId", "must not start with " + ProxyLookupPolicy.RESERVED_PREFIX);
+        }
     }
 
     private static boolean isBlank(String s) {
