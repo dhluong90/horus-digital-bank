@@ -172,6 +172,11 @@ public class OrderV2Service implements OrderV2UseCase {
         if (!"BILLER".equals(kind) || c.biller() != null) {
             return c;
         }
+        // The same refusals create makes before it looks at the creditor, so the answer does not depend on which call meets them first.
+        if (policy.serviceLevel(c.paymentType()).isEmpty() || policy.inactiveTypes().contains(c.paymentType())
+                || policy.nameCheckRequired(c.paymentType())) {
+            return c;
+        }
         Object code = c.creditor().get("billerCode");
         if (blank(code)) {
             throw ProblemException.validation("creditor.billerCode", "is required for a BILLER creditor");
