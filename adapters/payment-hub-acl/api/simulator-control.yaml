@@ -170,7 +170,8 @@ paths:
       description: |
         Creates a mandate in `PENDING_APPROVAL` and emits `payment-hub.mandate.requested.v1`. The customer then
         approves, rejects or cancels through `/hub/v1/mandates`. A request not answered within `requestTtlSeconds`
-        (default 604800, seven days; use a few seconds to show it lapsing) becomes `EXPIRED` and emits
+        (the organisation's own expiry of the request; default 604800, seven days; use a few seconds to show it lapsing)
+        becomes `EXPIRED` and emits
         `payment-hub.mandate.changed.v1`.
       security:
         - oidc: [svc:payment-hub-acl.simulate]
@@ -229,7 +230,7 @@ paths:
       summary: A biller collects an amount under a mandate
       description: |
         The hub decides and emits `payment-hub.debit.advised.v1` once per `debitId`; the same answer is returned
-        here. `ACCEPTED` when the mandate is `ACTIVE`, not past `expiresOn`, and the amount is within `perDebitLimit`.
+        here. `ACCEPTED` when the mandate is `ACTIVE` (valid until cancelled, D-117) and the amount is within `perDebitLimit`.
         `REFUSED` with `NO_MANDATE` (`MD01`) when the mandate is not `ACTIVE` (pending, rejected, cancelled or
         expired); with `LIMIT_EXCEEDED` (`AM14`) above the limit; with `INSUFFICIENT_FUNDS` (`AM04`) when the core
         link is on and the available balance is short. With the core link on, an accepted debit is booked in the
@@ -417,7 +418,7 @@ components:
           minimum: 1
     MandateRequestScript:
       type: object
-      required: [customerId, accountId, billerId, billerName]
+      required: [customerId, accountId, billerId, billerName, requestedLimit]
       properties:
         customerId:
           type: string
@@ -434,11 +435,8 @@ components:
         billerReference:
           type: string
           maxLength: 64
-        proposedLimit:
+        requestedLimit:
           $ref: '#/components/schemas/Money'
-        proposedExpiresOn:
-          type: string
-          format: date
         requestTtlSeconds:
           type: integer
           minimum: 1
@@ -449,7 +447,7 @@ components:
         billerId: B-INS-0042
         billerName: Harbour Life Insurance
         billerReference: POL-8841
-        proposedLimit:
+        requestedLimit:
           currency: SGD
           amountMinor: 50000
     RaisedMandate:

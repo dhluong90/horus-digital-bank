@@ -348,7 +348,7 @@ components:
     MandateChanged:
       name: payment-hub.mandate.changed.v1
       title: A mandate changed state
-      summary: The mandate moved to ACTIVE, REJECTED, EXPIRED or CANCELLED, by the customer through this API, by the biller, or by time. Emitted for the customer's own changes too, so payments converges on one source. Drop an event whose version is not higher than the held one.
+      summary: The mandate was approved, its limit changed, or it was rejected, cancelled or (as a request) expired: by the customer through this API, by the biller, or by the organisation's own request expiry. Emitted for the customer's own changes too, so payments converges on one source. Drop an event whose version is not higher than the held one.
       contentType: application/json
       bindings:
         kafka:
@@ -618,7 +618,7 @@ components:
           format: date-time
     HubMandateRequest:
       type: object
-      description: Names the biller, never the customer; `customerId` is the bank's party id (AP-20).
+      description: Names the biller, never the customer; `customerId` is the bank's party id (AP-20). `requestedLimit` is the organisation's maximum per collection; the customer's limit never exceeds it (D-112).
       required:
         - mandateId
         - version
@@ -626,6 +626,7 @@ components:
         - accountId
         - billerId
         - billerName
+        - requestedLimit
         - hubMessageId
         - requestedAt
         - requestExpiresAt
@@ -648,11 +649,8 @@ components:
         billerReference:
           type: string
           maxLength: 64
-        proposedLimit:
+        requestedLimit:
           $ref: '#/components/schemas/Money'
-        proposedExpiresOn:
-          type: string
-          format: date
         hubMessageId:
           type: string
         requestedAt:
@@ -669,6 +667,7 @@ components:
         - customerId
         - accountId
         - status
+        - change
         - changedBy
         - hubMessageId
         - changedAt
@@ -693,9 +692,15 @@ components:
             - CANCELLED
         perDebitLimit:
           $ref: '#/components/schemas/Money'
-        expiresOn:
+        change:
           type: string
-          format: date
+          description: What happened. `LIMIT_CHANGED` keeps the status ACTIVE and carries the new `perDebitLimit`.
+          enum:
+            - APPROVED
+            - LIMIT_CHANGED
+            - REJECTED
+            - CANCELLED
+            - EXPIRED
         changedBy:
           type: string
           enum:
