@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     The HORUS contract of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub
     (ADR-0008, D-079). Every backend (`simulated` first, later one per hub family such as `aci`) serves
@@ -46,6 +46,8 @@ tags:
     description: PayNow proxies that customers of this bank link to their own accounts.
   - name: mandates
     description: GIRO direct-debit mandates set up through eDDA; the customer decides on a biller's request.
+  - name: reports
+    description: The hub's own report of its orders, for reconciliation.
   - name: availability
     description: Whether the hub accepts submissions now, per service level, including stand-in (D-081).
 paths:
@@ -589,7 +591,6 @@ paths:
         - IDEMPOTENCY_KEY_REUSE_MISMATCH
         - IDEMPOTENCY_IN_FLIGHT
         - MANDATE_NOT_FOUND
-        - MANDATE_NOT_OWNED
         - MANDATE_STATE_CONFLICT
         - MANDATE_REQUEST_EXPIRED
         - MANDATE_LIMIT_EXCEEDS_REQUEST
@@ -603,9 +604,12 @@ paths:
       summary: Change the per-debit limit of an active mandate
       description: |
         The customer lowers or raises the limit of an `ACTIVE` mandate. The limit may be any amount up to the
-        organisation's `requestedLimit`, never above it (`422 MANDATE_LIMIT_EXCEEDS_REQUEST`, D-112). The hub does not
-        ask whether the change lowers or raises the limit: `payments` compares it with the current limit and applies
-        step-up when the customer raises it (D-112; lowering needs none), before this call. The new limit applies to
+        organisation's `requestedLimit`, never above it (`422 MANDATE_LIMIT_EXCEEDS_REQUEST`, D-112). Raising carries
+        step-up proof: `payment-hub-acl` compares the new limit with the current one and, when it is higher, requires
+        `stepUpReference` (the id of the step-up `payments` verified for this customer and this change); without it the
+        answer is `400 VALIDATION_FAILED` and nothing changes. Lowering needs none and ignores the field (D-112). The
+        proof is kept in the audit event of the change. A mandate of another customer is `404 MANDATE_NOT_FOUND`,
+        the same as an unknown id. The new limit applies to
         every debit advised after the answer; a debit already accepted stands. The mandate `version` rises and
         `payment-hub.mandate.changed.v1` carries `change: LIMIT_CHANGED`. The same limit again is a no-op `200`. A
         mandate that is not `ACTIVE` is `409 MANDATE_STATE_CONFLICT`. After a `504` the caller reads `getMandate`
@@ -653,7 +657,6 @@ paths:
         - IDEMPOTENCY_KEY_REUSE_MISMATCH
         - IDEMPOTENCY_IN_FLIGHT
         - MANDATE_NOT_FOUND
-        - MANDATE_NOT_OWNED
         - MANDATE_STATE_CONFLICT
         - MANDATE_LIMIT_EXCEEDS_REQUEST
         - HUB_UNAVAILABLE
@@ -712,7 +715,6 @@ paths:
         - IDEMPOTENCY_KEY_REUSE_MISMATCH
         - IDEMPOTENCY_IN_FLIGHT
         - MANDATE_NOT_FOUND
-        - MANDATE_NOT_OWNED
         - MANDATE_STATE_CONFLICT
         - MANDATE_REQUEST_EXPIRED
         - HUB_UNAVAILABLE
@@ -730,6 +732,11 @@ paths:
         shows `CANCELLED`; it never shows "active" once the customer asked. A pending, rejected or expired request
         cannot be cancelled (`409 MANDATE_STATE_CONFLICT`). The biller can also cancel; that arrives as
         `payment-hub.mandate.changed.v1` with `changedBy: BILLER`.
+
+        A collection already in flight when the cancel arrives (accepted before the answer, not yet booked or settled)
+        is not let through silently and not refused: the hub turns it into a dispute claim, and its
+        `payment-hub.debit.advised.v1` carries `disputeClaim: true` with `disputeClaimId`. The customer keeps the
+        right to the money and the bank decides the claim; the cancel itself never waits for it.
       security:
         - oidc:
             - svc:payment-hub-acl.write
@@ -773,8 +780,158 @@ paths:
         - IDEMPOTENCY_KEY_REUSE_MISMATCH
         - IDEMPOTENCY_IN_FLIGHT
         - MANDATE_NOT_FOUND
-        - MANDATE_NOT_OWNED
         - MANDATE_STATE_CONFLICT
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/mandates:apply-account-state:
+    post:
+      operationId: applyAccountStateToMandates
+      tags:
+        - mandates
+      summary: Tell the hub that a debit account was frozen, restored or closed
+      description: |
+        When the bank freezes or restricts an account, every mandate that debits it is suspended; when the bank lifts
+        it, they resume; when it closes the account, they are cancelled (`CANCELLED`, `endedBy: BANK`). The bank's core
+        or `payments` calls this in the same unit of work that changes the account, with the account's new state in
+        `accountState`. Suspension is the safe direction and is applied at once; a `504` is retried with the same key
+        until it answers, and until then the caller treats the account's mandates as suspended. Each mandate changed
+        emits `payment-hub.mandate.changed.v1` with a higher `version`. An account with no mandate answers `200` with
+        `affected: 0`. A replay with the same key and body returns the first answer.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.write
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountStateChange'
+      responses:
+        '200':
+          description: The mandates of the account that changed.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountStateChangeResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/order-reports:
+    get:
+      operationId: getHubOrderReport
+      tags:
+        - reports
+      summary: The hub's view of its orders for one business day
+      description: |
+        The hub's report of every order it holds for `businessDate` and, when given, `serviceLevel`, so that reconciliation
+        can compare it with the orders `payments` recorded. It lists orders `payments` never recorded too (a submission
+        that landed after a timeout, an order sent by another channel of the bank): each carries `submissionSeen`, true
+        when this ACL's message log has the submission, so a missing order shows on our side. The status of each order
+        is the hub's, with the same canonical status and reason code as the status query.
+
+        Pages are a snapshot: the first page returns `snapshotId`, every cursor carries it, and later pages come from
+        the same moment, so a settlement while the caller pages cannot hide or double an order. Order is `hubReference`
+        ascending. The snapshot lives an absolute time from its creation, `snapshotExpiresAt`, which use does not
+        extend; the lifetime is a profile setting, default 15 minutes, hard range 1 to 30. `snapshotId` is unguessable
+        and bound to the tenant, the business date, the service level and the calling client: a cursor of another
+        tenant, date, service level or client is `422 VALIDATION_FAILED` and never returns data. At most 2 snapshots per
+        tenant and business date are open at once, and a first-page call for a date, service level and client that
+        already has an open snapshot reuses it (same `snapshotId`, same `snapshotExpiresAt`) rather than making
+        another; a call that would open a third is `429 REPORT_SNAPSHOT_LIMIT` with `Retry-After`. The ACL keeps a
+        snapshot in memory or encrypted storage, deletes it at expiry and does not log its content. The report lists no
+        names: its data class is financial, not personal; it is sent with `Cache-Control: no-store`. `businessDateClosed` is true once the hub has closed the day; before that the report can still change
+        and the caller does not treat a gap as final. The call is a read: no idempotency key, repeatable. A failed page
+        (`503`, `504`) ends the run; the caller never concludes "missing" from a partial report, and starts a new
+        snapshot rather than resuming an expired one (`410 REPORT_SNAPSHOT_EXPIRED`). A backend whose hub gives no
+        report answers `422 CAPABILITY_NOT_SUPPORTED`; reconciliation then covers only orders `payments` knows, by status query.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.read
+      parameters:
+        - name: businessDate
+          in: query
+          required: true
+          description: The hub's business date. A date in the future is `400 VALIDATION_FAILED`.
+          schema:
+            type: string
+            format: date
+        - name: serviceLevel
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ServiceLevel'
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor from `nextCursor`; it carries the snapshot.
+          schema:
+            type: string
+            maxLength: 512
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          description: One page of the report; an empty page when the hub has no order that day.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HubOrderReportPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - REPORT_SNAPSHOT_EXPIRED
+        - REPORT_SNAPSHOT_LIMIT
+        - CAPABILITY_NOT_SUPPORTED
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
   /hub/v1/availability:
@@ -822,7 +979,7 @@ components:
         clientCredentials:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            svc:payment-hub-acl.read: Query status, recalls, proxies, mandates and availability
+            svc:payment-hub-acl.read: Query status, recalls, proxies, mandates, order reports and availability
             svc:payment-hub-acl.write: Submit payment orders and recall requests; register and remove proxies; approve, reject and cancel mandates
   headers:
     IdempotencyReplayed:
@@ -912,15 +1069,22 @@ components:
         PROXY_ALREADY_REGISTERED: the proxy is already linked at this bank, to this customer or another.
         PROXY_REGISTERED_AT_OTHER_BANK: the proxy is linked at another participant bank; the customer removes it
         there first (`bankCode` is not disclosed). PROXY_NOT_OWNED: the registration belongs to another customer.
-        MANDATE_NOT_OWNED: the mandate belongs to another customer of this tenant. MANDATE_REQUEST_EXPIRED: the request
+        A mandate of another customer is never refused as "not owned": it is `404 MANDATE_NOT_FOUND`, the same as an
+        unknown id (`MANDATE_NOT_OWNED` is kept in the code list of 1.1 and is no longer returned). MANDATE_REQUEST_EXPIRED: the request
         lapsed at `requestExpiresAt`. MANDATE_LIMIT_EXCEEDS_REQUEST: the limit is above the organisation's
         `requestedLimit` or in another currency.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/HubProblem'
+    Problem410:
+      description: The report snapshot of the cursor has expired (REPORT_SNAPSHOT_EXPIRED); start again without a cursor.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Problem429:
-      description: The hub's lookup limit was reached (PROXY_LOOKUP_RATE_LIMITED).
+      description: The hub's lookup limit was reached (PROXY_LOOKUP_RATE_LIMITED), or the tenant already has 2 open report snapshots for the date (REPORT_SNAPSHOT_LIMIT).
       headers:
         Retry-After:
           description: Seconds to wait.
@@ -1508,6 +1672,13 @@ components:
           description: The bank's party id of the customer, from the authenticated session in `payments`.
         perDebitLimit:
           $ref: '#/components/schemas/Money'
+        stepUpReference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The step-up `payments` verified for this change. Required when `perDebitLimit` is higher than the limit
+            in force, else ignored. Not a credential: an id for the audit trail.
       example:
         customerId: C-1001
         perDebitLimit:
@@ -1584,10 +1755,21 @@ components:
         requestExpiresAt:
           type: string
           format: date-time
-          description: The organisation's own expiry of the request; a request not answered by then becomes EXPIRED.
+          description: The expiry of the request, the lesser of the organisation's own expiry and the bank's maximum (a tenant setting, default 7 days from the request, D-121, an assumption for the bank to confirm); a request not answered by then becomes EXPIRED. The customer is reminded before it lapses.
         decidedAt:
           type: string
           format: date-time
+        suspended:
+          type: boolean
+          description: >-
+            true while the debit account is frozen or restricted. The status stays `ACTIVE`, the hub refuses every debit
+            with `NO_MANDATE` (`MD01`) and the mandate resumes when the account does. Absent means false.
+        suspendedReason:
+          type: string
+          enum:
+            - ACCOUNT_FROZEN
+            - ACCOUNT_RESTRICTED
+          description: Why the mandate is suspended; absent when it is not.
         endedBy:
           type: string
           enum:
@@ -1624,6 +1806,150 @@ components:
           maxItems: 50
           items:
             $ref: '#/components/schemas/Mandate'
+    AccountStateChange:
+      type: object
+      required:
+        - accountId
+        - accountState
+      properties:
+        accountId:
+          type: string
+          minLength: 1
+          maxLength: 34
+        accountState:
+          type: string
+          enum:
+            - FROZEN
+            - RESTRICTED
+            - ACTIVE
+            - CLOSED
+      example:
+        accountId: 100-200001-1
+        accountState: FROZEN
+    AccountStateChangeResult:
+      type: object
+      required:
+        - affected
+        - mandateIds
+      properties:
+        affected:
+          type: integer
+          format: int32
+          minimum: 0
+        mandateIds:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+    HubOrderReportPage:
+      type: object
+      required:
+        - businessDate
+        - snapshotId
+        - snapshotExpiresAt
+        - businessDateClosed
+        - generatedAt
+        - data
+        - hasNext
+      properties:
+        businessDate:
+          type: string
+          format: date
+        snapshotId:
+          type: string
+          minLength: 22
+          maxLength: 64
+          description: The same on every page of one run. At least 128 bits of randomness, bound to tenant, date, service level and caller.
+        snapshotExpiresAt:
+          type: string
+          format: date-time
+          description: Creation time plus the snapshot lifetime (default 15 minutes, 1 to 30). Fixed; use does not extend it.
+        controlTotals:
+          $ref: '#/components/schemas/OrderControlTotals'
+        businessDateClosed:
+          type: boolean
+          description: true once the hub has closed the day; the report is then final.
+        generatedAt:
+          type: string
+          format: date-time
+        data:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/HubReportOrder'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    OrderControlTotals:
+      type: object
+      description: >-
+        The hub's totals over the whole snapshot, the same on every page, so the caller checks its own sums against
+        them after the last page (a page lost or an order dropped shows as a difference).
+      required:
+        - orderCount
+        - amounts
+      properties:
+        orderCount:
+          type: integer
+          format: int64
+          minimum: 0
+        amounts:
+          type: array
+          maxItems: 20
+          description: One Money per currency; the sum of every order's `amount` in that currency.
+          items:
+            $ref: '#/components/schemas/Money'
+    HubReportOrder:
+      type: object
+      required:
+        - endToEndId
+        - hubReference
+        - hubStatus
+        - amount
+        - serviceLevel
+        - submissionSeen
+        - statusAt
+      properties:
+        endToEndId:
+          type: string
+          maxLength: 35
+        uetr:
+          type: string
+          format: uuid
+        hubReference:
+          type: string
+        hubStatus:
+          $ref: '#/components/schemas/HubStatus'
+        reasonCode:
+          $ref: '#/components/schemas/ReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        amount:
+          $ref: '#/components/schemas/Money'
+        serviceLevel:
+          $ref: '#/components/schemas/ServiceLevel'
+        submissionSeen:
+          type: boolean
+          description: true when this ACL's message log holds the submission; false for an order it never forwarded.
+        settlementCycle:
+          type: string
+          maxLength: 32
+          description: The hub's settlement cycle the order settles or settled in (for example `FAST-2026-12-16-3`); absent while the order is not yet assigned to one.
+        statusAt:
+          type: string
+          format: date-time
+      example:
+        endToEndId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        hubReference: HUB-8841-0003
+        hubStatus: ACSC
+        amount:
+          currency: SGD
+          amountMinor: 12000
+        serviceLevel: INSTANT
+        submissionSeen: false
+        statusAt: '2026-12-16T02:15:08Z'
     HubAvailability:
       type: object
       required:
