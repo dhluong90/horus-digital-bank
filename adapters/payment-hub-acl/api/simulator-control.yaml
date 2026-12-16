@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl simulator control API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Control API of the `simulated` hub backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.payment-hub.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the
@@ -199,7 +199,7 @@ paths:
       operationId: cancelMandateAsBiller
       tags: [simulator]
       summary: The biller ends an active mandate
-      description: Moves an `ACTIVE` mandate to `CANCELLED` with `changedBy: BILLER` and emits `payment-hub.mandate.changed.v1`.
+      description: 'Moves an `ACTIVE` mandate to `CANCELLED` with changedBy BILLER and emits `payment-hub.mandate.changed.v1`.'
       security:
         - oidc: [svc:payment-hub-acl.simulate]
       parameters:
@@ -258,6 +258,71 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '404':
           description: No such mandate in this tenant.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/credits:
+    post:
+      operationId: creditHubAccount
+      tags: [simulator]
+      summary: Announce an incoming credit into one account
+      description: |
+        The hub tells the bank it booked money into one of its accounts (a camt.054 credit advice): the ACL publishes one
+        `payment-hub.credit.received.v1` event keyed `tenantId:accountId`, with no payment order behind it (#275). With
+        `acl.payment-hub.simulated.core-link.enabled=true` the simulated core is credited first, once, keyed by `CR-<hubMessageId>`.
+        The same `hubMessageId` again is a duplicate: one event, one booking. `hubMessageId` is generated when omitted and returned.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId, amount]
+              properties:
+                hubMessageId:
+                  type: string
+                  pattern: '^[A-Za-z0-9._:-]{1,64}$'
+                accountId:
+                  type: string
+                  maxLength: 64
+                amount:
+                  type: object
+                  required: [currency, amountMinor]
+                  properties:
+                    currency:
+                      type: string
+                      pattern: '^[A-Z]{3}$'
+                    amountMinor:
+                      type: integer
+                      format: int64
+                      minimum: 1
+                counterpartyNameMasked:
+                  type: string
+                  maxLength: 140
+                serviceLevel:
+                  type: string
+                  enum: [INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT]
+            example:
+              accountId: 100-200001-1
+              amount: {currency: SGD, amountMinor: 5000}
+              counterpartyNameMasked: T** W** M***
+              serviceLevel: INSTANT
+      responses:
+        '202':
+          description: The credit was announced.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hubMessageId]
+                properties:
+                  hubMessageId:
+                    type: string
+        '400':
+          description: Missing account, bad amount or currency, unknown service level, or a bad message id.
           content:
             application/problem+json:
               schema:

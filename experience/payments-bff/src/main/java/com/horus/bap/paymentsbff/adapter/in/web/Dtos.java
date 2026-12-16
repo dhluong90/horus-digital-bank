@@ -74,6 +74,15 @@ final class Dtos {
     record ParticipantList(List<ParticipantDto> data) {
     }
 
+    record MethodDto(String type, boolean available) {
+        static MethodDto of(com.horus.bap.paymentsbff.domain.model.PayMethod m) {
+            return new MethodDto(m.type(), m.available());
+        }
+    }
+
+    record MethodList(List<MethodDto> data) {
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record PayeeDto(String payeeId, String name, String accountId, String bankCode, String proxyType, String proxyValue, boolean thirdParty,
                     Instant addedAt, boolean newPayee) {

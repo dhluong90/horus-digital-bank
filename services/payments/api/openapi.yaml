@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.14.0
+  version: 0.15.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -468,6 +468,38 @@ paths:
           $ref: '#/components/responses/Problem403'
       x-horus-error-codes:
       - VALIDATION_FAILED
+  /api/v2/payment-types:
+    get:
+      operationId: listPaymentTypesV2
+      tags:
+      - payment-orders-v2
+      summary: List the payment types of the bank profile
+      description: >-
+        Every payment type the bank profile configures for the caller's tenant, in code order, with the hub service level and whether
+        the type can be used now. `available` is false when the profile switched the type off or an operator has the kill switch on
+        for it (#305). It says nothing about one customer: a freeze or an operator block of a party still refuses an order
+        (`DIGITAL_PAYMENTS_FROZEN`, `PAYMENT_BLOCKED`). The answer is not cached. Read by `payments-bff` for `GET /v1/payments/methods` (#191).
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The payment types.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTypeList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
   /api/v2/payment-orders/{paymentId}:
     get:
       operationId: getPaymentOrderV2
@@ -942,7 +974,7 @@ paths:
       - payment-orders-v2
       summary: Hand the order to the bank's payment hub
       description: >-
-        Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        Calls `POST /hub/v1/payment-orders` on `payment-hub-acl` outside any transaction, once ever (D-082), with `Idempotency-Key` = `paymentId`, the `uetr`, the profile's service level and `validUntil` (D-083). Hub `ACCP` moves AUTHORISED to ROUTED; `PDNG` to ROUTED with `hubPending`; a refusal to FAILED. A hub timeout leaves the order AUTHORISED with `submission.state` UNCONFIRMED: the caller then uses `:query-hub-status`, never this operation again. A second call with a new key answers `409 PAYMENT_ALREADY_SUBMITTED`. For a `PROXY` order of a payment type with `nameCheck: REQUIRED`, the service first asks the hub for the proxy again (outside any transaction, not counted in the party's lookup budget); when the masked name differs from the one the customer confirmed, or the proxy no longer resolves, it answers `409 PROXY_LOOKUP_MISMATCH` with one fixed detail that names neither name, and sends nothing (#384). Emits `payments.order.routed.v2`, `payments.order.hub-pending.v2` or `payments.order.failed.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -970,6 +1002,7 @@ paths:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - PAYMENT_ALREADY_SUBMITTED
+      - PROXY_LOOKUP_MISMATCH
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -5057,6 +5090,33 @@ components:
           format: int32
         active:
           type: boolean
+    PaymentTypeList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentTypeStatus'
+    PaymentTypeStatus:
+      type: object
+      required:
+      - paymentType
+      - serviceLevel
+      - available
+      properties:
+        paymentType:
+          type: string
+          description: The code in the bank profile's `paymentTypes`, for example `SG_P2P`.
+          example: SG_P2P
+        serviceLevel:
+          type: string
+          description: The hub service level the type is submitted with.
+          example: INSTANT
+        available:
+          type: boolean
+          description: False when the profile or an operator kill switch has the type off.
     FastParticipantList:
       type: object
       required:
