@@ -675,6 +675,18 @@ class PaymentsApiTest {
                 .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_EXPIRED"));
     }
 
+    /** #400: the payments BFF holds the customer-facing scopes only; they open the customer endpoints and nothing else. */
+    @Test
+    void theBffCustomerScopesOpenCustomerEndpointsAndNotOrdersOrAccountFacts() throws Exception {
+        RequestPostProcessor bff = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"), new SimpleGrantedAuthority("SCOPE_svc:payments.customer.write"));
+        mvc.perform(get("/api/v1/fast-participants").with(bff)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/accounts/100-200001-1/facts").with(bff)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/payment-orders/pmt_01JD00000000000000000000X1").with(bff)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/payment-orders").with(bff).header("Idempotency-Key", "bff-scope-1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")).andExpect(status().isForbidden());
+    }
+
     @Test
     void fastParticipantsExposeSeededSingaporeBanksAndRejectUnknownBankCode() throws Exception {
         mvc.perform(get("/api/v1/fast-participants").with(service("bank-a")))

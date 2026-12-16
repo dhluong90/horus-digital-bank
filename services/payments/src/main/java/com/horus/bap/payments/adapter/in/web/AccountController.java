@@ -83,7 +83,7 @@ class AccountController {
      * value from the request. The name is personal data: it is not logged, not cached and not put in an event.
      */
     @GetMapping("/{accountId}/holder-name")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     ResponseEntity<HolderNameDto> holderName(@PathVariable String accountId) {
         if (accountId.isBlank() || accountId.length() > MAX_ACCOUNT_ID) {
             throw new com.horus.bap.payments.application.service.OwnBankNameUnavailable();

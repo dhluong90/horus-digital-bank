@@ -29,6 +29,10 @@ import org.springframework.web.bind.annotation.RestController;
 class PaymentsController {
 
     private static final int RETRY_AFTER_SECONDS = 1;
+    /** The limits of {@code CreditorAccount} in api/openapi.yaml. */
+    private static final int MAX_ACCOUNT_NUMBER = 34;
+    private static final int MAX_BANK_CODE = 11;
+    private static final int MAX_NAME = 140;
 
     private final PaymentsUseCase payments;
 
@@ -50,6 +54,10 @@ class PaymentsController {
             CreditorAccountDto c = b.creditorAccount();
             if (b.toAccountId() != null || c == null || blank(c.accountNumber()) || blank(c.bankCode()) || blank(c.name())) {
                 throw ProblemException.validation("creditorAccount", "send creditorAccount (accountNumber, bankCode, name) and no toAccountId");
+            }
+            if (c.accountNumber().length() > MAX_ACCOUNT_NUMBER || c.bankCode().length() > MAX_BANK_CODE || c.name().length() > MAX_NAME) {
+                throw ProblemException.validation("creditorAccount", "accountNumber up to " + MAX_ACCOUNT_NUMBER + ", bankCode up to "
+                        + MAX_BANK_CODE + " and name up to " + MAX_NAME + " characters");
             }
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
         } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type())) {

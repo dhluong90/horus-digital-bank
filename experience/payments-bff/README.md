@@ -43,3 +43,7 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 | `SESSION_COOKIE_NAME` | hb_session | cookie name |
 | `payments-bff.token-exchange.audience`, `.scope` | `payment-process`, `svc:payment.start tenant` | what the start call asks Keycloak for. `tenant` puts the customer id and tenant in the token |
 | `payments-bff.token-exchange.connect-timeout`, `.read-timeout`, `.retry-after-seconds` | 1s, 2s, 2 | no retry and no cache; a refusal is `502`, a slow or unreachable Keycloak is `503` with `Retry-After`. `SERVICES_CLIENT_SECRET` is the client secret of the exchange too (client `payments-bff-svc` needs `standard.token.exchange.enabled`) |
+
+## Input limits
+
+Input limits (#400): an `Idempotency-Key` must be 1 to 64 letters, digits, dot, colon, underscore or hyphen, and the ids in the path (`lookupId`, `registrationId`, `challengeId`, `paymentId`, `payeeId`) must have the shape of their id, else `422 VALIDATION_FAILED` before any downstream call. `creditorAccount` is held to the contract lengths (34, 11, 140). An `X-Customer-Id` sent by the app is never read; the customer comes from the token. The realm client holds `svc:payments.customer.read/write` and no `svc:payments.read/write`; `svc:payment.duplicate-answer` is asked for only on the token exchange of that call.

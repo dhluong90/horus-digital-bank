@@ -285,6 +285,7 @@ class OrderV2SignApiTest {
     void oneAuthorisationReferenceSignsOneOrderOnly() throws Exception {
         pendingAuth(S1, "E2E-S1");
         pendingAuth(S2, "E2E-S2");
+        int auditedBefore = spentUnsigned(S2).size();
         // Even if iam answered the same reference twice (a same-key replay of its consume), the second order is not signed.
         when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(CONSUMED);
 
@@ -293,6 +294,13 @@ class OrderV2SignApiTest {
 
         assertThat(orderStatus(S2)).isEqualTo("PENDING_AUTH");
         assertThat(signedEvents()).isEqualTo(1);
+        // The step-up of S2 was spent at iam and signed nothing: operations can see it (#381 N1).
+        assertThat(spentUnsigned(S2)).hasSize(auditedBefore + 1).last().isEqualTo("authorisationRef=" + REF + "; ProblemException");
+    }
+
+    private List<String> spentUnsigned(String paymentId) {
+        return jdbc.sql("SELECT reason FROM pay_control_audit WHERE tenant_id = 'bank-a' AND control_kind = 'STEP_UP_SPENT_UNSIGNED' "
+                + "AND subject_id = ? AND action = 'step-up spent, order not signed' ORDER BY occurred_at, audit_id").param(paymentId).query(String.class).list();
     }
 
     @Test
@@ -359,6 +367,7 @@ class OrderV2SignApiTest {
     @Test
     void aFailureAfterIamConsumedSignsNothingAndTheSameKeyRetrySignsOnce() throws Exception {
         pendingAuth(S1, "E2E-S1");
+        int auditedBefore = spentUnsigned(S1).size();
         when(iam.consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap())).thenReturn(CONSUMED);
         // The database goes away after the step-up row is written and before the order is saved: all of it rolls back.
         doThrow(new TransientDataAccessResourceException("connection lost")).doCallRealMethod().when(store)
@@ -370,6 +379,8 @@ class OrderV2SignApiTest {
         assertThat(orderStatus(S1)).isEqualTo("PENDING_AUTH");
         assertThat(stepUpUses()).isZero();
         assertThat(signedEvents()).isZero();
+        assertThat(spentUnsigned(S1)).hasSize(auditedBefore + 1).last()
+                .isEqualTo("authorisationRef=" + REF + "; TransientDataAccessResourceException");
 
         // The token is spent at iam; the same key sends the same consumeKey, iam replays the reference, and the order is signed.
         sign(S1, "s-1").andExpect(status().isOk()).andExpect(jsonPath("$.authorisation.authorisationRef").value(REF));

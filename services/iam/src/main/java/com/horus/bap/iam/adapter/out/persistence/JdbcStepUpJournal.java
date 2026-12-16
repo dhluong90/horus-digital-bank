@@ -41,6 +41,12 @@ public class JdbcStepUpJournal implements StepUpJournal {
                 a.correlationId(), null, data);
     }
 
+    @Override
+    public int countSince(String tenantId, String partyId, StepUpAudit.Outcome outcome, java.time.Instant since) {
+        return jdbc.sql("SELECT count(*) FROM iam_step_up_audit WHERE tenant_id = ? AND party_id = ? AND outcome = ? AND occurred_at >= ?")
+                .params(tenantId, partyId, outcome.name(), Timestamp.from(since)).query(Integer.class).single();
+    }
+
     static String eventType(StepUpAudit.Outcome outcome) {
         return switch (outcome) {
             case ISSUED -> "iam.step-up.issued.v1";

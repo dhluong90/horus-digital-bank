@@ -36,7 +36,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** #294: Satish adds, renames and deletes payees, each with a one-time step-up spent at iam (faked here with iam's replay-by-key rule). */
-@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false", "customer.rescreen.hash-key=test-hash-key-NOT-A-SECRET"})
 @AutoConfigureMockMvc
 class PayeeManagementApiTest {
 
@@ -114,7 +114,7 @@ class PayeeManagementApiTest {
     @BeforeEach
     void reset() {
         iam.reset();
-        jdbc.sql("TRUNCATE cus_payee, cus_payee_audit, cus_party, cus_idempotency, cus_outbox").update();
+        jdbc.sql("TRUNCATE cus_payee, cus_payee_audit, cus_party, cus_idempotency, cus_outbox CASCADE").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel)
                 VALUES ('bank-a', 'C-1001', 'Satish Kumar', 'ACTIVE', 'CURRENT', 'PRESTIGE', false, 'PWA'),

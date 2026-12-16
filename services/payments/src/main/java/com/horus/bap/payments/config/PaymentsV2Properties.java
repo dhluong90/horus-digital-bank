@@ -137,9 +137,14 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      * @param tokenUri     token endpoint of the realm; blank turns service sign-in off
      * @param clientId     the client of this service in the realm
      * @param clientSecret its secret, from the environment only
+     * @param iamScope     scopes asked for the token sent to iam only (spend a step-up on behalf of a customer)
+     * @param customerScope scopes asked for the token sent to the customer service only (acting on behalf of a customer)
      */
     public record ServiceAuth(@DefaultValue("") String tokenUri, @DefaultValue("payments-svc") String clientId,
-                              @DefaultValue("") String clientSecret) {
+                              @DefaultValue("") String clientSecret,
+                              @DefaultValue("svc:iam.step-up.consume svc:on-behalf") @jakarta.validation.constraints.NotBlank String iamScope,
+                              @DefaultValue("svc:customer.read svc:customer.payee.first-payment svc:on-behalf")
+                              @jakarta.validation.constraints.NotBlank String customerScope) {
     }
 
     /**

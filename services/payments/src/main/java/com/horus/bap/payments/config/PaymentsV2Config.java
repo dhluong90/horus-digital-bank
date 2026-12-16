@@ -95,11 +95,28 @@ class PaymentsV2Config {
                 p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
     }
 
-    /** The token of client payments-svc, for the two ACLs and for spending a customer's step-up at iam. */
+    /**
+     * The token of client payments-svc for the two ACLs: the realm's default scopes only, which carry neither
+     * {@code svc:on-behalf} nor {@code svc:iam.step-up.consume}, so an ACL cannot replay it to iam or name a customer.
+     */
     @Bean
     ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
                 RestClient.builder(), clock);
+    }
+
+    /** The token for iam alone (audience iam): it may spend a customer's step-up and name the customer. Never sent to an ACL. */
+    @Bean
+    ServiceTokenProvider iamTokenProvider(PaymentsV2Properties p, Clock clock) {
+        return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
+                p.serviceAuth().iamScope(), RestClient.builder(), clock);
+    }
+
+    /** The token for the customer service alone (audience customer): reads and writes as a named customer. Never sent to an ACL. */
+    @Bean
+    ServiceTokenProvider customerTokenProvider(PaymentsV2Properties p, Clock clock) {
+        return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
+                p.serviceAuth().customerScope(), RestClient.builder(), clock);
     }
 
     @Bean
@@ -138,9 +155,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    CustomerStepUp customerStepUp(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
+    CustomerStepUp customerStepUp(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("iamTokenProvider")
+                                  ServiceTokenProvider iamTokenProvider, ObjectMapper json) {
         return new RestCustomerStepUp(RestClient.builder(), p.iam().url(), p.iam().connectTimeout(), p.iam().readTimeout(),
-                aclTokenProvider, json);
+                iamTokenProvider, json);
     }
 
     @Bean
@@ -152,9 +170,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    CustomerDirectory customerDirectory(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+    CustomerDirectory customerDirectory(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("customerTokenProvider")
+                                        ServiceTokenProvider customerTokenProvider) {
         return new RestCustomerDirectory(RestClient.builder(), p.customer().url(), p.customer().connectTimeout(),
-                p.customer().readTimeout(), aclTokenProvider);
+                p.customer().readTimeout(), customerTokenProvider);
     }
 
     @Bean
@@ -177,9 +196,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    PayeeRegistry payeeRegistry(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+    PayeeRegistry payeeRegistry(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("customerTokenProvider")
+                                ServiceTokenProvider customerTokenProvider) {
         return new RestPayeeRegistry(RestClient.builder(), p.customer().url(), p.customer().connectTimeout(), p.customer().readTimeout(),
-                aclTokenProvider);
+                customerTokenProvider);
     }
 
     @Bean

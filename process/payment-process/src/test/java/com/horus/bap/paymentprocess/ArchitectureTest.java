@@ -1,5 +1,6 @@
 package com.horus.bap.paymentprocess;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
@@ -50,7 +51,8 @@ class ArchitectureTest {
 
     @Test
     void onlyTheTenantGuardReadsTheTenantIdVariable() throws IOException {
-        Path root = Path.of("src/main/java");
+        Path root = sourceRoot();
+        assertThat(root.resolve("com/horus/bap/paymentprocess/adapter/in/process/TenantGuard.java")).as("the scan reads the real sources").exists();
         try (Stream<Path> files = Files.walk(root)) {
             List<Path> readers = files.filter(f -> f.toString().endsWith(".java"))
                 .filter(f -> !f.getFileName().toString().equals("TenantGuard.java"))
@@ -62,7 +64,17 @@ class ArchitectureTest {
                         throw new java.io.UncheckedIOException(e);
                     }
                 }).toList();
-            org.assertj.core.api.Assertions.assertThat(readers).as("sources naming the tenantId variable").isEmpty();
+            assertThat(readers).as("sources naming the tenantId variable").isEmpty();
+        }
+    }
+
+    /** The module's sources, found from where the test classes were compiled, so the scan does not depend on the working directory (#391). */
+    private static Path sourceRoot() {
+        try {
+            Path testClasses = Path.of(ArchitectureTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            return testClasses.getParent().getParent().resolve("src/main/java");
+        } catch (java.net.URISyntaxException e) {
+            throw new IllegalStateException(e);
         }
     }
 }

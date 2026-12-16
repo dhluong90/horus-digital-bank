@@ -61,6 +61,7 @@ public class OrderV2Service implements OrderV2UseCase {
     /** The last compensation step of a FAILED, REJECTED or EXPIRED order finished (#286). */
     static final String COMPENSATED = "payments.order.compensated.v2";
     private static final String PROXY_CHANGED_DETAIL = "The payee behind this proxy has changed since you confirmed the name. Nothing was sent. Look the proxy up again.";
+    private static final String RECHECK_LIMIT_DETAIL = "The payee of this order was re-checked too many times. Nothing was sent. Look the proxy up again and start a new order.";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
 
     private final OrderV2Store store;
@@ -351,7 +352,33 @@ public class OrderV2Service implements OrderV2UseCase {
                 throw stepUpInvalid();
             }
         };
-        View signed = tx.inTransaction(() -> {
+        View signed;
+        try {
+            signed = signLocked(tenantId, paymentId, used, correlationId);
+        } catch (RuntimeException e) {
+            auditSpentUnsigned(order, used, e);
+            throw e;
+        }
+        rememberFirstPayment(order);
+        return signed;
+    }
+
+    /** The step-up is spent at iam; leave a trace, outside the failed transaction, that the order was not signed (#381 N1). */
+    private void auditSpentUnsigned(PaymentOrderV2 order, CustomerStepUp.Consumed used, RuntimeException cause) {
+        LOG.warn("order {} not signed: step-up {} was spent at iam ({})", order.paymentId(), used.authorisationRef(), cause.getMessage());
+        try {
+            tx.inTransaction(() -> {
+                store.auditStepUpSpentUnsigned(order.tenantId(), "aud_" + com.horus.bap.commons.web.Ulid.next(), order.paymentId(),
+                        order.partyId(), used.authorisationRef(), cause.getClass().getSimpleName(), clock.instant());
+                return null;
+            });
+        } catch (RuntimeException auditFailure) {
+            LOG.error("order {}: could not audit the spent step-up {}", order.paymentId(), used.authorisationRef(), auditFailure);
+        }
+    }
+
+    private View signLocked(String tenantId, String paymentId, CustomerStepUp.Consumed used, String correlationId) {
+        return tx.inTransaction(() -> {
             PaymentOrderV2 current = loadForUpdate(tenantId, paymentId);
             if (current.status() != OrderStateV2.PENDING_AUTH) {
                 throw conflict("Order " + paymentId + " is " + current.status() + ", not PENDING_AUTH.");
@@ -364,8 +391,6 @@ public class OrderV2Service implements OrderV2UseCase {
             return view(commit(apply(current, o -> o.signed(used.authorisationRef(), used.authMethod(), used.verifiedAt(), now)),
                     correlationId));
         });
-        rememberFirstPayment(order);
-        return signed;
     }
 
     /**
@@ -563,7 +588,7 @@ public class OrderV2Service implements OrderV2UseCase {
     /**
      * #384: a PROXY order routes by the hub's own lookup reference, which stays good for the lookup's lifetime. If the proxy changed
      * owner since the customer confirmed the name, the hub would pay the new owner. Where the payment type needs a name check, ask
-     * the hub once more before claiming the order, outside any transaction, and refuse with 409 PROXY_LOOKUP_MISMATCH when the
+     * the hub once more before claiming the order (at most {@code maxRechecksPerOrder} times per order, then 409 without a hub call), outside any transaction, and refuse with 409 PROXY_LOOKUP_MISMATCH when the
      * masked name differs from the confirmed one or the proxy no longer resolves. Nothing is sent. The call is bound to an order
      * the customer already confirmed, so it is not counted in the party's lookup budget (#364). An order already claimed
      * (a repeat of the same submit) skips the check.
@@ -582,6 +607,10 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         if (l.hubLookupId() == null || l.payeeNameMasked() == null || l.proxyType() == null) {
             return; // record mode: the order routes by a stored account, not by the hub's reference
+        }
+        if (!lookups.spendRecheck(tenantId, paymentId)) {
+            // Past the cap the hub is not asked again: an authorised order cannot be used to burn the hub's quota.
+            throw ProblemException.conflict("PROXY_LOOKUP_MISMATCH", RECHECK_LIMIT_DETAIL);
         }
         PaymentHub.ProxyAnswer answer;
         try {

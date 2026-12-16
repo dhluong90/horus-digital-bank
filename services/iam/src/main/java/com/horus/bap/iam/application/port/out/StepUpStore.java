@@ -23,5 +23,8 @@ public interface StepUpStore {
 
     void update(StepUpChallenge challenge);
 
+    /** Expires every PENDING challenge of the customer; returns how many. Call under {@link #lockParty}. */
+    int expirePending(String tenantId, String partyId);
+
     int countIssuedSince(String tenantId, String partyId, Instant since);
 }

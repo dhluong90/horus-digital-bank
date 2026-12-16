@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payment-hub-acl events
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Events of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub (ADR-0008, D-079),
     on topic `payment-hub-acl.events.v1`. Consumed by `payments` only (D-082); `payments` turns them into
@@ -694,13 +694,18 @@ components:
           $ref: '#/components/schemas/Money'
         change:
           type: string
-          description: What happened. `LIMIT_CHANGED` keeps the status ACTIVE and carries the new `perDebitLimit`.
+          description: What happened. `LIMIT_CHANGED`, `SUSPENDED` and `RESUMED` keep the status ACTIVE; `LIMIT_CHANGED` carries the new `perDebitLimit`. A consumer treats a value it does not know as a change to read through `getMandate`.
           enum:
             - APPROVED
             - LIMIT_CHANGED
             - REJECTED
             - CANCELLED
             - EXPIRED
+            - SUSPENDED
+            - RESUMED
+        suspended:
+          type: boolean
+          description: true while the debit account is frozen or restricted. `SUSPENDED` and `RESUMED` keep the status ACTIVE. Absent means false.
         changedBy:
           type: string
           enum:
@@ -759,6 +764,12 @@ components:
           enum:
             - ACCEPTED
             - REFUSED
+        disputeClaim:
+          type: boolean
+          description: true when the collection was in flight as the mandate was cancelled and the hub turned it into a dispute claim. The outcome stays ACCEPTED. Absent means false.
+        disputeClaimId:
+          type: string
+          description: The hub's id of the dispute claim; present with `disputeClaim`.
         reasonCode:
           $ref: '#/components/schemas/DebitReasonCode'
         isoReasonCode:
