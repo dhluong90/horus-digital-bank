@@ -6,16 +6,21 @@ INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segmen
   ('bank-a', 'C-1001', 'Satish Kumar',    'ACTIVE',    'CURRENT', 'PRESTIGE',   false, 'PWA', '+6591234567', 'satish@example.com'),
   ('bank-a', 'C-1002', 'Rohan Nair',      'ACTIVE',    'CURRENT', 'RETAIL',     false, 'PWA', '+6597654321', 'rohan@example.com'),
   ('bank-a', 'C-1003', 'Mei Lin Tan',     'ACTIVE',    'OVERDUE', 'RETAIL',     false, 'PWA', '+6598887777', 'meilin@example.com'),
-  ('bank-a', 'C-1004', 'Restricted User', 'SUSPENDED', 'EXPIRED', 'BASIC_ONLY', true,  'PWA', '+6590000001', 'blocked@example.com')
+  ('bank-a', 'C-1004', 'Restricted User', 'ACTIVE',    'EXPIRED', 'BASIC_ONLY', false, 'PWA', '+6590000001', 'blocked@example.com')
 ON CONFLICT (tenant_id, party_id) DO UPDATE SET
   full_name  = EXCLUDED.full_name,
-  status     = EXCLUDED.status,
   kyc_state  = EXCLUDED.kyc_state,
   segment    = EXCLUDED.segment,
-  restricted = EXCLUDED.restricted,
   channel    = EXCLUDED.channel,
   mobile     = EXCLUDED.mobile,
   email      = EXCLUDED.email;
+
+-- C-1004 is restricted and suspended through LEGACY holds (ADR-0012). The seed never writes restricted or status: the database
+-- derives them from the holds, and refuses a write that disagrees.
+INSERT INTO cus_party_hold (tenant_id, hold_id, party_id, kind, source_type, source_id, status, actor_type, placed_by, placed_at) VALUES
+  ('bank-a', 'hld-legacy-restrict-C-1004', 'C-1004', 'RESTRICT', 'LEGACY', 'C-1004', 'ACTIVE', 'SYSTEM', 'seed', now()),
+  ('bank-a', 'hld-legacy-suspend-C-1004',  'C-1004', 'SUSPEND',  'LEGACY', 'C-1004', 'ACTIVE', 'SYSTEM', 'seed', now())
+ON CONFLICT DO NOTHING;
 
 INSERT INTO cus_account_relationship (tenant_id, party_id, account_id, relationship_type, mandate_type, can_debit) VALUES
   ('bank-a', 'C-1001', '100-200001-1', 'OWNER', 'SINGLE', true),

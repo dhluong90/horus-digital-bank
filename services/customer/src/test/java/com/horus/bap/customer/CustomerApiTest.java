@@ -36,7 +36,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Customer service API tests backed by real PostgreSQL and Swagger Request Validator contract validation. */
-@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false", "customer.rescreen.hash-key=test-hash-key-NOT-A-SECRET"})
 @AutoConfigureMockMvc
 class CustomerApiTest {
 
@@ -102,13 +102,19 @@ class CustomerApiTest {
     @BeforeEach
     void reset() {
         fakeNotify.reset();
-        jdbc.sql("TRUNCATE cus_alert, cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
+        jdbc.sql("TRUNCATE cus_alert, cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox CASCADE").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel)
                 VALUES
                   ('bank-a', 'C-1001', 'Satish Kumar', 'ACTIVE', 'CURRENT', 'PRESTIGE', false, 'PWA'),
-                  ('bank-a', 'C-1003', 'Restricted Party', 'SUSPENDED', 'EXPIRED', 'BASIC_ONLY', true, 'PWA'),
+                  ('bank-a', 'C-1003', 'Restricted Party', 'ACTIVE', 'EXPIRED', 'BASIC_ONLY', false, 'PWA'),
                   ('bank-b', 'C-1001', 'Other Tenant Party', 'ACTIVE', 'CURRENT', 'RETAIL', false, 'API')
+                """).update();
+        // restricted and suspended through holds: the database derives the flags
+        jdbc.sql("""
+                INSERT INTO cus_party_hold (tenant_id, hold_id, party_id, kind, source_type, source_id, status, actor_type, placed_by, placed_at)
+                VALUES ('bank-a', 'hld-t1', 'C-1003', 'RESTRICT', 'LEGACY', 'C-1003', 'ACTIVE', 'SYSTEM', 'test', now()),
+                       ('bank-a', 'hld-t2', 'C-1003', 'SUSPEND', 'LEGACY', 'C-1003', 'ACTIVE', 'SYSTEM', 'test', now())
                 """).update();
         jdbc.sql("""
                 INSERT INTO cus_account_relationship (tenant_id, party_id, account_id, relationship_type, mandate_type, can_debit)
@@ -263,7 +269,7 @@ class CustomerApiTest {
 
     @Test
     void demoSeedIsIdempotentAndReadableThroughApi() throws Exception {
-        jdbc.sql("TRUNCATE cus_payee, cus_account_relationship, cus_party").update();
+        jdbc.sql("TRUNCATE cus_payee, cus_account_relationship, cus_party CASCADE").update();
         var populator = new ResourceDatabasePopulator(new ClassPathResource("db/seed/R__demo_seed.sql"));
         populator.execute(dataSource);
         populator.execute(dataSource);
