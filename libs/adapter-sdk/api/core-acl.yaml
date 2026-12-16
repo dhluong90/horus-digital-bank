@@ -233,6 +233,19 @@ paths:
         that a later release must name. `reference` is the caller's lock id and is how the caller finds the lien after
         a timeout. The lien lapses by itself at `expiresAt` if one is given; an `expiresAt` that is not in the future is
         refused with `422 VALIDATION_FAILED`.
+
+        A lien moves no money, so an account that is `RESTRICTED` or `DORMANT`, or carries `DEBIT_BLOCKED`,
+        `DIGITAL_DEBIT_BLOCKED` or `CREDIT_BLOCKED`, still takes one; only a `CLOSED` account is refused
+        (`CORE_ACCOUNT_RESTRICTED`). A bank must be able to lock funds on an account it has already restricted.
+
+        Compliance lien (ADR-0012, inbound credit of a restricted party). `reason: COMPLIANCE` is the one reason the
+        core checks. It requires `releaseRestriction: CORE_OPERATOR` and no `expiresAt`; any other pairing is
+        `422 VALIDATION_FAILED`, so a customer's step-up or a timer can never free it. Funds that are not yet booked
+        are not lockable: the caller places the lien after the credit is booked (`payment-hub.credit.received.v1`),
+        and a credit already spent leaves the lien smaller than the credit or `CORE_INSUFFICIENT_FUNDS`, which the
+        caller raises to compliance rather than retrying. A compliance lien is never shown to the customer or the
+        sender: `payments` filters it out of every customer-facing answer, and `LIEN_PRESENT` and the lowered
+        `availableBalance` are for internal callers only.
       security:
         - oidc:
             - svc:core-acl.write
@@ -739,7 +752,10 @@ components:
         reason:
           type: string
           pattern: ^[A-Z][A-Z0-9_]{0,31}$
-          description: Why the funds are locked, for the core's records. The caller sets it; the core does not interpret it.
+          description: |
+            Why the funds are locked, for the core's records. The caller sets it. The core does not interpret it, except
+            `COMPLIANCE` (a lien that enforces a compliance hold, ADR-0012): that value needs
+            `releaseRestriction: CORE_OPERATOR` and no `expiresAt`. Other values in use: `MONEY_LOCK`.
           example: MONEY_LOCK
         releaseRestriction:
           $ref: '#/components/schemas/ReleaseRestriction'
@@ -759,7 +775,9 @@ components:
       type: string
       description: |
         What must be met before the core lets the lien go. The release names it; a different value is refused. The
-        enum is closed in 1.x: new values arrive only in a minor version. A client treats a value it does not know
+        enum is closed in 1.x: a new value is a new major version, because the contract gate counts a value added to
+        a response enum as breaking. A `COMPLIANCE` lien therefore uses `CORE_OPERATOR`: the bank's own control, named
+        only after a compliance decision approved under maker-checker, never by a customer's step-up. A client treats a value it does not know
         as not satisfied, never as releasable by it.
       enum:
         - STEP_UP
