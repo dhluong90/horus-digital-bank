@@ -6,7 +6,7 @@ A clickable prototype of the M4 customer screens in the Harbour Bank app. It fol
 - alerts, including money received and a payment that came back
 - the receipt
 - ask for it back (recall) and the status of the request
-- activity read from the bank, with loading, empty and error states
+- activity read from the bank for one account at a time, with an account selector, loading, empty and error states
 
 **Status:** first round, for the design critique and the review of Kiến and An. The customer app issue (#324) starts after the sign-off.
 
@@ -14,7 +14,7 @@ A clickable prototype of the M4 customer screens in the Harbour Bank app. It fol
 
 Open [payments-m4.html](payments-m4.html) in a browser. One file, no build step, loads only Google Fonts.
 
-- On a desktop the app sits in a 390 by 844 phone frame. The left list groups the 30 screens by journey. The switch on the right sets the result of the next payment.
+- On a desktop the app sits in a 390 by 844 phone frame. The left list groups the 33 screens by journey. The switch on the right sets the result of the next payment.
 - On a phone (560px wide or less) the app fills the screen.
 - Data is held in memory. **Start again from log in** resets it.
 
@@ -28,6 +28,8 @@ Open [payments-m4.html](payments-m4.html) in a browser. One file, no build step,
 | A return | Activity, Siti R*** with the plus sign |
 | Money received | Activity, Tan W*** J***, or the alert on Home |
 | Activity from the bank | Activity tabs, **Show earlier**, Savings interest |
+| Another account | Activity tabs, tap the account at the top, Savings |
+| One account only | Screen list, Activity, one account (33) |
 
 ## The journey
 
@@ -63,7 +65,7 @@ flowchart LR
 
 ## Screens and the issues behind them
 
-Images are in [payments-m4-screens/](payments-m4-screens/): 30 phone screens at 390 by 844 (`NN-name.png`), the same 30 at 1440 by 900 and 8 key views at 1440 by 1200 (`desktop-...`). File names start with the screen number.
+Images are in [payments-m4-screens/](payments-m4-screens/): 33 phone screens at 390 by 844 (`NN-name.png`), the same 33 at 1440 by 900 and 11 key views at 1440 by 1200 (`desktop-...`). File names start with the screen number.
 
 API names are proposed. Kiến fixes the contract in #324 before the app is built; the existing routes are in `experience/payments-bff/api/openapi.yaml`.
 
@@ -87,10 +89,13 @@ API names are proposed. Kiến fixes the contract in #324 before the app is buil
 | 22 | Payment: came back | See the money is back and why | #320 | order read, reason code mapped to words |
 | 23 | Alert: money received | Hear money arrived | #321 | `payment-hub.credit.received.v1` through `payments-bff` push |
 | 24 | Money received | See who, when, how much | #321 | the credit entry read from the core |
-| 25 | Activity | See recent entries, 20 a page | #322 | `GET /v1/payments/activity?cursor=` from the core, joined with orders |
+| 25 | Activity | See recent entries of one account, 20 a page | #322 | `GET /v1/payments/activity?accountId=&cursor=` from the core, joined with orders |
 | 26 | Activity, earlier | Load the next page, back 12 months | #322 | same cursor |
 | 27 to 29 | Loading, no activity, could not load | Wait, start, or try again | #322 | same |
 | 30 | Entry from the bank | Read an entry with no payment detail (interest, salary) | #322 | core entry only |
+| 31 | Choose an account | Pick which account's activity to read | #322 | the customer's account list (existing) |
+| 32 | Activity, Savings | See another account's entries, same paging | #322 | same, with that `accountId` |
+| 33 | Activity, one account | See the list with no selector | #322 | same |
 
 ## Status wording
 
@@ -114,9 +119,21 @@ Return reasons are mapped from the hub's code to plain words: the account could 
 | Bank agreed | Their bank agreed | Your money is on its way back. | See the payment |
 | Not agreed | It could not be recalled | Nothing was returned. | See the payment |
 
+## Activity by account (D-118)
+
+Activity shows one account at a time. There is no combined list in M4 (parked). The server call takes an `accountId`; `core-acl` reads one account per call (#349).
+
+- **Default:** the customer's main account (Everyday). Opening Activity from the tab bar always starts there.
+- **Selector:** one outlined row under the title: account name and mask, with "Main account" or the balance underneath. Tap it for a sheet with the customer's accounts, one radio row each. Picking one closes the sheet and reloads the list for that account; paging goes back to the first 20.
+- **Keeps the rules:** 20 entries per page, **Show earlier** for the next page, 12 months back (D-116), for every account. "In progress" payments show only on the account they were paid from.
+- **One account:** no selector and no sheet. The account name sits as plain grey text under the title (screen 33).
+- **Loading, empty, error:** the selector stays, so the customer can switch account while one fails to load.
+- **Home:** "Recent activity" shows the main account only.
+- **Entry from the bank** (30) names the account it belongs to.
+
 ## Styleguide
 
-Unchanged from M1 to M3: same tokens in `:root`, no new colour, size, radius or shadow. M4 adds only layout pieces built from them: a push banner, a receipt sheet, text tabs and a status header.
+Unchanged from M1 to M3: same tokens in `:root`, no new colour, size, radius or shadow. M4 adds only layout pieces built from them: a push banner, a receipt sheet, text tabs, a status header and the account selector (the M1 account row and radio option).
 
 - **One hue, one meaning:** green for actions, "arrived" and money in. Grey for checking, pending, not sent, not agreed. Nothing is red: no M4 state asks the customer to fix a field.
 - **No pill or chip badges.** "In progress" is plain caption text. The unread mark is a dot, not a badge.
@@ -128,6 +145,7 @@ Unchanged from M1 to M3: same tokens in `:root`, no new colour, size, radius or 
 | Component | Default | Selected or focus | Disabled | Error | Loading | Empty |
 |---|---|---|---|---|---|---|
 | Activity row | Tile, name, line, amount | Pressed: mint | Not used | Not used | Grey skeleton rows | "No activity yet" |
+| Account selector | White card, grey ring, name and line | Pressed: mint; sheet row has green ring, ticked | Not used | Not used | Same as Activity | Not used |
 | Activity tabs | Grey text | Green text, green underline | Not used | Not used | Same | Same |
 | Status header | Grey tile while waiting | Green tile when arrived | Not used | Grey tile, "Not sent" | Same as waiting | Not used |
 | Reason row (recall) | White, grey ring | Green ring, ticked | Not used | Not used | Not used | Not used |
@@ -145,13 +163,14 @@ Unchanged from M1 to M3: same tokens in `:root`, no new colour, size, radius or 
 
 ## Decisions from Mai
 
-Product answers, logged as D-111 to D-117 in `docs/decisions.md`.
+Product answers, logged as D-111 to D-118 in `docs/decisions.md`.
 
 1. **Recall:** 30 days from settlement, a profile value (`recall.windowDays`, default 30). Only Pay Anyone by account and PayNow proxy sent by the customer can be recalled. Not bills, the customer's own card or loan, GIRO or eDDA debits, SGQR merchant payments, or unsettled scheduled orders. Older cases are a dispute, not a recall. The server decides; the app shows the button only when the read allows it.
 2. **Recall reasons:** by mistake, wrong amount, something else. Anything that sounds like a scam goes to the scam channel and is not designed here.
 3. **Payer's note on money received:** the detail screen only (24), cut at 35 characters, escaped plain text. Never in the push (23) or the alert list. The payer's name stays masked.
 4. **Activity:** 20 entries per page; the customer can go back 12 months. Older entries stay on statements.
 5. **No in and out filter** on Activity (#322 does not ask for it).
+6. **Per account (D-118):** Activity is shown for one account, selected by `accountId`; no combined view in M4.
 
 ## Design critique (seven-point rubric)
 
@@ -167,4 +186,4 @@ Product answers, logged as D-111 to D-117 in `docs/decisions.md`.
 | 6 | Cohesion | PASS | Same shell, bars, sheets and result layout as M1 to M3. |
 | 7 | Micro-craft | PASS with notes | The bell icon is small at phone size; the unread dot is the only cue. |
 
-**How this was checked:** a Playwright script opened all 30 screens at 390 by 844, 1440 by 900 and 8 views at 1440 by 1200 with 0 page errors. A second script clicked through from Log in: pay Ben Lim with "we are checking", Activity paging, open a payment, ask for it back with Face ID. Each reached its expected screen. This is the designer's own critique, not an independent review. Vietnamese and dark mode are not drawn (the prototype is English, light only).
+**How this was checked:** a Playwright script opened all 33 screens at 390 by 844, 1440 by 900 and 11 views at 1440 by 1200 with 0 page errors. A second script clicked through from Log in: pay Ben Lim with "we are checking", Activity paging, open a payment, ask for it back with Face ID. Each reached its expected screen. A third script (D-118) opened Activity, changed to Savings, paged, went back to Home and Activity (main account again) and closed the sheet from the scrim. This is the designer's own critique, not an independent review. Vietnamese and dark mode are not drawn (the prototype is English, light only).
