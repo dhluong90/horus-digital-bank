@@ -33,8 +33,18 @@ public interface CoreSimulatorControl {
      */
     Booking book(String tenantId, String accountId, BookingRequest request);
 
-    /** A booking request. {@code direction} is DEBIT or CREDIT; {@code holdId} only on a debit. */
-    record BookingRequest(String reference, String direction, Money amount, String holdId) {
+    /**
+     * A booking request. {@code direction} is DEBIT or CREDIT; {@code holdId} only on a debit. The optional fields describe the
+     * entry the core keeps: {@code entryType} (a debit defaults to PAYMENT, or HOLD_CAPTURE with a hold; a credit to CREDIT),
+     * the other party's raw name, the payer's raw note, the core's own description and our end-to-end id. The raw texts stay in the
+     * simulator; the entries read masks and cleans them.
+     */
+    record BookingRequest(String reference, String direction, Money amount, String holdId, String entryType, String counterpartyName,
+                          String payerNote, String description, String endToEndId) {
+
+        public BookingRequest(String reference, String direction, Money amount, String holdId) {
+            this(reference, direction, amount, holdId, null, null, null, null, null);
+        }
     }
 
     /** A stored booking and the account's balances right after it. {@code replayed} is true for a replay. */

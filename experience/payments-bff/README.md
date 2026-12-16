@@ -47,3 +47,7 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 ## Input limits
 
 Input limits (#400): an `Idempotency-Key` must be 1 to 64 letters, digits, dot, colon, underscore or hyphen, and the ids in the path (`lookupId`, `registrationId`, `challengeId`, `paymentId`, `payeeId`) must have the shape of their id, else `422 VALIDATION_FAILED` before any downstream call. `creditorAccount` is held to the contract lengths (34, 11, 140). An `X-Customer-Id` sent by the app is never read; the customer comes from the token. The realm client holds `svc:payments.customer.read/write` and no `svc:payments.read/write`; `svc:payment.duplicate-answer` is asked for only on the token exchange of that call.
+
+## Alerts, recall, activity and receipts (#318 to #322)
+
+Routes under `/v1/payments` (openapi 0.14.0): `GET alerts`, `GET accounts/{accountId}/activity`, `GET accounts/{accountId}/activity/entry?reference=`, `GET {paymentId}/receipt` (JSON, or text with `Accept: text/plain`), `POST {paymentId}/recall` (`Idempotency-Key`) and `GET {paymentId}/recall`. The customer and tenant are the session's. Answers are `Cache-Control: no-store`. Every payment in an answer gets `progress` (headline, detail) from `payments-bff.wording.states`, keyed by order state, with `ROUTED_PENDING` when the hub reports it pending. A core that cannot answer is `503 ACTIVITY_UNAVAILABLE`. No new environment variables; it uses `PAYMENTS_URL`.

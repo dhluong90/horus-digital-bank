@@ -3,6 +3,7 @@ package com.horus.bap.payments.application.service;
 import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ControlGate;
+import com.horus.bap.payments.application.port.in.OrderReturnHooks;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.out.BillReferenceProtector;
@@ -176,6 +177,13 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     // ---- create and read --------------------------------------------------------------------------------------------
+
+    private volatile OrderReturnHooks returnHooks;
+
+    /** Wires the return handling of #320: an early return is held, and an applied one alerts the customer. Not set in unit tests. */
+    public void useReturnHooks(OrderReturnHooks hooks) {
+        this.returnHooks = hooks;
+    }
 
     /**
      * Finds the biller of a BILLER creditor before any transaction opens (#310): the directory may call the card and loan processor,
@@ -940,8 +948,17 @@ public class OrderV2Service implements OrderV2UseCase {
                 LOG.warn("hub event {} for unknown order {} kept in the inbox only", eventId, paymentId);
                 return false;
             }
-            Change c = found.get().applyHub(update, clock.instant());
-            commit(c, correlationId);
+            PaymentOrderV2 order = found.get();
+            OrderReturnHooks hooks = returnHooks;
+            if (hooks != null && update.status() == HubStatus.RETURNED && order.status() != OrderStateV2.SETTLED) {
+                // A return only follows settlement. One that overtakes it is kept and applied when the order settles.
+                if (order.status().acceptsHubStatus()) {
+                    return hooks.hold(order, eventId, update, clock.instant());
+                }
+                return false;
+            }
+            Change c = order.applyHub(update, clock.instant());
+            commit(c, correlationId, eventId, update);
             return c.changed();
         });
     }
@@ -1053,6 +1070,33 @@ public class OrderV2Service implements OrderV2UseCase {
      * {@value #COMPENSATED} goes out in the same transaction.
      */
     private PaymentOrderV2 commit(Change c, String correlationId) {
+        return commit(c, correlationId, null, null);
+    }
+
+    private PaymentOrderV2 commit(Change c, String correlationId, String eventId, HubUpdate cause) {
+        PaymentOrderV2 committed = commitOne(c, correlationId);
+        OrderReturnHooks hooks = returnHooks;
+        if (hooks == null || committed == null) {
+            return committed;
+        }
+        if (committed.status() == OrderStateV2.RETURNED && c.previous() == OrderStateV2.SETTLED && cause != null) {
+            hooks.applied(committed, cause, eventId, clock.instant(), correlationId);
+        } else if (committed.status() == OrderStateV2.SETTLED && c.previous() != OrderStateV2.SETTLED) {
+            // The order has just settled: a return that overtook the settlement now applies, once.
+            var held = hooks.held(committed.tenantId(), committed.paymentId());
+            if (held.isPresent()) {
+                Change r = committed.applyHub(held.get(), clock.instant());
+                if (r.changed()) {
+                    PaymentOrderV2 returned = commitOne(r, correlationId);
+                    hooks.applied(returned, held.get(), eventId, clock.instant(), correlationId);
+                    return returned;
+                }
+            }
+        }
+        return committed;
+    }
+
+    private PaymentOrderV2 commitOne(Change c, String correlationId) {
         if (c.order() != null) {
             store.update(c.order());
             PaymentOrderV2 o = c.order();

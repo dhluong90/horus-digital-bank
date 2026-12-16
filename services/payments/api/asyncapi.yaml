@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -41,6 +41,10 @@ channels:
         $ref: '#/components/messages/ProxyRegistrationChanged'
       MoneyLockChanged:
         $ref: '#/components/messages/MoneyLockChanged'
+      RecallChanged:
+        $ref: '#/components/messages/RecallChanged'
+      AlertRaised:
+        $ref: '#/components/messages/AlertRaised'
       CallBackHoldChanged:
         $ref: '#/components/messages/CallBackHoldChanged'
       OrderScreeningExempted:
@@ -210,6 +214,20 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeMoneyLockChanged'
+    RecallChanged:
+      name: payments.recall.changed.v1
+      title: A payment recall changed
+      summary: Published on every state change of a recall case (payments.recall.requested.v1, .approved.v1, .rejected.v1, .sent.v1, .accepted.v1, .refused.v1, and .stuck.v1 when an approved recall was not taken by the hub after the allowed attempts); the same transaction writes the append-only audit row. The customer's evidence text is never published (#319, D-113)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeRecallChanged'
+    AlertRaised:
+      name: payments.alert.raised.v1
+      title: A customer alert was raised
+      summary: Published once per alert (money received, payment returned). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeAlertRaised'
     CallBackHoldChanged:
       name: payments.callback-hold.changed.v1
       title: A payment held for a call-back changed
@@ -1779,6 +1797,183 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/MoneyLockEvent'
+    EnvelopeRecallChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.recall.requested.v1
+          - payments.recall.approved.v1
+          - payments.recall.rejected.v1
+          - payments.recall.sent.v1
+          - payments.recall.accepted.v1
+          - payments.recall.refused.v1
+          - payments.recall.stuck.v1
+        subject:
+          type: string
+          description: The recallId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/RecallEvent'
+    EnvelopeAlertRaised:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.alert.raised.v1
+        subject:
+          type: string
+          description: The alertId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/AlertEvent'
+    RecallEvent:
+      type: object
+      required:
+      - recallId
+      - paymentId
+      - partyId
+      - status
+      - reason
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        reason:
+          type: string
+          description: The customer's reason code (a profile list); never the evidence text.
+        caseReference:
+          type: string
+        refusalCode:
+          type: string
+          description: Set when the case is refused; the hub's or this service's canonical code.
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    AlertEvent:
+      type: object
+      required:
+      - alertId
+      - partyId
+      - kind
+      - title
+      - body
+      - createdAt
+      properties:
+        alertId:
+          type: string
+        partyId:
+          type: string
+        kind:
+          type: string
+          enum:
+          - CREDIT_RECEIVED
+          - PAYMENT_RETURNED
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          type: object
+          required:
+          - currency
+          - amountMinor
+          properties:
+            currency:
+              type: string
+            amountMinor:
+              type: integer
+              format: int64
+        counterpartyNameMasked:
+          type: string
+          description: The other party's name, masked; never in full (D-105).
+        reasonCode:
+          type: string
+          description: The hub's canonical return reason code, on PAYMENT_RETURNED.
+        title:
+          type: string
+        body:
+          type: string
+          description: Plain wording from the bank profile; never mentions scam, fraud or risk (D-105).
+        createdAt:
+          type: string
+          format: date-time
     EnvelopeProxyRegistrationChanged:
       type: object
       required:

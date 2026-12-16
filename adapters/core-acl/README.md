@@ -55,3 +55,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"reference":"HUB-20261209-000001","direction":"DEBIT","amount":{"currency":"SGD","amountMinor":12000}}' \
   http://localhost:8091/core/v1/simulator/accounts/100-200001-1/bookings
 ```
+
+## Entries (account activity, #322)
+
+`GET /core/v1/accounts/{accountId}/entries` returns posted entries newest first by cursor, for the owner only (`404 CORE_ACCOUNT_NOT_FOUND` otherwise). Counterparty names are masked (`T*** W***`); payer notes and descriptions are cleaned and cut at 35 characters. The simulator records an entry for every booking and hold capture; the control API (`simulator-control` 1.1.0) accepts `entryType`, `counterpartyName`, `payerNote`, `description` and `endToEndId` on a booking. `acl.core.simulated.earliest-entry-date` bounds how far back the simulator answers.

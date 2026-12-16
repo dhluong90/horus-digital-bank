@@ -78,6 +78,47 @@ class ServiceOnlyScopeTest {
         assertThat(holders).containsExactly("payments-operator");
     }
 
+    /** #319 (D-113, An M2): approving a recall has its own scope, held by the operator client only and mapped to the operator role. */
+    @Test
+    void onlyTheOperatorClientHoldsTheRecallApproveScopeAndItIsMappedToTheOperatorRole() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.recall-approve")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payments-operator");
+        List<String> roles = new ArrayList<>();
+        realm.path("scopeMappings").forEach(m -> {
+            if (m.path("clientScope").asString().equals("svc:payments.recall-approve")) {
+                m.path("roles").forEach(r -> roles.add(r.asString()));
+            }
+        });
+        assertThat(roles).containsExactly("payments-operator");
+        // The scope carries the linked-customer claim the four-eyes check reads, and every seeded operator has a value for it.
+        List<String> claims = new ArrayList<>();
+        realm.path("clientScopes").forEach(cs -> {
+            if (cs.path("name").asString().equals("svc:payments.recall-approve")) {
+                cs.path("protocolMappers").forEach(pm -> claims.add(pm.path("config").path("claim.name").asString()));
+            }
+        });
+        assertThat(claims).contains("linked_customer_id");
+        realm.path("users").forEach(u -> {
+            boolean operator = false;
+            for (JsonNode r : u.path("realmRoles")) {
+                operator |= r.asString().equals("payments-operator");
+            }
+            if (operator) {
+                assertThat(u.path("attributes").path("linked_customer_id").size()).as(u.path("username").asString()).isPositive();
+            }
+        });
+    }
+
     /** #304 (D-101): the operator client signs a person in with auth code and PKCE, never a password, and the operator scopes are mapped to the operator role. */
     @Test
     void operatorClientUsesPkceAndTheOperatorScopesAreMappedToTheOperatorRole() throws Exception {

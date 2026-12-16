@@ -275,6 +275,8 @@ services:
       # features.customerLimits and customerLimits.raiseWaitHours of profiles/bank-a/profile.yaml (D-104, #300).
       PAYMENTS_CUSTOMER_LIMITS_ENABLED: "true"
       PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT: PT24H
+      # features.recalls of profiles/bank-a/profile.yaml (ADR-0013): off refuses new recall requests; open cases still drain.
+      PAYMENTS_RECALL_ENABLED: "true"
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }

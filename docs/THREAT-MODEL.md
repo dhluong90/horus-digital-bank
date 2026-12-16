@@ -32,6 +32,20 @@ Status: **Proposed — awaiting Luong.** Raised in An's review of #394; the owne
 | Verification | Today: none for masking. At closure: `PayeeManagementApiTest` asserts the masked field only. |
 | Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
 
+## R-03: core-acl entries read leaves `customerId` optional (#322, 1.x contract)
+
+Status: **Proposed — awaiting Luong.** Raised in An's review of #514 (M3); the owner of the closing work is `backend-engineer` (Hải), in `adapters/core-acl`.
+
+| Item | Detail |
+|---|---|
+| Asset | The entries of a core account, including the payer note of a credit. |
+| Threat | Information disclosure. `GET /core/v1/accounts/{accountId}/entries` takes `customerId` as an optional parameter. When it is left out, the owner is not checked, so any holder of `svc:core-acl.read` can read the entries of any account of its tenant. |
+| Control now | `payments` always sends `customerId` after it has checked the caller owns the account (`RestCoreEntries` refuses an empty one, test `RestCoreEntriesTest`). The core-acl simulator answers 404 `CORE_ACCOUNT_NOT_FOUND`, the same as an unknown account, when `customerId` is given and is not the owner, and 422 when it is given empty (`CoreAclEntriesTest`). The tenant comes from the token. `svc:core-acl.read` is held by service clients only, never by a customer or BFF client. |
+| Residual risk | A service holding `svc:core-acl.read` that omits `customerId` reads any account of its tenant. Making the field required is a breaking change of the 1.x contract, so it is not done here. |
+| Closes with | `customerId` required on this endpoint in the next major version of the core-acl contract, or a separate scope for reads without an owner. Done when a read without `customerId` is refused in a test. |
+| Verification | Today: `CoreAclEntriesTest.anotherCustomersAccountAnswersLikeAnUnknownOne`, `RestCoreEntriesTest`. At closure: a negative test for the read without `customerId`. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
+
 ## R-02: No ongoing screening of existing customers (until ADR-0012 is built)
 
 Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-0012](adr/0012-ongoing-customer-rescreening.md), revised after the security review of #496.

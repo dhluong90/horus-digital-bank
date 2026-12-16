@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, MethodsProperties.class})
+@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, MethodsProperties.class, WordingProperties.class})
 class BeanConfig {
 
     @Bean
@@ -168,6 +168,12 @@ class BeanConfig {
             com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway gateway,
             com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
         return new com.horus.bap.paymentsbff.application.service.MoneyLocksService(gateway, limiter);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.out.ActivityGateway activityGateway(ProcessProperties props, ObjectMapper json,
+                                                                                    ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestActivityGateway(client(props.paymentsUrl(), props), json, tokens);
     }
 
     @Bean

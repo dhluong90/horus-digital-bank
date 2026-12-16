@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.18.0
+  version: 0.19.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -44,6 +44,12 @@ tags:
   description: 'Deprecated: scheme participants belong to the bank''s payment hub (ADR-0008).'
 - name: billers
   description: Registered billers and their ONUS or FAST settlement configuration.
+- name: payment-recalls
+  description: A customer's request to get a settled payment back, the operator's decision and the hub's answer (D-113, #319).
+- name: payment-alerts
+  description: What the customer is told when money arrives or a payment comes back (#320, #321).
+- name: activity
+  description: Account activity, entry detail and receipts, read from the bank's core through core-acl; nothing is copied (DB-Q-08, #322).
 - name: standing-instructions
   description: Repeating payments (D-089, #312). An instruction is made with the first order that names a recurrence; the customer can skip its next payment or stop it. Each payment is an ordinary order made through the standard process on its day.
 - name: accounts
@@ -3805,6 +3811,581 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - BILLER_NOT_FOUND
+  /api/v1/payment-recalls:
+    post:
+      operationId: requestPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Ask for a settled payment back
+      description: >-
+        Opens a recall case for the calling customer's own settled payment. Allowed when the payment is `SETTLED`, is a Pay Anyone by account or a PayNow proxy payment,
+        was settled within the recall window (30 days by default, D-113) and has no open case. The customer is the one the calling service acts for (`X-Customer-Id`);
+        no body field names it. `reason` is one of the codes of the bank profile; `evidence` is the customer's own words, kept for the operator and sent to the hub cut to
+        105 characters, never published. The case id is derived from the tenant and the key, so a replay returns the first case. Emits `payments.recall.requested.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallRequest'
+      responses:
+        '201':
+          description: The case is open and waits for an operator.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '200':
+          description: The first answer, repeated for a replay of the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+      - RECALL_NOT_ALLOWED
+      - RECALL_WINDOW_PASSED
+      - RECALL_ALREADY_OPEN
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+    get:
+      operationId: findPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Find the case of one payment
+      description: >-
+        The calling customer's latest recall case for the payment, or `404 RECALL_NOT_FOUND`. Another customer's payment is `404` as well.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: paymentId
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The latest case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+      - CUSTOMER_MISSING
+  /api/v1/payment-recalls/{recallId}:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Read my recall case
+      description: >-
+        The calling customer's case with its status. It shows no operator and no evidence. Another customer's case is `404 RECALL_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      responses:
+        '200':
+          description: The case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+      - CUSTOMER_MISSING
+  /api/v1/payment-recalls/{recallId}/state:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentRecallState
+      tags:
+      - payment-recalls
+      summary: Read a case for the process
+      description: >-
+        For the process that drives the case: status and the times, without the customer. Service token with `payments:read`.
+      security:
+      - oidc:
+        - payments:read
+      responses:
+        '200':
+          description: The state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecallState'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+  /api/v1/payment-recalls/{recallId}:send:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: sendPaymentRecall
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: One key per engine job (AP-08). The send is idempotent by recall id whatever the key; the recall id is the key the hub sees.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      tags:
+      - payment-recalls
+      summary: Send an approved recall to the hub
+      description: >-
+        Called by the process once the case is `APPROVED`. Asks the hub through payment-hub-acl (contract 1.3.0) with the recall id as its idempotency key, so a
+        retry never asks twice. The hub call is made outside any database transaction. A hub that cannot answer is `503 HUB_UNAVAILABLE` and the case stays
+        `APPROVED`; a refusal moves it to `REFUSED`. Emits `payments.recall.sent.v1` or `.refused.v1`.
+      security:
+      - oidc:
+        - payments:write
+      responses:
+        '200':
+          description: The state after sending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecallState'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+      - RECALL_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+  /api/v1/payment-recalls/{recallId}/case:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentRecallForOperator
+      tags:
+      - payment-recalls
+      summary: Read a case as an operator
+      description: >-
+        The full case for an operator, including the customer's evidence text. Needs a signed-in operator (`payments:recall-approve`).
+      security:
+      - oidc:
+        - payments:recall-approve
+      responses:
+        '200':
+          description: The case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+  /api/v1/payment-recalls/{recallId}:approve:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: approvePaymentRecall
+      tags:
+      - payment-recalls
+      summary: Approve a recall
+      description: >-
+        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`), nor hold that customer's identity: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer), and a token without it is refused (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Needs `payments:recall-approve`. Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
+        A note is optional. A replay with the same key answers the first result. Emits `payments.recall.approved.v1`.
+      security:
+      - oidc:
+        - payments:recall-approve
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallDecision'
+      responses:
+        '200':
+          description: The case after the decision.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - RECALL_NOT_FOUND
+      - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - RECALL_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-recalls/{recallId}:reject:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: rejectPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Reject a recall
+      description: >-
+        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`), nor hold that customer's identity: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer), and a token without it is refused (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Needs `payments:recall-approve`. Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
+        A reason is required. A replay with the same key answers the first result. Emits `payments.recall.rejected.v1`.
+      security:
+      - oidc:
+        - payments:recall-approve
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallDecision'
+      responses:
+        '200':
+          description: The case after the decision.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - RECALL_NOT_FOUND
+      - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - RECALL_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-recalls/queue:
+    get:
+      operationId: listPaymentRecallsForOperator
+      tags:
+      - payment-recalls
+      summary: List recall cases by status
+      description: >-
+        The operator's queue: cases in one status, oldest first. Needs a signed-in operator (`payments:recall-approve`).
+      security:
+      - oidc:
+        - payments:recall-approve
+      parameters:
+      - name: status
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: The cases.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecallList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/payment-alerts:
+    get:
+      operationId: listPaymentAlerts
+      tags:
+      - payment-alerts
+      summary: List my alerts
+      description: >-
+        The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the
+        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of alerts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - CUSTOMER_MISSING
+  /api/v1/accounts/{accountId}/activity:
+    parameters:
+    - name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listAccountActivity
+      tags:
+      - activity
+      summary: List the activity of one account
+      description: >-
+        Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
+        (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
+        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response is `Cache-Control: no-store`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/accounts/{accountId}/activity/entry:
+    parameters:
+    - name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getAccountEntry
+      tags:
+      - activity
+      summary: Read one entry with the payer note
+      description: >-
+        One entry by its reference, with the payer note. The note is shown on this detail only and cut to 35 characters (D-115). `404 ENTRY_NOT_FOUND` when the account has
+        no such entry.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: reference
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryDetail'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ENTRY_NOT_FOUND
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/payment-orders/{paymentId}/receipt:
+    parameters:
+    - name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentReceipt
+      tags:
+      - activity
+      summary: Read the receipt of my payment
+      description: >-
+        The receipt of the calling customer's own payment: the order, the references, the core entry and booking date once settled, and the recall case if one exists.
+        Another customer's payment is `404 PAYMENT_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      responses:
+        '200':
+          description: The receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
   /api/v1/billers/{billerCode}:check-reference:
     post:
       operationId: checkBillerReference
@@ -3914,6 +4495,7 @@ components:
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
+            payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
@@ -4160,6 +4742,350 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    RecallRequest:
+      type: object
+      description: What the customer sends to ask for a payment back. The customer is never in the body.
+      required:
+      - paymentId
+      - reason
+      properties:
+        paymentId:
+          type: string
+        reason:
+          type: string
+          description: A reason code of the bank profile (MISTAKE, WRONG_AMOUNT, OTHER by default).
+        evidence:
+          type: string
+          maxLength: 500
+          description: >-
+            The customer's own words; shown to the operator only, sent to the hub cut to 105 characters. At most `payments.recall.max-evidence`
+            characters (105 by default) after line breaks and tabs become one space. Letters of any script, digits, spaces and
+            `. , ; : ! ? ' " ( ) - / & @ # % + _` only; anything else is `422 VALIDATION_FAILED`.
+    RecallDecision:
+      type: object
+      description: An operator's decision.
+      properties:
+        note:
+          type: string
+          maxLength: 500
+          description: Optional on approve.
+        reason:
+          type: string
+          maxLength: 500
+          description: Required on reject.
+    CaseView:
+      type: object
+      description: A recall case as the customer sees it.
+      required:
+      - recallId
+      - paymentId
+      - status
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        reason:
+          type: string
+        caseReference:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    RecallState:
+      type: object
+      description: A recall case as the process sees it.
+      required:
+      - recallId
+      - paymentId
+      - status
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        requestedAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    OperatorRecall:
+      type: object
+      description: A recall case as an operator sees it, with the customer's evidence text.
+      required:
+      - recallId
+      - paymentId
+      - status
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        reason:
+          type: string
+        evidence:
+          type: string
+        caseReference:
+          type: string
+        checkerId:
+          type: string
+        decisionReason:
+          type: string
+        refusalCode:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    OperatorRecallList:
+      type: object
+      description: Recall cases in one status.
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorRecall'
+    Alert:
+      type: object
+      description: One alert.
+      required:
+      - alertId
+      - kind
+      - title
+      - body
+      - createdAt
+      properties:
+        alertId:
+          type: string
+        kind:
+          type: string
+          enum:
+          - CREDIT_RECEIVED
+          - PAYMENT_RETURNED
+        title:
+          type: string
+        body:
+          type: string
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        counterpartyNameMasked:
+          type: string
+        reasonCode:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AlertPage:
+      type: object
+      description: A page of alerts, newest first.
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    ActivityPayment:
+      type: object
+      description: The payment order an entry belongs to.
+      required:
+      - paymentId
+      - status
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        pending:
+          type: boolean
+          description: True while the hub reports the order pending (PDNG); the wording of a routed order differs.
+        status:
+          type: string
+        payeeName:
+          type: string
+        reference:
+          type: string
+        endToEndId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        createdAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+    ActivityEntry:
+      type: object
+      description: One core entry, enriched with its payment when there is one.
+      required:
+      - entryId
+      - direction
+      - amount
+      properties:
+        entryId:
+          type: string
+        direction:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        amount:
+          $ref: '#/components/schemas/Money'
+        entryType:
+          type: string
+        bookingDate:
+          type: string
+          format: date
+        postedAt:
+          type: string
+          format: date-time
+        reference:
+          type: string
+        counterpartyNameMasked:
+          type: string
+        description:
+          type: string
+        payment:
+          $ref: '#/components/schemas/ActivityPayment'
+    ActivityPage:
+      type: object
+      description: A page of activity.
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityEntry'
+        inProgress:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityPayment'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+        earliestAvailableDate:
+          type: string
+          format: date
+    EntryDetail:
+      type: object
+      description: One entry with the payer note.
+      required:
+      - entry
+      properties:
+        entry:
+          $ref: '#/components/schemas/ActivityEntry'
+        payerNote:
+          type: string
+          maxLength: 35
+    ReceiptRecall:
+      type: object
+      description: The recall case on a receipt.
+      required:
+      - recallId
+      - status
+      properties:
+        recallId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        caseReference:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    Receipt:
+      type: object
+      description: A receipt.
+      required:
+      - payment
+      properties:
+        payment:
+          $ref: '#/components/schemas/ActivityPayment'
+        fromAccountId:
+          type: string
+        hubReference:
+          type: string
+        uetr:
+          type: string
+        coreEntryId:
+          type: string
+        bookingDate:
+          type: string
+          format: date
+        recall:
+          $ref: '#/components/schemas/ReceiptRecall'
     PaymentType:
       type: string
       enum:

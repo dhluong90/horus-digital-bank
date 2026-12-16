@@ -44,6 +44,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_OWN_BANK_NAME_PAYABLE_STATUSES`, `PAYMENTS_OWN_BANK_NAME_BLOCKING_RESTRICTIONS` | ACTIVE, CREDIT_BLOCKED | `GET /api/v1/accounts/{accountId}/holder-name` (#370) shows the holder's name only for an account in a payable status with no blocking restriction; any other account, and an unknown one, gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. It spends the same lookup budget as a proxy lookup. A hub that is slow answers `504 HUB_TIMEOUT` and one that is down `503 HUB_UNAVAILABLE` on `createProxyLookup` (#371); neither stores a lookup, creates a payment or holds money. |
 | `PAYMENTS_ON_US_BANK_CODES` | HORUSSGSG | this bank's codes at the hub, comma-separated; a proxy the hub resolves to one of them is on-us |
 | `PAYMENTS_MONEY_LOCK_ENABLED` | false | `features.moneyLock` of the bank profile (#306). Off answers `404 FEATURE_NOT_ENABLED` and runs no release job |
+| `PAYMENTS_RECALL_ENABLED` | true | `features.recalls` of the bank profile (ADR-0013). Off answers a new recall request `422 RECALL_NOT_ALLOWED`; open cases are still decided, sent and drained |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | PT48H | `moneyLock.unlockWaitHours` of the bank profile: the wait between a proved unlock request and the release (D-102; our choice, not a MAS rule) |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_ACTION` | `MONEY_LOCK_UNLOCK` | the iam step-up action an unlock consumes; iam must list it in its `actions` (binding lockId, accountId, currency, amountMinor) |
 | `PAYMENTS_MONEY_LOCK_INITIAL_DELAY`, `_RELEASE_INTERVAL`, `_RELEASE_BATCH`, `_RELEASE_LEASE` | PT30S, PT10S, 20, PT2M | how long after start-up the release job (and the PLACING sweep) first runs, how often it runs, how many locks one run claims, and how long a replica owns a claimed lock |
@@ -218,3 +219,40 @@ A customer sets their own daily limit per payment type. It comes on top of the r
 - The customer comes from `X-Customer-Id` (service token with `svc:on-behalf`), never from a body. Every table and query carries the tenant.
 
 Known limits of this slice: where no bank cap exists for a type, payments does not know the rule-set limit, so a first value is accepted as a lowering (the lowest-of rule keeps it harmless). Blocking a raise during the new-device cooling-off (#302, D-104) is a follow-up and is not built here.
+
+## Returns, recalls, alerts and activity (#318 to #322, D-113 to D-118)
+
+Flyway V40 adds `pay_order_return`, `pay_recall`, `pay_recall_audit` (append-only) and `pay_alert`. Contract: openapi 0.19.0, asyncapi 0.10.0.
+
+- **Return** (#320). A hub return applies to the order only after it settles; an early one waits in `pay_order_return` and is applied when the order settles. Applied once per hub reference.
+- **Recall** (#319). `POST /api/v1/payment-recalls` (customer, `Idempotency-Key`) for a settled payment inside `payments.recall.window-days` (30). An operator approves or rejects with the scope `svc:payments.recall-approve` (held by the `payments-operator` client only; `svc:payments.callback-ops` does not open recalls). Four eyes compares more than the token subject: the token must carry the claim named by `payments.recall.linked-customer-claim` (default `linked_customer_id`, the customer ids the same person holds, or `payments.recall.no-link-marker`, default `NONE`, for a person who is no customer). The decision is refused when the list holds the customer who asked (`422 FOUR_EYES_REQUIRED`) or when the token has no such claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). The realm adds the claim through the scope and seeds `NONE` for `op-maker` and `op-checker`; set the user attribute `linked_customer_id` for a staff member who also banks with us. Approval asks the hub once. Evidence is plain text of at most `payments.recall.max-evidence` characters (letters, digits, spaces and `. , ; : ! ? ' " ( ) - / & @ # % + _`); anything else is `422`. A hub answer that names a recall id applies to that case only. Events `payments.recall.*.v1`.
+
+  Retry of an approved recall the hub has not taken (`payments.recall.send-retry.*`): a job takes due cases with `FOR UPDATE SKIP LOCKED` (`interval` PT30S, `grace` PT15S, `batch` 50), asks again with the case id as key, waits `backoff-base` (PT1M) doubling to `backoff-max` (PT30M) after each failure, and after `max-attempts` (6) marks the case stuck and publishes `payments.recall.stuck.v1`; an operator can still call `:send`. `payments.recall.send-retry.enabled=false` turns the job off. `payments.recall.enabled` (profile `features.recalls`, default true) off answers a new request `422 RECALL_NOT_ALLOWED`; open cases are still decided, sent and drained.
+  Recall is a service-owned case in `payments`, not a Process Engine instance in M4 ([ADR-0013](../../docs/adr/0013-recall-is-a-service-owned-case-in-payments.md), D-123). States: `REQUESTED`, `APPROVED`, `REJECTED`, `SENT`, `ACCEPTED`, `REFUSED`. The hub is called after the approval commit, with no transaction or row lock open, keyed by the recall id; a retry sweeper (`payments.recall.send-retry.*`: interval 30s, grace 15s, batch 50, max-age PT24H) re-sends `APPROVED` cases the hub has not accepted and raises `payments.recall.stuck.v1` past max-age (required by ADR-0013, TR-PAY-RCL-05; not yet built). The `recalls` feature switch (`features.recalls`, default on) refuses new requests with `422 RECALL_NOT_ALLOWED` and still drains open cases (TR-PAY-RCL-06; not yet wired). The move to the engine has stated conditions in ADR-0013 decision 8.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> REQUESTED: customer asks
+  REQUESTED --> APPROVED: operator approves
+  REQUESTED --> REJECTED: operator rejects
+  APPROVED --> SENT: hub accepted (inline or sweeper)
+  APPROVED --> REFUSED: hub refused at intake
+  SENT --> ACCEPTED: hub answer accepted
+  SENT --> REFUSED: hub answer refused
+```
+- **Alerts** (#321). `GET /api/v1/payment-alerts`: money received, and returns, once per hub reference. Event `payments.alert.raised.v1`.
+- **Activity and receipts** (#322, #318). `GET /api/v1/accounts/{accountId}/activity`, `.../activity/entry`, `GET /api/v1/payment-orders/{paymentId}/receipt`. History is read from core-acl on each call and never copied; a core that cannot answer is `503 CORE_UNAVAILABLE`. The payer note shows on the detail only.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `payments.recall.window-days` | 30 | days from settlement a recall may be asked for |
+| `payments.recall.allowed-kinds`, `.reasons`, `.max-evidence` | account and proxy; MISTAKE, WRONG_AMOUNT, OTHER; 105 | what may be recalled, reason codes sent to the hub, evidence length |
+| `payments.activity.page-size`, `.max-page-size`, `.lookback-months`, `.in-progress` | 20, 50, 12, 5 | activity paging and look-back |
+| `payments.alerts.*` | see `M4Properties` | alert titles and return wording; never mentions scam, fraud or risk |
+
+Sample (customer token with `svc:payments.customer.read` and `X-Customer-Id`):
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" -H "X-Customer-Id: C-1001" localhost:8082/api/v1/accounts/100-200001-1/activity
+```

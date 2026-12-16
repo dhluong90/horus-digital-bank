@@ -1,0 +1,105 @@
+package com.horus.bap.paymentsbff;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.horus.bap.commons.session.SessionStore;
+import com.horus.bap.paymentsbff.application.port.out.ActivityGateway;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.ObjectMapper;
+
+/** Alerts, recall, activity and receipts (#318 to #322): the session names the customer, the wording is added here, nothing is cached. */
+@SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false"})
+@AutoConfigureMockMvc
+class ActivityBffApiTest {
+
+    static final String SPEC = "api/openapi.yaml";
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    @Autowired MockMvc mvc;
+    @MockitoBean ActivityGateway payments;
+    @MockitoBean PaymentProcess process;
+    @MockitoBean SessionStore store;
+    @MockitoBean JwtDecoder decoder;
+
+    static RequestPostProcessor customer(String id) {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", id))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+    }
+
+    @Test
+    void aPaymentOnTheActivityPageCarriesTheBankWordsForItsState() throws Exception {
+        when(payments.activity("bank-a", "C-1001", "100-200001-1", null, null)).thenReturn(JSON.readTree(
+                "{\"data\":[{\"entry\":{\"reference\":\"E1\"},\"payment\":{\"paymentId\":\"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"status\":\"PENDING\",\"pending\":true}}],"
+                        + "\"inProgress\":[{\"paymentId\":\"pmt_2\",\"status\":\"COMPLETED\"}]}"));
+        mvc.perform(get("/v1/payments/accounts/100-200001-1/activity").with(customer("C-1001")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data[0].payment.progress.headline").isNotEmpty())
+                .andExpect(jsonPath("$.data[0].payment.progress.detail").isNotEmpty())
+                .andExpect(jsonPath("$.inProgress[0].progress.headline").isNotEmpty());
+    }
+
+    @Test
+    void aRecallIsAskedForTheSessionCustomerAndNeverBodyIds() throws Exception {
+        when(payments.requestRecall("bank-a", "C-1002", "k-1", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", "DUPLICATE", null))
+                .thenReturn(JSON.readTree("{\"recallId\":\"rcl_1\",\"status\":\"REQUESTED\"}"));
+        mvc.perform(post("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/recall").with(customer("C-1002")).header("Idempotency-Key", "k-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"DUPLICATE\",\"customerId\":\"C-1001\",\"tenantId\":\"bank-b\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("REQUESTED"));
+        verify(payments, never()).requestRecall(any(), org.mockito.ArgumentMatchers.eq("C-1001"), any(), any(), any(), any());
+    }
+
+    @Test
+    void aBadRecallReasonIsRefusedWithoutCallingPayments() throws Exception {
+        mvc.perform(post("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/recall").with(customer("C-1001")).header("Idempotency-Key", "k-2")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"drop table\"}")).andExpect(status().isUnprocessableContent());
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void theReceiptIsAlsoAvailableAsPlainText() throws Exception {
+        when(payments.receipt("bank-a", "C-1001", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA")).thenReturn(JSON.readTree(
+                "{\"payment\":{\"paymentId\":\"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"reference\":\"Rent\",\"status\":\"COMPLETED\","
+                        + "\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12050},\"payeeName\":\"T*** W***\"},\"hubReference\":\"H-9\"}"));
+        mvc.perform(get("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/receipt").with(customer("C-1001")).accept(MediaType.TEXT_PLAIN))
+                .andExpect(status().isOk()).andExpect(content().string(org.hamcrest.Matchers.containsString("Amount: SGD 120.50")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("To: T*** W***")));
+    }
+
+    @Test
+    void aBadLimitOrIdIsRefused() throws Exception {
+        mvc.perform(get("/v1/payments/alerts?limit=500").with(customer("C-1001"))).andExpect(status().isUnprocessableContent());
+        mvc.perform(get("/v1/payments/accounts/a%20b/activity").with(customer("C-1001"))).andExpect(status().is4xxClientError());
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void noTokenIsRefused() throws Exception {
+        mvc.perform(get("/v1/payments/alerts")).andExpect(status().isUnauthorized());
+        when(payments.alerts("bank-a", "C-1001", null, null)).thenReturn(JSON.readTree("{\"data\":[]}"));
+        mvc.perform(get("/v1/payments/alerts").with(customer("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+    }
+}

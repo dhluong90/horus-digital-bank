@@ -70,21 +70,37 @@ public final class RestSimulatedCoreLink implements SimulatedCoreLink {
 
     @Override
     public void debit(String tenantId, String accountId, Money amount, String reference, String holdId) {
-        book(tenantId, accountId, amount, reference, "DEBIT", holdId);
+        book(tenantId, accountId, amount, reference, "DEBIT", holdId, null);
     }
 
     @Override
     public void credit(String tenantId, String accountId, Money amount, String reference) {
-        book(tenantId, accountId, amount, reference, "CREDIT", null);
+        book(tenantId, accountId, amount, reference, "CREDIT", null, null);
     }
 
-    private void book(String tenantId, String accountId, Money amount, String reference, String direction, String holdId) {
+    @Override
+    public void debit(String tenantId, String accountId, Money amount, String reference, String holdId, EntryDetail detail) {
+        book(tenantId, accountId, amount, reference, "DEBIT", holdId, detail);
+    }
+
+    @Override
+    public void credit(String tenantId, String accountId, Money amount, String reference, EntryDetail detail) {
+        book(tenantId, accountId, amount, reference, "CREDIT", null, detail);
+    }
+
+    private void book(String tenantId, String accountId, Money amount, String reference, String direction, String holdId,
+                      EntryDetail detail) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("reference", reference);
         body.put("direction", direction);
         body.put("amount", Map.of("currency", amount.currency().getCurrencyCode(), "amountMinor", amount.minorUnits()));
         if (holdId != null) {
             body.put("holdId", holdId);
+        }
+        if (detail != null) {
+            putIfSet(body, "entryType", detail.entryType());
+            putIfSet(body, "counterpartyName", detail.counterpartyName());
+            putIfSet(body, "endToEndId", detail.endToEndId());
         }
         // 201 booked, 200 already booked: both mean the core holds this booking once. A 409 is a poison booking (the
         // reference was booked with another body): retrying cannot help, so it is logged and dropped. Anything else
@@ -99,6 +115,12 @@ public final class RestSimulatedCoreLink implements SimulatedCoreLink {
                 return;
             }
             throw e;
+        }
+    }
+
+    private static void putIfSet(Map<String, Object> body, String key, String value) {
+        if (value != null && !value.isBlank()) {
+            body.put(key, value);
         }
     }
 

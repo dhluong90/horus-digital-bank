@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.13.0
+  version: 0.14.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -29,6 +29,8 @@ tags:
   description: My limits. The customer sets their own daily limit per payment type below the bank's maximum, and raises it with a step-up and a wait.
 - name: money-locks
   description: Money Lock. The customer locks part of their own money, asks to unlock it with a step-up and keeps it locked.
+- name: activity
+  description: Alerts, recalls, activity and receipts. Read from payments and the core; the bank wording for where a payment stands is added here.
 - name: scheduled
   description: Pay on a later date, repeat a payment, cancel one that is waiting, and skip or stop a repeat.
 - name: payees
@@ -1535,6 +1537,259 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+  /v1/payments/alerts:
+    get:
+      operationId: listPaymentAlerts
+      tags:
+      - activity
+      summary: My payment alerts
+      description: 'Money that has arrived for the signed-in customer, newest first, by cursor. The customer is the session one; nothing in the request names one.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of alerts.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /v1/payments/accounts/{accountId}/activity:
+    get:
+      operationId: listAccountActivity
+      tags:
+      - activity
+      summary: Activity of one account
+      description: 'The core entries for the account, 20 per page and 12 months, with the payment each entry belongs to. Each payment carries progress (headline and detail) worded by this service. A core that cannot answer gives 503 ACTIVITY_UNAVAILABLE; nothing is copied or cached.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of entries and the payments still in progress.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /v1/payments/accounts/{accountId}/activity/entry:
+    get:
+      operationId: getActivityEntry
+      tags:
+      - activity
+      summary: One entry of an account
+      description: 'One core entry by its reference, with its payment and the same progress wording. Payer notes appear here only.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: reference
+        in: query
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The entry.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /v1/payments/{paymentId}/receipt:
+    get:
+      operationId: getPaymentReceipt
+      tags:
+      - activity
+      summary: Receipt of a payment
+      description: 'The receipt of the customer own payment as JSON, or as plain text with Accept text/plain. A payment of someone else answers 404 PAYMENT_NOT_FOUND.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The receipt.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /v1/payments/{paymentId}/recall:
+    post:
+      operationId: requestPaymentRecall
+      tags:
+      - activity
+      summary: Ask for a payment back
+      description: 'Asks the bank to recall the customer own settled payment within the recall window. An operator approves it, the hub is asked once, and the answer arrives as an alert. Repeat with the same Idempotency-Key to get the original case. 422 RECALL_NOT_ALLOWED, 422 RECALL_WINDOW_PASSED, 409 RECALL_ALREADY_OPEN.'
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallRequest'
+      responses:
+        '201':
+          description: The recall case opened.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+    get:
+      operationId: getPaymentRecall
+      tags:
+      - activity
+      summary: Where my recall stands
+      description: 'The recall case of the customer payment, without evidence or operator details.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The recall case.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /v1/payments/{paymentId}:cancel:
     post:
       operationId: cancelScheduledPayment
@@ -3315,6 +3570,22 @@ components:
           format: int64
           minimum: 1
           example: 48
+    ActivityResult:
+      type: object
+      description: A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.19.0.
+      additionalProperties: true
+    RecallRequest:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          pattern: ^[A-Z_]{1,32}$
+          description: A reason code from the payments recall reasons.
+        evidence:
+          type: string
+          maxLength: 500
     Problem:
       type: object
       required:
