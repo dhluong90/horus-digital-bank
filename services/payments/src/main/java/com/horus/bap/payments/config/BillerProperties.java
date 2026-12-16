@@ -14,10 +14,20 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param processorDirectory whether the billers of the card and loan processor (core-acl) are part of the directory
  * @param figures            the budget against reading card and loan figures to find which references exist
+ * @param processorCacheTtl  how long the processor's biller list is kept before the next read; an order never waits on the processor
+ *                           inside its transaction, and a short TTL keeps a repeat of the same biller off the core
  */
 @Validated
 @ConfigurationProperties("payments.billers")
-public record BillerProperties(@DefaultValue("true") boolean processorDirectory, @Valid @NotNull @DefaultValue Figures figures) {
+public record BillerProperties(@DefaultValue("true") boolean processorDirectory, @Valid @NotNull @DefaultValue Figures figures,
+                               @NotNull @DefaultValue("PT30S") Duration processorCacheTtl) {
+
+    public BillerProperties {
+        if (processorCacheTtl != null && (processorCacheTtl.isNegative() || processorCacheTtl.compareTo(Duration.ofMinutes(10)) > 0)) {
+            throw new IllegalArgumentException("payments.billers.processor-cache-ttl must be between zero and PT10M");
+        }
+    }
+
 
     /**
      * @param maxReads reads one customer may make in one window, counted per tenant; the next one answers 429

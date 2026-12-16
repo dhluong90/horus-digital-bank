@@ -155,8 +155,8 @@ class StepUpWaitFlowTest {
 
     /**
      * #310: Satish pays SP Services S$45.00 with his account reference. SG_BILL is not listed in pay-step-up, so it fails closed and
-     * asks for step-up; once he confirms, the order is sent. The order names the biller, and the reference is held in the case only:
-     * not in a process variable, not in a case read.
+     * asks for step-up; once he confirms, the order is sent. The order names the biller, and the reference is held sealed in the case
+     * only while it is open: not in a process variable, not in a case read, and gone when the payment completes.
      */
     @Test
     void satishPaysABillerAndTheReferenceStaysOutOfTheEngineState() throws Exception {
@@ -185,7 +185,8 @@ class StepUpWaitFlowTest {
                 holding.add(t);
             }
         }
-        assertThat(holding).containsOnly("prc_payment_case");
+        // the case sealed it while open and deleted it when the payment completed (#310): no table of the schema holds it now
+        assertThat(holding).isEmpty();
         assertThat(downstream.calls).containsSubsequence("createOrder", "biller", "validateOrder", "reserveLimit", "requestAuthorisation",
                 "sign", "authorise", "submitToHub");
         // A bill payment that names an account too is refused before anything starts

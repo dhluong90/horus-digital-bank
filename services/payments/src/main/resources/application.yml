@@ -52,6 +52,9 @@ horus:
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
 
 payments:
+  # The bill reference may be a card number: it is sealed, never stored in clear (#310). No default; the service refuses to start without it.
+  bill-reference:
+    key: ${PAYMENTS_BILL_REFERENCE_KEY:}
   # Repeat-payment check (#303, D-103). window mirrors the profile value duplicateCheck.windowMinutes (10 minutes, our choice).
   duplicate-check:
     window: ${PAYMENTS_DUPLICATE_WINDOW:PT10M}

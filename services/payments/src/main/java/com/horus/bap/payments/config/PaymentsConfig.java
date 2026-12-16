@@ -50,7 +50,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class, BillerProperties.class})
+@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class, BillerProperties.class,
+        BillReferenceProperties.class})
 class PaymentsConfig {
 
     @Bean
@@ -166,8 +167,14 @@ class PaymentsConfig {
     @Bean
     @ConditionalOnMissingBean
     com.horus.bap.payments.application.port.out.BillerDirectory billerDirectory(BillerStore store,
-            com.horus.bap.payments.application.port.out.CoreBillers processor) {
-        return new com.horus.bap.payments.application.service.ProcessorAwareBillerDirectory(store, processor);
+            com.horus.bap.payments.application.port.out.CoreBillers processor, BillerProperties billers, Clock clock) {
+        return new com.horus.bap.payments.application.service.ProcessorAwareBillerDirectory(store, processor, billers.processorCacheTtl(), clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.BillReferenceProtector billReferenceProtector(BillReferenceProperties properties) {
+        return new com.horus.bap.payments.adapter.out.crypto.AesGcmBillReferenceProtector(properties.key());
     }
 
     @Bean

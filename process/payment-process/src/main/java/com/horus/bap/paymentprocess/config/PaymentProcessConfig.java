@@ -71,6 +71,7 @@ import tools.jackson.databind.ObjectMapper;
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
 @Configuration
 @EnableConfigurationProperties({
+    BillReferenceProperties.class,
     DownstreamProperties.class,
     HubWaitProperties.class,
     StepUpWaitProperties.class,
@@ -107,8 +108,13 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    CaseStore caseStore(JdbcClient jdbc, ObjectMapper json) {
-        return new JdbcCaseStore(jdbc, json);
+    com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher billReferenceCipher(BillReferenceProperties properties) {
+        return new com.horus.bap.paymentprocess.adapter.out.crypto.AesGcmBillReferenceCipher(properties.key());
+    }
+
+    @Bean
+    CaseStore caseStore(JdbcClient jdbc, ObjectMapper json, com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
+        return new JdbcCaseStore(jdbc, json, cipher);
     }
 
     @Bean

@@ -88,7 +88,8 @@ final class OrderV2Dtos {
     /** The settlement destination the service keeps for a biller is not part of the order's creditor as the channel sees it. */
     static Map<String, Object> visible(Map<String, Object> creditor) {
         Map<String, Object> shown = new java.util.LinkedHashMap<>(creditor);
-        shown.keySet().removeIf(k -> k.startsWith("settlement"));
+        shown.keySet().removeIf(k -> k.startsWith("settlement") || k.equals("billReferenceEnc") || k.equals("billReferenceKey")
+                || k.equals("billerKind"));
         if (shown.get("billReference") instanceof String ref) {
             shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
         }
