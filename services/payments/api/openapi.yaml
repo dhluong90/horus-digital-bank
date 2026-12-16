@@ -3739,10 +3739,10 @@ paths:
       - payment-recalls
       summary: Read a case as an operator
       description: >-
-        The full case for an operator, including the customer's evidence text. Needs a signed-in operator (`payments:callback-ops`).
+        The full case for an operator, including the customer's evidence text. Needs a signed-in operator (`payments:recall-approve`).
       security:
       - oidc:
-        - payments:callback-ops
+        - payments:recall-approve
       responses:
         '200':
           description: The case.
@@ -3771,11 +3771,11 @@ paths:
       - payment-recalls
       summary: Approve a recall
       description: >-
-        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`). Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
+        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`), nor hold that customer's identity: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer), and a token without it is refused (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Needs `payments:recall-approve`. Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
         A note is optional. A replay with the same key answers the first result. Emits `payments.recall.approved.v1`.
       security:
       - oidc:
-        - payments:callback-ops
+        - payments:recall-approve
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3810,6 +3810,7 @@ paths:
       - VALIDATION_FAILED
       - RECALL_NOT_FOUND
       - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
       - RECALL_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -3826,11 +3827,11 @@ paths:
       - payment-recalls
       summary: Reject a recall
       description: >-
-        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`). Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
+        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`), nor hold that customer's identity: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer), and a token without it is refused (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Needs `payments:recall-approve`. Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
         A reason is required. A replay with the same key answers the first result. Emits `payments.recall.rejected.v1`.
       security:
       - oidc:
-        - payments:callback-ops
+        - payments:recall-approve
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3865,6 +3866,7 @@ paths:
       - VALIDATION_FAILED
       - RECALL_NOT_FOUND
       - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
       - RECALL_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -3875,10 +3877,10 @@ paths:
       - payment-recalls
       summary: List recall cases by status
       description: >-
-        The operator's queue: cases in one status, oldest first. Needs a signed-in operator (`payments:callback-ops`).
+        The operator's queue: cases in one status, oldest first. Needs a signed-in operator (`payments:recall-approve`).
       security:
       - oidc:
-        - payments:callback-ops
+        - payments:recall-approve
       parameters:
       - name: status
         in: query
@@ -4103,6 +4105,7 @@ components:
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
+            payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
@@ -4347,7 +4350,10 @@ components:
         evidence:
           type: string
           maxLength: 500
-          description: The customer's own words; shown to the operator only, sent to the hub cut to 105 characters.
+          description: >-
+            The customer's own words; shown to the operator only, sent to the hub cut to 105 characters. At most `payments.recall.max-evidence`
+            characters (105 by default) after line breaks and tabs become one space. Letters of any script, digits, spaces and
+            `. , ; : ! ? ' " ( ) - / & @ # % + _` only; anything else is `422 VALIDATION_FAILED`.
     RecallDecision:
       type: object
       description: An operator's decision.

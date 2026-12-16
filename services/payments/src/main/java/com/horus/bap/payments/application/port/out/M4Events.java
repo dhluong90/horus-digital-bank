@@ -9,7 +9,8 @@ import com.horus.bap.payments.domain.model.Recall;
  */
 public interface M4Events {
 
-    /** @param type one of {@code requested}, {@code approved}, {@code rejected}, {@code sent}, {@code accepted}, {@code refused} */
+    /** @param type one of {@code requested}, {@code approved}, {@code rejected}, {@code sent}, {@code accepted}, {@code refused},
+     *             {@code stuck} (approved, but the hub did not take it after the allowed attempts) */
     void recall(String type, Recall r, String correlationId);
 
     void alertRaised(PaymentAlert a, String correlationId);

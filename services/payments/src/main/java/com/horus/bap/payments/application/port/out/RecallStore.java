@@ -25,6 +25,27 @@ public interface RecallStore {
     /** Cases in the status, oldest first, for the operator's queue. */
     java.util.List<Recall> listByStatus(String tenantId, Recall.Status status, int limit);
 
+    /** A case the sweeper has taken: the tenant and the id. */
+    record Due(String tenantId, String recallId) {
+    }
+
+    /**
+     * Takes up to {@code batch} APPROVED cases the hub has not taken and that are due, with {@code FOR UPDATE SKIP LOCKED}, and
+     * moves each one's next attempt to {@code leaseUntil} so another replica leaves it alone while this one calls the hub. A
+     * case is due when its next attempt has passed, or, having had none, when it was approved before {@code approvedBefore}.
+     * Stalled cases are not taken. Runs in its own short transaction, before the hub is called.
+     */
+    java.util.List<Due> claimDueSends(Instant now, Instant approvedBefore, Instant leaseUntil, int batch);
+
+    /** Counts one failed send of the case (in the transaction that holds its row) and returns the failures so far. */
+    int recordSendFailure(String tenantId, String recallId);
+
+    /** The case waits until {@code at} for its next attempt. */
+    void scheduleNextSend(String tenantId, String recallId, Instant at);
+
+    /** The case is out of attempts: the sweeper leaves it alone. */
+    void markSendStalled(String tenantId, String recallId, Instant at);
+
     void update(Recall r);
 
     void audit(String tenantId, String recallId, String action, String actor, String detail, Instant at);

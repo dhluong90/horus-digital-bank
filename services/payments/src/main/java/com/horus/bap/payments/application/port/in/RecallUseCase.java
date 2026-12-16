@@ -24,10 +24,18 @@ public interface RecallUseCase {
     /** For the process that drives the case: no customer in the call. */
     Recall read(String tenantId, String recallId);
 
-    /** Four eyes: the operator is not the customer who asked. Then the request goes to the hub, or waits for {@link #send}. */
-    Recall approve(String tenantId, String recallId, String operatorId, String note, String correlationId);
+    /**
+     * The operator who decides. {@code linkedCustomerIds} are the customer identities the same person holds (an employee who is
+     * also a customer); {@code null} means the token does not say, and the service then refuses (fail closed). An empty set means
+     * the operator is known to be no customer.
+     */
+    record Operator(String id, java.util.Set<String> linkedCustomerIds) {
+    }
 
-    Recall reject(String tenantId, String recallId, String operatorId, String reason, String correlationId);
+    /** Four eyes: the operator is not the customer who asked. Then the request goes to the hub, or waits for {@link #send}. */
+    Recall approve(String tenantId, String recallId, Operator operator, String note, String correlationId);
+
+    Recall reject(String tenantId, String recallId, Operator operator, String reason, String correlationId);
 
     /** Sends an APPROVED case to the hub with the case id as key; a case already sent is returned unchanged. */
     Recall send(String tenantId, String recallId, String correlationId);

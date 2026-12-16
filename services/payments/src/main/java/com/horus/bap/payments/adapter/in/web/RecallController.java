@@ -6,11 +6,17 @@ import com.horus.bap.commons.web.IdempotentExecutor;
 import com.horus.bap.commons.web.IdempotentExecutor.Result;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.RecallUseCase;
+import com.horus.bap.payments.config.M4Properties;
 import com.horus.bap.payments.domain.model.Recall;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,19 +35,25 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/payment-recalls")
 class RecallController {
 
-    private static final String CUSTOMER_WRITE = "hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
-    private static final String CUSTOMER_READ = "hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')";
-    private static final String PROCESS_READ = "hasAuthority('SCOPE_svc:payments.read')";
-    private static final String PROCESS_WRITE = "hasAuthority('SCOPE_svc:payments.write')";
-    private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.callback-ops') and @operatorSession.allows(authentication)";
+    // A customer call is the BFF acting for a customer: a customer scope, or the service scope together with on-behalf. The process
+    // call is the service scope alone: a token that may act for any customer (on-behalf) is never the process (An L3).
+    private static final String CUSTOMER_WRITE = "hasAuthority('SCOPE_svc:payments.customer.write')"
+            + " or (hasAuthority('SCOPE_svc:payments.write') and hasAuthority('SCOPE_svc:on-behalf'))";
+    private static final String CUSTOMER_READ = "hasAuthority('SCOPE_svc:payments.customer.read')"
+            + " or (hasAuthority('SCOPE_svc:payments.read') and hasAuthority('SCOPE_svc:on-behalf'))";
+    private static final String PROCESS_READ = "hasAuthority('SCOPE_svc:payments.read') and !hasAuthority('SCOPE_svc:on-behalf')";
+    private static final String PROCESS_WRITE = "hasAuthority('SCOPE_svc:payments.write') and !hasAuthority('SCOPE_svc:on-behalf')";
+    private static final String OPERATOR = "hasAuthority('SCOPE_svc:payments.recall-approve') and @operatorSession.allows(authentication)";
     private static final int MAX_REASON = 500;
 
     private final RecallUseCase recalls;
     private final IdempotentExecutor idempotent;
+    private final M4Properties.Recall props;
 
-    RecallController(RecallUseCase recalls, IdempotentExecutor idempotent) {
+    RecallController(RecallUseCase recalls, IdempotentExecutor idempotent, M4Properties.Recall props) {
         this.recalls = recalls;
         this.idempotent = idempotent;
+        this.props = props;
     }
 
     record CreateRequest(String paymentId, String reason, String evidence) {
@@ -144,7 +156,7 @@ class RecallController {
         String note = b == null || b.note() == null ? null : b.note().strip();
         checkLength("note", note);
         Caller caller = Caller.current();
-        String operator = actorOf(caller);
+        RecallUseCase.Operator operator = operatorOf(caller);
         return answer(idempotent.execute(caller.tenantId(), "approveRecall", key, "approveRecall|" + recallId + "|" + note, 200,
                 OperatorDto.class, () -> OperatorDto.of(recalls.approve(caller.tenantId(), recallId, operator, note, Correlation.current()))));
     }
@@ -159,7 +171,7 @@ class RecallController {
         }
         checkLength("reason", reason);
         Caller caller = Caller.current();
-        String operator = actorOf(caller);
+        RecallUseCase.Operator operator = operatorOf(caller);
         return answer(idempotent.execute(caller.tenantId(), "rejectRecall", key, "rejectRecall|" + recallId + "|" + reason, 200,
                 OperatorDto.class, () -> OperatorDto.of(recalls.reject(caller.tenantId(), recallId, operator, reason, Correlation.current()))));
     }
@@ -170,8 +182,26 @@ class RecallController {
         }
     }
 
-    private static String actorOf(Caller caller) {
-        return caller.subject() != null && !caller.subject().isBlank() ? caller.subject() : "unknown";
+    /**
+     * The operator and the customer identities the same person holds, from the token's linked-customer claim. A token with no such
+     * claim gives {@code null}: the service cannot tell whether the operator is the customer who asked, so it refuses (An M1).
+     */
+    private RecallUseCase.Operator operatorOf(Caller caller) {
+        String id = caller.subject() != null && !caller.subject().isBlank() ? caller.subject() : "unknown";
+        Object claim = SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken t
+                ? t.getToken().getClaim(props.linkedCustomerClaim()) : null;
+        Set<String> linked = new LinkedHashSet<>();
+        if (claim instanceof Collection<?> values) {
+            values.forEach(v -> linked.add(String.valueOf(v).strip()));
+        } else if (claim != null) {
+            linked.add(String.valueOf(claim).strip());
+        }
+        linked.removeIf(String::isEmpty);
+        if (linked.isEmpty()) {
+            return new RecallUseCase.Operator(id, null);
+        }
+        linked.remove(props.noLinkMarker()); // the marker alone leaves an empty set: the operator is no customer
+        return new RecallUseCase.Operator(id, Set.copyOf(linked));
     }
 
     private static boolean isBlank(String s) {

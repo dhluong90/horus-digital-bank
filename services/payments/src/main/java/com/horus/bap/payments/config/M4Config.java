@@ -9,6 +9,7 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcAlertStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderReferences;
 import com.horus.bap.payments.adapter.out.persistence.JdbcRecallStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcReturnStore;
+import com.horus.bap.payments.adapter.in.scheduler.RecallSendSweepJob;
 import com.horus.bap.payments.application.port.in.ActivityUseCase;
 import com.horus.bap.payments.application.port.in.HubAdvices;
 import com.horus.bap.payments.application.port.in.OrderReturnHooks;
@@ -26,20 +27,23 @@ import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.application.service.ActivityService;
 import com.horus.bap.payments.application.service.AlertService;
 import com.horus.bap.payments.application.service.HubAdviceService;
+import com.horus.bap.payments.application.service.RecallSendSweeper;
 import com.horus.bap.payments.application.service.RecallService;
 import com.horus.bap.payments.application.service.ReturnService;
 import java.time.Clock;
 import java.time.ZoneId;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.web.client.RestClient;
 
 /** Returns, recalls, alerts and activity (#318 to #322): stores, the two ACL clients, the services and their settings. */
 @Configuration
-@EnableConfigurationProperties({M4Properties.Recall.class, M4Properties.Activity.class, M4Properties.Alerts.class})
+@EnableConfigurationProperties({M4Properties.Recall.class, M4Properties.RecallSend.class, M4Properties.Activity.class, M4Properties.Alerts.class})
 class M4Config {
 
     @Bean
@@ -86,8 +90,24 @@ class M4Config {
 
     @Bean
     RecallUseCase recallUseCase(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
-                                M4Properties.Recall props) {
-        return new RecallService(store, orders, hub, events, tx, clock, props);
+                                M4Properties.Recall props, M4Properties.RecallSend retry) {
+        return new RecallService(store, orders, hub, events, tx, clock, props, retry);
+    }
+
+    @Bean
+    RecallSendSweeper recallSendSweeper(RecallStore store, RecallUseCase recalls, Transactions tx, Clock clock,
+                                        M4Properties.RecallSend retry) {
+        return new RecallSendSweeper(store, recalls, tx, clock, retry);
+    }
+
+    @Configuration
+    @EnableScheduling
+    @ConditionalOnProperty(prefix = "payments.recall.send-retry", name = "enabled", havingValue = "true", matchIfMissing = true)
+    static class SendJob {
+        @Bean
+        RecallSendSweepJob recallSendSweepJob(RecallSendSweeper sweeper) {
+            return new RecallSendSweepJob(sweeper);
+        }
     }
 
     @Bean

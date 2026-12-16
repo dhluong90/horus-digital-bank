@@ -23,8 +23,7 @@ CREATE TABLE pay_order_return (
 );
 CREATE INDEX pay_order_return_ref ON pay_order_return (tenant_id, return_reference) WHERE return_reference IS NOT NULL;
 
--- A recall case (D-113). The state lives here; the HORUS Process Engine instance of the same id (payment-process, pay-recall-v1)
--- drives the case to the hub and back. maker_id is the customer, checker_id the operator: never the same identity (four eyes).
+-- A recall case (D-113). A service-owned case, not a process: the state lives here and the service drives it to the hub and back. maker_id is the customer, checker_id the operator: never the same identity (four eyes).
 CREATE TABLE pay_recall (
     tenant_id        text        NOT NULL,
     recall_id        text        NOT NULL,
@@ -44,12 +43,18 @@ CREATE TABLE pay_recall (
     decided_at       timestamptz,
     sent_at          timestamptz,
     answered_at      timestamptz,
+    -- Retry of an APPROVED case the hub has not taken (sweeper, SKIP LOCKED). send_attempts counts failed sends; next_send_at is
+    -- the earliest next try (also the lease of the replica that holds the case); send_stalled_at is set when the attempts ran out.
+    send_attempts    integer     NOT NULL DEFAULT 0,
+    next_send_at     timestamptz,
+    send_stalled_at  timestamptz,
     PRIMARY KEY (tenant_id, recall_id),
     CHECK (checker_id IS NULL OR checker_id <> maker_id)
 );
 -- At most one case per payment that is not finished.
 CREATE UNIQUE INDEX pay_recall_open_payment ON pay_recall (tenant_id, payment_id) WHERE status IN ('REQUESTED', 'APPROVED', 'SENT');
 CREATE INDEX pay_recall_party ON pay_recall (tenant_id, party_id, requested_at DESC);
+CREATE INDEX pay_recall_send_due ON pay_recall (next_send_at, decided_at) WHERE status = 'APPROVED' AND send_stalled_at IS NULL;
 CREATE INDEX pay_recall_hub ON pay_recall (tenant_id, hub_recall_id) WHERE hub_recall_id IS NOT NULL;
 
 CREATE TABLE pay_recall_audit (

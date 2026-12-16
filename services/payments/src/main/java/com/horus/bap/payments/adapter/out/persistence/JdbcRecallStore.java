@@ -67,6 +67,40 @@ public class JdbcRecallStore implements RecallStore {
     }
 
     @Override
+    public java.util.List<Due> claimDueSends(Instant now, Instant approvedBefore, Instant leaseUntil, int batch) {
+        return jdbc.sql("""
+                WITH due AS (
+                    SELECT tenant_id, recall_id FROM pay_recall
+                    WHERE status = 'APPROVED' AND send_stalled_at IS NULL
+                      AND ((next_send_at IS NULL AND decided_at <= :before) OR next_send_at <= :now)
+                    ORDER BY COALESCE(next_send_at, decided_at), tenant_id, recall_id
+                    LIMIT :n FOR UPDATE SKIP LOCKED)
+                UPDATE pay_recall r SET next_send_at = :lease FROM due
+                WHERE r.tenant_id = due.tenant_id AND r.recall_id = due.recall_id
+                RETURNING r.tenant_id, r.recall_id""")
+                .param("before", ts(approvedBefore)).param("now", ts(now)).param("lease", ts(leaseUntil)).param("n", batch)
+                .query((rs, n) -> new Due(rs.getString("tenant_id"), rs.getString("recall_id"))).list();
+    }
+
+    @Override
+    public int recordSendFailure(String tenantId, String recallId) {
+        return jdbc.sql("UPDATE pay_recall SET send_attempts = send_attempts + 1 WHERE tenant_id = :t AND recall_id = :id RETURNING send_attempts")
+                .param("t", tenantId).param("id", recallId).query(Integer.class).single();
+    }
+
+    @Override
+    public void scheduleNextSend(String tenantId, String recallId, Instant at) {
+        jdbc.sql("UPDATE pay_recall SET next_send_at = :at WHERE tenant_id = :t AND recall_id = :id")
+                .param("at", ts(at)).param("t", tenantId).param("id", recallId).update();
+    }
+
+    @Override
+    public void markSendStalled(String tenantId, String recallId, Instant at) {
+        jdbc.sql("UPDATE pay_recall SET send_stalled_at = :at, next_send_at = NULL WHERE tenant_id = :t AND recall_id = :id")
+                .param("at", ts(at)).param("t", tenantId).param("id", recallId).update();
+    }
+
+    @Override
     public void update(Recall r) {
         jdbc.sql("""
                 UPDATE pay_recall SET status = :s, checker_id = :checker, decision_reason = :why, hub_recall_id = :hub,

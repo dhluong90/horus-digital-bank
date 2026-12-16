@@ -3,6 +3,8 @@ package com.horus.bap.payments.config;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,17 +29,54 @@ public final class M4Properties {
      * @param allowedKinds   payment type to the creditor kind that may be recalled: Pay Anyone by account and a PayNow proxy
      * @param reasons        customer reason to the ISO 20022 camt.056 code sent to the hub
      * @param maxEvidence    longest evidence text kept and sent as additional information (the hub accepts 105)
+     * @param enabled        the {@code recalls} feature switch of the bank profile ({@code features.recalls}); off refuses a new request
+     *                       with 422 RECALL_NOT_ALLOWED, while open cases are still decided, sent and drained (ADR-0013)
+     * @param linkedCustomerClaim the operator token claim that lists the customer ids the operator is also (an employee who banks
+     *                       with us); four eyes refuses an operator whose list holds the customer who asked, and refuses one whose
+     *                       token has no such claim, because it cannot tell
+     * @param noLinkMarker   the value of that claim for an operator who is no customer
      */
     @Validated
     @ConfigurationProperties("payments.recall")
     public record Recall(@Min(1) @Max(365) @DefaultValue("30") int windowDays, Map<String, String> allowedKinds,
-                         Map<String, String> reasons, @Min(0) @Max(105) @DefaultValue("105") int maxEvidence) {
+                         Map<String, String> reasons, @Min(0) @Max(105) @DefaultValue("105") int maxEvidence,
+                         @DefaultValue("true") boolean enabled, @NotBlank @DefaultValue("linked_customer_id") String linkedCustomerClaim,
+                         @NotBlank @DefaultValue("NONE") String noLinkMarker) {
 
         public Recall {
             allowedKinds = allowedKinds == null || allowedKinds.isEmpty()
                     ? Map.of("SG_FAST_ACCOUNT", "ACCOUNT", "SG_P2P", "PROXY") : Map.copyOf(allowedKinds);
             reasons = reasons == null || reasons.isEmpty()
                     ? Map.of("MISTAKE", "AC03", "WRONG_AMOUNT", "AM09", "OTHER", "CUST") : Map.copyOf(reasons);
+        }
+    }
+
+    /**
+     * Retry of an approved recall the hub has not taken (#319). A case stays APPROVED while the hub is down; the sweeper asks again
+     * with the case id as key, waits longer after each failure, and after {@code maxAttempts} failures stops and publishes
+     * {@code payments.recall.stuck.v1} for an operator to act on.
+     *
+     * @param enabled      runs the scheduled sweeper; off leaves only the manual send
+     * @param interval     pause between two sweeps
+     * @param initialDelay wait after start-up before the first sweep
+     * @param batch        most cases one sweep takes
+     * @param grace        time an approval is left to its own first send before the sweeper may take it
+     * @param maxAttempts  failed sends after which the case is stalled and the event is published
+     * @param backoffBase  wait after the first failure; it doubles after each further failure
+     * @param backoffMax   longest wait between two attempts
+     */
+    @Validated
+    @ConfigurationProperties("payments.recall.send-retry")
+    public record RecallSend(@DefaultValue("true") boolean enabled, @NotNull @DefaultValue("PT30S") Duration interval,
+                             @NotNull @DefaultValue("PT30S") Duration initialDelay, @Min(1) @Max(200) @DefaultValue("50") int batch,
+                             @NotNull @DefaultValue("PT15S") Duration grace, @Min(1) @Max(50) @DefaultValue("6") int maxAttempts,
+                             @NotNull @DefaultValue("PT1M") Duration backoffBase, @NotNull @DefaultValue("PT30M") Duration backoffMax) {
+
+        /** Wait before the next attempt after {@code failures} failed ones (1 for the first), capped at {@code backoffMax}. */
+        public Duration backoff(int failures) {
+            long shifts = Math.max(0, Math.min(failures - 1, 20));
+            Duration d = backoffBase.multipliedBy(1L << shifts);
+            return d.compareTo(backoffMax) > 0 ? backoffMax : d;
         }
     }
 

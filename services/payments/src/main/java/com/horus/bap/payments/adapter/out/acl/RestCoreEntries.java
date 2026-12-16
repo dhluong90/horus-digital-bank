@@ -45,6 +45,10 @@ public class RestCoreEntries implements CoreEntries {
     @Override
     public Optional<Page> list(String tenantId, String customerId, String accountId, LocalDate from, String reference, String cursor,
                                int limit) {
+        if (customerId == null || customerId.isBlank()) {
+            // The contract leaves customerId optional, but payments always names the owner: an entries read with no owner is a bug here.
+            throw new IllegalArgumentException("an entries read always names the customer");
+        }
         try {
             PageReply p = client.get().uri(u -> {
                 u.path("/core/v1/accounts/{accountId}/entries").queryParam("customerId", customerId).queryParam("limit", limit);

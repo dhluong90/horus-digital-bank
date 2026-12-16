@@ -314,6 +314,41 @@
       ]
     },
     {
+      "name": "svc:payments.recall-approve",
+      "protocol": "openid-connect",
+      "description": "Operator scope (#319, D-113). Reads the recall queue and approves or rejects recalls (four eyes). Held by the payments-operator client only, never by a BFF, customer or service client. Adds the linked_customer_id claim: the customer ids the operator is also (the marker NONE when there is none), so the service can refuse an operator who is the customer who asked.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "linked_customer_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "linked_customer_id",
+            "claim.name": "linked_customer_id",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.duplicate-check",
       "protocol": "openid-connect",
       "description": "Service token scope (#303). Reads whether an order repeats an earlier payment of the same customer. Held by payment-process-svc only, never by a BFF client.",
@@ -1159,7 +1194,8 @@
         "roles",
         "tenant",
         "payments:operator",
-        "svc:payments.callback-ops"
+        "svc:payments.callback-ops",
+        "svc:payments.recall-approve"
       ],
       "optionalClientScopes": []
     }
@@ -1218,6 +1254,9 @@
       "attributes": {
         "tenant_id": [
           "bank-a"
+        ],
+        "linked_customer_id": [
+          "NONE"
         ]
       },
       "realmRoles": [
@@ -1240,6 +1279,9 @@
       "attributes": {
         "tenant_id": [
           "bank-a"
+        ],
+        "linked_customer_id": [
+          "NONE"
         ]
       },
       "realmRoles": [
@@ -1270,6 +1312,12 @@
   "scopeMappings": [
     {
       "clientScope": "svc:payments.callback-ops",
+      "roles": [
+        "payments-operator"
+      ]
+    },
+    {
+      "clientScope": "svc:payments.recall-approve",
       "roles": [
         "payments-operator"
       ]

@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.adapter.in.kafka.HubEventConsumer;
 import com.horus.bap.payments.application.port.in.HubAdvices;
+import com.horus.bap.payments.application.service.RecallSendSweeper;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreEntries;
@@ -58,7 +59,8 @@ import tools.jackson.databind.ObjectMapper;
  * entries and the core accounts replaced at their ports. Tan Wei Ming (C-1001) pays SGD 250.00 to account 0123456789.
  */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT"})
+        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.send-retry.enabled=false",
+        "payments.recall.send-retry.max-attempts=3", "payments.recall.send-retry.grace=PT0S"})
 @AutoConfigureMockMvc
 class M4ApiTest {
 
@@ -96,6 +98,7 @@ class M4ApiTest {
     @Autowired OrderV2UseCase orders;
     @Autowired HubAdvices advices;
     @Autowired ObjectMapper json;
+    @Autowired RecallSendSweeper sweeper;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
     @MockitoBean CoreAccounts core;
@@ -129,10 +132,20 @@ class M4ApiTest {
         };
     }
 
+    /** An operator who is no customer: the token says so with the marker NONE. */
     static RequestPostProcessor operator(String who) {
-        return jwt().jwt(j -> j.claim("tenant_id", TENANT).subject(who).claim("azp", "payments-operator")
-                .claim("preferred_username", who).claim("realm_access", Map.of("roles", List.of("payments-operator"))))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.callback-ops"));
+        return operator(who, "SCOPE_svc:payments.recall-approve", List.of("NONE"));
+    }
+
+    /** An operator token with the given scope and linked-customer claim ({@code null}: no such claim). */
+    static RequestPostProcessor operator(String who, String scope, List<String> linkedCustomers) {
+        return jwt().jwt(j -> {
+            j.claim("tenant_id", TENANT).subject(who).claim("azp", "payments-operator").claim("preferred_username", who)
+                    .claim("realm_access", Map.of("roles", List.of("payments-operator")));
+            if (linkedCustomers != null) {
+                j.claim("linked_customer_id", linkedCustomers);
+            }
+        }).authorities(new SimpleGrantedAuthority(scope));
     }
 
     private static String ownTransfer() {
@@ -340,6 +353,170 @@ class M4ApiTest {
         mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REJECTED").with(operator("op-mai"))).andExpect(status().isOk())
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].evidence").value("I typed the wrong account"));
         mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REJECTED").with(bffFor("C-1001"))).andExpect(status().isForbidden());
+    }
+
+
+    // ---- #319: who may decide (An M1, M2) ---------------------------------------------------------------------------
+
+    @Test
+    void anEmployeeWhoIsAlsoTheCustomerCannotApproveTheirOwnRecall() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        String url = "/api/v1/payment-recalls/" + recallId() + ":approve";
+        // The token subject is a staff id, not the customer id; the token says this staff member is also customer C-1001.
+        mvc.perform(post(url).with(operator("staff-77", "SCOPE_svc:payments.recall-approve", List.of("C-1001"))).header("Idempotency-Key", "e1")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(openApi().isValid(SPEC))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        assertThat(jdbc.sql("SELECT status FROM pay_recall").query(String.class).single()).isEqualTo("REQUESTED");
+        verify(recalls, times(0)).request(anyString(), any());
+    }
+
+    @Test
+    void aTokenThatDoesNotSayWhoTheOperatorIsAlsoIsRefusedNotTrusted() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        String url = "/api/v1/payment-recalls/" + recallId() + ":approve";
+        for (List<String> claim : java.util.Arrays.asList(null, List.<String>of())) {
+            mvc.perform(post(url).with(operator("staff-78", "SCOPE_svc:payments.recall-approve", claim)).header("Idempotency-Key", "e2")
+                    .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(openApi().isValid(SPEC))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FOUR_EYES_IDENTITY_UNKNOWN"));
+        }
+        assertThat(jdbc.sql("SELECT status FROM pay_recall").query(String.class).single()).isEqualTo("REQUESTED");
+        // An operator linked to some other customer is a different person from the one who asked.
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-9"));
+        mvc.perform(post(url).with(operator("staff-79", "SCOPE_svc:payments.recall-approve", List.of("C-5555"))).header("Idempotency-Key", "e3")
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SENT"));
+    }
+
+    @Test
+    void aCallBackOperatorWithoutTheRecallScopeCannotReadOrDecideRecallsAndTheRecallScopeIsNoCallBackScope() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        RequestPostProcessor callBackOnly = operator("op-mai", "SCOPE_svc:payments.callback-ops", List.of("NONE"));
+        mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REQUESTED").with(callBackOnly)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/payment-recalls/" + recallId() + "/case").with(callBackOnly)).andExpect(status().isForbidden());
+        for (String verb : List.of("approve", "reject")) {
+            mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":" + verb).with(callBackOnly).header("Idempotency-Key", "k-" + verb)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"no\"}")).andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/api/v1/callback-holds").with(operator("op-mai"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void theProcessScopeThatMayActForACustomerCannotSendAndAProcessTokenCannotAskForACustomer() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        // A token that holds payments.write together with on-behalf is the BFF, not the process.
+        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").header("Idempotency-Key", "j1").with(bffFor("C-1001")))
+                .andExpect(status().isForbidden());
+        // The process token (no on-behalf) names no customer, so it cannot open a case.
+        mvc.perform(post("/api/v1/payment-recalls").with(service()).header("Idempotency-Key", "p1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentId\":\"" + P1 + "\",\"reason\":\"MISTAKE\"}")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void recallEvidenceWithMarkupOrTooLongIsRefusedAndNothingIsStored() throws Exception {
+        settled();
+        for (String bad : List.of("<script>alert(1)</script>", "wrong account \\u0007 bell", "x".repeat(106))) {
+            mvc.perform(post("/api/v1/payment-recalls").with(bffFor("C-1001")).header("Idempotency-Key", "ev").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"paymentId\":\"" + P1 + "\",\"reason\":\"MISTAKE\",\"evidence\":\"" + bad + "\"}"))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        assertThat(count("SELECT count(*) FROM pay_recall")).isZero();
+    }
+
+    @Test
+    void aHubAnswerNamingAnotherRecallIdIsNotAppliedToTheOpenCaseOfThePayment() throws Exception {
+        settled();
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-1"));
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("approve", "d1", "op-mai", "{}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SENT"));
+        String answer = """
+                {"specversion":"1.0","id":"evt-x","type":"payment-hub.recall.answered.v1","tenantid":"bank-a","correlationid":"corr-8",
+                 "data":{"paymentId":"%s","recallId":"HRC-OTHER","answer":"ACCEPTED","answeredAt":"%s"}}""".formatted(P1, Instant.now());
+        assertThat(new HubEventConsumer(orders, advices, json).handle(answer)).isFalse();
+        assertThat(jdbc.sql("SELECT status FROM pay_recall").query(String.class).single()).isEqualTo("SENT");
+    }
+
+    // ---- #319: the sweeper for approved recalls the hub has not taken (TR-PAY-RCL-05) ----------------------------------
+
+    private void approvedWhileTheHubIsDown() throws Exception {
+        settled();
+        requestRecall("r1", "C-1001").andExpect(status().isCreated());
+        decide("approve", "d1", "op-mai", "{}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    private void makeDue() {
+        jdbc.sql("UPDATE pay_recall SET next_send_at = now() - interval '1 second', decided_at = now() - interval '1 minute'").update();
+    }
+
+    private String recallStatus() {
+        return jdbc.sql("SELECT status FROM pay_recall").query(String.class).single();
+    }
+
+    @Test
+    void theSweeperAsksAgainWhenTheHubComesBackWaitingLongerAfterEachFailureAndSendsOnce() throws Exception {
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Unavailable("503"), new HubRecalls.Unavailable("503"),
+                new HubRecalls.Sent("HRC-5"));
+        approvedWhileTheHubIsDown();
+        assertThat(count("SELECT send_attempts FROM pay_recall")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_recall WHERE next_send_at > now() + interval '50 seconds'")).isEqualTo(1); // base wait 1 minute
+        assertThat(sweeper.sweep()).isZero(); // not due yet: the hub is not asked
+        verify(recalls, times(1)).request(eq(TENANT), any());
+
+        makeDue();
+        assertThat(sweeper.sweep()).isZero(); // the hub is still down
+        assertThat(count("SELECT send_attempts FROM pay_recall")).isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM pay_recall WHERE next_send_at > now() + interval '100 seconds'")).isEqualTo(1); // doubled: 2 minutes
+
+        makeDue();
+        assertThat(sweeper.sweep()).isEqualTo(1);
+        assertThat(recallStatus()).isEqualTo("SENT");
+        assertThat(sweeper.sweep()).isZero(); // a case the hub took is never asked again
+        verify(recalls, times(3)).request(eq(TENANT), any());
+        assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.stuck.v1'")).isZero();
+    }
+
+    @Test
+    void afterTheAllowedAttemptsTheCaseIsStuckOneEventIsPublishedAndTheSweeperLeavesItAlone() throws Exception {
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Unavailable("503"));
+        approvedWhileTheHubIsDown(); // attempt 1 of 3
+        makeDue();
+        sweeper.sweep(); // attempt 2
+        makeDue();
+        sweeper.sweep(); // attempt 3: out of attempts
+        assertThat(count("SELECT count(*) FROM pay_recall WHERE send_stalled_at IS NOT NULL AND status = 'APPROVED'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.stuck.v1'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'SEND_STALLED'")).isEqualTo(1);
+        makeDue();
+        sweeper.sweep();
+        sweeper.sweep();
+        verify(recalls, times(3)).request(eq(TENANT), any());
+        assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.stuck.v1'")).isEqualTo(1);
+        // An operator can still send it by hand once the hub is back.
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-6"));
+        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").header("Idempotency-Key", "manual").with(service()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("SENT"));
+    }
+
+    @Test
+    void twoSweepersAtTheSameTimeAskTheHubOnceForACase() throws Exception {
+        when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Unavailable("503")).thenAnswer(inv -> {
+            Thread.sleep(300); // a slow hub: the second sweeper arrives while the first is calling it
+            return new HubRecalls.Sent("HRC-7");
+        });
+        approvedWhileTheHubIsDown();
+        makeDue();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(sweeper::sweep);
+            var b = pool.submit(sweeper::sweep);
+            assertThat(a.get() + b.get()).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(recallStatus()).isEqualTo("SENT");
+        verify(recalls, times(2)).request(eq(TENANT), any()); // the failed first try and one sweep
     }
 
     // ---- #322: activity and receipts -----------------------------------------------------------------------------------
