@@ -184,7 +184,10 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
                     return unchanged();
                 }
                 b.status = OrderStateV2.RETURNED;
-                b.submission = base.withStatus(s, u.hubReference(), u.hubSequence(), u.statusAt());
+                b.reasonCode = u.reasonCode();
+                b.isoReasonCode = u.isoReasonCode();
+                // The order keeps the hub reference of the payment: the core's debit is booked under it (#322).
+                b.submission = base.withStatus(s, null, u.hubSequence(), u.statusAt());
                 events.add("payments.order.returned.v2");
             }
             case RJCT -> {

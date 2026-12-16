@@ -188,3 +188,25 @@ A customer sets their own daily limit per payment type. It comes on top of the r
 - The customer comes from `X-Customer-Id` (service token with `svc:on-behalf`), never from a body. Every table and query carries the tenant.
 
 Known limits of this slice: where no bank cap exists for a type, payments does not know the rule-set limit, so a first value is accepted as a lowering (the lowest-of rule keeps it harmless). Blocking a raise during the new-device cooling-off (#302, D-104) is a follow-up and is not built here.
+
+## Returns, recalls, alerts and activity (#318 to #322, D-113 to D-118)
+
+Flyway V40 adds `pay_order_return`, `pay_recall`, `pay_recall_audit` (append-only) and `pay_alert`. Contract: openapi 0.17.0, asyncapi 0.9.0.
+
+- **Return** (#320). A hub return applies to the order only after it settles; an early one waits in `pay_order_return` and is applied when the order settles. Applied once per hub reference.
+- **Recall** (#319). `POST /api/v1/payment-recalls` (customer, `Idempotency-Key`) for a settled payment inside `payments.recall.window-days` (30). An operator approves or rejects (`svc:payments.callback-ops`, never the maker); approval asks the hub once. Events `payments.recall.*.v1`.
+- **Alerts** (#321). `GET /api/v1/payment-alerts`: money received, and returns, once per hub reference. Event `payments.alert.raised.v1`.
+- **Activity and receipts** (#322, #318). `GET /api/v1/accounts/{accountId}/activity`, `.../activity/entry`, `GET /api/v1/payment-orders/{paymentId}/receipt`. History is read from core-acl on each call and never copied; a core that cannot answer is `503 CORE_UNAVAILABLE`. The payer note shows on the detail only.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `payments.recall.window-days` | 30 | days from settlement a recall may be asked for |
+| `payments.recall.allowed-kinds`, `.reasons`, `.max-evidence` | account and proxy; MISTAKE, WRONG_AMOUNT, OTHER; 105 | what may be recalled, reason codes sent to the hub, evidence length |
+| `payments.activity.page-size`, `.max-page-size`, `.lookback-months`, `.in-progress` | 20, 50, 12, 5 | activity paging and look-back |
+| `payments.alerts.*` | see `M4Properties` | alert titles and return wording; never mentions scam, fraud or risk |
+
+Sample (customer token with `svc:payments.customer.read` and `X-Customer-Id`):
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" -H "X-Customer-Id: C-1001" localhost:8082/api/v1/accounts/100-200001-1/activity
+```
