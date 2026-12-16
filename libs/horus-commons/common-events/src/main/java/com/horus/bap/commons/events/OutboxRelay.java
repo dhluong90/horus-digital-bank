@@ -22,13 +22,21 @@ public class OutboxRelay {
     private final TransactionTemplate tx;
     private final String table;
     private final int batchSize;
+    private final String orderColumn;
 
     public OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx, String table, int batchSize) {
+        this(jdbc, kafka, tx, table, batchSize, "created_at");
+    }
+
+    /** @param orderColumn the column rows are published in, then {@code id}; validated by {@link EventsProperties} */
+    public OutboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, TransactionTemplate tx, String table, int batchSize,
+                       String orderColumn) {
         this.jdbc = jdbc;
         this.kafka = kafka;
         this.tx = tx;
         this.table = table;
         this.batchSize = batchSize;
+        this.orderColumn = orderColumn;
     }
 
     @Scheduled(fixedDelayString = "${horus.events.relay.poll-interval:500ms}")
@@ -44,7 +52,7 @@ public class OutboxRelay {
 
     private boolean publishBatch() {
         List<Row> rows = jdbc.sql("SELECT id, topic, event_key, payload::text FROM " + table
-                        + " WHERE published_at IS NULL ORDER BY created_at, id LIMIT ? FOR UPDATE SKIP LOCKED")
+                        + " WHERE published_at IS NULL ORDER BY " + orderColumn + ", id LIMIT ? FOR UPDATE SKIP LOCKED")
                 .params(batchSize).query((rs, n) -> new Row(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4))).list();
         for (Row row : rows) {
             try {

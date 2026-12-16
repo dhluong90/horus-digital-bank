@@ -6,6 +6,10 @@ A clickable prototype of the Harbour Bank customer app (PWA) restyled to the pro
 
 **Payments (M1):** the pay-anyone screens (account number, PayNow proxy, QR, payees and receiving with PayNow) are in [payments-m1.html](payments-m1.html); see [payments-m1-README.md](payments-m1-README.md).
 
+**Payments (M3):** bills, pay later, recurring payments and direct debits are in [payments-m3.html](payments-m3.html); see [payments-m3-README.md](payments-m3-README.md).
+
+**Payments (M4):** status, recall, returns, alerts, receipt and activity are in [payments-m4.html](payments-m4.html); see [payments-m4-README.md](payments-m4-README.md).
+
 ## How to open it
 
 Open [customer-pwa.html](customer-pwa.html) in a browser. It is one file with no build step; it loads only Google Fonts.

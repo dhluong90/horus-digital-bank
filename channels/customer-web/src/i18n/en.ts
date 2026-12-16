@@ -46,6 +46,8 @@ export const en = {
   'pay.bills': 'Pay a bill',
   'pay.bills.sub': 'Utilities, telco, town council',
   'soon.label': 'Coming soon',
+  'pay.unavailable': 'Not available at your bank',
+  'pay.loading': 'Loading',
   'soon.title': 'Coming in the next release',
   'soon.body': 'This part of the app is on its way. Moving money between your accounts works today.',
   'soon.activity': 'Your payments will be listed here, newest first.',

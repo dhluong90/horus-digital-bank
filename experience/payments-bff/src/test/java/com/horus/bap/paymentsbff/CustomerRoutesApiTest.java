@@ -229,6 +229,34 @@ class CustomerRoutesApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].bankName").value("DBS Bank"));
     }
 
+    /** #191: Satish's bank has SG_P2P switched off by an operator; the app gets the four types in the configured order. */
+    @Test
+    void theWaysToPayFollowTheBanksProfileInTheConfiguredOrder() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", true, "SG_FAST_ACCOUNT", true,
+                "SG_P2P", false));
+        mvc.perform(get("/v1/payments/methods").with(satish()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.length()").value(4))
+                .andExpect(jsonPath("$.data[0].type").value("OWN_TRANSFER")).andExpect(jsonPath("$.data[0].available").value(true))
+                .andExpect(jsonPath("$.data[1].type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.data[1].available").value(true))
+                .andExpect(jsonPath("$.data[2].type").value("PAYNOW_PROXY")).andExpect(jsonPath("$.data[2].available").value(false))
+                .andExpect(jsonPath("$.data[3].type").value("SGQR")).andExpect(jsonPath("$.data[3].available").value(false));
+    }
+
+    /** #191: a type the profile does not list is not available; payments down is a 503, never an empty list the app would trust. */
+    @Test
+    void aTypeTheProfileDoesNotKnowIsOffAndAnOutageIs503() throws Exception {
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenReturn(java.util.Map.of("OWN_TRANSFER", true));
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[1].type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.data[1].available").value(false));
+
+        when(payments.listPaymentTypes("bank-a", "C-1001")).thenThrow(
+                com.horus.bap.commons.web.ProblemException.unavailable("SERVICE_UNAVAILABLE", "The payments service is not available."));
+        mvc.perform(get("/v1/payments/methods").with(satish())).andExpect(status().isServiceUnavailable())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+    }
+
     @Test
     void payeesAreListedForTheCallerOnly() throws Exception {
         Instant t = Instant.parse("2026-12-01T00:00:00Z");
@@ -279,6 +307,7 @@ class CustomerRoutesApiTest {
     void noTokenIs401OnEveryNewRoute() throws Exception {
         mvc.perform(get("/v1/payments/payees")).andExpect(status().isUnauthorized());
         mvc.perform(get("/v1/payments/fast-participants")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/v1/payments/methods")).andExpect(status().isUnauthorized());
         mvc.perform(post("/v1/payments/proxy-lookups").header("Idempotency-Key", "k").contentType(MediaType.APPLICATION_JSON).content(LOOKUP))
                 .andExpect(status().isUnauthorized());
     }

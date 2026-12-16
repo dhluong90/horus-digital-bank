@@ -58,6 +58,26 @@ test('journey: sign in, home, Pay hub', async ({ page }) => {
   await snap(page, 'pay-00-hub');
 });
 
+test('Pay hub lists the ways to pay the bank sends, and mutes one it has off', async ({ page }) => {
+  const asked: string[] = [];
+  await page.route('**/v1/payments/methods', async (route) => {
+    asked.push(route.request().url());
+    await route.fulfill({
+      json: { data: [{ type: 'PAYNOW_PROXY', available: true }, { type: 'SG_FAST_ACCOUNT', available: true }, { type: 'SGQR', available: false }] },
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^PayNow/ })).toBeEnabled();
+  const qr = page.getByRole('button', { name: /Scan or paste a QR/ });
+  await expect(qr).toBeDisabled();
+  await expect(qr).toContainText('Not available at your bank');
+  await expect(page.getByRole('button', { name: /Between my accounts/ })).toHaveCount(0);
+  expect(asked.length).toBeGreaterThan(0);
+  await snap(page, 'pay-00-hub-methods');
+});
+
 test('pay an account at another bank: the name is typed, the result is pushed', async ({ page }) => {
   await signIn(page);
   await openPayByAccount(page);

@@ -32,6 +32,8 @@ class SimulatorController {
 
     private static final Set<String> PROXY_TYPES = Set.of("MOBILE", "NRIC", "UEN", "VPA", "FOREIGN_MOBILE");
 
+    private static final Set<String> SERVICE_LEVELS = Set.of("INSTANT", "GIRO", "HIGH_VALUE", "XB_PAYNOW", "SWIFT");
+
     private static final Set<String> LOOKUP_FAULTS = Set.of("NONE", "TIMEOUT", "UNAVAILABLE", "RATE_LIMITED");
 
     private final HubSimulatorControl control;
@@ -48,6 +50,12 @@ class SimulatorController {
     }
 
     record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode) {
+    }
+
+    record AmountDto(String currency, Long amountMinor) {
+    }
+
+    record CreditDto(String hubMessageId, String accountId, AmountDto amount, String counterpartyNameMasked, String serviceLevel) {
     }
 
     record LookupFaultDto(String fault) {
@@ -121,6 +129,45 @@ class SimulatorController {
         } catch (IllegalArgumentException e) {
             throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", e.getMessage(),
                     List.of(new ProblemBody.Violation("bankCode", "REQUIRED", "is required for a new entry")));
+        }
+    }
+
+    /** One incoming credit into one of the bank's accounts (#275): the hub's camt.054 as one {@code credit.received} event. */
+    @PostMapping("/hub/v1/simulator/credits")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Map<String, String>> credit(@RequestBody CreditDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (body == null || body.accountId() == null || body.accountId().isBlank() || body.accountId().length() > 64) {
+            v.add(new ProblemBody.Violation("accountId", "REQUIRED", "is required, at most 64 characters"));
+        }
+        if (body == null || body.amount() == null || body.amount().currency() == null
+                || !knownCurrency(body.amount().currency()) || body.amount().amountMinor() == null || body.amount().amountMinor() < 1) {
+            v.add(new ProblemBody.Violation("amount", "INVALID", "needs a three-letter currency and amountMinor of at least 1"));
+        }
+        if (body != null && body.serviceLevel() != null && !SERVICE_LEVELS.contains(body.serviceLevel())) {
+            v.add(new ProblemBody.Violation("serviceLevel", "INVALID", "must be INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW or SWIFT"));
+        }
+        if (body != null && body.hubMessageId() != null && !body.hubMessageId().matches("[A-Za-z0-9._:-]{1,64}")) {
+            v.add(new ProblemBody.Violation("hubMessageId", "INVALID", "must be 1 to 64 letters, digits or . _ : -"));
+        }
+        if (body != null && body.counterpartyNameMasked() != null && body.counterpartyNameMasked().length() > 140) {
+            v.add(new ProblemBody.Violation("counterpartyNameMasked", "INVALID", "must be at most 140 characters"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        String id = control.creditAccount(Caller.current().tenantId(), new HubSimulatorControl.Credit(body.hubMessageId(),
+                body.accountId(), com.horus.bap.commons.money.Money.ofMinor(body.amount().currency(), body.amount().amountMinor()),
+                body.counterpartyNameMasked(), body.serviceLevel()));
+        return ResponseEntity.accepted().body(Map.of("hubMessageId", id));
+    }
+
+    private static boolean knownCurrency(String code) {
+        try {
+            java.util.Currency.getInstance(code);
+            return code.matches("[A-Z]{3}");
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
