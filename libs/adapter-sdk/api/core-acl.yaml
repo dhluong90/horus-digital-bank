@@ -896,7 +896,8 @@ components:
         reference:
           type: string
           maxLength: 64
-          description: The reference the booking was made under, when the core has one: the hub reference of a settled payment, the return reference, or the hub reference of an inbound credit. The match key for an order.
+          description: >-
+            The reference the booking was made under, when the core has one: the hub reference of a settled payment, the return reference, or the hub reference of an inbound credit. The match key for an order.
         endToEndId:
           type: string
           maxLength: 35
@@ -907,7 +908,8 @@ components:
         narrative:
           type: string
           maxLength: 140
-          description: The core's own text for the entry. Personal data: shown to the account's owner, never logged and never put in an event.
+          description: >-
+            The core's own text for the entry. Personal data: shown to the account's owner, never logged and never put in an event.
         balanceAfter:
           $ref: '#/components/schemas/Money'
       example:
