@@ -17,6 +17,13 @@ ON CONFLICT (tenant_id, party_id) DO UPDATE SET
   mobile     = EXCLUDED.mobile,
   email      = EXCLUDED.email;
 
+-- C-1004 is restricted and suspended through LEGACY holds (ADR-0012): the flags are a projection of the hold ledger.
+UPDATE cus_party SET lifecycle_status = 'ACTIVE' WHERE tenant_id = 'bank-a' AND party_id = 'C-1004';
+INSERT INTO cus_party_hold (tenant_id, hold_id, party_id, kind, source_type, source_id, status, actor_type, placed_by, placed_at) VALUES
+  ('bank-a', 'hld-legacy-restrict-C-1004', 'C-1004', 'RESTRICT', 'LEGACY', 'C-1004', 'ACTIVE', 'SYSTEM', 'seed', now()),
+  ('bank-a', 'hld-legacy-suspend-C-1004',  'C-1004', 'SUSPEND',  'LEGACY', 'C-1004', 'ACTIVE', 'SYSTEM', 'seed', now())
+ON CONFLICT DO NOTHING;
+
 INSERT INTO cus_account_relationship (tenant_id, party_id, account_id, relationship_type, mandate_type, can_debit) VALUES
   ('bank-a', 'C-1001', '100-200001-1', 'OWNER', 'SINGLE', true),
   ('bank-a', 'C-1001', '100-200002-9', 'OWNER', 'SINGLE', true),

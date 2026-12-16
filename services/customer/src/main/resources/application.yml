@@ -71,3 +71,15 @@ customer:
   payees:
     max-per-customer: ${CUSTOMER_PAYEES_MAX:50}
     max-name-length: ${CUSTOMER_PAYEE_NAME_MAX:60}
+  # Ongoing re-screening (ADR-0012). Profile values; a bank profile sets bank-profile=true and the startup floors apply.
+  rescreen:
+    bank-profile: ${CUSTOMER_RESCREEN_BANK_PROFILE:false}
+    roles:
+      mode: ${CUSTOMER_RESCREEN_ROLES_MODE:SINGLE}   # SINGLE in the demo, SPLIT is the bank floor
+      operator: ${CUSTOMER_RESCREEN_ROLE_OPERATOR:compliance-operator}
+      analyst: ${CUSTOMER_RESCREEN_ROLE_ANALYST:compliance-analyst}
+      approver: ${CUSTOMER_RESCREEN_ROLE_APPROVER:compliance-approver}
+    actions: ${CUSTOMER_RESCREEN_ACTIONS:RESTRICT,SUSPEND}
+    interim-hold:
+      enabled: ${CUSTOMER_RESCREEN_INTERIM_HOLD:true}
+      min-class: ${CUSTOMER_RESCREEN_INTERIM_MIN_CLASS:TRUE_HIT}
