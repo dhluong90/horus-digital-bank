@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbour Bank Operations: repair, trace and match, clickable prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* =========================================================
+   TOKENS. Same set as the back-office prototype (#40) and the customer
+   app: white and mint-tinted white, one forest-green accent.
+   Every component below uses these tokens and nothing else.
+   ========================================================= */
+:root{
+  /* 60: neutral surfaces */
+  --ground:#F6FAF7; --surface:#FFFFFF; --subtle:#F3F9F5; --wash:#EEF7F2;
+  --line:#E3ECE6; --line-strong:#7D9A8B;
+  /* 30: structure */
+  --ink:#0D2A1E; --ink-2:#355043; --ink-3:#566D61;
+  --pale:#E4F3EA; --tint:#CDE8D9; --deep:#0A4A32;
+  /* 10: accent, forest green */
+  --accent:#0F6B47; --accent-hover:#0A4A32; --on-accent:#FFFFFF;
+  --focus-ring:0 0 0 3px rgba(15,107,71,.30);
+  /* one hue, one meaning: dots and text only, never a filled badge */
+  --wait:#B7791F;    /* waiting for a person */
+  --ok:#0F6B47;      /* done, approved, matched */
+  --bad:#B42318;     /* refused, differs, error */
+  --idle:#7D9A8B;    /* nothing to do, read only */
+  --bad-bg:#FDECEA; --bad-line:#F1B5AE;
+  --off-bg:#E6EEE9; --off-ink:#5F7468;
+  /* type: one friendly sans, 6 sizes */
+  --font:'Plus Jakarta Sans', system-ui, sans-serif;
+  --fs-h1:26px; --fs-h2:17px; --fs-body:14px; --fs-label:13px; --fs-cap:12px; --fs-num:30px;
+  /* space, 4pt grid */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px; --s8:32px;
+  /* radius, concentric: card 20 > tile 14 > control 12 */
+  --r-card:20px; --r-tile:14px; --r-ctl:12px; --r-pill:999px;
+  /* elevation ladder */
+  --e1:0 1px 2px rgba(13,60,40,.05);
+  --e2:0 6px 18px -8px rgba(13,60,40,.14);
+  --e3:0 14px 30px -10px rgba(15,107,71,.35);
+  --e4:0 16px 40px -8px rgba(13,42,30,.20);
+  --e5:0 24px 64px -12px rgba(13,42,30,.28);
+  --nav-w:232px; --bar-h:60px; --list-w:304px; --side-w:328px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);font-size:var(--fs-body);line-height:1.5;color:var(--ink);background:var(--ground);-webkit-font-smoothing:antialiased;min-width:1280px;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;text-align:left}
+:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.sm{width:16px;height:16px}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--ink-3)}
+.caps{font-weight:600;font-size:var(--fs-cap);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);line-height:1.4}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--nav-w) 1fr;height:100vh}
+.nav{background:var(--surface);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:var(--s5) var(--s3) var(--s4);overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 var(--s2) var(--s5)}
+.brand .ic{width:30px;height:30px;color:var(--accent)}
+.brand b{display:block;font-size:17px;font-weight:700;line-height:1.25;letter-spacing:-.01em}
+.brand small{display:block;font-size:var(--fs-cap);color:var(--ink-3);line-height:1.3}
+.ngrp{display:grid;gap:2px;margin-bottom:var(--s5)}
+.ngrp .caps{padding:0 var(--s3) var(--s2)}
+.ni{position:relative;display:flex;align-items:center;gap:var(--s3);height:42px;padding:0 var(--s3);border-radius:var(--r-ctl);color:var(--ink-2);font-weight:500;width:100%}
+.ni:hover{background:var(--subtle);color:var(--ink)}
+.ni.on{background:var(--pale);color:var(--deep);font-weight:700}
+.ni.on::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--accent)}
+.ni .l{flex:1}
+.ni .n{font-variant-numeric:tabular-nums;font-weight:700;color:var(--ink-2)}
+.ni.on .n{color:var(--deep)}
+.nav .me{margin-top:auto;border-top:1px solid var(--line);padding:var(--s4) var(--s2) 0;display:grid;gap:var(--s3)}
+.who{display:flex;align-items:center;gap:var(--s3)}
+.av{width:36px;height:36px;border-radius:50%;background:var(--pale);color:var(--deep);border:1.5px solid var(--accent);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.who b{display:block;font-size:var(--fs-label);line-height:1.3}
+.who span:not(.av){display:block;font-size:var(--fs-cap);color:var(--ink-3);line-height:1.3}
+.main{min-width:0;display:flex;flex-direction:column;height:100vh}
+.bar{flex:none;height:var(--bar-h);display:flex;align-items:center;gap:var(--s4);padding:0 var(--s6);background:var(--surface);border-bottom:1px solid var(--line)}
+.crumb{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-label);color:var(--ink-3);flex:1;min-width:0;white-space:nowrap}
+.crumb b{color:var(--ink);font-weight:600}
+.crumb .ic{width:14px;height:14px}
+.find{display:flex;align-items:center;gap:var(--s2);height:38px;width:260px;padding:0 var(--s4);border:1px solid var(--line-strong);border-radius:var(--r-pill);background:var(--surface);color:var(--ink-3);font-size:var(--fs-label)}
+.find input{border:0;outline:0;background:none;flex:1;min-width:0;color:var(--ink)}
+.find:focus-within{border-color:var(--accent);box-shadow:var(--focus-ring)}
+.tenant{font-size:var(--fs-label);color:var(--ink-3);white-space:nowrap}
+.tenant b{color:var(--ink);font-weight:600}
+
+/* ---------- three panes ---------- */
+.panes{flex:1;min-height:0;display:grid;grid-template-columns:var(--list-w) minmax(0,1fr) var(--side-w)}
+.pane{min-height:0;overflow:auto}
+.pane.list{background:var(--surface);border-right:1px solid var(--line)}
+.pane.mid{background:var(--ground);padding:var(--s6) var(--s6) var(--s8)}
+.pane.side{background:var(--surface);border-left:1px solid var(--line);padding:var(--s6) var(--s5) var(--s8);display:flex;flex-direction:column;gap:var(--s5)}
+.phead{padding:var(--s5) var(--s5) var(--s3)}
+.phead h2,.mh h1{font-size:var(--fs-h2);font-weight:700;line-height:1.35}
+.phead p,.mh p{font-size:var(--fs-label);color:var(--ink-3);line-height:1.45;margin-top:2px}
+.mh{margin-bottom:var(--s5)}
+.mh h1{font-size:var(--fs-h1);font-weight:600;letter-spacing:-.015em;line-height:1.25}
+.mh p{font-size:var(--fs-body);margin-top:4px}
+.sh{font-size:var(--fs-h2);font-weight:700;line-height:1.35}
+.tabs{display:flex;gap:var(--s5);padding:0 var(--s5);border-bottom:1px solid var(--line)}
+.tabs button{height:40px;font-size:var(--fs-label);font-weight:600;color:var(--ink-3);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--deep);border-color:var(--accent);font-weight:700}
+
+/* ---------- status: dot and text, never a badge ---------- */
+.st{display:inline-flex;align-items:center;gap:var(--s2);font-size:var(--fs-label);font-weight:600;color:var(--ink-2);line-height:1.4;white-space:nowrap}
+.st i{width:9px;height:9px;border-radius:50%;background:var(--idle);flex:none}
+.st.wait i{background:var(--wait)} .st.ok i{background:var(--ok)} .st.bad i{background:var(--bad)}
+.st.ok i::after{content:"";display:block}
+.st.hollow i{background:transparent;border:2px solid var(--idle)}
+
+/* ---------- list rows ---------- */
+.row{position:relative;display:grid;grid-template-columns:1fr auto;gap:2px var(--s3);width:100%;padding:var(--s3) var(--s5);border-bottom:1px solid var(--line);align-items:center}
+.row:hover{background:var(--subtle)}
+.row.on{background:var(--pale)}
+.row.on::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.row b{font-weight:600;font-size:var(--fs-body);line-height:1.4;min-width:0;overflow-wrap:anywhere}
+.row .a{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.row small{font-size:var(--fs-cap);color:var(--ink-3);line-height:1.4}
+.row .sub{grid-column:1/-1;display:flex;justify-content:space-between;gap:var(--s3);align-items:center}
+.group-h{padding:var(--s3) var(--s5) var(--s2);background:var(--subtle);border-bottom:1px solid var(--line)}
+
+/* ---------- cards, buttons, forms ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--e2)}
+.card.pad{padding:var(--s5)}
+.card+.card{margin-top:var(--s4)}
+.stats .card{margin-top:0}
+.card{overflow:hidden}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);padding:var(--s4) var(--s5);border-bottom:1px solid var(--line)}
+.ch h2{font-size:var(--fs-h2);font-weight:700;line-height:1.35}
+.ch p{font-size:var(--fs-label);color:var(--ink-3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s2);height:42px;padding:0 var(--s5);border-radius:var(--r-pill);font-weight:600;white-space:nowrap;transition:background .12s}
+.btn.primary{background:var(--accent);color:var(--on-accent);box-shadow:var(--e3)}
+.btn.primary:hover{background:var(--accent-hover)}
+.btn.secondary{background:var(--surface);color:var(--deep);border:1.5px solid var(--accent)}
+.btn.secondary:hover{background:var(--pale)}
+.btn.ghost{color:var(--accent);padding:0 var(--s3)}
+.btn.ghost:hover{background:var(--pale)}
+.btn.reject{background:var(--surface);color:var(--bad);border:1.5px solid var(--bad)}
+.btn.reject:hover{background:var(--bad-bg)}
+.btn.block{width:100%}
+.btn[disabled]{background:var(--off-bg);color:var(--off-ink);box-shadow:none;border-color:transparent;cursor:not-allowed}
+.field{display:grid;gap:6px}
+.field>label,.flabel{font-size:var(--fs-label);font-weight:600;color:var(--ink-2)}
+.hint{font-size:var(--fs-cap);color:var(--ink-3);line-height:1.45}
+.input,.select,textarea.input{height:40px;width:100%;padding:0 var(--s3);border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--surface);outline:none}
+textarea.input{height:auto;min-height:64px;padding:10px var(--s3);resize:none;line-height:1.45}
+.input:hover,.select:hover{border-color:var(--ink-2)}
+.input:focus,.select:focus{border-color:var(--accent);box-shadow:var(--focus-ring)}
+.input[readonly]{background:var(--subtle)}
+.opt{display:grid;grid-template-columns:20px 1fr;gap:var(--s3);align-items:start;width:100%;padding:10px var(--s4);border:1px solid var(--line);border-radius:var(--r-tile);background:var(--surface)}
+.opt:hover{border-color:var(--line-strong)}
+.opt.on{border-color:var(--accent);background:var(--pale);box-shadow:inset 0 0 0 1px var(--accent)}
+.opt .r{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-strong);margin-top:2px;display:grid;place-items:center}
+.opt.on .r{border-color:var(--accent)}
+.opt.on .r::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.opt b{display:block;font-weight:600;line-height:1.4}
+.opt small{display:block;font-size:var(--fs-cap);color:var(--ink-3);line-height:1.45}
+.opts{display:grid;gap:var(--s2)}
+.note{display:flex;gap:var(--s3);align-items:flex-start;padding:var(--s3) var(--s4);border-radius:var(--r-tile);background:var(--subtle);border:1px solid var(--line);font-size:var(--fs-label);color:var(--ink-2);line-height:1.5}
+.note .ic{color:var(--accent);margin-top:1px}
+.note.stop .ic{color:var(--ink-3)}
+
+/* ---------- four eyes: who prepared, who approves ---------- */
+.fe{display:grid;gap:0}
+.fe .s{position:relative;display:grid;grid-template-columns:24px 1fr;gap:var(--s3);padding-bottom:var(--s4)}
+.fe .s:last-child{padding-bottom:0}
+.fe .s::before{content:"";position:absolute;left:11px;top:24px;bottom:0;width:2px;background:var(--tint)}
+.fe .s:last-child::before{display:none}
+.fe .s.done::before{background:var(--accent)}
+.fe .d{width:24px;height:24px;border-radius:50%;border:2px solid var(--tint);background:var(--surface);display:grid;place-items:center;position:relative;z-index:1}
+.fe .done .d{background:var(--accent);border-color:var(--accent);color:#fff}
+.fe .wait .d{border-color:var(--wait);box-shadow:0 0 0 4px #FBF1DC}
+.fe .bad .d{background:var(--bad);border-color:var(--bad);color:#fff}
+.fe .d .ic{width:13px;height:13px;stroke-width:3}
+.fe b{display:block;font-weight:600;line-height:1.4}
+.fe span.t{display:block;font-size:var(--fs-cap);color:var(--ink-3);line-height:1.45}
+.fe-h{display:flex;align-items:center;gap:var(--s2);font-weight:700;font-size:var(--fs-label);color:var(--deep)}
+.fe-h .ic{color:var(--accent)}
+
+/* ---------- key and value, diff, tables ---------- */
+.kv{display:grid;grid-template-columns:132px 1fr;gap:var(--s3);padding:10px 0;border-top:1px solid var(--line);font-size:var(--fs-body);align-items:baseline}
+.kv:first-child{border-top:0}
+.kv .k{color:var(--ink-3);font-size:var(--fs-label)}
+.kv .v{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.kv .v small{display:block;font-weight:500;font-size:var(--fs-cap);color:var(--ink-3)}
+.diff{border:1px solid var(--line);border-radius:var(--r-tile);overflow:hidden;background:var(--surface)}
+.diff .dh,.diff .dr{display:grid;grid-template-columns:140px 110px 20px 1fr;gap:var(--s3);padding:12px var(--s4);align-items:center}
+.diff .dh{background:var(--subtle);border-bottom:1px solid var(--line);font-size:var(--fs-cap);font-weight:600;color:var(--ink-3)}
+.diff .dr{border-bottom:1px solid var(--line)}
+.diff .dr:last-child{border-bottom:0}
+.diff .dr .k{font-size:var(--fs-label);color:var(--ink-3)}
+.diff .dr .o{color:var(--ink-3);text-decoration:line-through;text-decoration-thickness:1.5px;text-decoration-color:rgba(86,109,97,.55)}
+.diff .dr .n{font-weight:700;color:var(--deep);background:var(--wash);padding:4px 8px;border-radius:8px;justify-self:start}
+.diff .dr .ar{color:var(--ink-3)}
+.diff .dr.same .o{text-decoration:none}
+.diff .dr.same .n{background:none;font-weight:500;color:var(--ink-2);padding:4px 0}
+table.t{width:100%;border-collapse:collapse}
+.t th{text-align:left;font-size:var(--fs-cap);font-weight:600;color:var(--ink-3);padding:10px var(--s4);background:var(--subtle);border-bottom:1px solid var(--line);white-space:nowrap}
+.t td{padding:12px var(--s4);border-bottom:1px solid var(--line);vertical-align:middle}
+.t tr:last-child td{border-bottom:0}
+.t tr.click{cursor:pointer}
+.t tr.click:hover td{background:var(--subtle)}
+.t tr.on td{background:var(--pale)}
+.t tr.on td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.t td.r,.t th.r{text-align:right}
+.t small{display:block;font-size:var(--fs-cap);color:var(--ink-3);line-height:1.4}
+.t td b{font-weight:600}
+
+/* ---------- stats, timeline ---------- */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s4)}
+.stat{padding:var(--s4) var(--s5)}
+.stat .n{font-size:var(--fs-num);font-weight:600;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat .l{font-size:var(--fs-label);color:var(--ink-3);margin-top:2px}
+.tl{display:grid}
+.ev{position:relative;display:grid;grid-template-columns:78px 1fr;gap:var(--s3);width:100%;padding:12px var(--s4) 12px var(--s4);border-bottom:1px solid var(--line);align-items:start}
+.ev:last-child{border-bottom:0}
+.ev:hover{background:var(--subtle)}
+.ev.on{background:var(--pale);box-shadow:inset 3px 0 0 var(--accent)}
+.ev .tm{font-size:var(--fs-cap);color:var(--ink-3);font-variant-numeric:tabular-nums;line-height:1.5;padding-top:1px}
+.ev b{display:block;font-weight:600;line-height:1.4}
+.ev small{display:block;font-size:var(--fs-label);color:var(--ink-3);line-height:1.45}
+.ev .kind{font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--accent);line-height:1.4}
+.dayline{padding:8px var(--s4);font-size:var(--fs-cap);font-weight:600;color:var(--ink-3);background:var(--subtle);border-bottom:1px solid var(--line)}
+.opt-list{display:grid}
+.check{display:grid;grid-template-columns:20px 1fr auto;gap:var(--s3);padding:10px var(--s5);align-items:center;border-bottom:1px solid var(--line);font-size:var(--fs-body)}
+.check .ic{color:var(--accent);width:18px;height:18px}
+.check .c{font-variant-numeric:tabular-nums;color:var(--ink-3);font-weight:600}
+.empty{padding:var(--s8) var(--s5);text-align:center;color:var(--ink-3)}
+.empty .ic{width:30px;height:30px;color:var(--accent);margin-bottom:var(--s2)}
+.empty b{display:block;color:var(--ink);font-size:var(--fs-h2);font-weight:700;margin-bottom:4px}
+.sk{display:block;height:14px;border-radius:8px;background:linear-gradient(90deg,var(--pale) 0%,var(--surface) 50%,var(--pale) 100%);background-size:200% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.paper{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--e2);padding:var(--s8) var(--s8) var(--s6)}
+.paper h1{font-size:22px;font-weight:700;letter-spacing:-.01em;line-height:1.3}
+.paper hr{border:0;border-top:1px solid var(--line);margin:var(--s5) 0}
+.hash{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--ink-3);overflow-wrap:anywhere;line-height:1.5}
+
+/* ---------- sign in ---------- */
+.signin{display:grid;grid-template-columns:1.1fr 1fr;height:100vh}
+.signin .l{position:relative;padding:56px 64px;display:flex;flex-direction:column;background:linear-gradient(160deg,#EAF6EF 0%,#DCEFE4 100%);overflow:hidden}
+.signin .l h1{font-size:42px;font-weight:700;line-height:1.15;letter-spacing:-.02em;margin-top:auto;max-width:480px}
+.signin .l p{font-size:16px;color:var(--ink-2);margin-top:var(--s4);max-width:420px}
+.signin .rings{position:absolute;right:-120px;top:-120px;width:520px;height:520px;border-radius:50%;border:1.5px solid rgba(15,107,71,.18);box-shadow:0 0 0 70px rgba(15,107,71,.04),0 0 0 140px rgba(15,107,71,.03)}
+.signin .r{display:grid;place-items:center;background:var(--surface);border-left:1px solid var(--line);padding:var(--s8)}
+.box{width:392px;display:grid;gap:var(--s4)}
+.box h2{font-size:24px;font-weight:700;line-height:1.3}
+.who-opt{display:grid;grid-template-columns:36px 1fr;gap:var(--s3);align-items:center;width:100%;padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--r-tile)}
+.who-opt:hover{border-color:var(--line-strong)}
+.who-opt.on{border-color:var(--accent);background:var(--pale);box-shadow:inset 0 0 0 1px var(--accent)}
+.who-opt b{display:block;line-height:1.35}
+.who-opt small{display:block;font-size:var(--fs-cap);color:var(--ink-3);line-height:1.4}
+
+/* ---------- prototype screen list, outside the product ---------- */
+.proto{position:fixed;right:16px;bottom:16px;z-index:90}
+.proto>button{height:36px;padding:0 var(--s4);border-radius:var(--r-pill);background:var(--surface);border:1px solid var(--line-strong);font-size:var(--fs-cap);font-weight:700;color:var(--deep);box-shadow:var(--e2)}
+.proto .menu{position:absolute;right:0;bottom:44px;width:300px;max-height:70vh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);box-shadow:var(--e5);padding:var(--s3)}
+.proto .menu .caps{padding:var(--s2) var(--s2) 2px}
+.proto .menu button{display:flex;gap:var(--s2);width:100%;padding:5px var(--s2);border-radius:8px;font-size:var(--fs-label);line-height:1.4}
+.proto .menu button:hover{background:var(--subtle)}
+.proto .menu button i{font-style:normal;color:var(--ink-3);width:22px;font-variant-numeric:tabular-nums}
+.toast{position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:95;background:var(--deep);color:#fff;border-radius:var(--r-card);padding:12px 20px;font-weight:600;box-shadow:var(--e4);display:flex;gap:var(--s2);align-items:center}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="mark" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5 14c2.3-2 4.7-2 7 0s4.7 2 7 0"/><path d="M12 6v4"/></symbol>
+  <symbol id="home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+  <symbol id="tool" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 4.8 4.8L11 19.600a2.100 2.100 0 0 1-3-3l8.300-8.300"/><path d="M14.500 6.500a4 4 0 0 1 4.800-4.200l-2.300 2.300.8 2.600 2.600.8 2.300-2.300"/></symbol>
+  <symbol id="approve" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M8 12.500l3 3 5-6"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></symbol>
+  <symbol id="match" viewBox="0 0 24 24"><path d="M4 8h12l-3-3M20 16H8l3 3"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M6 12.500l4 4 8-9"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10.500" width="14" height="10" rx="2"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.500v.5"/></symbol>
+  <symbol id="out" viewBox="0 0 24 24"><path d="M10 4H4v16h6M14 8l4 4-4 4M18 12H9"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8.500-7 10-4-1.500-7-5-7-10V6z"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4.500M12 17v.5"/></symbol>
+</defs></svg>
+<div id="root"></div>
+<div class="proto" id="proto"></div>
+
+<script>
+const ic = (id, cls='') => `<svg class="ic ${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $ = (s, r=document) => r.querySelector(s);
+
+/* ---------- people and roles ---------- */
+const USERS = {
+  maker:  {id:'maker',  name:'Aisha Tan',  init:'AT', role:'Maker',   line:'Prepares repairs and requests'},
+  checker:{id:'checker',name:'Daniel Koh', init:'DK', role:'Checker', line:'Approves what a maker prepares'},
+  viewer: {id:'viewer', name:'Mei Ong',    init:'MO', role:'Viewer',  line:'Reads and exports evidence'}
+};
+const AREAS = {maker:['home','repair','approvals','search','match'], checker:['home','repair','approvals','search','match'], viewer:['home','search','match']};
+
+/* ---------- demo data: Wednesday 16 Dec 2026, 9:34 am, Singapore ---------- */
+const CASES = [
+  {id:'c1', ref:'HB 1215 0011 0042', who:'Satish Kumar', to:'Ben L***', kind:'PayNow', amt:'S$250.00', age:'10h 32m', why:'The hub has not answered', whyLong:'We sent this payment once at 11:02 pm. The hub did not answer within 30 seconds.', lease:'You'},
+  {id:'c2', ref:'HB 1216 0011 0009', who:'Priya Nair',   to:'Island Telco', kind:'Bill payment', amt:'S$48.00', age:'1h 05m', why:'The hub has not answered', whyLong:'We sent this bill payment once at 8:29 am. No answer yet.', lease:'Daniel Koh'},
+  {id:'c3', ref:'HB 1215 0027 0316', who:'Siti Rahman',  to:'Wong Trading', kind:'Pay Anyone', amt:'S$3,000.00', age:'14h 08m', why:'Waiting on the receiving bank', whyLong:'The hub says the bank has not confirmed. It is past the normal wait.', lease:''},
+  {id:'c4', ref:'HB 1213 0011 0188', who:'Satish Kumar', to:'Maria G*** (United States)', kind:'Overseas, SWIFT', amt:'US$1,000.00', age:'2d 3h', why:'Past its resolution deadline', whyLong:'No tracking update for 2 days. The deadline for this payment has passed.', lease:''}
+];
+const REQS = [
+  {id:'r2', kind:'Limit change', title:'Daily PayNow limit, all customers', maker:'Aisha Tan', when:'Yesterday, 4:10 pm',
+   rows:[['Daily PayNow limit','S$5,000.00','S$3,000.00',1],['Applies to','All retail customers','All retail customers',0],['Starts','','At once after approval',1]],
+   effect:['New limit applies to payments made after approval.','Payments already sent are not changed.','Customers see the new limit in the app.'], reason:'Lower limit while the new proxy checks settle in.'},
+  {id:'r3', kind:'Payment block', title:'Block payments from Siti Rahman', maker:'Rina Lau', when:'Today, 8:50 am',
+   rows:[['Payments from Everyday','Allowed','Blocked',1],['Applied','','At once, 8:50 am',1],['Review by','','Within 24 hours',1]],
+   effect:['The block is already on. A second person confirms it.','If nobody confirms, it lapses and goes to review.','The customer sees "Payments are paused".'], reason:'Customer asked us to stop payments after a lost phone.'}
+];
+const EVENTS = [
+  {id:'e1', day:'Tue 15 Dec', t:'11:02:01 pm', k:'Process', title:'Payment created', line:'Everyday ••• 0011 to Ben L*** by PayNow', f:'process'},
+  {id:'e2', t:'11:02:01 pm', k:'Rule', title:'Eligibility check: passed', line:'Payment eligibility, version 7', f:'rule', rule:{set:'Payment eligibility', ver:'7', pub:'Published 18 Nov 2026', out:'Passed', rows:[['Account status','Open'],['Payment type','PayNow'],['Customer state','Active']], ms:'3 ms'}},
+  {id:'e3', t:'11:02:02 pm', k:'Rule', title:'Limits check: passed', line:'Pay Anyone limits, version 14', f:'rule', rule:{set:'Pay Anyone limits', ver:'14', pub:'Published 2 Dec 2026', out:'Passed', rows:[['Amount','S$250.00'],['Limit for one payment','S$5,000.00'],['Used today','S$0.00 of S$20,000.00']], ms:'4 ms'}},
+  {id:'e4', t:'11:02:02 pm', k:'Rule', title:'Risk check: passed', line:'Payment risk, version 9', f:'rule', rule:{set:'Payment risk', ver:'9', pub:'Published 26 Nov 2026', out:'Passed, no flags', rows:[['Payee','Saved, paid before'],['Device','Known'],['Amount','Usual for this customer']], ms:'6 ms'}},
+  {id:'e5', t:'11:02:03 pm', k:'Process', title:'Customer confirmed', line:'Face ID on the customer’s phone', f:'process'},
+  {id:'e6', t:'11:02:03 pm', k:'Process', title:'Money set aside', line:'S$250.00 held in Everyday ••• 0011', f:'process'},
+  {id:'e7', t:'11:02:04 pm', k:'Hub', title:'Sent to the hub, once', line:'Submission accepted for sending', f:'hub', hub:{dir:'We sent', msg:'Payment order', res:'Sent once. It is never sent again.', rows:[['Our reference','HB 1215 0011 0042'],['Sent at','11:02:04 pm'],['Valid until','11:17:04 pm']]}},
+  {id:'e8', t:'11:02:34 pm', k:'Hub', title:'No answer in 30 seconds', line:'Status set to Unknown', f:'hub', hub:{dir:'No reply', msg:'Wait for the answer', res:'We asked once more and still had no answer.', rows:[['Waited','30 seconds'],['Our status','Unknown'],['Next','Sent to repair']]}},
+  {id:'e9', t:'11:04:00 pm', k:'Process', title:'Sent to repair', line:'Waits for an operator', f:'process'},
+  {id:'e10', day:'Wed 16 Dec', t:'9:31:12 am', k:'Hub', title:'Hub answered a status check: settled', line:'Hub reference HUB-7731-A', f:'hub', hub:{dir:'Hub told us', msg:'Status of one payment', res:'Settled at 11:02:09 pm', rows:[['Hub reference','HUB-7731-A'],['Settled at','Tue 15 Dec, 11:02:09 pm'],['Amount','S$250.00'],['Asked by','Aisha Tan']]}},
+  {id:'e11', t:'9:36:40 am', k:'Audit', title:'Aisha Tan asked to resolve as settled', line:'With hub evidence HUB-7731-A', f:'audit', aud:'resolve-ask'},
+  {id:'e12', t:'9:41:05 am', k:'Audit', title:'Daniel Koh approved', line:'A second person, as required', f:'audit', aud:'resolve-ok'},
+  {id:'e13', t:'9:41:06 am', k:'Process', title:'Payment settled', line:'Money set aside is now spent', f:'process'},
+  {id:'e14', t:'9:41:07 am', k:'Audit', title:'Customer told', line:'Alert: S$250.00 arrived', f:'audit', aud:'told'}
+];
+const DAYS = [
+  {id:'d15', label:'Tue 15 Dec', n:5, sub:'Orders 1,284'}, {id:'d14', label:'Mon 14 Dec', n:0, sub:'Orders 1,191'},
+  {id:'d13', label:'Sun 13 Dec', n:1, sub:'Orders 402'}, {id:'d12', label:'Sat 12 Dec', n:0, sub:'Orders 388'}, {id:'d11', label:'Fri 11 Dec', n:2, sub:'Orders 1,246'}
+];
+const DIFFS = [
+  {id:'m1', ref:'HB 1215 0011 0042', amt:'S$250.00', kind:'Differs', ours:'Unknown', hub:'Settled', to:'Satish Kumar to Ben L***', link:'c1', say:'We told the customer nothing final. The hub settled it at 11:02 pm.'},
+  {id:'m2', ref:'HB 1215 0014 0231', amt:'S$48.00', kind:'Differs', ours:'Settled', hub:'Rejected', to:'Priya Nair to Island Telco', link:null, say:'We show settled. The hub rejected it. The customer was told it arrived.'},
+  {id:'m3', ref:'HB 1215 0027 0316', amt:'S$3,000.00', kind:'Differs', ours:'With the bank', hub:'Settled', to:'Siti Rahman to Wong Trading', link:'c3', say:'The hub settled it. We still show it waiting.'},
+  {id:'m4', ref:'HB 1215 0011 0377', amt:'S$75.00', kind:'Missing at the hub', ours:'Sent', hub:'No record', to:'Satish Kumar to Ben L***', link:null, say:'We sent it. The hub report has no line for it.'},
+  {id:'m5', ref:'HUB-88120', amt:'S$120.00', kind:'Missing on our side', ours:'No order', hub:'Settled', to:'Hub line, no matching order', link:null, say:'The hub report has a payment we have no order for.'}
+];
+
+/* ---------- state ---------- */
+let S;
+function fresh(){ S = {role:null, cur:'signin', repair:'c1', sub:{c1:'open', c3:'open'}, req:'r2', reqDec:{}, q:'mine', act:'settled', ev:'e3', filt:'all', day:'d15', diff:'m1', hit:'h1', menu:false, rej:false, noteTxt:true}; }
+fresh();
+const user = () => USERS[S.role || 'maker'];
+const sent = () => S.sub.c1 !== 'open';
+const pendingReqs = () => { const l = [...REQS.filter(r => !S.reqDec[r.id])]; if (S.sub.c1 === 'sent') l.unshift(R1); return l; };
+const R1 = {id:'r1', kind:'Repair', title:'Resolve as settled: HB 1215 0011 0042', maker:'Aisha Tan', when:'Today, 9:36 am', repair:true,
+  rows:[['Payment status','Unknown','Settled',1],['Money set aside','S$250.00 held','Spent',1],['Hub evidence','None','HUB-7731-A',1],['Customer told','Nothing yet','Arrived, by alert',1],['Sent to the hub again','','Never',0]],
+  effect:['The payment shows as settled in every view.','The customer gets an alert: S$250.00 arrived.','Nothing is sent to the hub again.'], reason:'The hub confirmed it settled. Our status was lost.'};
+const openCount = () => CASES.filter(c => !(c.id==='c1' && S.sub.c1==='approved') && !(c.id==='c3' && S.sub.c3==='approved')).length - (S.sub.c1==='sent'?0:0);
+const approvalCount = () => pendingReqs().length;
+
+/* ---------- shared parts ---------- */
+const st = (cls, txt) => `<span class="st ${cls}"><i></i>${txt}</span>`;
+const kv = rows => rows.map(([k,v]) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+const btn = (cls, act, label, arg='', extra='') => `<button class="btn ${cls}" data-act="${act}" data-arg="${arg}" ${extra}>${label}</button>`;
+function fourEyes(steps){ // steps: [state, name, line]
+  return `<div class="fe-h">${ic('shield','sm')}Two people are needed</div><div class="fe" style="margin-top:12px">${steps.map(([s,n,l]) =>
+    `<div class="s ${s}"><span class="d">${s==='done'?ic('check'):s==='bad'?ic('x'):''}</span><div><b>${n}</b><span class="t">${l}</span></div></div>`).join('')}</div>`;
+}
+function nav(on){
+  const items = {home:['home','Home',''], repair:['tool','Repair queue',openCount()], approvals:['approve','Approvals',approvalCount()], search:['search','Search and trace',''], match:['match','Match with the hub',DIFFS.length]};
+  const a = AREAS[S.role];
+  return `<nav class="nav" aria-label="Main"><div class="brand">${ic('mark')}<div><b>Harbour Bank</b><small>Operations, Singapore</small></div></div>
+    <div class="ngrp"><span class="caps">Work</span>${a.filter(k => ['home','repair','approvals'].includes(k)).map(k => `<button class="ni${on===k?' on':''}" data-act="go" data-arg="${k}" ${on===k?'aria-current="page"':''}>${ic(items[k][0])}<span class="l">${items[k][1]}</span><span class="n">${items[k][2]}</span></button>`).join('')}</div>
+    <div class="ngrp"><span class="caps">Look up</span>${a.filter(k => ['search','match'].includes(k)).map(k => `<button class="ni${on===k?' on':''}" data-act="go" data-arg="${k}" ${on===k?'aria-current="page"':''}>${ic(items[k][0])}<span class="l">${items[k][1]}</span><span class="n">${items[k][2]}</span></button>`).join('')}</div>
+    <div class="me"><div class="who"><span class="av">${user().init}</span><div><b>${user().name}</b><span>${user().role}</span></div></div>
+    <button class="btn ghost" data-act="signout" style="justify-content:flex-start;padding:0 var(--s2)">${ic('out','sm')}Sign out</button></div></nav>`;
+}
+const bar = crumbs => `<header class="bar"><div class="crumb">${crumbs.map((c,i) => i===crumbs.length-1 ? `<b>${c}</b>` : `${c}${ic('chev')}`).join('')}</div>
+  <label class="find">${ic('search','sm')}<input id="quick" placeholder="Find a payment" aria-label="Find a payment" value=""></label>
+  <span class="tenant"><b>Harbour Bank</b> · Singapore</span></header>`;
+const shell = (on, crumbs, list, mid, side) => `<div class="app">${nav(on)}<div class="main">${bar(crumbs)}<div class="panes">
+  <section class="pane list" aria-label="List">${list}</section><section class="pane mid" aria-label="Detail">${mid}</section><aside class="pane side" aria-label="Actions">${side}</aside></div></div></div>`;
+const phead = (t, p) => `<div class="phead"><h2>${t}</h2><p>${p}</p></div>`;
+const mh = (t, p) => `<div class="mh"><h1>${t}</h1><p>${p}</p></div>`;
+
+/* ---------- screens ---------- */
+const V = {};
+
+V.signin = () => `<div class="signin"><section class="l"><div class="rings"></div>
+  <div class="who">${ic('mark')}<div><b style="font-size:20px;display:block;line-height:1.3">Harbour Bank</b><span>Operations</span></div></div>
+  <h1>One place for every payment that needs a person.</h1><p>Repair, trace and match, with two people on every change.</p></section>
+  <section class="r"><div class="box"><div><h2>Sign in</h2><p class="muted" style="margin-top:4px">Use your Harbour Bank staff account.</p></div>
+    <div class="caps">Sign in as</div>
+    <div class="opts">${Object.values(USERS).map(u => `<button class="who-opt${(S.pick||'maker')===u.id?' on':''}" data-act="pick" data-arg="${u.id}"><span class="av">${u.init}</span><span><b>${u.name}, ${u.role}</b><small>${u.line}</small></span></button>`).join('')}</div>
+    ${btn('primary block','signin',ic('lock','sm')+'Sign in with staff account')}
+    <p class="hint" style="text-align:center">One sign-in. Every action is kept in one audit trail.</p></div></section></div>`;
+
+/* Home */
+V.home = () => {
+  const r = S.role, a = approvalCount();
+  const hello = {maker:['Good morning, Aisha','Your repairs come first.'], checker:['Good morning, Daniel','People are waiting for your decision.'], viewer:['Good morning, Mei','Read what happened, export evidence.']}[r];
+  const q = [['repair','Repair queue',openCount(),'Payments that need a person'],['approvals','Approvals',a,r==='checker'?'Waiting for you':'Waiting for a checker'],['match','Differences with the hub',DIFFS.length,'From the report at 6:05 am']].filter(x => AREAS[r].includes(x[0]));
+  const list = phead('Your queues','Counts are live.') + q.map(([k,t,n,s]) => `<button class="row" data-act="go" data-arg="${k}"><b>${t}</b><span class="a" style="font-size:20px">${n}</span><span class="sub"><small>${s}</small>${ic('chev','sm')}</span></button>`).join('');
+  const first = r==='checker' ? pendingReqs().slice(0,3).map(x => `<button class="row" data-act="openReq" data-arg="${x.id}"><b>${x.title}</b><span>${st('wait','Waiting')}</span><span class="sub"><small>${x.kind} · prepared by ${x.maker}</small><small>${x.when}</small></span></button>`).join('')
+    : CASES.slice(0,4).map(c => `<button class="row" data-act="openCase" data-arg="${c.id}"><b>${c.amt} · ${c.to}</b><span>${st(c.id==='c4'?'bad':'wait',c.age)}</span><span class="sub"><small>${c.why}</small><small>${c.kind}</small></span></button>`).join('');
+  const mid = mh(hello[0], hello[1]) + `<div class="stats">
+    <div class="card stat"><div class="n">${openCount()}</div><div class="l">Payments waiting for repair</div></div>
+    <div class="card stat"><div class="n">${a}</div><div class="l">Requests waiting for approval</div></div>
+    <div class="card stat"><div class="n">${DIFFS.length}</div><div class="l">Differences with the hub</div></div></div>
+    <div class="card" style="margin-top:var(--s4)"><div class="ch"><div><h2>${r==='checker'?'Waiting for you':'Oldest first'}</h2><p>${r==='checker'?'Prepared by someone else.':'Longest waiting at the top.'}</p></div>
+    ${r==='viewer'?'':`<button class="btn ghost" data-act="go" data-arg="${r==='checker'?'approvals':'repair'}">Open all${ic('chev','sm')}</button>`}</div>${r==='viewer'?`<div class="empty">${ic('eye')}<b>You can read, not change</b>Search a payment to see its trace.</div>`:first}</div>`;
+  const side = `<div><h2 class="sh">Recent in the audit trail</h2><p class="hint">Everyone, newest first.</p></div>
+    <div class="fe">${[['done','Daniel Koh approved a limit change','Yesterday, 5:12 pm'],['done','Rina Lau blocked payments for a customer','Today, 8:50 am'],['done','Hub report matched','Today, 6:07 am'],['done','Aisha Tan opened a repair case','Today, 9:30 am']].map(([s,n,l]) => `<div class="s done"><span class="d">${ic('check')}</span><div><b style="font-weight:500">${n}</b><span class="t">${l}</span></div></div>`).join('')}</div>
+    ${btn('secondary','go','Search the audit trail','search')}`;
+  return shell('home',['Operations','Home'],list,mid,side);
+};
+
+/* Repair queue */
+const lease = c => c.lease ? (c.lease==='You' ? 'Yours' : 'With '+c.lease) : 'Not claimed';
+function repairList(){
+  const tabs = `<div class="tabs">${[['mine','Mine'],['all','All'],['wait','Waiting for approval']].map(([k,l]) => `<button class="${S.q===k?'on':''}" data-act="q" data-arg="${k}">${l}</button>`).join('')}</div>`;
+  let cs = CASES; if (S.q==='mine') cs = CASES.filter(c => c.lease==='You'); if (S.q==='wait') cs = CASES.filter(c => (c.id==='c1' && S.sub.c1==='sent') || (c.id==='c3' && S.sub.c3==='sent'));
+  const rows = cs.length ? cs.map(c => { const sent = (c.id==='c1'&&S.sub.c1!=='open')||(c.id==='c3'&&S.sub.c3!=='open'); const stt = sent ? (S.sub[c.id]==='approved'?st('ok','Resolved'):st('wait','Waiting for approval')) : st(c.id==='c4'?'bad':'wait', c.why);
+    return `<button class="row${S.repair===c.id?' on':''}" data-act="openCase" data-arg="${c.id}"><b>${c.to}</b><span class="a">${c.amt}</span><span class="sub"><small>${c.ref}</small><small>${c.age}</small></span><span class="sub">${stt}<small>${lease(c)}</small></span></button>`; }).join('')
+    : `<div class="empty">${ic('check')}<b>Nothing here</b>Switch the tab to see more.</div>`;
+  return phead('Repair queue', `${CASES.length} payments need a person.`) + tabs + rows;
+}
+const ACTIONS = [['settled','Resolve as settled','The hub says it arrived.'],['failed','Resolve as failed','The hub says it did not.'],['release','Release the money','Cancel and free what is set aside.'],['case','Raise a money case','Hand it to the cases team.']];
+V.repair = () => {
+  const c = CASES.find(x => x.id===S.repair), sub = S.sub[c.id] || 'open';
+  const isC1 = c.id==='c1';
+  const mid = mh('Repair case', 'One payment, one decision, two people.') +
+    `<div class="card pad"><div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start"><div><div class="caps">${c.kind}</div><div style="font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1.2;font-variant-numeric:tabular-nums">${c.amt}</div><div class="muted">${esc(c.who)} to ${esc(c.to)}</div></div>
+    <div style="text-align:right">${sub==='open'?st(c.id==='c4'?'bad':'wait',c.why):sub==='sent'?st('wait','Waiting for approval'):st('ok','Resolved')}<div class="hint">${c.age} in the queue</div></div></div>
+    <div style="margin-top:var(--s4)">${kv([['Reference',`<span class="num">${c.ref}</span>`],['Why it is here',c.whyLong],['Money',isC1?'S$250.00 set aside in Everyday ••• 0011':'Set aside, not yet spent'],['Claimed',lease(c)]])}</div></div>
+    <div class="card" style="margin-top:var(--s4)"><div class="ch"><div><h2>What we know</h2><p>From our records and the hub.</p></div><button class="btn ghost" data-act="trace" data-arg="${c.id}">Open the full trace${ic('chev','sm')}</button></div>
+    <div class="tl">${isC1 ? [['Tue 11:02 pm','Sent to the hub, once','We never send it again.'],['Tue 11:02 pm','No answer in 30 seconds','Status set to Unknown.'],['Wed 9:31 am','Hub status check','Settled at 11:02:09 pm, ref HUB-7731-A.']].map(([t,b,s],i) => `<div class="ev ${i===2?'on':''}"><span class="tm">${t}</span><div><b>${b}</b><small>${s}</small></div></div>`).join('')
+    : `<div class="ev"><span class="tm">Sent</span><div><b>Sent to the hub, once</b><small>${c.whyLong}</small></div></div><div class="ev"><span class="tm">Now</span><div><b>No hub evidence yet</b><small>Ask the hub for the status first.</small></div></div>`}</div></div>`;
+  let side;
+  if (S.role==='viewer') side = `<div class="note stop">${ic('eye')}<span>Your role reads cases. A maker prepares the repair.</span></div>`;
+  else if (sub==='sent') side = `<div><h2 class="sh">Sent for approval</h2><p class="hint">Resolve as settled, with hub evidence.</p></div>${fourEyes([['done','Aisha Tan prepared','Today, 9:36 am'],['wait','Second person','Waiting for a checker']])}
+      <div class="note stop">${ic('lock','sm')}<span>${S.role==='maker'?'You cannot approve your own request.':'You are the second person. Open Approvals.'}</span></div>${S.role==='checker'?btn('primary block','openReq','Review the request','r1'):''}`;
+  else if (sub==='approved') side = `<div><h2 class="sh">Resolved</h2><p class="hint">Two people agreed.</p></div>${fourEyes([['done','Aisha Tan prepared','Today, 9:36 am'],['done','Daniel Koh approved','Today, 9:41 am']])}${btn('secondary block','trace','Open the trace','c1')}`;
+  else if (S.role==='checker') side = `<div class="note stop">${ic('eye')}<span>A maker prepares repairs. You approve them in Approvals.</span></div>${btn('secondary block','go','Open Approvals','approvals')}`;
+  else side = `<div><h2 class="sh">Resolve this payment</h2><p class="hint">Pick one. A checker approves it.</p></div>
+    <div class="opts">${ACTIONS.map(([k,t,s]) => `<button class="opt${S.act===k?' on':''}" data-act="act" data-arg="${k}"><span class="r"></span><span><b>${t}</b><small>${s}</small></span></button>`).join('')}</div>
+    ${S.act==='settled'||S.act==='failed' ? `<div class="field"><label>Hub evidence</label>${isC1?`<div class="note">${ic('check')}<span><b>HUB-7731-A</b>, settled 11:02:09 pm. Asked at 9:31 am.</span></div>`:`<button class="btn secondary block" data-act="toast" data-arg="Asked the hub for its status">Ask the hub for its status</button><p class="hint">Evidence is needed to resolve.</p>`}</div>` : ''}
+    <div class="field"><label for="why">Note for the checker</label><textarea class="input" id="why" rows="2">${isC1?'Hub confirmed settled. Our status was lost.':''}</textarea></div>
+    <p class="hint" style="display:flex;gap:8px;align-items:center">${ic('lock','sm')}Nothing is sent to the hub again.</p>
+    ${btn('primary block','send','Send for approval', c.id, (!isC1 && (S.act==='settled'||S.act==='failed')) ? 'disabled':'')}
+    ${fourEyes([['wait','You prepare','Now'],['','Second person approves','After you send']])}`;
+  return shell('repair',['Operations','Repair queue',c.ref], repairList(), mid, side);
+};
+V['repair-empty'] = () => shell('repair',['Operations','Repair queue'], phead('Repair queue','0 payments need a person.')+`<div class="tabs"><button class="on">Mine</button><button>All</button><button>Waiting for approval</button></div>`,
+  `<div class="empty" style="margin-top:80px">${ic('check')}<b>Nothing needs repair</b>New cases appear here by themselves.</div>`,
+  `<div class="note">${ic('info','sm')}<span>Cases arrive when the process cannot finish a payment.</span></div>`);
+V['repair-loading'] = () => shell('repair',['Operations','Repair queue'], phead('Repair queue','Loading.')+[1,2,3,4].map(()=>`<div class="row" aria-busy="true"><span class="sk" style="width:70%"></span><span class="sk" style="width:60px"></span><span class="sk" style="width:45%;grid-column:1/-1;margin-top:6px"></span></div>`).join(''),
+  mh('Repair case','Loading.')+`<div class="card pad"><span class="sk" style="width:40%;height:28px"></span><span class="sk" style="width:70%;margin-top:14px"></span><span class="sk" style="width:55%;margin-top:10px"></span></div>`,
+  `<span class="sk" style="width:60%;height:20px"></span><span class="sk"></span><span class="sk" style="width:80%"></span>`);
+V['repair-forbidden'] = () => shell('home',['Operations','Repair queue'], phead('Your queues','Counts are live.'),
+  `<div class="empty" style="margin-top:80px">${ic('lock')}<b>Your role cannot open this</b>Repair is for makers and checkers.</div>`, `<div class="note">${ic('info','sm')}<span>Ask your lead if you need access. The server enforces this, not only this screen.</span></div>`);
+
+/* Approvals */
+function reqList(){
+  const rs = pendingReqs();
+  const done = Object.keys(S.reqDec).map(id => (REQS.find(r=>r.id===id)||R1)).filter(Boolean);
+  const hd = S.role==='checker' ? 'Waiting for you' : 'Waiting for a checker';
+  return phead('Approvals', `${rs.length} waiting for a second person.`) + `<div class="group-h caps">${hd}</div>` +
+    (rs.length ? rs.map(r => `<button class="row${S.req===r.id?' on':''}" data-act="openReq" data-arg="${r.id}"><b>${r.title}</b><span></span><span class="sub"><small>${r.kind} · ${r.maker}</small><small>${r.when}</small></span></button>`).join('') : `<div class="empty">${ic('check')}<b>All clear</b>Nothing waits for approval.</div>`) +
+    (done.length ? `<div class="group-h caps">Decided today</div>` + done.map(r => `<button class="row" data-act="openReq" data-arg="${r.id}"><b>${r.title}</b><span></span><span class="sub">${S.reqDec[r.id]==='ok'?st('ok','Approved'):st('bad','Rejected')}<small>Daniel Koh</small></span></button>`).join('') : '');
+}
+V.approvals = () => {
+  const all = [R1,...REQS]; let r = all.find(x => x.id===S.req) || REQS[0];
+  if (r.id==='r1' && S.sub.c1==='open') r = REQS[0];
+  const dec = S.reqDec[r.id], mine = r.maker === user().name, can = S.role==='checker';
+  const mid = mh(r.title, `${r.kind}, prepared by ${r.maker}, ${r.when.toLowerCase()}.`) +
+    `<div class="card pad"><div class="caps" style="margin-bottom:var(--s3)">What changes</div><div class="diff"><div class="dh"><span>Item</span><span>Before</span><span></span><span>After</span></div>
+    ${r.rows.map(([k,o,n,ch]) => `<div class="dr ${ch?'':'same'}"><span class="k">${k}</span><span class="o">${o||'—'}</span><span class="ar">${ic('arrow','sm')}</span><span class="n">${n}</span></div>`).join('')}</div>
+    <div style="margin-top:var(--s5)">${kv([['Reason',esc(r.reason)],['Prepared by',`${r.maker}<small>${r.when}</small>`]])}</div></div>
+    <div class="card pad"><div class="caps" style="margin-bottom:var(--s3)">What happens after you approve</div><ul style="list-style:none;display:grid;gap:10px">${r.effect.map(e => `<li style="display:grid;grid-template-columns:20px 1fr;gap:12px">${ic('check','sm')}<span>${e}</span></li>`).join('')}</ul></div>`;
+  let side;
+  if (dec) side = `<div><h2 class="sh">${dec==='ok'?'Approved':'Rejected'}</h2><p class="hint">${dec==='ok'?'The change is live.':'The maker is told why.'}</p></div>${fourEyes([['done',r.maker+' prepared',r.when],[dec==='ok'?'done':'bad','Daniel Koh '+(dec==='ok'?'approved':'rejected'),'Today, 9:41 am']])}${r.repair?btn('secondary block','trace','Open the trace','c1'):''}`;
+  else if (can && !mine) side = S.rej ? `<div><h2 class="sh">Reject this request</h2><p class="hint">The maker sees your reason.</p></div><div class="field"><label for="rr">Reason</label><textarea class="input" id="rr" rows="3" placeholder="What should change?"></textarea></div>${fourEyes([['done',r.maker+' prepared',r.when],['bad','You reject','Now']])}${btn('reject block','reject',ic('x','sm')+'Reject with this reason',r.id)}${btn('ghost block','unreject','Go back')}`
+    : `<div><h2 class="sh">Your decision</h2><p class="hint">You are the second person.</p></div>${fourEyes([['done',r.maker+' prepared',r.when],['wait','You decide','Now']])}
+      ${r.repair?`<div class="note">${ic('check')}<span>Hub evidence <b>HUB-7731-A</b> is attached.</span></div>`:''}${btn('primary block','approve',ic('check','sm')+'Approve',r.id)}${btn('reject block','rejectOpen',ic('x','sm')+'Reject',r.id)}`;
+  else if (can && mine) side = `<div><h2 class="sh">Your own request</h2><p class="hint">Another checker decides.</p></div>${fourEyes([['done','You prepared',r.when],['wait','Another checker','Waiting']])}<div class="note stop">${ic('lock','sm')}<span>You cannot approve what you prepared.</span></div>${btn('primary block','x','Approve','', 'disabled')}`;
+  else if (S.role==='maker') side = `<div><h2 class="sh">${mine?'Your request':'Waiting for a checker'}</h2><p class="hint">Makers prepare. Checkers decide.</p></div>${fourEyes([['done',r.maker+' prepared',r.when],['wait','A checker approves','Waiting']])}<div class="note stop">${ic('lock','sm')}<span>${mine?'You cannot approve your own request.':'Your role cannot approve.'}</span></div>${btn('primary block','x','Approve','','disabled')}`;
+  else side = `<div class="note stop">${ic('eye')}<span>You can read this request. Decisions are for checkers.</span></div>${fourEyes([['done',r.maker+' prepared',r.when],['wait','A checker approves','Waiting']])}`;
+  return shell('approvals',['Operations','Approvals',r.kind], reqList(), mid, side);
+};
+
+/* Search */
+const HITS = [
+  {id:'h1', ref:'HB 1215 0011 0042', who:'Satish Kumar', to:'Ben L***', kind:'PayNow', amt:'S$250.00', when:'Tue 15 Dec, 11:02 pm', s:['ok','Settled']},
+  {id:'h2', ref:'HB 1215 0011 0377', who:'Satish Kumar', to:'Ben L***', kind:'PayNow', amt:'S$75.00', when:'Tue 15 Dec, 6:40 pm', s:['wait','Sent']},
+  {id:'h3', ref:'HB 1210 0011 0951', who:'Satish Kumar', to:'Island Telco', kind:'Bill payment', amt:'S$48.00', when:'Thu 10 Dec, 9:02 am', s:['ok','Settled']},
+  {id:'h4', ref:'HB 1213 0011 0188', who:'Satish Kumar', to:'Maria G***', kind:'Overseas, SWIFT', amt:'US$1,000.00', when:'Sun 13 Dec, 9:20 am', s:['bad','Past deadline']}
+];
+V.search = (empty=false) => {
+  const list = phead('Find a payment','Any one detail is enough.') + `<div style="padding:0 var(--s5) var(--s5);display:grid;gap:var(--s4)">
+    <div class="field"><label for="f1">Customer</label><input class="input" id="f1" value="${empty?'Nobody Here':'Satish Kumar'}"></div>
+    <div class="field"><label for="f2">Reference</label><input class="input" id="f2" placeholder="HB 1215 0011 0042"></div>
+    <div class="field"><label>Amount</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input class="input" placeholder="From"><input class="input" placeholder="To"></div></div>
+    <div class="field"><label for="f3">Dates</label><select class="select" id="f3"><option>Last 7 days</option><option>This month</option></select></div>
+    <div class="field"><label for="f4">Status</label><select class="select" id="f4"><option>Any status</option><option>Unknown</option><option>Settled</option></select></div>
+    ${btn('primary block','go','Search','search')}</div>`;
+  const h = HITS.find(x => x.id===S.hit) || HITS[0];
+  const mid = mh('Search results', empty ? '0 payments found.' : '4 payments found, newest first.') + (empty ? `<div class="card"><div class="empty">${ic('search')}<b>No payments found</b>Change a detail or widen the dates.</div></div>` :
+    `<div class="card"><table class="t"><thead><tr><th>Payment</th><th>To</th><th class="r">Amount</th><th>Status</th></tr></thead><tbody>${HITS.map(x => `<tr class="click${S.hit===x.id?' on':''}" data-act="hit" data-arg="${x.id}"><td><b class="num">${x.ref}</b><small>${x.when}</small></td><td>${esc(x.to)}<small>${x.kind}</small></td><td class="r"><b class="num">${x.amt}</b></td><td>${st(x.s[0],x.s[1])}</td></tr>`).join('')}</tbody></table></div>`);
+  const side = empty ? `<div class="note">${ic('info','sm')}<span>Searches are kept in the audit trail.</span></div>` : `<div><div class="caps">${h.kind}</div><div style="font-size:26px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${h.amt}</div><div class="muted">${esc(h.who)} to ${esc(h.to)}</div></div>
+    <div>${kv([['Reference',`<span class="num">${h.ref}</span>`],['Created',h.when],['Status',st(h.s[0],h.s[1])]])}</div>
+    ${btn('primary block','trace','Open the trace',h.id==='h1'?'c1':'c1')}${btn('secondary block','go','Export evidence','evidence')}
+    <div class="note stop">${ic('eye','sm')}<span>Opening a payment is logged with your name.</span></div>`;
+  return shell('search',['Operations','Search and trace'], list, mid, side);
+};
+V['search-empty'] = () => V.search(true);
+
+/* Trace */
+V.trace = () => {
+  const evs = EVENTS.filter(e => S.filt==='all' || e.f===S.filt);
+  const cnt = f => f==='all' ? EVENTS.length : EVENTS.filter(e => e.f===f).length;
+  const e = EVENTS.find(x => x.id===S.ev) || EVENTS[2];
+  const list = phead('Trace','Every step, in time order.') + `<div style="padding:0 var(--s5) var(--s4)"><div class="caps">Payment</div><div style="font-size:24px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.3">S$250.00</div><div class="muted">Satish Kumar to Ben L***</div><div style="margin-top:8px">${st('ok','Settled')}</div></div>
+    <div class="group-h caps">Show</div>${[['all','Everything'],['process','Process steps'],['rule','Rule decisions'],['hub','Hub messages'],['audit','Audit events']].map(([k,l]) => `<button class="row${S.filt===k?' on':''}" data-act="filt" data-arg="${k}"><b>${l}</b><span class="a">${cnt(k)}</span></button>`).join('')}`;
+  let lastDay = ''; const tl = evs.map(x => { let h = ''; const d = x.day; if (d && d!==lastDay){ h = `<div class="dayline">${d}</div>`; lastDay = d; } else if (!lastDay && !d){ h=''; }
+    return `${h}<button class="ev${S.ev===x.id?' on':''}" data-act="ev" data-arg="${x.id}"><span class="tm">${x.t}</span><div><span class="kind">${x.k}</span><b>${x.title}</b><small>${x.line}</small></div></button>`; }).join('');
+  const mid = mh('HB 1215 0011 0042','Created Tue 15 Dec, 11:02 pm.') + `<div class="card"><div class="tl">${tl}</div></div>`;
+  let det;
+  if (e.rule) det = `<div><div class="caps">Rule decision</div><h2 class="sh" style="margin-top:2px">${e.title}</h2></div>
+    <div class="card pad" style="box-shadow:none;background:var(--subtle)"><div class="caps">Decided by</div><div style="font-weight:700;font-size:16px;line-height:1.35">${e.rule.set}</div><div style="font-size:26px;font-weight:600;letter-spacing:-.02em;line-height:1.25">Version ${e.rule.ver}</div><div class="hint">${e.rule.pub}</div></div>
+    <div>${kv([['Outcome',st('ok',e.rule.out)],...e.rule.rows,['Decided in',e.rule.ms]])}</div>`;
+  else if (e.hub) det = `<div><div class="caps">Hub message</div><h2 class="sh" style="margin-top:2px">${e.title}</h2></div><div>${kv([['Direction',e.hub.dir],['Message',e.hub.msg],['Result',e.hub.res],...e.hub.rows])}</div>`;
+  else if (e.aud) det = `<div><div class="caps">Audit event</div><h2 class="sh" style="margin-top:2px">${e.title}</h2></div><div>${kv([['Who',e.aud==='told'?'The system':e.aud==='resolve-ok'?'Daniel Koh, Checker':'Aisha Tan, Maker'],['When',e.t+', Wed 16 Dec'],['Detail',e.line]])}</div>${e.aud!=='told'?fourEyes([['done','Aisha Tan prepared','9:36 am'],[e.aud==='resolve-ok'?'done':'wait','Daniel Koh '+(e.aud==='resolve-ok'?'approved':'decides'),e.aud==='resolve-ok'?'9:41 am':'After the request']]):''}`;
+  else det = `<div><div class="caps">Process step</div><h2 class="sh" style="margin-top:2px">${e.title}</h2></div><div>${kv([['Step',e.title],['Detail',e.line],['When',e.t]])}</div>`;
+  const side = det + `<div style="margin-top:auto;display:grid;gap:var(--s2)">${btn('primary block','go',ic('file','sm')+'Export evidence','evidence')}<p class="hint">Reads for everyone. Every export is logged.</p></div>`;
+  return shell('search',['Operations','Search and trace','HB 1215 0011 0042'], list, mid, side);
+};
+V['trace-loading'] = () => shell('search',['Operations','Search and trace'], phead('Trace','Loading.'), mh('Trace','Loading.')+`<div class="card pad">${'<span class="sk" style="margin-bottom:18px;width:80%"></span>'.repeat(6)}</div>`, `<span class="sk" style="width:50%;height:20px"></span><span class="sk"></span>`);
+
+/* Evidence */
+V.evidence = () => {
+  const list = phead('Evidence file','One payment, ready for audit.') + [['Process steps',5],['Rule decisions, with versions',3],['Hub messages',3],['Audit events',3]].map(([t,n]) => `<div class="check">${ic('check')}<span>${t}</span><span class="c">${n}</span></div>`).join('') + `<div style="padding:var(--s4) var(--s5)"><p class="hint">Nothing is left out. Customer data is masked as on screen.</p></div>`;
+  const mid = mh('Preview','This is the file you will download.') + `<div class="paper"><div class="caps">Harbour Bank · Payment evidence</div><h1 style="margin-top:6px">HB 1215 0011 0042</h1><div class="muted">S$250.00 · Satish Kumar to Ben L*** · PayNow</div><hr>
+    ${kv([['Result','Settled, resolved by two people'],['Created','Tue 15 Dec 2026, 11:02 pm'],['Hub reference','HUB-7731-A'],['Rules that decided','Eligibility v7, Pay Anyone limits v14, Payment risk v9'],['Repair','Aisha Tan prepared, Daniel Koh approved, Wed 16 Dec, 9:41 am']])}
+    <hr><div class="caps">Fingerprint</div><div class="hash" style="margin-top:6px">9f2c 41ab 77d0 e913 5b6a 0c28 d4f1 83e7 62aa 19bc 3d05 f7e4 a0b1 8c26 5d93 e71f</div><p class="hint" style="margin-top:8px">Any change to the file changes this fingerprint.</p></div>`;
+  const side = `<div><h2 class="sh">Export</h2><p class="hint">A reason is kept with the export.</p></div>
+    <div class="field"><label for="rs">Reason</label><select class="select" id="rs"><option>Customer question</option><option>Internal audit</option><option>Regulator request</option></select></div>
+    ${btn('primary block','exp',ic('down','sm')+'Download the file')}
+    <div class="note stop">${ic('eye','sm')}<span>Logged: ${user().name}, ${user().role}, Wed 16 Dec, 9:52 am.</span></div>
+    ${btn('ghost block','trace','Back to the trace','c1')}`;
+  return shell('search',['Operations','Search and trace','HB 1215 0011 0042','Evidence'], list, mid, side);
+};
+
+/* Match */
+V.match = () => {
+  const d = DAYS.find(x => x.id===S.day) || DAYS[0];
+  const list = phead('Hub status report','One run each business day.') + DAYS.map(x => `<button class="row${S.day===x.id?' on':''}" data-act="day" data-arg="${x.id}"><b>${x.label}</b><span>${x.n? st('bad',x.n+' to check') : st('ok','All match')}</span><span class="sub"><small>${x.sub}</small></span></button>`).join('');
+  const rows = d.id==='d15' ? DIFFS : [];
+  const df = DIFFS.find(x => x.id===S.diff) || DIFFS[0];
+  const mid = mh(d.label, 'Report received 6:05 am, matched 6:07 am.') + `<div class="stats"><div class="card stat"><div class="n">${d.id==='d15'?'1,279':d.sub.replace('Orders ','')}</div><div class="l">Matched</div></div><div class="card stat"><div class="n">${d.id==='d15'?3:d.n}</div><div class="l">Status differs</div></div><div class="card stat"><div class="n">${d.id==='d15'?2:0}</div><div class="l">Missing on one side</div></div></div>
+    <div class="card" style="margin-top:var(--s4)">${rows.length ? `<table class="t"><thead><tr><th>Payment</th><th>We show</th><th>Hub shows</th><th class="r">Amount</th></tr></thead><tbody>${rows.map(x => `<tr class="click${S.diff===x.id?' on':''}" data-act="diff" data-arg="${x.id}"><td><b class="num">${x.ref}</b><small>${x.kind}</small></td><td>${x.ours}</td><td>${x.hub}</td><td class="r"><b class="num">${x.amt}</b></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${ic('check')}<b>Everything matches</b>No payment differs on ${d.label}.</div>`}</div>`;
+  const side = rows.length ? `<div><div class="caps">${df.kind}</div><div style="font-size:26px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${df.amt}</div><div class="muted">${df.to}</div></div>
+    <div class="diff"><div class="dh" style="grid-template-columns:1fr 1fr"><span>We show</span><span>Hub shows</span></div><div class="dr" style="grid-template-columns:1fr 1fr"><span>${df.ours}</span><span style="font-weight:700">${df.hub}</span></div></div>
+    <p style="font-size:var(--fs-label);color:var(--ink-2);line-height:1.5">${df.say}</p>
+    ${df.link ? btn('primary block','openCase',ic('tool','sm')+'Open in repair',df.link) : `<div class="note stop">${ic('info','sm')}<span>No repair case yet. A maker raises a money case from Search.</span></div>`}
+    <div class="note stop">${ic('lock','sm')}<span>Nothing changes by itself. A person decides.</span></div>` : `<div class="note">${ic('check','sm')}<span>Nothing to review for this day.</span></div>`;
+  return shell('match',['Operations','Match with the hub',d.label], list, mid, side);
+};
+
+/* ---------- screen list for the prototype ---------- */
+const SCREENS = [
+  ['Start', [['signin','Sign in',null],['home-maker','Home, maker','maker'],['home-checker','Home, checker','checker'],['home-viewer','Home, viewer','viewer']]],
+  ['Repair', [['repair','Repair queue and case','maker'],['repair-forbidden','Repair, viewer blocked','viewer'],['repair-empty','Repair, empty','maker'],['repair-loading','Repair, loading','maker'],['repair-sent','Sent for approval, maker','maker'],['repair-c4','Overseas past deadline','maker']]],
+  ['Approvals', [['approve','Approval with diff, checker','checker'],['approve-reject','Reject with a reason','checker'],['approve-own','Maker cannot approve','maker'],['approve-limit','Limit change, checker','checker'],['approve-block','Payment block, checker','checker'],['approve-done','Approved','checker']]],
+  ['Search and trace', [['search','Search','maker'],['search-empty','Search, no results','maker'],['trace','Trace with rule versions','maker'],['trace-hub','Trace, hub message','maker'],['trace-loading','Trace, loading','maker'],['evidence','Audit evidence','viewer']]],
+  ['Match', [['match','Match, differences','maker'],['match-clean','Match, all agree','maker']]]
+];
+function jump(id){
+  const keep = S.role; const prev = S; fresh();
+  const role = SCREENS.flatMap(g => g[1]).find(x => x[0]===id)?.[2];
+  if (role) S.role = role; else S.role = keep;
+  const set = (cur, extra={}) => { S.cur = cur; Object.assign(S, extra); };
+  switch(id){
+    case 'signin': S.role = null; set('signin'); break;
+    case 'home-maker': set('home'); break; case 'home-checker': set('home'); break; case 'home-viewer': set('home'); break;
+    case 'repair': set('repair'); break; case 'repair-forbidden': set('repair-forbidden'); break;
+    case 'repair-empty': set('repair-empty'); break; case 'repair-loading': set('repair-loading'); break;
+    case 'repair-sent': S.sub.c1='sent'; set('repair'); break;
+    case 'repair-c4': set('repair',{repair:'c4', q:'all'}); break;
+    case 'approve': S.sub.c1='sent'; set('approvals',{req:'r1'}); break;
+    case 'approve-reject': S.sub.c1='sent'; set('approvals',{req:'r1', rej:true}); break;
+    case 'approve-own': S.sub.c1='sent'; set('approvals',{req:'r1'}); break;
+    case 'approve-limit': set('approvals',{req:'r2'}); break;
+    case 'approve-block': set('approvals',{req:'r3'}); break;
+    case 'approve-done': S.sub.c1='approved'; S.reqDec={r1:'ok'}; set('approvals',{req:'r1'}); break;
+    case 'search': set('search'); break; case 'search-empty': set('search-empty'); break;
+    case 'trace': set('trace',{ev:'e3'}); break; case 'trace-hub': set('trace',{ev:'e10'}); break;
+    case 'trace-loading': set('trace-loading'); break; case 'evidence': set('evidence'); break;
+    case 'match': set('match'); break; case 'match-clean': set('match',{day:'d14'}); break;
+  }
+  S.shot = id; draw();
+}
+
+/* ---------- actions ---------- */
+const A = {
+  pick(id){ S.pick = id; draw(); },
+  signin(){ S.role = S.pick || 'maker'; S.cur = 'home'; draw(); },
+  signout(){ S.role = null; S.cur = 'signin'; S.menu = false; draw(); },
+  go(k){ if (k==='approvals' && S.sub.c1==='sent' && !S.reqDec.r1) S.req='r1'; S.cur = k==='repair' && S.role==='viewer' ? 'repair-forbidden' : k; if (k==='evidence') S.cur='evidence'; draw(); },
+  q(k){ S.q = k; draw(); },
+  openCase(id){ S.repair = id; S.q = 'all'; S.cur = 'repair'; draw(); },
+  act(k){ S.act = k; draw(); },
+  send(id){ S.sub[id] = 'sent'; if (id!=='c1') {} draw(); toast('Sent for approval to a checker'); },
+  openReq(id){ S.req = id; S.rej = false; S.cur = 'approvals'; draw(); },
+  approve(id){ S.reqDec[id] = 'ok'; if (id==='r1') S.sub.c1 = 'approved'; S.rej = false; draw(); toast('Approved. Two people agreed.'); },
+  rejectOpen(){ S.rej = true; draw(); }, unreject(){ S.rej = false; draw(); },
+  reject(id){ S.reqDec[id] = 'no'; if (id==='r1') S.sub.c1 = 'open'; S.rej = false; draw(); toast('Rejected. The maker is told why.'); },
+  hit(id){ S.hit = id; draw(); },
+  trace(){ S.cur = 'trace'; draw(); },
+  filt(k){ S.filt = k; draw(); },
+  ev(id){ S.ev = id; draw(); },
+  day(id){ S.day = id; S.diff = 'm1'; draw(); },
+  diff(id){ S.diff = id; draw(); },
+  exp(){ toast('Evidence file saved. The export is logged.'); },
+  toast(m){ toast(m); },
+  x(){}
+};
+let toastT;
+function toast(m){ document.querySelector('.toast')?.remove(); document.body.insertAdjacentHTML('beforeend', `<div class="toast" role="status">${ic('check','sm')}${m}</div>`); clearTimeout(toastT); toastT = setTimeout(() => document.querySelector('.toast')?.remove(), 2400); }
+document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (!t || t.disabled) return; if (t.dataset.act==='menu'){ S.menu = !S.menu; protoDraw(); return; } A[t.dataset.act]?.(t.dataset.arg, t); });
+document.addEventListener('keydown', e => { if (e.key==='Enter' && e.target.id==='quick'){ S.cur = 'search'; draw(); } });
+
+/* ---------- draw ---------- */
+function draw(){
+  const f = V[S.cur] || V.signin;
+  $('#root').innerHTML = f();
+  protoDraw();
+}
+function protoDraw(){
+  let n = 0; if (location.search.includes('clean')) { $('#proto').innerHTML=''; return; }
+  $('#proto').innerHTML = `<button data-act="menu" aria-expanded="${S.menu}">Prototype screens</button>` + (S.menu ? `<div class="menu">${SCREENS.map(([g,l]) => `<div class="caps">${g}</div>` + l.map(([id,label]) => `<button data-act="jumpTo" data-arg="${id}"><i>${String(++n).padStart(2,'0')}</i>${label}</button>`).join('')).join('')}<button data-act="restart" style="margin-top:8px;color:var(--accent);font-weight:700">Start again from sign in</button></div>` : '');
+}
+A.jumpTo = id => { S.menu = false; jump(id); };
+A.restart = () => { fresh(); draw(); };
+const h = location.hash.replace('#','');
+if (h) jump(h); else draw();
+addEventListener('hashchange', () => { const x = location.hash.replace('#',''); if (x) jump(x); });
+</script>
+</body>
+</html>

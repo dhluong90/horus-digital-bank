@@ -10,6 +10,10 @@ A clickable prototype of the Harbour Bank customer app (PWA) restyled to the pro
 
 **Payments (M4):** status, recall, returns, alerts, receipt and activity are in [payments-m4.html](payments-m4.html); see [payments-m4-README.md](payments-m4-README.md).
 
+**Payments (M5):** back-office repair, trace and match are in [payments-m5.html](payments-m5.html); see [payments-m5-README.md](payments-m5-README.md).
+
+**Payments (M6):** overseas payments with a firm FX quote are in [payments-m6.html](payments-m6.html); see [payments-m6-README.md](payments-m6-README.md).
+
 ## How to open it
 
 Open [customer-pwa.html](customer-pwa.html) in a browser. It is one file with no build step; it loads only Google Fonts.
