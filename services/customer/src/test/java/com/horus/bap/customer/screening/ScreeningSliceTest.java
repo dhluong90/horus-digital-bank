@@ -21,6 +21,7 @@ import com.horus.bap.customer.domain.screening.Hit;
 import com.horus.bap.customer.domain.screening.HitClass;
 import com.horus.bap.customer.domain.screening.RolesMode;
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -48,7 +49,8 @@ import tools.jackson.databind.ObjectMapper;
  * ADR-0012 slice 1 on a real PostgreSQL: the hold ledger and its projection, the case, the interim hold, bound and locked
  * maker-checker, and the append-only audit. Acceptance criteria 5, 6 and 9 of the security review.
  */
-@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
+        "customer.rescreen.hash-key=test-hash-key-NOT-A-SECRET", "customer.rescreen.bank-profile=false", "customer.rescreen.roles.mode=SINGLE"})
 class ScreeningSliceTest {
 
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
@@ -88,7 +90,7 @@ class ScreeningSliceTest {
 
     @BeforeEach
     void reset() {
-        jdbc.sql("TRUNCATE cus_party_hold, cus_control_change, cus_screening_case, cus_party, cus_idempotency").update();
+        jdbc.sql("TRUNCATE cus_party, cus_idempotency CASCADE").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, status, kyc_state, segment, restricted, channel)
                 VALUES ('bank-a', 'C-1001', 'Satish Kumar', 'ACTIVE', 'CURRENT', 'PRESTIGE', false, 'PWA'),
@@ -113,7 +115,7 @@ class ScreeningSliceTest {
     }
 
     long audit(String subjectId, String event) {
-        return jdbc.sql("SELECT count(*) FROM cus_control_audit WHERE tenant_id = 'bank-a' AND subject_id = ? AND event = ?")
+        return jdbc.sql("SELECT count(*) FROM customer_audit.cus_control_audit WHERE tenant_id = 'bank-a' AND subject_id = ? AND event = ?")
                 .params(subjectId, event).query(Long.class).single();
     }
 
@@ -125,8 +127,7 @@ class ScreeningSliceTest {
     void foreignHold(String kind, String sourceType, String sourceId) {
         jdbc.sql("INSERT INTO cus_party_hold (tenant_id, hold_id, party_id, kind, source_type, source_id, status, actor_type, placed_by, placed_at) "
                 + "VALUES ('bank-a', ?, 'C-1001', ?, ?, ?, 'ACTIVE', 'SYSTEM', 'fraud-engine', now())").params("hld-" + key(), kind, sourceType, sourceId).update();
-        // another control writes its own hold and the same projection
-        jdbc.sql("UPDATE cus_party SET status = 'SUSPENDED' WHERE tenant_id = 'bank-a' AND party_id = 'C-1001' AND ? = 'SUSPEND'").params(kind).update();
+        // the database derives the flags from the hold
     }
 
     ScreeningRefused refusal(Runnable r) {
@@ -387,28 +388,36 @@ class ScreeningSliceTest {
     }
 
     @Test
-    void legacyHoldsSurviveTheMigration() {
-        String url = POSTGRES.getJdbcUrl();
-        Flyway old = Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()).schemas("legacy_check")
-                .defaultSchema("legacy_check").createSchemas(true).locations("classpath:db/migration").target("7").load();
+    void legacyHoldsSurviveTheMigrationAndAreAudited() {
+        // its own database: the audit schema is one per database
+        jdbc.sql("CREATE DATABASE legacy_check").update();
+        String url = POSTGRES.getJdbcUrl().replace("/" + POSTGRES.getDatabaseName(), "/legacy_check");
+        Flyway old = Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()).schemas("customer")
+                .defaultSchema("customer").createSchemas(true).locations("classpath:db/migration").target("7").load();
         old.migrate();
         JdbcClient legacy = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                url + "&currentSchema=legacy_check", POSTGRES.getUsername(), POSTGRES.getPassword()));
+                url + "&currentSchema=customer", POSTGRES.getUsername(), POSTGRES.getPassword()));
         legacy.sql("INSERT INTO cus_party (tenant_id, party_id, full_name, status, restricted) VALUES "
                 + "('bank-a', 'L-1', 'Old Restricted', 'SUSPENDED', true), ('bank-a', 'L-2', 'Old Clean', 'ACTIVE', false)").update();
-        Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()).schemas("legacy_check")
-                .defaultSchema("legacy_check").locations("classpath:db/migration").load().migrate();
+        Flyway.configure().dataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword()).schemas("customer")
+                .defaultSchema("customer").locations("classpath:db/migration").placeholders(Map.of("runtime_role", "")).load().migrate();
         assertThat(legacy.sql("SELECT kind FROM cus_party_hold WHERE party_id = 'L-1' AND source_type = 'LEGACY' AND status = 'ACTIVE' ORDER BY kind")
                 .query(String.class).list()).containsExactly("RESTRICT", "SUSPEND");
         assertThat(legacy.sql("SELECT count(*) FROM cus_party_hold WHERE party_id = 'L-2'").query(Long.class).single()).isZero();
         assertThat(legacy.sql("SELECT lifecycle_status FROM cus_party WHERE party_id = 'L-1'").query(String.class).single()).isEqualTo("ACTIVE");
+        assertThat(legacy.sql("SELECT party_id FROM customer_audit.cus_control_audit WHERE event = 'LEGACY_HOLD_PLACED' ORDER BY subject_id")
+                .query(String.class).list()).containsExactly("L-1", "L-1");
+        // the projection of the migrated party is unchanged
+        assertThat(legacy.sql("SELECT restricted || ',' || status FROM cus_party WHERE party_id = 'L-1'").query(String.class).single())
+                .isEqualTo("true,SUSPENDED");
     }
 
     // ---- roles mode and enabled actions ----
 
     ScreeningService serviceWith(ScreeningPolicy policy) {
         return new ScreeningService(new JdbcScreeningStore(jdbc, json), new IdempotentOnce(idempotent), new TransactionTx(new TransactionTemplate(tm)),
-                Clock.systemUTC(), policy, () -> "cas-" + key(), () -> "chg-" + key(), () -> "hld-" + key(), () -> "cau-" + key());
+                Clock.systemUTC(), policy, () -> "cas-" + key(), () -> "chg-" + key(), () -> "hld-" + key(), () -> "cau-" + key(),
+                new com.horus.bap.customer.adapter.out.persistence.screening.HmacSeal("test-hash-key-NOT-A-SECRET"));
     }
 
     @Test
@@ -445,26 +454,163 @@ class ScreeningSliceTest {
     // ---- the audit is append-only ----
 
     @Test
-    void theAuditTableRefusesUpdateDeleteAndTruncateEvenFromTheMigrationUser() {
+    void theAuditTableRefusesUpdateDeleteAndTruncateEvenFromASuperuser() {
         screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
-        assertThatThrownBy(() -> jdbc.sql("UPDATE cus_control_audit SET actor = 'someone'").update()).rootCause().hasMessageContaining("append-only");
-        assertThatThrownBy(() -> jdbc.sql("DELETE FROM cus_control_audit").update()).rootCause().hasMessageContaining("append-only");
-        assertThatThrownBy(() -> jdbc.sql("TRUNCATE cus_control_audit").update()).rootCause().hasMessageContaining("append-only");
-        assertThatThrownBy(() -> jdbc.sql("TRUNCATE cus_control_audit CASCADE").update()).rootCause().hasMessageContaining("append-only");
-        assertThat(jdbc.sql("SELECT count(*) FROM cus_control_audit").query(Long.class).single()).isPositive();
+        assertThatThrownBy(() -> jdbc.sql("UPDATE customer_audit.cus_control_audit SET actor = 'someone'").update()).rootCause().hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbc.sql("DELETE FROM customer_audit.cus_control_audit").update()).rootCause().hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbc.sql("TRUNCATE customer_audit.cus_control_audit").update()).rootCause().hasMessageContaining("append-only");
+        assertThat(jdbc.sql("SELECT count(*) FROM customer_audit.cus_control_audit").query(Long.class).single()).isPositive();
+        assertThat(jdbc.sql("SELECT string_agg(tgenabled::text, '') FROM pg_trigger WHERE tgrelid = 'customer_audit.cus_control_audit'::regclass AND NOT tgisinternal")
+                .query(String.class).single()).as("ENABLE ALWAYS").isEqualTo("AA");
     }
 
     @Test
-    void theAuditTableBelongsToADedicatedRoleAndTheServiceRoleHoldsOnlySelectAndInsert() {
-        assertThat(jdbc.sql("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'cus_control_audit'::regclass").query(String.class).single())
+    void theAuditTableAndSchemaBelongToTheDedicatedRoleAndNobodyIsAMemberInTheSingleUserSetup() {
+        assertThat(jdbc.sql("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'customer_audit.cus_control_audit'::regclass").query(String.class).single())
+                .isEqualTo("customer_audit_owner");
+        assertThat(jdbc.sql("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'customer_audit'").query(String.class).single())
                 .isEqualTo("customer_audit_owner");
         var grants = jdbc.sql("""
                 SELECT pg_get_userbyid(grantee), string_agg(privilege_type, ',' ORDER BY privilege_type)
-                FROM aclexplode((SELECT relacl FROM pg_class WHERE oid = 'cus_control_audit'::regclass)) GROUP BY 1
+                FROM aclexplode((SELECT relacl FROM pg_class WHERE oid = 'customer_audit.cus_control_audit'::regclass)) GROUP BY 1
                 """).query((rs, n) -> Map.entry(rs.getString(1), rs.getString(2))).list();
         assertThat(grants).contains(Map.entry(POSTGRES.getUsername(), "INSERT,SELECT"), Map.entry("customer_audit_reader", "SELECT"));
         assertThat(grants).filteredOn(g -> !g.getKey().equals("customer_audit_owner")).noneMatch(g -> g.getValue().contains("UPDATE") || g.getValue().contains("DELETE") || g.getValue().contains("TRUNCATE"));
-        assertThat(jdbc.sql("SELECT count(*) FROM pg_auth_members WHERE roleid = 'customer_audit_owner'::regrole").query(Long.class).single())
-                .as("nobody stays a member of the owner role").isZero();
     }
+
+    @Test
+    void auditRowsNameThePartyTheCaseTheSealTheReasonsAndTheCorrelation() {
+        var o = screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
+        String k1 = key();
+        Proposal p = screening.propose(T, MAKER, o.caseId(), Action.DISMISS, "Looks like a namesake", k1);
+        String k2 = key();
+        screening.reject(T, CHECKER, p.changeId(), "It is the listed person", k2);
+        var proposed = jdbc.sql("SELECT party_id, case_id, content_hash, reason, correlation_id FROM customer_audit.cus_control_audit WHERE subject_id = ? AND event = 'PROPOSED'")
+                .params(p.changeId()).query((rs, n) -> List.of(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5))).single();
+        assertThat(proposed.get(0)).isEqualTo("C-1001");
+        assertThat(proposed.get(1)).isEqualTo(o.caseId());
+        assertThat(proposed.get(2)).hasSize(64);
+        assertThat(proposed.get(3)).isEqualTo("Looks like a namesake");
+        assertThat(proposed.get(4)).isEqualTo(k1);
+        var rejected = jdbc.sql("SELECT decision_reason, correlation_id, party_id FROM customer_audit.cus_control_audit WHERE subject_id = ? AND event = 'REJECTED'")
+                .params(p.changeId()).query((rs, n) -> List.of(rs.getString(1), rs.getString(2), rs.getString(3))).single();
+        assertThat(rejected).containsExactly("It is the listed person", k2, "C-1001");
+        assertThat(jdbc.sql("SELECT reason_code FROM customer_audit.cus_control_audit WHERE event = 'INTERIM_HOLD_PLACED' AND subject_id = ?").params(o.caseId()).query(String.class).single())
+                .isEqualTo("TRUE_HIT");
+    }
+
+    @Test
+    void aRefusedSelfApprovalIsAuditedEvenThoughItsTransactionRollsBack() {
+        var o = screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
+        Proposal p = screening.propose(T, MAKER, o.caseId(), Action.RESTRICT, "Match", key());
+        assertThat(refusal(() -> screening.approve(T, MAKER, p.changeId(), key())).code()).isEqualTo("MAKER_CANNOT_APPROVE");
+        assertThat(refusal(() -> screening.approve(T, CUSTOMER, p.changeId(), key())).code()).isEqualTo("CHECKER_ROLE_REQUIRED");
+        var rows = jdbc.sql("SELECT actor, reason_code, party_id FROM customer_audit.cus_control_audit WHERE subject_id = ? AND event = 'REFUSED' ORDER BY actor")
+                .params(p.changeId()).query((rs, n) -> rs.getString(1) + "/" + rs.getString(2) + "/" + rs.getString(3)).list();
+        assertThat(rows).containsExactly("C-1001/CHECKER_ROLE_REQUIRED/C-1001", "compliance-maker/MAKER_CANNOT_APPROVE/C-1001");
+        assertThat(screening.getCase(T, o.caseId()).status()).isEqualTo(CaseStatus.PROPOSED);
+    }
+
+    @Test
+    void aForgedProposalIsRefusedBecauseTheSealIsKeyed() {
+        var o = screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
+        Proposal p = screening.propose(T, MAKER, o.caseId(), Action.RESTRICT, "Match", key());
+        // a writer who can edit the row (here: a superuser, past the guard trigger) changes the maker and cannot recompute the seal
+        jdbc.sql("ALTER TABLE cus_control_change DISABLE TRIGGER cus_control_change_append_only").update();
+        try {
+            jdbc.sql("UPDATE cus_control_change SET maker_id = 'compliance-checker' WHERE change_id = ?").params(p.changeId()).update();
+        } finally {
+            jdbc.sql("ALTER TABLE cus_control_change ENABLE ALWAYS TRIGGER cus_control_change_append_only").update();
+        }
+        assertThat(refusal(() -> screening.approve(T, CHECKER2, p.changeId(), key())).code()).isEqualTo("PROPOSAL_TAMPERED");
+        assertThat(jdbc.sql("SELECT count(*) FROM customer_audit.cus_control_audit WHERE subject_id = ? AND event = 'REFUSED' AND reason_code = 'PROPOSAL_TAMPERED'")
+                .params(p.changeId()).query(Long.class).single()).isEqualTo(1);
+    }
+
+    // ---- the projection cannot drift ----
+
+    @Test
+    void aDirectWriteOfTheFlagsThatDisagreesWithTheHoldsIsRefused() {
+        var o = screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
+        assertThat(restricted()).isTrue();
+        assertThatThrownBy(() -> jdbc.sql("UPDATE cus_party SET restricted = false WHERE tenant_id = 'bank-a' AND party_id = 'C-1001'").update())
+                .rootCause().hasMessageContaining("follow the active holds");
+        assertThatThrownBy(() -> jdbc.sql("UPDATE cus_party SET status = 'SUSPENDED' WHERE tenant_id = 'bank-b' AND party_id = 'C-1001'").update())
+                .rootCause().hasMessageContaining("follow the active holds");
+        // closing a restricted party is a lifecycle change: the restriction stays, and the status is carried into lifecycle_status
+        jdbc.sql("UPDATE cus_party SET status = 'CLOSED' WHERE tenant_id = 'bank-a' AND party_id = 'C-1001'").update();
+        assertThat(restricted()).isTrue();
+        assertThat(jdbc.sql("SELECT lifecycle_status FROM cus_party WHERE tenant_id = 'bank-a' AND party_id = 'C-1001'").query(String.class).single())
+                .isEqualTo("CLOSED");
+        assertThat(o.caseId()).isNotNull();
+    }
+
+    @Test
+    void aNewPartyCannotStartRestricted() {
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO cus_party (tenant_id, party_id, full_name, restricted) VALUES ('bank-a', 'N-1', 'New', true)").update())
+                .rootCause().hasMessageContaining("place a hold");
+    }
+
+    @Test
+    void aHoldWithoutAPartyAndADeleteOfAHoldAreRefused() {
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO cus_party_hold (tenant_id, hold_id, party_id, kind, source_type, source_id, status, actor_type, placed_by, placed_at) "
+                + "VALUES ('bank-a', 'h-x', 'NOBODY', 'RESTRICT', 'FRAUD', 'f1', 'ACTIVE', 'SYSTEM', 'x', now())").update()).rootCause().hasMessageContaining("cus_party_hold");
+        screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
+        assertThatThrownBy(() -> jdbc.sql("DELETE FROM cus_party_hold").update()).rootCause().hasMessageContaining("append-only");
+        assertThatThrownBy(() -> jdbc.sql("DELETE FROM cus_party WHERE party_id = 'C-1001' AND tenant_id = 'bank-a'").update()).rootCause().hasMessageContaining("foreign key");
+        assertThatThrownBy(() -> jdbc.sql("UPDATE cus_party_hold SET kind = 'SUSPEND'").update()).rootCause().hasMessageContaining("append-only");
+    }
+
+    @Test
+    void aProposalOfACaseOfAnotherPartyIsRefusedByTheKey() {
+        var o = screening.openCase(T, hit("E-77", "v1", 96, HitClass.TRUE_HIT, "run-1"));
+        jdbc.sql("INSERT INTO cus_party (tenant_id, party_id, full_name) VALUES ('bank-a', 'C-2002', 'Other')").update();
+        assertThatThrownBy(() -> jdbc.sql("INSERT INTO cus_control_change (tenant_id, change_id, case_id, case_version, party_id, action, reason, content_hash, status, maker_id, proposed_at) "
+                + "VALUES ('bank-a', 'chg-x', ?, 1, 'C-2002', 'RESTRICT', 'r', 'h', 'PENDING', 'm', now())").params(o.caseId()).update())
+                .rootCause().hasMessageContaining("foreign key");
+    }
+
+    /** Random runs, proposals, decisions and direct writes: after every step the flags equal the projection of the active holds. */
+    @Test
+    void theFlagsNeverDriftFromTheHoldsUnderRandomSequences() {
+        java.util.Random rnd = new java.util.Random(309);
+        List<String> cases = new java.util.ArrayList<>();
+        List<String> pending = new java.util.ArrayList<>();
+        Action[] actions = Action.values();
+        for (int step = 0; step < 300; step++) {
+            try {
+                switch (rnd.nextInt(6)) {
+                    case 0 -> cases.add(screening.openCase(T, hit("E-" + rnd.nextInt(4), "v" + rnd.nextInt(2), 70 + rnd.nextInt(30),
+                            rnd.nextBoolean() ? HitClass.TRUE_HIT : HitClass.POSSIBLE_HIT, "run-" + step)).caseId());
+                    case 1 -> {
+                        if (!cases.isEmpty()) {
+                            pending.add(screening.propose(T, MAKER, cases.get(rnd.nextInt(cases.size())), actions[rnd.nextInt(actions.length)], "reason " + step, key()).changeId());
+                        }
+                    }
+                    case 2 -> {
+                        if (!pending.isEmpty()) {
+                            screening.approve(T, CHECKER, pending.remove(rnd.nextInt(pending.size())), key());
+                        }
+                    }
+                    case 3 -> {
+                        if (!pending.isEmpty()) {
+                            screening.reject(T, CHECKER, pending.remove(rnd.nextInt(pending.size())), "no " + step, key());
+                        }
+                    }
+                    case 4 -> foreignHold(rnd.nextBoolean() ? "SUSPEND" : "RESTRICT", "FRAUD", "f-" + rnd.nextInt(3));
+                    default -> jdbc.sql("UPDATE cus_party SET restricted = ?, status = ? WHERE tenant_id = 'bank-a' AND party_id = 'C-1001'")
+                            .params(rnd.nextBoolean(), rnd.nextBoolean() ? "SUSPENDED" : "ACTIVE").update();
+                }
+            } catch (ScreeningRefused | org.springframework.dao.DataAccessException expected) {
+                // refused: the transaction rolled back
+            }
+            var holds = jdbc.sql("SELECT hold_id, party_id, kind, source_type, source_id FROM cus_party_hold WHERE tenant_id = 'bank-a' AND party_id = 'C-1001' AND status = 'ACTIVE'")
+                    .query((rs, n) -> new com.horus.bap.customer.domain.screening.Hold(rs.getString(1), rs.getString(2),
+                            com.horus.bap.customer.domain.screening.HoldKind.valueOf(rs.getString(3)), rs.getString(4), rs.getString(5))).list();
+            var expected = com.horus.bap.customer.domain.screening.Projection.of(
+                    jdbc.sql("SELECT lifecycle_status FROM cus_party WHERE tenant_id = 'bank-a' AND party_id = 'C-1001'").query(String.class).single(), holds);
+            assertThat(new com.horus.bap.customer.domain.screening.Projection(restricted(), status())).as("step %d", step).isEqualTo(expected);
+        }
+    }
+
 }

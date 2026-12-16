@@ -4,6 +4,7 @@ import com.horus.bap.customer.application.port.in.screening.ScreeningUseCase;
 import com.horus.bap.customer.application.port.out.screening.Once;
 import com.horus.bap.customer.application.port.out.screening.ScreeningStore;
 import com.horus.bap.customer.application.port.out.screening.ScreeningStore.AuditEntry;
+import com.horus.bap.customer.application.port.out.screening.ScreeningStore.Detail;
 import com.horus.bap.customer.application.port.out.screening.Tx;
 import com.horus.bap.customer.domain.screening.Action;
 import com.horus.bap.customer.domain.screening.CaseStatus;
@@ -19,7 +20,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /**
  * Cases, the hold ledger and maker-checker dispositions (ADR-0012 decisions 3 to 5, 9, 11, 12).
@@ -32,6 +35,9 @@ public class ScreeningService implements ScreeningUseCase {
 
     private static final String SYSTEM = "system:rescreen";
     private static final int MAX_REASON = 500;
+    /** Refusals that are attempts to get round maker-checker or the proposal seal; each leaves an audit row in its own transaction. */
+    private static final Set<String> AUDITED_REFUSALS = Set.of("MAKER_CANNOT_APPROVE", "MAKER_ROLE_REQUIRED", "CHECKER_ROLE_REQUIRED",
+            "PROPOSAL_TAMPERED", "CASE_CHANGED");
 
     private final ScreeningStore store;
     private final Once once;
@@ -42,9 +48,10 @@ public class ScreeningService implements ScreeningUseCase {
     private final Supplier<String> changeIds;
     private final Supplier<String> holdIds;
     private final Supplier<String> auditIds;
+    private final UnaryOperator<String> seal;
 
     public ScreeningService(ScreeningStore store, Once once, Tx tx, Clock clock, ScreeningPolicy policy, Supplier<String> caseIds,
-                            Supplier<String> changeIds, Supplier<String> holdIds, Supplier<String> auditIds) {
+                            Supplier<String> changeIds, Supplier<String> holdIds, Supplier<String> auditIds, UnaryOperator<String> seal) {
         policy.validate();
         this.store = store;
         this.once = once;
@@ -55,6 +62,7 @@ public class ScreeningService implements ScreeningUseCase {
         this.changeIds = changeIds;
         this.holdIds = holdIds;
         this.auditIds = auditIds;
+        this.seal = seal;
     }
 
     // ---- a run reports a hit ----
@@ -76,7 +84,7 @@ public class ScreeningService implements ScreeningUseCase {
             ScreeningCase fresh = ScreeningCase.open(tenantId, caseIds.get(), hit, now);
             store.insertCase(fresh);
             audit(tenantId, SYSTEM, "SYSTEM", "CASE_OPENED", "CASE", fresh.caseId(), hit.runId(), hit.listVersions(), null, null,
-                    caseView(fresh));
+                    caseView(fresh), of(fresh, hit.runId()));
             boolean placed = placeInterimIfDue(tenantId, fresh, lifecycle, now);
             return new Opened(fresh.caseId(), Outcome.OPENED, placed);
         });
@@ -95,10 +103,11 @@ public class ScreeningService implements ScreeningUseCase {
         store.updateCase(next);
         if (reopen) {
             audit(tenantId, SYSTEM, "SYSTEM", "CASE_REOPENED", "CASE", c.caseId(), hit.runId(), hit.listVersions(), "RISK_ROSE",
-                    Map.of("score", c.score(), "class", c.hitClass().name(), "entryVersion", c.entryVersion()), caseView(next));
+                    Map.of("score", c.score(), "class", c.hitClass().name(), "entryVersion", c.entryVersion()), caseView(next),
+                    of(c, hit.runId()));
         } else {
             audit(tenantId, SYSTEM, "SYSTEM", "CASE_SEEN_AGAIN", "CASE", c.caseId(), hit.runId(), hit.listVersions(), null,
-                    Map.of("lastSeenRunId", c.lastSeenRunId(), "score", c.score()), caseView(next));
+                    Map.of("lastSeenRunId", c.lastSeenRunId(), "score", c.score()), caseView(next), of(c, hit.runId()));
         }
         boolean placed = placeInterimIfDue(tenantId, next, lifecycle, now);
         return new Opened(c.caseId(), reopen ? Outcome.REOPENED : Outcome.SEEN, placed);
@@ -115,8 +124,8 @@ public class ScreeningService implements ScreeningUseCase {
         }
         Hold interim = new Hold(holdIds.get(), c.partyId(), HoldKind.INTERIM, Hold.CASE, c.caseId());
         store.insertHold(tenantId, interim, "SYSTEM", SYSTEM, now);
-        audit(tenantId, SYSTEM, "SYSTEM", "INTERIM_HOLD_PLACED", "CASE", c.caseId(), c.runId(), c.listVersions(), "TRUE_HIT",
-                null, Map.of("holdId", interim.holdId(), "kind", "INTERIM"));
+        audit(tenantId, SYSTEM, "SYSTEM", "INTERIM_HOLD_PLACED", "CASE", c.caseId(), c.runId(), c.listVersions(), c.hitClass().name(),
+                null, Map.of("holdId", interim.holdId(), "kind", "INTERIM"), of(c, c.runId()));
         recompute(tenantId, c.partyId(), lifecycle);
         return true;
     }
@@ -130,7 +139,12 @@ public class ScreeningService implements ScreeningUseCase {
         if (!policy.enabled(action)) {
             throw new ScreeningRefused(422, "ACTION_NOT_ENABLED", action + " is not enabled for this bank.");
         }
-        requireRole(maker, policy.makerRole(action), "MAKER_ROLE_REQUIRED");
+        try {
+            requireRole(maker, policy.makerRole(action), "MAKER_ROLE_REQUIRED");
+        } catch (ScreeningRefused r) {
+            recordRefusal(tenantId, maker, "CASE", caseId, null, r, key);
+            throw r;
+        }
         String request = caseId + '\n' + action + '\n' + why + '\n' + maker.id();
         return once.run(tenantId, "screening.propose", key, request, Proposal.class, () -> tx.run(() -> {
             ScreeningCase c = store.lockCase(tenantId, caseId).orElseThrow(() -> notFound("CASE_NOT_FOUND", "No such case."));
@@ -147,11 +161,12 @@ public class ScreeningService implements ScreeningUseCase {
             ScreeningCase moved = c.withStatus(action.proposedStatus(), now);
             store.updateCase(moved);
             ControlChange change = ControlChange.propose(tenantId, changeIds.get(), caseId, moved.version(), c.partyId(), action, why,
-                    maker.id(), now);
+                    maker.id(), now, seal);
             store.insertChange(change);
             audit(tenantId, maker.id(), "OPERATOR", "PROPOSED", "CHANGE", change.changeId(), c.runId(), c.listVersions(), action.name(),
                     Map.of("caseStatus", c.status().name(), "caseVersion", c.version()),
-                    Map.of("caseStatus", moved.status().name(), "caseVersion", moved.version(), "caseId", caseId));
+                    Map.of("caseStatus", moved.status().name(), "caseVersion", moved.version(), "caseId", caseId),
+                    new Detail(c.partyId(), caseId, change.contentHash(), why, null, key));
             return view(change, null);
         }));
     }
@@ -162,7 +177,7 @@ public class ScreeningService implements ScreeningUseCase {
     public Proposal approve(String tenantId, Actor checker, String changeId, String key) {
         requireActor(checker);
         String request = changeId + '\n' + checker.id();
-        return once.run(tenantId, "screening.approve", key, request, Proposal.class, () -> tx.run(() -> {
+        return once.run(tenantId, "screening.approve", key, request, Proposal.class, () -> refusalsAudited(tenantId, checker, changeId, key, () -> tx.run(() -> {
             ControlChange change = store.lockChange(tenantId, changeId).orElseThrow(() -> notFound("PROPOSAL_NOT_FOUND", "No such proposal."));
             if (change.status() != ControlChange.Status.PENDING) {
                 throw new ScreeningRefused(409, "PROPOSAL_NOT_PENDING", "The proposal is already decided.");
@@ -171,7 +186,7 @@ public class ScreeningService implements ScreeningUseCase {
             String lifecycle = lockedParty(tenantId, change.partyId());
             refuseSelf(checker, change);
             requireRole(checker, policy.checkerRole(change.action()), "CHECKER_ROLE_REQUIRED");
-            if (!change.intact()) {
+            if (!change.intact(seal)) {
                 throw new ScreeningRefused(409, "PROPOSAL_TAMPERED", "The proposal does not match its hash.");
             }
             if (c.version() != change.caseVersion()) {
@@ -182,13 +197,15 @@ public class ScreeningService implements ScreeningUseCase {
             List<Hold> own = store.activeHolds(tenantId, c.partyId()).stream().filter(h -> h.ownedByCase(c.caseId())).toList();
             switch (action) {
                 case RESTRICT, SUSPEND -> {
-                    own.stream().filter(h -> h.kind() == HoldKind.INTERIM).forEach(h -> release(tenantId, c, h, checker.id(), "HOLD_CONVERTED", now));
                     Hold fin = new Hold(holdIds.get(), c.partyId(), action.finalHold(), Hold.CASE, c.caseId());
+                    own.stream().filter(h -> h.kind() == HoldKind.INTERIM)
+                            .forEach(h -> release(tenantId, c, h, checker.id(), "HOLD_CONVERTED", now, fin.holdId(), key));
                     store.insertHold(tenantId, fin, "OPERATOR", checker.id(), now);
                     audit(tenantId, checker.id(), "OPERATOR", "HOLD_PLACED", "CASE", c.caseId(), c.runId(), c.listVersions(), action.name(),
-                            null, Map.of("holdId", fin.holdId(), "kind", fin.kind().name()));
+                            null, Map.of("holdId", fin.holdId(), "kind", fin.kind().name()),
+                            new Detail(c.partyId(), c.caseId(), change.contentHash(), change.reason(), null, key));
                 }
-                case DISMISS, LIFT -> own.forEach(h -> release(tenantId, c, h, checker.id(), "HOLD_RELEASED", now));
+                case DISMISS, LIFT -> own.forEach(h -> release(tenantId, c, h, checker.id(), "HOLD_RELEASED", now, null, key));
             }
             Projection p = recompute(tenantId, c.partyId(), lifecycle);
             ScreeningCase next = c.withStatus(action.approvedStatus(), now);
@@ -198,9 +215,10 @@ public class ScreeningService implements ScreeningUseCase {
             int still = store.activeHolds(tenantId, c.partyId()).size();
             audit(tenantId, checker.id(), "OPERATOR", "APPROVED", "CHANGE", changeId, c.runId(), c.listVersions(), action.name(),
                     Map.of("caseStatus", c.status().name()),
-                    Map.of("caseStatus", next.status().name(), "restricted", p.restricted(), "status", p.status(), "stillHeldBy", still));
+                    Map.of("caseStatus", next.status().name(), "restricted", p.restricted(), "status", p.status(), "stillHeldBy", still),
+                    new Detail(c.partyId(), c.caseId(), change.contentHash(), change.reason(), null, key));
             return view(decided, action.releasesControl() ? still : null);
-        }));
+        })));
     }
 
     @Override
@@ -208,7 +226,7 @@ public class ScreeningService implements ScreeningUseCase {
         requireActor(checker);
         String why = cleanReason(reason);
         String request = changeId + '\n' + why + '\n' + checker.id();
-        return once.run(tenantId, "screening.reject", key, request, Proposal.class, () -> tx.run(() -> {
+        return once.run(tenantId, "screening.reject", key, request, Proposal.class, () -> refusalsAudited(tenantId, checker, changeId, key, () -> tx.run(() -> {
             ControlChange change = store.lockChange(tenantId, changeId).orElseThrow(() -> notFound("PROPOSAL_NOT_FOUND", "No such proposal."));
             if (change.status() != ControlChange.Status.PENDING) {
                 throw new ScreeningRefused(409, "PROPOSAL_NOT_PENDING", "The proposal is already decided.");
@@ -222,9 +240,10 @@ public class ScreeningService implements ScreeningUseCase {
             ControlChange decided = change.decided(ControlChange.Status.REJECTED, checker.id(), why, now);
             store.updateChange(decided);
             audit(tenantId, checker.id(), "OPERATOR", "REJECTED", "CHANGE", changeId, c.runId(), c.listVersions(), change.action().name(),
-                    Map.of("caseStatus", c.status().name()), Map.of("caseStatus", back.status().name()));
+                    Map.of("caseStatus", c.status().name()), Map.of("caseStatus", back.status().name()),
+                    new Detail(c.partyId(), c.caseId(), change.contentHash(), change.reason(), why, key));
             return view(decided, null);
-        }));
+        })));
     }
 
     // ---- reads ----
@@ -241,10 +260,42 @@ public class ScreeningService implements ScreeningUseCase {
 
     // ---- helpers ----
 
-    private void release(String tenantId, ScreeningCase c, Hold h, String by, String event, Instant now) {
+    private void release(String tenantId, ScreeningCase c, Hold h, String by, String event, Instant now, String convertedTo, String key) {
         store.releaseHold(tenantId, h.holdId(), by, now);
         audit(tenantId, by, "OPERATOR", event, "CASE", c.caseId(), c.runId(), c.listVersions(), h.kind().name(),
-                Map.of("holdId", h.holdId(), "kind", h.kind().name()), null);
+                Map.of("holdId", h.holdId(), "kind", h.kind().name()), convertedTo == null ? null : Map.of("convertedToHoldId", convertedTo),
+                of(c, key));
+    }
+
+    /** Runs a decision; a refusal that tries to get round maker-checker or the seal is audited in its own transaction before it is rethrown. */
+    private <T> T refusalsAudited(String tenantId, Actor actor, String changeId, String key, Supplier<T> work) {
+        try {
+            return work.get();
+        } catch (ScreeningRefused r) {
+            recordRefusal(tenantId, actor, "CHANGE", changeId, changeId, r, key);
+            throw r;
+        }
+    }
+
+    private void recordRefusal(String tenantId, Actor actor, String subjectType, String subjectId, String changeId, ScreeningRefused r, String key) {
+        if (!AUDITED_REFUSALS.contains(r.code())) {
+            return;
+        }
+        tx.runSeparate(() -> {
+            Detail d = new Detail(null, "CASE".equals(subjectType) ? subjectId : null, null, null, r.code(), key);
+            if (changeId != null) {
+                d = store.readChange(tenantId, changeId).map(ch -> new Detail(ch.partyId(), ch.caseId(), ch.contentHash(), ch.reason(), r.code(), key)).orElse(d);
+            } else {
+                d = store.readCase(tenantId, subjectId).map(cs -> new Detail(cs.partyId(), cs.caseId(), null, null, r.code(), key)).orElse(d);
+            }
+            store.appendAudit(new AuditEntry(tenantId, auditIds.get(), actor == null || actor.id() == null ? "unknown" : actor.id(), "OPERATOR",
+                    "REFUSED", subjectType, subjectId, null, null, r.code(), clock.instant(), null, null, d));
+            return Boolean.TRUE;
+        });
+    }
+
+    private static Detail of(ScreeningCase c, String correlationId) {
+        return new Detail(c.partyId(), c.caseId(), null, null, null, correlationId);
     }
 
     /** Recomputes cus_party.restricted and status from the active holds. Call with the party row locked. */
@@ -304,8 +355,9 @@ public class ScreeningService implements ScreeningUseCase {
     }
 
     private void audit(String tenantId, String actor, String actorType, String event, String subjectType, String subjectId, String runId,
-                       Map<String, String> listVersions, String reasonCode, Map<String, Object> before, Map<String, Object> after) {
+                       Map<String, String> listVersions, String reasonCode, Map<String, Object> before, Map<String, Object> after,
+                       Detail detail) {
         store.appendAudit(new AuditEntry(tenantId, auditIds.get(), actor, actorType, event, subjectType, subjectId, runId, listVersions,
-                reasonCode, clock.instant(), before, after));
+                reasonCode, clock.instant(), before, after, detail));
     }
 }

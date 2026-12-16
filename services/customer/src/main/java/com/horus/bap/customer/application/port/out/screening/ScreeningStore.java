@@ -15,10 +15,20 @@ import java.util.Optional;
  */
 public interface ScreeningStore {
 
+    /** What an audit row says beyond who, what and when: the party and case it concerns and what the maker and checker wrote. */
+    record Detail(String partyId, String caseId, String contentHash, String reason, String decisionReason, String correlationId) {
+
+        public static final Detail NONE = new Detail(null, null, null, null, null, null);
+
+        public Detail withCorrelation(String id) {
+            return new Detail(partyId, caseId, contentHash, reason, decisionReason, id);
+        }
+    }
+
     /** One row of the append-only control audit. */
     record AuditEntry(String tenantId, String auditId, String actor, String actorType, String event, String subjectType,
                       String subjectId, String runId, Map<String, String> listVersions, String reasonCode, Instant at,
-                      Map<String, Object> before, Map<String, Object> after) {
+                      Map<String, Object> before, Map<String, Object> after, Detail detail) {
     }
 
     /** Locks the party row; answers its lifecycle status. */

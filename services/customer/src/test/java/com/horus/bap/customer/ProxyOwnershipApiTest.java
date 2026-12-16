@@ -29,7 +29,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Satish (C-1001) holds mobile +6591234567 and NRIC S1234567D; the check answers yes or no and never returns either (#295). */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "customer.nric.keys.bank-a=test-key-bank-a", "customer.nric.keys.bank-b=test-key-bank-b"})
+        "customer.nric.keys.bank-a=test-key-bank-a", "customer.rescreen.hash-key=test-hash-key-NOT-A-SECRET", "customer.nric.keys.bank-b=test-key-bank-b"})
 @AutoConfigureMockMvc
 class ProxyOwnershipApiTest {
 
@@ -66,7 +66,7 @@ class ProxyOwnershipApiTest {
 
     @BeforeEach
     void seed() {
-        jdbc.sql("TRUNCATE cus_party, cus_idempotency, cus_outbox").update();
+        jdbc.sql("TRUNCATE cus_party, cus_idempotency, cus_outbox CASCADE").update();
         jdbc.sql("""
                 INSERT INTO cus_party (tenant_id, party_id, full_name, mobile, nric_hmac)
                 VALUES ('bank-a', 'C-1001', 'Satish Kumar', '+6591234567', :a),

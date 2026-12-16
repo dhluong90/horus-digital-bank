@@ -24,6 +24,7 @@ import com.horus.bap.customer.application.port.out.CustomerStore;
 import com.horus.bap.customer.application.port.out.EventPublisher;
 import com.horus.bap.customer.application.port.out.NotificationPort;
 import com.horus.bap.customer.application.service.CustomerService;
+import com.horus.bap.customer.adapter.out.persistence.screening.HmacSeal;
 import com.horus.bap.customer.adapter.out.persistence.screening.IdempotentOnce;
 import com.horus.bap.customer.adapter.out.persistence.screening.JdbcScreeningStore;
 import com.horus.bap.customer.adapter.out.persistence.screening.TransactionTx;
@@ -109,9 +110,13 @@ class CustomerConfig {
     @Bean
     ScreeningUseCase screeningUseCase(JdbcClient jdbc, ObjectMapper json, IdempotentExecutor idempotent, PlatformTransactionManager tm,
                                       Clock clock, RescreenProperties p) {
+        if (p.hashKey() == null || p.hashKey().isBlank()) {
+            throw new IllegalStateException("customer.rescreen.hash-key (CUSTOMER_RESCREEN_HASH_KEY) is required: it seals maker-checker proposals");
+        }
         ScreeningPolicy policy = new ScreeningPolicy(p.bankProfile(), p.roles().mode(), p.roles().operator(), p.roles().analyst(),
                 p.roles().approver(), p.actions(), p.interimHold().enabled() ? p.interimHold().minClass() : null);
         return new ScreeningService(new JdbcScreeningStore(jdbc, json), new IdempotentOnce(idempotent), new TransactionTx(new TransactionTemplate(tm)),
-                clock, policy, () -> Ulid.prefixed("cas"), () -> Ulid.prefixed("chg"), () -> Ulid.prefixed("hld"), () -> Ulid.prefixed("cau"));
+                clock, policy, () -> Ulid.prefixed("cas"), () -> Ulid.prefixed("chg"), () -> Ulid.prefixed("hld"), () -> Ulid.prefixed("cau"),
+                new HmacSeal(p.hashKey()));
     }
 }

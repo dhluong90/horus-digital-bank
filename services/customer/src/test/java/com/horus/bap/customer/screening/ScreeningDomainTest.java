@@ -42,11 +42,16 @@ class ScreeningDomainTest {
     }
 
     @Test
-    void aProposalHashBindsActionReasonCaseAndVersion() {
-        var c = ControlChange.propose("bank-a", "chg1", "cas1", 4, "C-1001", Action.RESTRICT, "Name and date of birth match", "maker", Instant.EPOCH);
-        assertThat(c.intact()).isTrue();
-        assertThat(ControlChange.hash("cas1", 5, Action.RESTRICT, "Name and date of birth match")).isNotEqualTo(c.contentHash());
-        assertThat(ControlChange.hash("cas1", 4, Action.DISMISS, "Name and date of birth match")).isNotEqualTo(c.contentHash());
+    void aProposalSealCoversTenantPartyMakerActionReasonCaseAndVersion() {
+        java.util.function.UnaryOperator<String> seal = text -> Integer.toHexString(text.hashCode());
+        var c = ControlChange.propose("bank-a", "chg1", "cas1", 4, "C-1001", Action.RESTRICT, "Name and date of birth match", "maker", Instant.EPOCH, seal);
+        assertThat(c.intact(seal)).isTrue();
+        String base = ControlChange.canonical("bank-a", "cas1", 4, "C-1001", Action.RESTRICT, "Name and date of birth match", "maker");
+        assertThat(ControlChange.canonical("bank-a", "cas1", 5, "C-1001", Action.RESTRICT, "Name and date of birth match", "maker")).isNotEqualTo(base);
+        assertThat(ControlChange.canonical("bank-a", "cas1", 4, "C-1001", Action.DISMISS, "Name and date of birth match", "maker")).isNotEqualTo(base);
+        assertThat(ControlChange.canonical("bank-a", "cas1", 4, "C-1002", Action.RESTRICT, "Name and date of birth match", "maker")).isNotEqualTo(base);
+        assertThat(ControlChange.canonical("bank-a", "cas1", 4, "C-1001", Action.RESTRICT, "Name and date of birth match", "other")).isNotEqualTo(base);
+        assertThat(ControlChange.canonical("bank-b", "cas1", 4, "C-1001", Action.RESTRICT, "Name and date of birth match", "maker")).isNotEqualTo(base);
     }
 
     static ScreeningPolicy policy(boolean bank, RolesMode mode, Set<Action> actions, HitClass interim) {

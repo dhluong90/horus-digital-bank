@@ -19,7 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-/** Every statement filters on tenant_id. The party flags are written here and nowhere else. */
+/** Every statement filters on tenant_id. The party flags are derived by the database from the holds; writeProjection restates them. */
 public class JdbcScreeningStore implements ScreeningStore {
 
     private static final TypeReference<Map<String, String>> VERSIONS = new TypeReference<>() {
@@ -115,8 +115,11 @@ public class JdbcScreeningStore implements ScreeningStore {
 
     @Override
     public void writeProjection(String tenantId, String partyId, Projection p) {
-        jdbc.sql("UPDATE cus_party SET restricted = ?, status = ? WHERE tenant_id = ? AND party_id = ?")
+        int n = jdbc.sql("UPDATE cus_party SET restricted = ?, status = ? WHERE tenant_id = ? AND party_id = ?")
                 .params(p.restricted(), p.status(), tenantId, partyId).update();
+        if (n != 1) {
+            throw new IllegalStateException("party " + partyId + " was not updated");
+        }
     }
 
     @Override
@@ -154,12 +157,15 @@ public class JdbcScreeningStore implements ScreeningStore {
 
     @Override
     public void appendAudit(AuditEntry e) {
-        jdbc.sql("INSERT INTO cus_control_audit (tenant_id, audit_id, actor, actor_type, event, subject_type, subject_id, run_id, list_versions, "
-                        + "reason_code, at, before_state, after_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)")
+        Detail d = e.detail() == null ? Detail.NONE : e.detail();
+        jdbc.sql("INSERT INTO customer_audit.cus_control_audit (tenant_id, audit_id, actor, actor_type, event, subject_type, subject_id, run_id, "
+                        + "list_versions, reason_code, at, before_state, after_state, party_id, case_id, content_hash, reason, decision_reason, "
+                        + "correlation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?)")
                 .params(e.tenantId(), e.auditId(), e.actor(), e.actorType(), e.event(), e.subjectType(), e.subjectId(), e.runId(),
                         e.listVersions() == null ? null : json.writeValueAsString(e.listVersions()), e.reasonCode(), ts(e.at()),
                         e.before() == null ? null : json.writeValueAsString(e.before()),
-                        e.after() == null ? null : json.writeValueAsString(e.after()))
+                        e.after() == null ? null : json.writeValueAsString(e.after()),
+                        d.partyId(), d.caseId(), d.contentHash(), d.reason(), d.decisionReason(), d.correlationId())
                 .update();
     }
 

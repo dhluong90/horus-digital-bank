@@ -29,6 +29,9 @@ spring:
     schemas: customer
     default-schema: customer
     create-schemas: true
+    # The migrator (spring.flyway.user, deploy time only) owns the schema; the runtime role below gets DML only (V8). Empty: one user does both (dev, tests).
+    placeholders:
+      runtime_role: ${CUSTOMER_DB_RUNTIME_ROLE:}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
 
@@ -71,11 +74,12 @@ customer:
   payees:
     max-per-customer: ${CUSTOMER_PAYEES_MAX:50}
     max-name-length: ${CUSTOMER_PAYEE_NAME_MAX:60}
-  # Ongoing re-screening (ADR-0012). Profile values; a bank profile sets bank-profile=true and the startup floors apply.
+  # Ongoing re-screening (ADR-0012). Profile values; the bank floors apply unless a demo opts out explicitly (bank-profile=false).
   rescreen:
-    bank-profile: ${CUSTOMER_RESCREEN_BANK_PROFILE:false}
+    bank-profile: ${CUSTOMER_RESCREEN_BANK_PROFILE:true}
+    hash-key: ${CUSTOMER_RESCREEN_HASH_KEY:}   # seals proposals (HMAC-SHA256); required, from the secret store
     roles:
-      mode: ${CUSTOMER_RESCREEN_ROLES_MODE:SINGLE}   # SINGLE in the demo, SPLIT is the bank floor
+      mode: ${CUSTOMER_RESCREEN_ROLES_MODE:SPLIT}   # SPLIT is the bank floor; SINGLE only with bank-profile=false
       operator: ${CUSTOMER_RESCREEN_ROLE_OPERATOR:compliance-operator}
       analyst: ${CUSTOMER_RESCREEN_ROLE_ANALYST:compliance-analyst}
       approver: ${CUSTOMER_RESCREEN_ROLE_APPROVER:compliance-approver}

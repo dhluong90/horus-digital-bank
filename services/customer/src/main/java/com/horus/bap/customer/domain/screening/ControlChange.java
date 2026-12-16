@@ -1,13 +1,12 @@
 package com.horus.bap.customer.domain.screening;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.HexFormat;
+import java.util.function.UnaryOperator;
 
 /**
- * A maker-checker proposal. Action, reason, case and case version are fixed at PENDING; the hash proves they were not changed.
+ * A maker-checker proposal. Tenant, party, maker, action, reason, case and case version are fixed at PENDING. The content hash is a keyed
+ * seal over them (the key comes from the secret store), so a writer without the key cannot change the maker or the reason and
+ * recompute it.
  */
 public record ControlChange(String tenantId, String changeId, String caseId, long caseVersion, String partyId, Action action,
                             String reason, String contentHash, Status status, String makerId, String checkerId,
@@ -16,22 +15,20 @@ public record ControlChange(String tenantId, String changeId, String caseId, lon
     public enum Status { PENDING, APPROVED, REJECTED }
 
     public static ControlChange propose(String tenantId, String changeId, String caseId, long caseVersion, String partyId, Action action,
-                                        String reason, String makerId, Instant now) {
+                                        String reason, String makerId, Instant now, UnaryOperator<String> seal) {
         return new ControlChange(tenantId, changeId, caseId, caseVersion, partyId, action, reason,
-                hash(caseId, caseVersion, action, reason), Status.PENDING, makerId, null, null, now, null);
+                seal.apply(canonical(tenantId, caseId, caseVersion, partyId, action, reason, makerId)), Status.PENDING, makerId, null, null, now,
+                null);
     }
 
-    public static String hash(String caseId, long caseVersion, Action action, String reason) {
-        try {
-            String text = caseId + '\n' + caseVersion + '\n' + action + '\n' + reason;
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+    /** The text the seal covers: every field the checker relies on. */
+    public static String canonical(String tenantId, String caseId, long caseVersion, String partyId, Action action, String reason,
+                                   String makerId) {
+        return String.join("\n", tenantId, caseId, Long.toString(caseVersion), partyId, action.name(), makerId, reason);
     }
 
-    public boolean intact() {
-        return contentHash.equals(hash(caseId, caseVersion, action, reason));
+    public boolean intact(UnaryOperator<String> seal) {
+        return contentHash.equals(seal.apply(canonical(tenantId, caseId, caseVersion, partyId, action, reason, makerId)));
     }
 
     public ControlChange decided(Status next, String checker, String why, Instant now) {

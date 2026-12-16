@@ -15,23 +15,24 @@ import org.springframework.validation.annotation.Validated;
  * Ongoing re-screening profile values (ADR-0012 decision 8). Changed only through the reviewed profile; a bank profile
  * adds floors that are checked at startup.
  *
- * @param bankProfile  true in a bank profile: SINGLE roles mode, an interim hold that is off, and no enabled action are refused at startup
+ * @param bankProfile  true (the default) applies the bank floors: SINGLE roles mode, an interim hold that is off, and no enabled action are refused at startup; a demo opts out explicitly
+ * @param hashKey      secret that seals maker-checker proposals (HMAC-SHA256); from the secret store, never committed
  * @param roles        who may propose and decide a disposition
  * @param actions      which of RESTRICT and SUSPEND this bank enables (DISMISS and LIFT are always available)
  * @param interimHold  the interim hold on a true hit
  */
 @Validated
 @ConfigurationProperties("customer.rescreen")
-public record RescreenProperties(@DefaultValue("false") boolean bankProfile, @Valid @DefaultValue Roles roles,
+public record RescreenProperties(@DefaultValue("true") boolean bankProfile, String hashKey, @Valid @DefaultValue Roles roles,
                                  @DefaultValue({"RESTRICT", "SUSPEND"}) Set<Action> actions, @Valid @DefaultValue InterimHold interimHold) {
 
     /**
-     * @param mode      SINGLE: maker and checker of DISMISS and LIFT hold the same role (two people); SPLIT: analyst proposes, approver decides
+     * @param mode      SPLIT (default, the bank floor): analyst proposes, approver decides; SINGLE (demo only): maker and checker of DISMISS and LIFT hold the same role (two people)
      * @param operator  realm role that proposes and decides RESTRICT and SUSPEND, and DISMISS and LIFT in SINGLE mode
      * @param analyst   realm role that proposes DISMISS and LIFT in SPLIT mode
      * @param approver  realm role that decides DISMISS and LIFT in SPLIT mode
      */
-    public record Roles(@NotNull @DefaultValue("SINGLE") RolesMode mode, @NotBlank @DefaultValue("compliance-operator") String operator,
+    public record Roles(@NotNull @DefaultValue("SPLIT") RolesMode mode, @NotBlank @DefaultValue("compliance-operator") String operator,
                         @NotBlank @DefaultValue("compliance-analyst") String analyst,
                         @NotBlank @DefaultValue("compliance-approver") String approver) {
     }
