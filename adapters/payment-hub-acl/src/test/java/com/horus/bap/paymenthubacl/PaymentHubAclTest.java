@@ -603,6 +603,55 @@ class PaymentHubAclTest {
         lookup("MOBILE", "+6591112222").andExpect(status().isOk()).andExpect(jsonPath("$.maskedName").value("T** W** M***"));
     }
 
+    // ---- inbound credits (#275) ---------------------------------------------------------------------------------
+
+    static final String CREDIT_SATISH = """
+            {"accountId":"100-200001-1","amount":{"currency":"SGD","amountMinor":5000},
+             "counterpartyNameMasked":"T** W** M***","serviceLevel":"INSTANT"}""";
+
+    ResultActions credit(String body) throws Exception {
+        return mvc.perform(post("/hub/v1/simulator/credits").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    /** SGD 50.00 arrives for Satish: one credit.received event keyed tenantId:accountId, with no payment behind it. */
+    @Test
+    void anIncomingCreditArrivesAsOneEventKeyedByTheAccount() throws Exception {
+        credit(CREDIT_SATISH).andExpect(status().isAccepted()).andExpect(jsonPath("$.hubMessageId").exists());
+
+        assertThat(events()).containsExactly("payment-hub.credit.received.v1");
+        assertThat(jdbc.sql("SELECT event_key FROM pha_outbox WHERE tenant_id = ?").param(tenant).query(String.class).single())
+                .isEqualTo(tenant + ":100-200001-1");
+        assertThat(jdbc.sql("SELECT payload->>'subject' FROM pha_outbox WHERE tenant_id = ?").param(tenant).query(String.class).single())
+                .isEqualTo("100-200001-1");
+        assertThat(jdbc.sql("SELECT payload->'data'->'amount'->>'amountMinor' || ' ' || (payload->'data'->'amount'->>'currency') "
+                        + "FROM pha_outbox WHERE tenant_id = ?").param(tenant).query(String.class).single()).isEqualTo("5000 SGD");
+        assertThat(jdbc.sql("SELECT payload->'data'->>'counterpartyNameMasked' FROM pha_outbox WHERE tenant_id = ?").param(tenant)
+                .query(String.class).single()).isEqualTo("T** W** M***");
+        assertThat(jdbc.sql("SELECT jsonb_exists(payload->'data', 'paymentId') FROM pha_outbox WHERE tenant_id = ?").param(tenant)
+                .query(Boolean.class).single()).isFalse();
+    }
+
+    @Test
+    void theSameHubMessageIdTwiceIsOneEventAndAnotherTenantNeverSeesIt() throws Exception {
+        String body = CREDIT_SATISH.replace("{\"accountId\"", "{\"hubMessageId\":\"msg-in-7\",\"accountId\"");
+        credit(body).andExpect(status().isAccepted()).andExpect(jsonPath("$.hubMessageId").value("msg-in-7"));
+        credit(body).andExpect(status().isAccepted());
+
+        assertThat(events()).containsExactly("payment-hub.credit.received.v1");
+        assertThat(jdbc.sql("SELECT count(*) FROM pha_outbox WHERE tenant_id = ? AND event_type = 'payment-hub.credit.received.v1'")
+                .param(tenant + "-other").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void aBadCreditIsRefusedAndTheControlNeedsTheSimulateScope() throws Exception {
+        credit("{\"accountId\":\"\",\"amount\":{\"currency\":\"ZZZ\",\"amountMinor\":0}}").andExpect(status().isBadRequest());
+        credit("{\"accountId\":\"100-200001-1\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":5000},\"serviceLevel\":\"TELEPATHY\"}")
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/hub/v1/simulator/credits").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON).content(CREDIT_SATISH))
+                .andExpect(status().isForbidden());
+        assertThat(events()).isEmpty();
+    }
+
     @Test
     void theLookupFaultScenesAnswerTimeoutUnavailableAndRateLimitThenClear() throws Exception {
         String[][] scenes = {{"TIMEOUT", "504", "HUB_TIMEOUT"}, {"UNAVAILABLE", "503", "HUB_UNAVAILABLE"},

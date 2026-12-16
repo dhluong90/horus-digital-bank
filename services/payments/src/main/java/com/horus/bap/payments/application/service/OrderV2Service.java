@@ -13,6 +13,7 @@ import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.PaymentHub.Acknowledged;
 import com.horus.bap.payments.application.port.out.PaymentHub.Instruction;
+import com.horus.bap.payments.application.port.out.PaymentHub.ProxyFound;
 import com.horus.bap.payments.application.port.out.PaymentHub.Refused;
 import com.horus.bap.payments.application.port.out.PaymentHub.StatusAnswer;
 import com.horus.bap.payments.application.port.out.PaymentHub.SubmitOutcome;
@@ -55,6 +56,7 @@ public class OrderV2Service implements OrderV2UseCase {
     private static final Set<OrderStateV2> RELEASE_LIMIT = Set.of(OrderStateV2.FAILED, OrderStateV2.REJECTED, OrderStateV2.EXPIRED);
     /** The last compensation step of a FAILED, REJECTED or EXPIRED order finished (#286). */
     static final String COMPENSATED = "payments.order.compensated.v2";
+    private static final String PROXY_CHANGED_DETAIL = "The payee behind this proxy has changed since you confirmed the name. Nothing was sent. Look the proxy up again.";
     private static final Set<String> CREDITOR_KINDS = Set.of("ACCOUNT", "PROXY", "BILLER", "OVERSEAS");
 
     private final OrderV2Store store;
@@ -469,6 +471,7 @@ public class OrderV2Service implements OrderV2UseCase {
 
     @Override
     public View submitToHub(String tenantId, String paymentId, String key, String correlationId) {
+        recheckProxyPayee(tenantId, paymentId);
         Claim claim = tx.inTransaction(() -> {
             PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
             SubmissionV2 s = order.submission();
@@ -525,6 +528,46 @@ public class OrderV2Service implements OrderV2UseCase {
             throw ProblemException.unavailable("HUB_UNAVAILABLE", "The payment hub is unavailable; nothing was sent. Repeat the call.");
         }
         return result;
+    }
+
+    /**
+     * #384: a PROXY order routes by the hub's own lookup reference, which stays good for the lookup's lifetime. If the proxy changed
+     * owner since the customer confirmed the name, the hub would pay the new owner. Where the payment type needs a name check, ask
+     * the hub once more before claiming the order, outside any transaction, and refuse with 409 PROXY_LOOKUP_MISMATCH when the
+     * masked name differs from the confirmed one or the proxy no longer resolves. Nothing is sent. The call is bound to an order
+     * the customer already confirmed, so it is not counted in the party's lookup budget (#364). An order already claimed
+     * (a repeat of the same submit) skips the check.
+     */
+    private void recheckProxyPayee(String tenantId, String paymentId) {
+        PaymentOrderV2 order = load(tenantId, paymentId);
+        if (!"PROXY".equals(order.creditorKind()) || !policy.nameCheckRequired(order.paymentType())
+                || order.status() != OrderStateV2.AUTHORISED || order.submission() != null) {
+            return;
+        }
+        ProxyLookup l;
+        try {
+            l = lookups.get(tenantId, order.creditorField("proxyLookupId"));
+        } catch (ProxyLookupNotFound e) {
+            return; // route() answers this case
+        }
+        if (l.hubLookupId() == null || l.payeeNameMasked() == null || l.proxyType() == null) {
+            return; // record mode: the order routes by a stored account, not by the hub's reference
+        }
+        PaymentHub.ProxyAnswer answer;
+        try {
+            answer = hub.lookupProxy(tenantId, l.proxyType(), l.proxyValue());
+        } catch (PaymentHub.HubDown e) {
+            throw ProblemException.unavailable("HUB_UNAVAILABLE",
+                    "The payee could not be re-checked at the payment hub; nothing was sent. Repeat the call.");
+        }
+        boolean same = answer instanceof ProxyFound f && l.payeeNameMasked().equals(f.maskedName());
+        if (answer instanceof PaymentHub.ProxyThrottled) {
+            throw ProblemException.unavailable("HUB_UNAVAILABLE",
+                    "The payee could not be re-checked at the payment hub; nothing was sent. Repeat the call.");
+        }
+        if (!same) {
+            throw ProblemException.conflict("PROXY_LOOKUP_MISMATCH", PROXY_CHANGED_DETAIL);
+        }
     }
 
     @Override

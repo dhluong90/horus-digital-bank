@@ -219,6 +219,12 @@ class PaymentsV2Config {
     }
 
     @Bean
+    com.horus.bap.payments.application.port.in.PaymentTypesUseCase paymentTypesUseCase(OrderV2Policy policy,
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches) {
+        return new com.horus.bap.payments.application.service.PaymentTypesService(policy, switches);
+    }
+
+    @Bean
     AccountFactsUseCase accountFactsUseCase(CoreAccounts core) {
         return new AccountFactsService(core);
     }

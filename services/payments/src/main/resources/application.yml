@@ -48,6 +48,7 @@ horus:
     topic: payments.events.v1
     source: payments
     outbox-table: pay_outbox
+    order-column: seq
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
 
 payments:

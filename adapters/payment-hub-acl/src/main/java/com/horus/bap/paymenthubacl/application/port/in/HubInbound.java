@@ -1,5 +1,6 @@
 package com.horus.bap.paymenthubacl.application.port.in;
 
+import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 
@@ -14,4 +15,7 @@ public interface HubInbound {
     boolean receive(String tenantId, HubMessage message);
 
     boolean receive(String tenantId, RecallAnswer answer);
+
+    /** An inbound credit advice: one {@code payment-hub.credit.received.v1} event, once per hub message id. @return false for a duplicate */
+    boolean receive(String tenantId, CreditAdvice advice);
 }
