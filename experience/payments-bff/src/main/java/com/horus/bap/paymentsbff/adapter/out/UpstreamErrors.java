@@ -58,6 +58,13 @@ public final class UpstreamErrors {
             Map.entry("LIMIT_TYPE_UNKNOWN", new Known(404, "LIMIT_TYPE_UNKNOWN", RefusalWording.contractWording("LIMIT_TYPE_UNKNOWN").orElseThrow())),
             Map.entry("LIMIT_CHANGED", new Known(409, "LIMIT_CHANGED", RefusalWording.contractWording("LIMIT_CHANGED").orElseThrow())),
             Map.entry("LIMIT_NO_RAISE_WAITING", new Known(409, "LIMIT_NO_RAISE_WAITING", RefusalWording.contractWording("LIMIT_NO_RAISE_WAITING").orElseThrow())),
+            Map.entry("RECALL_NOT_ALLOWED", new Known(422, "RECALL_NOT_ALLOWED", "This payment cannot be recalled. Contact us if you need help.")),
+            Map.entry("RECALL_WINDOW_PASSED", new Known(422, "RECALL_WINDOW_PASSED", "It is too late to ask for this payment back here. Contact us.")),
+            Map.entry("RECALL_ALREADY_OPEN", new Known(409, "RECALL_ALREADY_OPEN", "You already asked for this payment back. We will tell you the answer.")),
+            Map.entry("RECALL_NOT_FOUND", new Known(404, "RECALL_NOT_FOUND", "There is no request to get this payment back.")),
+            Map.entry("PAYMENT_NOT_FOUND", new Known(404, "PAYMENT_NOT_FOUND", "There is no such payment for you.")),
+            Map.entry("ENTRY_NOT_FOUND", new Known(404, "ENTRY_NOT_FOUND", "There is no such entry on this account.")),
+            Map.entry("CORE_UNAVAILABLE", new Known(503, "ACTIVITY_UNAVAILABLE", "We cannot show your account activity right now. Try again shortly.")),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
 
