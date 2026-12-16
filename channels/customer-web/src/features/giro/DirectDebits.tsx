@@ -11,6 +11,7 @@ import { NoticeView } from '../../components/NoticeView';
 import { Outcome } from '../../components/Outcome';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
+import { maskReference } from '../bills/mask';
 import { Row } from '../payacct/Sent';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
@@ -196,7 +197,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             </div>
             <dl className="panelcard" style={{ padding: '4px 16px' }}>
               <Row k={t('giro.row.from')} v={accountLine(accounts, d.accountId)} />
-              {d.billerReference ? <Row k={t('giro.row.reference')} v={d.billerReference} /> : null}
+              {d.billerReference ? <Row k={t('giro.row.reference')} v={maskReference(d.billerReference)} /> : null}
               <Row k={t('giro.row.most')} v={formatMoney(limit)} />
               <Row k={t('giro.row.valid')} v={t('giro.row.validUntil')} />
             </dl>
@@ -300,7 +301,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
             {d.cancelling ? <p className="hint">{t('giro.detail.cancelling')}</p> : null}
             <dl className="panelcard" style={{ padding: '4px 16px' }}>
               <Row k={t('giro.row.from')} v={accountLine(accounts, d.accountId)} />
-              {d.billerReference ? <Row k={t('giro.row.reference')} v={d.billerReference} /> : null}
+              {d.billerReference ? <Row k={t('giro.row.reference')} v={maskReference(d.billerReference)} /> : null}
               {d.perDebitLimit ? <Row k={t('giro.row.most')} v={formatMoney(d.perDebitLimit)} /> : null}
               <Row k={t('giro.row.valid')} v={t('giro.row.validUntil')} />
             </dl>
