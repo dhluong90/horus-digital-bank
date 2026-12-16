@@ -79,15 +79,33 @@ paths:
         of an inbound credit. The core is the book of record; a core that does not know a reference answers an empty
         page, not an error.
 
-        The call is for internal use and does not check who owns the account: the tenant comes from the token only
-        (AP-17), and `payments` has already compared the account's `customerId` (`getCoreAccount`) with the customer's
-        session before it calls. A `504` or `503` is not an empty list: the caller shows "unavailable" and never a
-        stale copy, because the core is the only source. Reads are repeatable and take no idempotency key.
+        The tenant comes from the token only (AP-17). Ownership: `payments` sends `customerId` from the customer's
+        session, and `core-acl` compares it with the account's owner in the same call; a mismatch is
+        `404 CORE_ACCOUNT_NOT_FOUND`, the same answer as an unknown account, so the call does not confirm that an id
+        exists. The parameter is optional in 1.x for internal callers that read on no customer's behalf (reconciliation,
+        operations); every call made for a customer carries it, and it becomes required in 2.0. A `504` or `503` is
+        not an empty list: the caller shows "unavailable" and never a stale copy, because the core is the only source.
+        Reads are repeatable and take no idempotency key.
+
+        Personal data. Nothing is stored (DB-Q-08), so retention is zero. The response is sent with
+        `Cache-Control: no-store`; no gateway, BFF or CDN caches it, and no log, metric label, trace attribute, crash
+        dump or test fixture holds a name, a note or a description. An error problem never echoes one.
       security:
         - oidc:
             - svc:core-acl.read
       parameters:
         - $ref: '#/components/parameters/AccountId'
+        - name: customerId
+          in: query
+          required: false
+          description: >-
+            The bank's party id of the customer on whose behalf the call is made, from the authenticated session in
+            `payments`, never from the app. When present, `core-acl` verifies it against the account's owner and a
+            mismatch is `404 CORE_ACCOUNT_NOT_FOUND`. Required in 2.0.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
         - name: from
           in: query
           required: false
@@ -128,6 +146,12 @@ paths:
       responses:
         '200':
           description: One page of entries; an empty page when none match.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the page holds personal data.
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -317,20 +341,28 @@ paths:
         balance answers `422 CORE_INSUFFICIENT_FUNDS` and places nothing. The lien carries the `releaseRestriction`
         that a later release must name. `reference` is the caller's lock id and is how the caller finds the lien after
         a timeout. The lien lapses by itself at `expiresAt` if one is given; an `expiresAt` that is not in the future is
-        refused with `422 VALIDATION_FAILED`.
+        refused with `422 VALIDATION_FAILED`. `reference` is unique per account: a second lien of the same account under
+        a reference already used, with another idempotency key, is `409 CORE_LIEN_REFERENCE_IN_USE` and returns the
+        existing lien in `detail`'s `lienId`; the same key and body is the replay.
 
         A lien moves no money, so an account that is `RESTRICTED` or `DORMANT`, or carries `DEBIT_BLOCKED`,
-        `DIGITAL_DEBIT_BLOCKED` or `CREDIT_BLOCKED`, still takes one; only a `CLOSED` account is refused
-        (`CORE_ACCOUNT_RESTRICTED`). A bank must be able to lock funds on an account it has already restricted.
+        `DIGITAL_DEBIT_BLOCKED` or `CREDIT_BLOCKED`, still takes one for any reason; only a `CLOSED` account is refused
+        (`CORE_ACCOUNT_RESTRICTED`). A bank must be able to lock funds on an account it has already restricted. The
+        opposite holds too: the core refuses to close an account while a lien on it is `ACTIVE`
+        (`409 CORE_ACCOUNT_HAS_ACTIVE_LIEN` on the core's close call), so locked funds are never left on a closed account.
 
         Compliance lien (ADR-0012, inbound credit of a restricted party). `reason: COMPLIANCE` is the one reason the
         core checks. It requires `releaseRestriction: CORE_OPERATOR` and no `expiresAt`; any other pairing is
         `422 VALIDATION_FAILED`, so a customer's step-up or a timer can never free it. Funds that are not yet booked
-        are not lockable: the caller places the lien after the credit is booked (`payment-hub.credit.received.v1`),
-        and a credit already spent leaves the lien smaller than the credit or `CORE_INSUFFICIENT_FUNDS`, which the
-        caller raises to compliance rather than retrying. A compliance lien is never shown to the customer or the
-        sender: `payments` filters it out of every customer-facing answer, and `LIEN_PRESENT` and the lowered
-        `availableBalance` are for internal callers only.
+        are not lockable: the caller places the lien after the credit is booked (`payment-hub.credit.received.v1`).
+        On a credit that is partly spent the core locks the lesser of `amount` (the credit) and the account's
+        available balance, and the lien answers with that `amount` and the credit in `requestedAmount`; the caller
+        raises the shortfall to compliance rather than retrying. With nothing available the answer is
+        `422 CORE_INSUFFICIENT_FUNDS` and nothing is placed. The lesser-of rule applies to `COMPLIANCE` only; every
+        other reason is all or nothing. A compliance lien is never shown to the customer or the sender: toward them
+        it is an ordinary posted credit with a lower available balance, with no hold line and no reason, so that
+        nothing tips off the party (D-120). `payments` filters it out of every customer-facing answer, and
+        `LIEN_PRESENT` and the lien list are for internal callers only.
       security:
         - oidc:
             - svc:core-acl.write
@@ -376,6 +408,7 @@ paths:
         - CORE_INSUFFICIENT_FUNDS
         - CORE_ACCOUNT_NOT_FOUND
         - CORE_ACCOUNT_RESTRICTED
+        - CORE_LIEN_REFERENCE_IN_USE
         - CORE_CURRENCY_MISMATCH
         - IDEMPOTENCY_KEY_REUSE_MISMATCH
         - IDEMPOTENCY_IN_FLIGHT
@@ -450,6 +483,11 @@ paths:
         `422 CORE_LIEN_RESTRICTION_NOT_MET` and the lien stays. How the caller proved the restriction (a step-up, a
         branch visit) is its own audit. Releasing a lien that is already released answers `200` with the released
         lien (a no-op). An expired lien is `409 CORE_LIEN_STATE_CONFLICT`.
+
+        Releasing a `COMPLIANCE` lien requires `approvalReference`: the id of the compliance decision approved under
+        maker-checker. Without it the answer is `422 VALIDATION_FAILED` and the lien stays. The core stores the
+        reference with the lien and the release audit event carries it; the maker-checker itself stays in the caller.
+        For any other reason the field is optional and stored when given.
       security:
         - oidc:
             - svc:core-acl.write
@@ -630,6 +668,7 @@ components:
             - DORMANT
             - RESTRICTED
             - CLOSED
+          description: A `CLOSED` account takes no lien, and an account with an `ACTIVE` lien cannot be closed.
         restrictions:
           type: array
           description: Restrictions the core reports, for example a debit block set by the kill switch. LIEN_PRESENT is set while a lien locks funds.
@@ -746,7 +785,7 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-          description: The caller's lock id; used by listCoreLiens.
+          description: The caller's lock id; used by listCoreLiens. Unique per account (`409 CORE_LIEN_REFERENCE_IN_USE`).
         reason:
           type: string
           pattern: ^[A-Z][A-Z0-9_]{0,31}$
@@ -788,6 +827,13 @@ components:
       properties:
         satisfiedRestriction:
           $ref: '#/components/schemas/ReleaseRestriction'
+        approvalReference:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The maker-checker approval that allows the release. Required when the lien's `reason` is `COMPLIANCE`,
+            else optional. Not personal data; it is kept with the lien and in the audit event.
     CoreLien:
       type: object
       required:
@@ -813,6 +859,12 @@ components:
           type: string
         releaseRestriction:
           $ref: '#/components/schemas/ReleaseRestriction'
+        requestedAmount:
+          $ref: '#/components/schemas/Money'
+        approvalReference:
+          type: string
+          maxLength: 64
+          description: The approval named on release; absent while ACTIVE.
         requestKey:
           type: string
           description: The Idempotency-Key the lien was placed with.
@@ -883,13 +935,15 @@ components:
           description: |
             What booked the entry. The enum is closed in 1.x; a client shows an unknown value as `OTHER`. `PAYMENT` is a
             settled outbound payment, `HOLD_CAPTURE` a debit that consumed a hold, `RETURN` a credit from a returned
-            payment, `CREDIT` an inbound credit, `FEE` a charge.
+            payment, `CREDIT` an inbound credit, `FEE` a charge, `REVERSAL` an entry that cancels an earlier one (a
+            corrected booking, a reversed fee); it names the entry it cancels in `reference` and goes the other way.
           enum:
             - PAYMENT
             - HOLD_CAPTURE
             - RETURN
             - CREDIT
             - FEE
+            - REVERSAL
             - OTHER
         bookingDate:
           type: string
@@ -917,23 +971,30 @@ components:
           type: string
           maxLength: 140
           description: >-
-            The other party's name, masked by the core or by the ACL before it leaves (for example `T** W** M***`),
-            when the core has it. Personal data: shown to the account's owner, never logged and never put in an event.
-          example: T** W** M***
+            The other party's name, masked by `core-acl` and by nobody else, before it leaves: the first letter of each
+            word, each followed by a fixed `***` (`Tan Wei Ming` becomes `T*** W*** M***`), so the length of the name
+            is not leaked. A name the ACL cannot mask is omitted, never passed through (fail closed). Personal data:
+            shown to the account's owner, never logged and never put in an event, a push, a trace or a metric label.
+          example: T*** W*** M***
         payerNote:
           type: string
           maxLength: 35
           description: >-
-            The payer's free text on an incoming credit, from another person (D-115). Plain text with control and
-            markup characters removed and cut at 35 characters by `core-acl` before it is returned, never longer. The
-            caller shows it as escaped text on the detail screen only, never in a push, an alert or an event. Absent
-            when there is none.
+            The payer's free text on an incoming credit, from another person (D-115). `core-acl` applies Unicode NFKC,
+            removes control and format characters (categories Cc and Cf, including the bidi overrides U+202A to U+202E
+            and U+2066 to U+2069 and zero-width characters) and the characters `<`, `>`, `&`, `"`, `'` and the backtick,
+            collapses white space, trims it, and then cuts it at 35 code points (not UTF-16 units), before it is
+            returned; no caller receives a longer or an unstripped one. The caller shows it as escaped text on the
+            detail screen of the owner only, never in a list, a push, an alert, an event, a log, a metric label or a
+            trace. Absent when there is none.
         description:
           type: string
-          maxLength: 140
+          maxLength: 35
           description: >-
             The core's own text for an entry that has no counterparty, such as interest or salary. Not the payer's
-            note. Personal data: shown to the account's owner, never logged and never put in an event.
+            note, and returned only when there is no counterparty, because a text such as `TRANSFER FROM TAN WEI MING`
+            would defeat the masking. `core-acl` applies the same strip and the same cut at 35 code points as for
+            `payerNote`. Personal data: shown to the account's owner, never logged and never put in an event.
         balanceAfter:
           $ref: '#/components/schemas/Money'
       example:
