@@ -16,6 +16,22 @@ Status: **for Luong's acceptance.** Raised in the security review of #457; decis
 | Verification | Today: `TokenSeparationTest` (headers on start refused), `tools/smoke.sh` step 7. At #456: a service token with a forged header reads nothing. |
 | Decision | Accept until #456 (product owner), recorded in D-100. |
 
+Step-up on-behalf scope (#398, security review of #410): `svc:on-behalf` and `svc:iam.step-up.consume` are for iam only ([ADR-0010](adr/0010-customer-step-up-behind-a-port.md), "Scope of `svc:on-behalf`"). payments-svc holds them as optional client scopes and asks for them on a token whose audience is iam (a second one, for the customer service, carries the customer scopes); the token it sends to core-acl and payment-hub-acl has neither, so a compromised or logging ACL cannot replay it to iam `/consume` with any `X-Customer-Id`. Both ACLs have an ArchUnit rule that no class calls `requireCustomer()`. A lockout expires the customer's other pending challenges, and iam refuses a shown amount that differs from the signed facts. The iam and customer tokens are not narrower in the other direction: Keycloak adds the client's default scopes to every client-credentials token, so they also carry the `core-acl` and `payment-hub-acl` scopes and audiences, and iam or customer could replay theirs to an ACL (low impact: an ACL never names a customer). Residual risk: the BFFs still hold `svc:on-behalf` until #456.
+
+## R-01a: Payee list shows `proxyValue` unmasked (#400, deferred)
+
+Status: **Proposed — awaiting Luong.** Raised in An's review of #394; the owner of the closing work is the payments BFF (`backend-engineer`).
+
+| Item | Detail |
+|---|---|
+| Asset | The proxy value (a mobile number or NRIC) of a customer's own saved payees. |
+| Threat | Information disclosure. `GET /v1/payments/payees` returns `proxyValue` in clear to the signed-in customer's session. |
+| Control now | The list is the customer's own saved payees, scoped by the customer from the verified token; no cross-customer exposure was found (An, review of #506). |
+| Residual risk | A shoulder-surfed screen, a screenshot or a client-side log shows the full number of a saved payee. |
+| Closes with | Look up a payee by `payeeId` and return a masked value (`proxyValueMasked`) in the list; the clear value is then sent only at creation. Done when a test shows the list carries no clear `proxyValue`. |
+| Verification | Today: none for masking. At closure: `PayeeManagementApiTest` asserts the masked field only. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
+
 ## R-02: No ongoing screening of existing customers (until ADR-0012 is built)
 
 Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-0012](adr/0012-ongoing-customer-rescreening.md), revised after the security review of #496.
@@ -30,3 +46,13 @@ Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-001
 | Closes with | ADR-0012 built, the negative tests for operator authentication, tenancy, fail-closed and the event deny-list passing, and the residual windows above accepted in writing. R-02 is not closed before those tests pass. |
 | Verification | Named tests in `customer`, `payments` and `tools/smoke.sh` (ADR-0012 decisions 4 to 12), reviewed by An at the M2 exit gate. |
 | Decision | Security review approved (An) and domain answers recorded (Bảo). Product owner to accept ADR-0012, the M2 exit gate on this build, and residual risk (6) in writing for bank profiles; no M2 exit before it is built. |
+
+## Residual risk: read ceilings on account facts and balances (#390)
+
+Proxy and QR lookups, and own-bank name checks, are capped per party and now per tenant together (`PAYMENTS_PROXY_LOOKUP_TENANT_MAX`). The account-facts read and the `balances:query` call have no ceiling and no read audit yet: a stolen BFF or service token can read them at the speed of the network, but only for customers of its own tenant (the tenant comes from the token). Proposed for acceptance until the M2 gate; the follow-up is a per-client ceiling keyed on client and tenant, and a read audit row that holds no account id and no balance.
+
+| Item | Detail |
+|---|---|
+| Owner | `backend-engineer` (Hải), in `services/payments`. |
+| Closing issue | #390 follow-up: per-client ceiling and read audit for `GET /api/v1/accounts/{accountId}/facts` and `POST /api/v1/accounts/balances:query`. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |

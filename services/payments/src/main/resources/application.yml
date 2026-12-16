@@ -98,7 +98,11 @@ payments:
     # Lookup budget of one party per tenant, against enumeration of registered proxies (429 PROXY_LOOKUP_RATE_LIMITED).
     rate-limit:
       max-lookups: ${PAYMENTS_PROXY_LOOKUP_MAX:10}
+      # Ceiling for all parties of a tenant together, so a client that rotates party ids is still stopped (#390).
+      tenant-max-lookups: ${PAYMENTS_PROXY_LOOKUP_TENANT_MAX:1000}
       window: ${PAYMENTS_PROXY_LOOKUP_WINDOW:PT1M}
+      # How many times one order may re-check its proxy payee at the hub on submit (#384); then 409, no hub call.
+      max-rechecks-per-order: ${PAYMENTS_PROXY_RECHECK_MAX:3}
     # PROXY_DIRECTORY methods of the bank profile (profiles/bank-a/profile.yaml methods.*.proxyType), resolved through the hub.
     methods:
       PAYNOW_MOBILE: MOBILE

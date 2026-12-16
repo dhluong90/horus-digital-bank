@@ -236,6 +236,24 @@ class GiroMandateTest {
     }
 
     @Test
+    void aMandateApprovedOnAFrozenAccountStartsSuspendedAndResumesWithTheAccount() throws Exception {
+        String id = raise();
+        accountState("f1", "FROZEN", 1L).andExpect(status().isOk()).andExpect(jsonPath("$.affected").value(0));
+        write(id, "approve", "k-frozen", "C-1001", 30000L).andExpect(status().isOk()).andExpect(jsonPath("$.suspended").value(true));
+        debit(id, 100, "DBT-FA").andExpect(jsonPath("$.reasonCode").value("NO_MANDATE"));
+        accountState("f2", "ACTIVE", 2L).andExpect(status().isOk()).andExpect(jsonPath("$.affected").value(1));
+        read(id, "C-1001").andExpect(jsonPath("$.suspended").doesNotExist());
+        debit(id, 100, "DBT-FB").andExpect(jsonPath("$.outcome").value("ACCEPTED"));
+    }
+
+    @Test
+    void stateVersionIsRequired() throws Exception {
+        mvc.perform(post("/hub/v1/mandates:apply-account-state").with(bank(tenant)).header("Idempotency-Key", "nv")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":\"100-200001-1\",\"accountState\":\"FROZEN\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void aDelayedFrozenCannotOverrideALaterActiveAndAClosedAccountCancelsTheMandate() throws Exception {
         String id = raise();
         write(id, "approve", "k1", "C-1001", 30000L).andExpect(status().isOk());
@@ -245,7 +263,7 @@ class GiroMandateTest {
         accountState("a9", "CLOSED", 6L).andExpect(status().isOk()).andExpect(jsonPath("$.affected").value(1));
         read(id, "C-1001").andExpect(jsonPath("$.status").value("CANCELLED")).andExpect(jsonPath("$.endedBy").value("BANK"));
         mvc.perform(post("/hub/v1/mandates:apply-account-state").with(payments(tenant)).header("Idempotency-Key", "x")
-                .contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":\"100-200001-1\",\"accountState\":\"FROZEN\"}"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"accountId\":\"100-200001-1\",\"accountState\":\"FROZEN\",\"stateVersion\":9}"))
                 .andExpect(status().isForbidden());
     }
 

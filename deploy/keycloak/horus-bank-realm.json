@@ -251,6 +251,48 @@
       ]
     },
     {
+      "name": "svc:payments.customer.read",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#400). The customer-facing reads of payments (limits, money locks, proxy lookups and registrations, participants, holder name); held by payments-bff-svc. It does not open orders, controls, bank limits or account facts.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payments.customer.write",
+      "protocol": "openid-connect",
+      "description": "Service token scope (#400). The customer-facing writes of payments (limits, money locks, proxy lookups and registrations); held by payments-bff-svc. It does not open orders, controls, bank limits or call-back holds.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "svc:payments.callback-ops",
       "protocol": "openid-connect",
       "description": "Operator scope (#304, D-101). Lists, reads, releases and cancels call-back holds. Held by the payments-operator client only, never by a BFF or customer client.",
@@ -904,18 +946,18 @@
         "profile",
         "roles",
         "svc:payment.step-up",
-        "svc:payment.duplicate-answer",
         "svc:payment.read",
         "svc:payment.creditor.read",
         "svc:customer.read",
         "svc:customer.write",
-        "svc:payments.read",
-        "svc:payments.write",
+        "svc:payments.customer.read",
+        "svc:payments.customer.write",
         "svc:on-behalf",
         "svc:iam.write"
       ],
       "optionalClientScopes": [
         "svc:payment.start",
+        "svc:payment.duplicate-answer",
         "tenant"
       ],
       "attributes": {
@@ -977,7 +1019,7 @@
     },
     {
       "clientId": "payments-svc",
-      "name": "payments service: calls core-acl and payment-hub-acl (service token)",
+      "name": "payments service: calls core-acl and payment-hub-acl; asks for the iam and customer scopes only on the tokens it sends there (service token)",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -1006,13 +1048,14 @@
         "svc:payment-hub-acl.write",
         "svc:payment-hub-acl.account-state",
         "svc:core-acl.read",
-        "svc:core-acl.write",
+        "svc:core-acl.write"
+      ],
+      "optionalClientScopes": [
         "svc:customer.read",
         "svc:customer.payee.first-payment",
         "svc:iam.step-up.consume",
         "svc:on-behalf"
-      ],
-      "optionalClientScopes": []
+      ]
     },
     {
       "clientId": "customer-svc",

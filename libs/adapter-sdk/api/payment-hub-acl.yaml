@@ -798,6 +798,10 @@ paths:
         emits `payment-hub.mandate.changed.v1` with a higher `version`. An account with no mandate answers `200` with
         `affected: 0`. A replay with the same key and body returns the first answer.
 
+        `accountState` maps the bank's own account states: `FROZEN` and `BLOCKED` are `FROZEN`; `DORMANT` and any partial
+        restriction are `RESTRICTED`; a normal account is `ACTIVE`; a closed one is `CLOSED`. A mandate approved while the
+        account is `FROZEN` or `RESTRICTED` starts suspended, and `ACTIVE` resumes it.
+
         The call needs its own scope, `svc:payment-hub-acl.account-state`, which a channel's write scope does not carry.
         `ACTIVE` resumes only the mandates this call suspended; a mandate stopped by any other means is never resumed.
         `stateVersion` orders the calls of one account: a call below the highest applied, or equal with another state, is
@@ -1819,6 +1823,7 @@ components:
       required:
         - accountId
         - accountState
+        - stateVersion
       properties:
         accountId:
           type: string
@@ -1837,7 +1842,7 @@ components:
           minimum: 0
           description: >-
             The caller's own version of the account's state, rising with every change. A call below the highest applied for
-            the account, or equal with another state, is refused `409 ACCOUNT_STATE_STALE`. Absent: applied in arrival order.
+            the account, or equal with another state, is refused `409 ACCOUNT_STATE_STALE`. Required.
       example:
         accountId: 100-200001-1
         accountState: FROZEN

@@ -22,7 +22,7 @@ class FastParticipantController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     FastParticipantListDto list(@RequestParam(required = false) Boolean active) {
         return new FastParticipantListDto(
             participants.list(active).stream().map(FastParticipantDto::of).toList()
@@ -30,7 +30,7 @@ class FastParticipantController {
     }
 
     @GetMapping("/{bankCode}")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     FastParticipantDto get(@PathVariable String bankCode) {
         return FastParticipantDto.of(participants.get(bankCode));
     }

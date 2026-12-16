@@ -118,6 +118,16 @@ public class ProxyLookupService implements ProxyLookupUseCase {
         if (used > policy.maxLookups()) {
             throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
         }
+        if (budget.recordAttempt(tenantId, ProxyLookupPolicy.TENANT_COUNTER, policy.windowStart(now)) > policy.tenantMaxLookups()) {
+            throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
+        }
+    }
+
+    @Override
+    public boolean spendRecheck(String tenantId, String paymentId) {
+        // One row per order in the budget store, under the reserved prefix; a fixed window start means the count never resets.
+        return budget.recordAttempt(tenantId, ProxyLookupPolicy.RECHECK_PREFIX + paymentId, Instant.EPOCH)
+            <= policy.maxRechecksPerOrder();
     }
 
     @Override

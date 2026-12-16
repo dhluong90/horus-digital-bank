@@ -130,6 +130,11 @@ final class SimulatedMandateBook {
                 return new MandateLimitInvalid();
             }
             Mandate next = m.with(Status.ACTIVE, m.version() + 1, limit, now, null);
+            AccountMark mark = b.accounts.get(m.accountId());
+            if (mark != null && ("FROZEN".equals(mark.state()) || "RESTRICTED".equals(mark.state()))) {
+                // approved on an account the bank has stopped: starts suspended by this mechanism, so ACTIVE resumes it
+                next = next.withSuspension(next.version(), true, "FROZEN".equals(mark.state()) ? "ACCOUNT_FROZEN" : "ACCOUNT_RESTRICTED");
+            }
             b.mandates.put(mandateId, next);
             notices.add(changed(next, "APPROVED", "CUSTOMER", now));
             return new MandateDone(next);
@@ -237,7 +242,7 @@ final class SimulatedMandateBook {
         synchronized (b) {
             List<MandateNotice> notices = new ArrayList<>();
             AccountMark last = b.accounts.get(accountId);
-            if (stateVersion != null && last != null && last.version() != null
+            if (last != null && last.version() != null
                     && (stateVersion < last.version() || stateVersion.equals(last.version()) && !state.equals(last.state()))) {
                 return new Applied<>(new AccountStateStale(), notices);
             }
@@ -271,7 +276,7 @@ final class SimulatedMandateBook {
                 b.mandates.put(id, next);
                 notices.add(changed(next, change, "BANK", now));
             }
-            b.accounts.put(accountId, new AccountMark(stateVersion != null ? stateVersion : last == null ? null : last.version(), state));
+            b.accounts.put(accountId, new AccountMark(stateVersion, state));
             return new Applied<>(new AccountStateApplied(changing), notices);
         }
     }

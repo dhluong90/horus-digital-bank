@@ -13,10 +13,12 @@ import com.horus.bap.iam.adapter.out.verifier.SimulatedProofVerifier;
 import com.horus.bap.iam.application.port.in.DeviceQuery;
 import com.horus.bap.iam.application.port.in.StepUpUseCase;
 import com.horus.bap.iam.application.port.out.DeviceStore;
+import com.horus.bap.iam.application.port.out.StepUpMetrics;
 import com.horus.bap.iam.application.port.out.StepUpProofVerifier;
 import com.horus.bap.iam.application.service.DeviceService;
 import com.horus.bap.iam.application.service.StepUpPolicy;
 import com.horus.bap.iam.application.service.StepUpService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -76,11 +78,15 @@ class IamConfig {
     /** Outside the simulator profile a bank must declare its own StepUpProofVerifier; iam refuses to start without one. */
     @Bean
     StepUpUseCase stepUpUseCase(JdbcClient jdbc, Outbox outbox, ObjectProvider<StepUpProofVerifier> verifiers,
-                                PlatformTransactionManager tm, StepUpProperties p, Clock clock) {
+                                PlatformTransactionManager tm, StepUpProperties p, Clock clock,
+                                ObjectProvider<MeterRegistry> meters) {
         StepUpProofVerifier verifier = verifierOrFail(verifiers);
         StepUpPolicy policy = new StepUpPolicy(p.challengeTtl(), p.tokenTtl(), p.maxAttempts(), p.rateWindow(),
-                p.maxChallengesPerWindow(), p.lockoutWindow(), p.maxLockedChallenges(), p.actions(), p.methods());
+                p.maxChallengesPerWindow(), p.lockoutWindow(), p.maxLockedChallenges(), p.actions(), p.methods(), p.amountBoundActions(), p.currencyFact(), p.amountFact());
+        MeterRegistry registry = meters.getIfAvailable();
+        StepUpMetrics metrics = registry == null ? StepUpMetrics.NONE
+                : () -> registry.counter("iam.step-up.refused-starts.not-audited").increment();
         return new StepUpService(new JdbcStepUpStore(jdbc), new JdbcStepUpJournal(jdbc, outbox), verifier,
-                new HmacStepUpHasher(p.bindingKey()), new JdbcTransactions(new TransactionTemplate(tm)), policy, clock, Ulid::next);
+                new HmacStepUpHasher(p.bindingKey()), new JdbcTransactions(new TransactionTemplate(tm)), policy, metrics, clock, Ulid::next);
     }
 }

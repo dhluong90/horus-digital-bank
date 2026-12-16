@@ -57,4 +57,13 @@ class CallerTest {
         assertEquals(403, denied.status());
         assertEquals("TENANT_FORBIDDEN", denied.code());
     }
+
+    /** #400: only a delegated service token (scope svc:on-behalf) may name a customer; a header sent by the app is never read. */
+    @Test
+    void xCustomerIdIsHonouredOnlyForATokenWithTheOnBehalfScope() {
+        Jwt customerToken = Jwt.withTokenValue("tok").header("alg", "none").subject("kc-satish")
+                .claim(Caller.TENANT_CLAIM, "bank-a").claim(Caller.CUSTOMER_CLAIM, "C-1001").build();
+        assertEquals("C-1001", Caller.from(customerToken, null, "C-9999", false).customerId());
+        assertEquals("C-9999", Caller.from(customerToken, null, "C-9999", true).customerId());
+    }
 }

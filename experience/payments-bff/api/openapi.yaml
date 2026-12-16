@@ -2135,7 +2135,7 @@ components:
       in: header
       required: true
       description: One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed
-        true.
+        true. Letters, digits, dot, colon, underscore and hyphen only, 1 to 64 characters; any other key answers `422 VALIDATION_FAILED`.
       schema:
         type: string
         minLength: 1

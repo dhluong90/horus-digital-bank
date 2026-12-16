@@ -277,8 +277,8 @@ final class HubDtos {
             if (accountState == null || !List.of("FROZEN", "RESTRICTED", "ACTIVE", "CLOSED").contains(accountState)) {
                 v.add(new ProblemBody.Violation("accountState", "INVALID", "must be FROZEN, RESTRICTED, ACTIVE or CLOSED"));
             }
-            if (stateVersion != null && stateVersion < 0) {
-                v.add(new ProblemBody.Violation("stateVersion", "INVALID", "must not be negative"));
+            if (stateVersion == null || stateVersion < 0) {
+                v.add(new ProblemBody.Violation("stateVersion", "INVALID", "is required and must not be negative"));
             }
             if (!v.isEmpty()) {
                 throw badRequest(v);

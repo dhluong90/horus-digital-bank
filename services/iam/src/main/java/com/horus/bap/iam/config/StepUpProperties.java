@@ -25,6 +25,9 @@ import org.springframework.validation.annotation.Validated;
  * @param bindingKey             HMAC key for the binding facts, at least 32 characters; set it from the environment or a vault
  * @param actions                actions a challenge may be bound to
  * @param methods                methods offered; the first is the default
+ * @param amountBoundActions     actions whose shown amount and currency must match the signed facts; iam derives or refuses (422)
+ * @param currencyFact           binding fact that holds the currency for those actions
+ * @param amountFact             binding fact that holds the amount in minor units for those actions
  * @param simulated              the demo verifier, registered only under the {@code simulator} profile
  */
 @Validated
@@ -40,6 +43,9 @@ public record StepUpProperties(
         @NotBlank @Size(min = 32) String bindingKey,
         @DefaultValue({"PAYMENT_ORDER_SIGN", "PAYEE_ADD", "PAYEE_RENAME", "PAYEE_DELETE", "PROXY_REGISTER", "PROXY_REMOVE", "MONEY_LOCK_UNLOCK", "CUSTOMER_LIMIT_RAISE", "MANDATE_APPROVE", "MANDATE_LIMIT_RAISE", "MANDATE_CANCEL"}) @NotEmpty List<String> actions,
         @DefaultValue({"PASSKEY", "SMS_OTP"}) @NotEmpty List<String> methods,
+        @DefaultValue({"PAYMENT_ORDER_SIGN"}) List<String> amountBoundActions,
+        @DefaultValue("currency") @NotBlank String currencyFact,
+        @DefaultValue("amountMinor") @NotBlank String amountFact,
         @DefaultValue @Valid Simulated simulated) {
 
     /** @param code the demo code; allowed only under the simulator profile (SimulatorGuard). Blank refuses every proof. */
