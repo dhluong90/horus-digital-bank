@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     The HORUS contract of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub
     (ADR-0008, D-079). Every backend (`simulated` first, later one per hub family such as `aci`) serves
@@ -44,6 +44,8 @@ tags:
     description: PayNow and cross-border proxy resolution through the hub.
   - name: proxy-registrations
     description: PayNow proxies that customers of this bank link to their own accounts.
+  - name: mandates
+    description: GIRO direct-debit mandates set up through eDDA; the customer decides on a biller's request.
   - name: availability
     description: Whether the hub accepts submissions now, per service level, including stand-in (D-081).
 paths:
@@ -445,6 +447,272 @@ paths:
         - PROXY_NOT_OWNED
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
+  /hub/v1/mandates:
+    get:
+      operationId: listMandates
+      tags:
+        - mandates
+      summary: List a customer's direct-debit mandates at this bank
+      description: |
+        The customer's mandates, newest request first, at most 50, so the list is not paged. `status` narrows it
+        (default: every status, so the customer also sees what was cancelled or lapsed). A mandate request arrives as
+        the event `payment-hub.mandate.requested.v1`; this call is the authoritative read after a lost event or a
+        timeout.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.read
+      parameters:
+        - $ref: '#/components/parameters/CustomerId'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/MandateStatus'
+      responses:
+        '200':
+          description: The customer's mandates; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MandateList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/mandates/{mandateId}:
+    get:
+      operationId: getMandate
+      tags:
+        - mandates
+      summary: Read one mandate
+      description: |
+        The authoritative read after a `504` on approve, reject or cancel. A mandate of another customer or tenant
+        is `404 MANDATE_NOT_FOUND`, so the call does not confirm that an id exists.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.read
+      parameters:
+        - $ref: '#/components/parameters/MandateId'
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        '200':
+          description: The mandate as the hub holds it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - MANDATE_NOT_FOUND
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/mandates/{mandateId}:approve:
+    post:
+      operationId: approveMandate
+      tags:
+        - mandates
+      summary: Approve a biller's direct-debit request with a per-debit limit and an expiry
+      description: |
+        The customer accepts a request that arrived as `payment-hub.mandate.requested.v1`. The approval carries the
+        terms the hub enforces on every debit: `perDebitLimit` (required) and `expiresOn` (optional; absent means until
+        cancelled). The terms may be lower or earlier than the biller proposed, never higher or later
+        (`422 MANDATE_TERMS_EXCEED_REQUEST`), and in the currency of the proposal. After `requestExpiresAt` the request
+        has lapsed (`422 MANDATE_REQUEST_EXPIRED`). `customerId` comes from the authenticated session in `payments`,
+        never from the app; `payments` has already checked step-up. A mandate is `ACTIVE` only after this answers `200`
+        or `getMandate` shows it; after a `504` the caller reads before it retries and treats the mandate as not
+        active until then. A replay with the same key and body returns the first answer. Approving a mandate that is
+        already `ACTIVE` with the same terms is a no-op `200`; with other terms, or in any other state, `409
+        MANDATE_STATE_CONFLICT`.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.write
+      parameters:
+        - $ref: '#/components/parameters/MandateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateApproval'
+      responses:
+        '200':
+          description: The mandate, now ACTIVE.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - MANDATE_NOT_FOUND
+        - MANDATE_NOT_OWNED
+        - MANDATE_STATE_CONFLICT
+        - MANDATE_REQUEST_EXPIRED
+        - MANDATE_TERMS_EXCEED_REQUEST
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/mandates/{mandateId}:reject:
+    post:
+      operationId: rejectMandate
+      tags:
+        - mandates
+      summary: Reject a biller's direct-debit request
+      description: |
+        The customer declines a pending request. The hub tells the biller's bank the request was declined, with no reason
+        from the customer. Rejecting a mandate
+        already `REJECTED` is a no-op `200`; any other state is `409 MANDATE_STATE_CONFLICT`. A request that was never
+        answered lapses by itself to `EXPIRED` at `requestExpiresAt`, which is not a rejection.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.write
+      parameters:
+        - $ref: '#/components/parameters/MandateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateRejection'
+      responses:
+        '200':
+          description: The mandate, now REJECTED.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - MANDATE_NOT_FOUND
+        - MANDATE_NOT_OWNED
+        - MANDATE_STATE_CONFLICT
+        - MANDATE_REQUEST_EXPIRED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
+  /hub/v1/mandates/{mandateId}:cancel:
+    post:
+      operationId: cancelMandate
+      tags:
+        - mandates
+      summary: Cancel an active mandate so no further debit is accepted
+      description: |
+        Ends an `ACTIVE` mandate for the customer. From the answer on, the hub refuses every debit under it
+        (`NO_MANDATE`, ISO `MD01`). Cancelling is the safe direction: cancelling a mandate already `CANCELLED` is a
+        no-op `200`, and after a `504` the caller keeps showing "cancelling" and retries with the same key until a read
+        shows `CANCELLED`; it never shows "active" once the customer asked. A pending, rejected or expired mandate
+        cannot be cancelled (`409 MANDATE_STATE_CONFLICT`). The biller can also cancel; that arrives as
+        `payment-hub.mandate.changed.v1` with `changedBy: BILLER`.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.write
+      parameters:
+        - $ref: '#/components/parameters/MandateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateCancellation'
+      responses:
+        '200':
+          description: The mandate, now CANCELLED.
+          headers:
+            Idempotency-Replayed:
+              $ref: '#/components/headers/IdempotencyReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - IDEMPOTENCY_KEY_REUSE_MISMATCH
+        - IDEMPOTENCY_IN_FLIGHT
+        - MANDATE_NOT_FOUND
+        - MANDATE_NOT_OWNED
+        - MANDATE_STATE_CONFLICT
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
   /hub/v1/availability:
     get:
       operationId: getHubAvailability
@@ -490,8 +758,8 @@ components:
         clientCredentials:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            svc:payment-hub-acl.read: Query status, recalls, proxies and availability
-            svc:payment-hub-acl.write: Submit payment orders and recall requests; register and remove proxies
+            svc:payment-hub-acl.read: Query status, recalls, proxies, mandates and availability
+            svc:payment-hub-acl.write: Submit payment orders and recall requests; register and remove proxies; approve, reject and cancel mandates
   headers:
     IdempotencyReplayed:
       description: true when the answer is the stored answer of an earlier call with the same key.
@@ -512,6 +780,15 @@ components:
       in: query
       required: true
       description: The bank's party id of the customer, from the customer's authenticated session in `payments`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    MandateId:
+      name: mandateId
+      in: path
+      required: true
+      description: The hub's mandate id, from the event `payment-hub.mandate.requested.v1` or listMandates.
       schema:
         type: string
         minLength: 1
@@ -545,13 +822,13 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem404:
-      description: Not found in this tenant (PAYMENT_ORDER_NOT_FOUND, RECALL_NOT_FOUND, PROXY_NOT_FOUND, PROXY_REGISTRATION_NOT_FOUND).
+      description: Not found in this tenant (PAYMENT_ORDER_NOT_FOUND, RECALL_NOT_FOUND, PROXY_NOT_FOUND, PROXY_REGISTRATION_NOT_FOUND, MANDATE_NOT_FOUND).
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem409:
-      description: The first request with this key is still running (IDEMPOTENCY_IN_FLIGHT, with Retry-After), or a recall is already open (RECALL_ALREADY_OPEN).
+      description: The first request with this key is still running (IDEMPOTENCY_IN_FLIGHT, with Retry-After), a recall is already open (RECALL_ALREADY_OPEN), or the mandate is in a state that does not allow the change (MANDATE_STATE_CONFLICT).
       headers:
         Retry-After:
           description: Seconds to wait before retrying with the same key.
@@ -571,6 +848,9 @@ components:
         PROXY_ALREADY_REGISTERED: the proxy is already linked at this bank, to this customer or another.
         PROXY_REGISTERED_AT_OTHER_BANK: the proxy is linked at another participant bank; the customer removes it
         there first (`bankCode` is not disclosed). PROXY_NOT_OWNED: the registration belongs to another customer.
+        MANDATE_NOT_OWNED: the mandate belongs to another customer of this tenant. MANDATE_REQUEST_EXPIRED: the request
+        lapsed at `requestExpiresAt`. MANDATE_TERMS_EXCEED_REQUEST: the approved limit or expiry is above the biller's
+        proposal or in another currency.
       content:
         application/problem+json:
           schema:
@@ -1120,6 +1400,157 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/ProxyRegistration'
+    MandateStatus:
+      type: string
+      description: |
+        PENDING_APPROVAL (request arrived, no decision) to ACTIVE (approved), REJECTED (customer declined), EXPIRED
+        (the request lapsed unanswered, or an approved mandate passed `expiresOn`) and CANCELLED (customer, biller or
+        bank ended it). REJECTED, EXPIRED and CANCELLED are final; a new request is a new mandate.
+      enum:
+        - PENDING_APPROVAL
+        - ACTIVE
+        - REJECTED
+        - EXPIRED
+        - CANCELLED
+    MandateApproval:
+      type: object
+      required:
+        - customerId
+        - perDebitLimit
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The bank's party id of the customer, from the authenticated session in `payments`.
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        expiresOn:
+          type: string
+          format: date
+          description: Last day a debit is accepted, in the hub's business calendar. Absent means until cancelled. Not in the past.
+      example:
+        customerId: C-1001
+        perDebitLimit:
+          currency: SGD
+          amountMinor: 30000
+        expiresOn: '2027-12-31'
+    MandateRejection:
+      type: object
+      required:
+        - customerId
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+      example:
+        customerId: C-1001
+    MandateCancellation:
+      type: object
+      required:
+        - customerId
+      properties:
+        customerId:
+          type: string
+          minLength: 1
+          maxLength: 64
+      example:
+        customerId: C-1001
+    Mandate:
+      type: object
+      required:
+        - mandateId
+        - version
+        - status
+        - customerId
+        - accountId
+        - billerId
+        - billerName
+        - requestedAt
+        - requestExpiresAt
+      properties:
+        mandateId:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Rises by one on every change; a consumer drops an event or answer with a lower version.
+        status:
+          $ref: '#/components/schemas/MandateStatus'
+        customerId:
+          type: string
+        accountId:
+          type: string
+          description: The customer's account that is debited.
+        billerId:
+          type: string
+          description: The biller's id at the scheme.
+        billerName:
+          type: string
+          maxLength: 140
+          description: The organisation's name as the scheme gives it; shown to the customer on the request.
+        billerReference:
+          type: string
+          maxLength: 64
+          description: The customer's reference with the biller, for example a policy number.
+        proposedLimit:
+          $ref: '#/components/schemas/Money'
+        proposedExpiresOn:
+          type: string
+          format: date
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        expiresOn:
+          type: string
+          format: date
+        requestedAt:
+          type: string
+          format: date-time
+        requestExpiresAt:
+          type: string
+          format: date-time
+          description: A request not answered by then becomes EXPIRED.
+        decidedAt:
+          type: string
+          format: date-time
+        endedBy:
+          type: string
+          enum:
+            - CUSTOMER
+            - BILLER
+            - BANK
+            - EXPIRY
+          description: Who made it REJECTED, CANCELLED or EXPIRED; absent while PENDING_APPROVAL or ACTIVE.
+      example:
+        mandateId: MND-000001
+        version: 2
+        status: ACTIVE
+        customerId: C-1001
+        accountId: 100-200001-1
+        billerId: B-INS-0042
+        billerName: Harbour Life Insurance
+        billerReference: POL-8841
+        proposedLimit:
+          currency: SGD
+          amountMinor: 50000
+        perDebitLimit:
+          currency: SGD
+          amountMinor: 30000
+        requestedAt: '2026-12-16T02:00:00Z'
+        requestExpiresAt: '2026-12-23T02:00:00Z'
+        decidedAt: '2026-12-16T02:05:00Z'
+    MandateList:
+      type: object
+      required:
+        - mandates
+      properties:
+        mandates:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Mandate'
     HubAvailability:
       type: object
       required:
