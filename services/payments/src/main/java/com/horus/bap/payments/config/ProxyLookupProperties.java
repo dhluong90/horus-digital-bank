@@ -41,9 +41,11 @@ public record ProxyLookupProperties(@NotNull @DefaultValue("PT15M") Duration val
 
     /**
      * @param maxLookups lookups one party may make in one window, counted per tenant; the next one answers 429
+     * @param tenantMaxLookups lookups all parties of one tenant may make in one window together (#390); the next one answers 429
      * @param window     length of the fixed counting window
      */
-    public record RateLimit(@Min(1) @DefaultValue("10") int maxLookups, @NotNull @DefaultValue("PT1M") Duration window) {
+    public record RateLimit(@Min(1) @DefaultValue("10") int maxLookups,
+                           @Min(1) @DefaultValue("1000") int tenantMaxLookups, @NotNull @DefaultValue("PT1M") Duration window) {
         public RateLimit {
             if (window != null && window.toSeconds() < 1) {
                 throw new IllegalArgumentException("payments.proxy-lookup.rate-limit.window must be at least one second");

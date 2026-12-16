@@ -30,3 +30,7 @@ Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-001
 | Closes with | ADR-0012 built, the negative tests for operator authentication, tenancy, fail-closed and the event deny-list passing, and the residual windows above accepted in writing. R-02 is not closed before those tests pass. |
 | Verification | Named tests in `customer`, `payments` and `tools/smoke.sh` (ADR-0012 decisions 4 to 12), reviewed by An at the M2 exit gate. |
 | Decision | Security review approved (An) and domain answers recorded (Bảo). Product owner to accept ADR-0012, the M2 exit gate on this build, and residual risk (6) in writing for bank profiles; no M2 exit before it is built. |
+
+## Residual risk: read ceilings on account facts and balances (#390)
+
+Proxy and QR lookups, and own-bank name checks, are capped per party and now per tenant together (`PAYMENTS_PROXY_LOOKUP_TENANT_MAX`). The account-facts read and the `balances:query` call have no ceiling and no read audit yet: a stolen BFF or service token can read them at the speed of the network, but only for customers of its own tenant (the tenant comes from the token). Accepted until the M2 gate; the follow-up is a per-client ceiling keyed on client and tenant, and a read audit row that holds no account id and no balance.

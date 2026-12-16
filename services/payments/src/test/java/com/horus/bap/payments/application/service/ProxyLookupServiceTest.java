@@ -153,6 +153,26 @@ class ProxyLookupServiceTest {
     }
 
     @Test
+    void aClientRotatingPartyIdsStillMeetsTheTenantWideCeiling() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:20Z"));
+        ProxyLookupPolicy tenantCapped = new ProxyLookupPolicy(Duration.ofMinutes(15), 10, Duration.ofMinutes(1),
+            Map.of(), java.util.Set.of(), Map.of(), 25);
+        ProxyLookupService service = new ProxyLookupService(new InMemoryProxyLookupStore(), new InMemoryBudget(), tenantCapped,
+            new StubHub(), clock, () -> "X");
+
+        // 25 lookups from 25 different parties of bank-a: each is far under its own limit of 10
+        for (int i = 0; i < 25; i++) {
+            service.spendLookupBudget("bank-a", "C-" + i);
+        }
+        assertThatThrownBy(() -> service.spendLookupBudget("bank-a", "C-new"))
+            .isInstanceOfSatisfying(ProxyLookupRateLimited.class, e -> assertThat(e.retryAfterSeconds()).isEqualTo(40));
+        // Another tenant has its own ceiling; the next window starts afresh
+        service.spendLookupBudget("bank-b", "C-0");
+        clock.advanceSeconds(40);
+        service.spendLookupBudget("bank-a", "C-new");
+    }
+
+    @Test
     void aLookupMadeNowIsValidForTheConfiguredFifteenMinutes() {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-09T09:00:00Z"));
         assertThat(service(clock, new InMemoryProxyLookupStore()).defaultExpiry()).isEqualTo(Instant.parse("2026-12-09T09:15:00Z"));

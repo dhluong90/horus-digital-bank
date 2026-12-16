@@ -118,6 +118,9 @@ public class ProxyLookupService implements ProxyLookupUseCase {
         if (used > policy.maxLookups()) {
             throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
         }
+        if (budget.recordAttempt(tenantId, ProxyLookupPolicy.TENANT_COUNTER, policy.windowStart(now)) > policy.tenantMaxLookups()) {
+            throw new ProxyLookupRateLimited(policy.secondsToWindowEnd(now));
+        }
     }
 
     @Override

@@ -90,6 +90,8 @@ payments:
     # Lookup budget of one party per tenant, against enumeration of registered proxies (429 PROXY_LOOKUP_RATE_LIMITED).
     rate-limit:
       max-lookups: ${PAYMENTS_PROXY_LOOKUP_MAX:10}
+      # Ceiling for all parties of a tenant together, so a client that rotates party ids is still stopped (#390).
+      tenant-max-lookups: ${PAYMENTS_PROXY_LOOKUP_TENANT_MAX:1000}
       window: ${PAYMENTS_PROXY_LOOKUP_WINDOW:PT1M}
     # PROXY_DIRECTORY methods of the bank profile (profiles/bank-a/profile.yaml methods.*.proxyType), resolved through the hub.
     methods:
