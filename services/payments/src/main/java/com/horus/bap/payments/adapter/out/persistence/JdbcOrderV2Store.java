@@ -37,7 +37,8 @@ public class JdbcOrderV2Store implements OrderV2Store {
 
     @Override
     public void insert(PaymentOrderV2 o, String debtorName) {
-        jdbc.sql("INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, "
+        try {
+            jdbc.sql("INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, "
                         + "amount_minor, currency, remittance_info, end_to_end_id, uetr, status, business_date, created_at, updated_at, "
                         + "api_version, payee_id, debtor_name, creditor, creditor_reference, requested_execution_date) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?::jsonb, ?, ?)")
@@ -47,6 +48,13 @@ public class JdbcOrderV2Store implements OrderV2Store {
                         o.payeeId(), debtorName, json.writeValueAsString(o.creditor()), o.creditorReference(),
                         o.requestedExecutionDate() == null ? null : Date.valueOf(o.requestedExecutionDate()))
                 .update();
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            if (e.getMessage() != null && e.getMessage().contains("pay_order_proxy_lookup_once")) {
+                // two orders raced for one proxy lookup; the unique index let one through (#388): 422, not 500
+                throw new com.horus.bap.payments.application.service.ProxyLookupMismatch();
+            }
+            throw e;
+        }
     }
 
     @Override
