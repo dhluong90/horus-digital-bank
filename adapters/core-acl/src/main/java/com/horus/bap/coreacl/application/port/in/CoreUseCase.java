@@ -1,6 +1,8 @@
 package com.horus.bap.coreacl.application.port.in;
 
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreBiller;
+import com.horus.bap.coreacl.domain.model.CoreBillerFigures;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
@@ -12,6 +14,11 @@ import java.util.List;
 public interface CoreUseCase {
 
     CoreAccount account(String tenantId, String accountId);
+
+    List<CoreBiller> billers(String tenantId);
+
+    /** 404 CORE_BILLER_REFERENCE_NOT_FOUND for an unknown biller and an unknown reference alike. */
+    CoreBillerFigures billerFigures(String tenantId, String billerCode, String reference);
 
     /** 201 with the new hold, or 200 with {@code replayed} for the stored hold of an earlier call with the same key. */
     HoldAnswer place(String tenantId, String key, PlaceHold request);

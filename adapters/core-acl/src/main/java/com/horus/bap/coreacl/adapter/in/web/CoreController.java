@@ -7,6 +7,8 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase.HoldAnswer;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreBiller;
+import com.horus.bap.coreacl.domain.model.CoreBillerFigures;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase.LienAnswer;
 import com.horus.bap.coreacl.domain.model.Lien;
@@ -90,6 +92,33 @@ class CoreController {
     record CoreLienListDto(List<CoreLienDto> data) {
     }
 
+    record CoreBillerDto(String billerCode, String billerName, String kind, String settlementAccountId, String settlementBankCode,
+                         String referenceRegex, String referenceCheck) {
+        static CoreBillerDto of(CoreBiller b) {
+            return new CoreBillerDto(b.billerCode(), b.billerName(), b.kind(), b.settlementAccountId(), b.settlementBankCode(),
+                    b.referenceRegex(), b.referenceCheck());
+        }
+    }
+
+    record CoreBillerListDto(List<CoreBillerDto> data) {
+    }
+
+    record CoreBillerFiguresRequestDto(String reference) {
+        /** The reference is a card number or a loan reference: never printed. */
+        @Override
+        public String toString() {
+            return "CoreBillerFiguresRequestDto[reference=****]";
+        }
+    }
+
+    record CoreBillerFiguresDto(String billerCode, String kind, String customerId, MoneyDto statementBalance, MoneyDto minimumDue,
+                                MoneyDto instalment, LocalDate dueDate) {
+        static CoreBillerFiguresDto of(CoreBillerFigures f) {
+            return new CoreBillerFiguresDto(f.billerCode(), f.kind(), f.customerId(), MoneyDto.of(f.statementBalance()),
+                    MoneyDto.of(f.minimumDue()), MoneyDto.of(f.instalment()), f.dueDate());
+        }
+    }
+
     record CoreHoldListDto(List<CoreHoldDto> data) {
     }
 
@@ -97,6 +126,23 @@ class CoreController {
     @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
     CoreAccountDto account(@PathVariable String accountId) {
         return CoreAccountDto.of(core.account(Caller.current().tenantId(), accountId));
+    }
+
+    @GetMapping("/core/v1/billers")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
+    CoreBillerListDto billers() {
+        return new CoreBillerListDto(core.billers(Caller.current().tenantId()).stream().map(CoreBillerDto::of).toList());
+    }
+
+    @PostMapping("/core/v1/billers/{billerCode}:read-figures")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
+    CoreBillerFiguresDto billerFigures(@PathVariable String billerCode, @RequestBody CoreBillerFiguresRequestDto body) {
+        if (body == null || body.reference() == null || body.reference().isBlank() || body.reference().length() > 35
+                || billerCode.isBlank() || billerCode.length() > 35) {
+            throw new ProblemException(422, "VALIDATION_FAILED", "Validation failed",
+                    "reference is 1 to 35 characters and billerCode is 1 to 35 characters.");
+        }
+        return CoreBillerFiguresDto.of(core.billerFigures(Caller.current().tenantId(), billerCode, body.reference()));
     }
 
     @PostMapping("/core/v1/holds")

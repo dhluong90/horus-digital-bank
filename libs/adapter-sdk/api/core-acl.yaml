@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: core-acl API
-  version: 1.2.0
+  version: 1.5.0
   description: |
     The HORUS contract of `core-acl`, the anti-corruption layer to the bank's core (D-079, ADR-0008).
     Every backend of `core-acl` (`simulated` first, later one per core family such as `t24` or `finacle`)
@@ -26,6 +26,8 @@ tags:
     description: Core accounts as the digital bank needs to read them.
   - name: holds
     description: Earmarks on available balance placed by the channel (pattern B).
+  - name: billers
+    description: Billers the card and loan processor serves (the bank's own card and loan) and the figures it returns for a reference. Read only (D-114).
   - name: liens
     description: Money Lock liens. A lien locks funds until it is released under the restriction it carries; the core refuses a debit from locked funds.
 paths:
@@ -399,6 +401,93 @@ paths:
         - VALIDATION_FAILED
         - CORE_UNAVAILABLE
         - CORE_TIMEOUT
+  /core/v1/billers:
+    get:
+      operationId: listCoreBillers
+      tags:
+        - billers
+      summary: List the billers the processor serves
+      description: |
+        The billers whose settlement the card or loan processor owns: the bank's own credit card and own loan (D-087, DB-Q-02).
+        They join the biller list `payments` shows beside its own utility billers. A biller carries the rule that checks a
+        reference before an order is made: `referenceRegex` and an optional check digit rule. The processor, not a branch of
+        code in `payments`, receives the settlement. A backend that serves no such biller answers an empty list.
+      security:
+        - oidc:
+            - svc:core-acl.read
+      responses:
+        '200':
+          description: The billers; empty when the processor serves none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreBillerList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - CORE_UNAVAILABLE
+        - CORE_TIMEOUT
+  /core/v1/billers/{billerCode}:read-figures:
+    post:
+      operationId: readCoreBillerFigures
+      tags:
+        - billers
+      summary: Read card or loan figures for a reference
+      description: |
+        Returns what the processor says about one card or loan reference of the biller: the owner (`customerId`) and the
+        figures it holds. A figure the processor does not return is absent and the caller shows no row for it (D-114):
+        a card has `statementBalance`, `minimumDue` and `dueDate`; a loan has `instalment` and `dueDate` and no statement balance
+        or minimum due. Arrears are not requested. The reference is in the body, not the path, because a card number must not
+        reach a log or a URL. An unknown biller and an unknown reference give the same `404 CORE_BILLER_REFERENCE_NOT_FOUND`,
+        so the call cannot be used to find which references exist. It changes nothing, so it takes no idempotency key.
+      security:
+        - oidc:
+            - svc:core-acl.read
+      parameters:
+        - name: billerCode
+          in: path
+          required: true
+          description: Biller code from listCoreBillers.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 35
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoreBillerFiguresRequest'
+      responses:
+        '200':
+          description: The figures the processor returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreBillerFigures'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - CORE_BILLER_REFERENCE_NOT_FOUND
+        - VALIDATION_FAILED
+        - CORE_UNAVAILABLE
+        - CORE_TIMEOUT
 components:
   securitySchemes:
     oidc:
@@ -408,7 +497,7 @@ components:
         clientCredentials:
           tokenUrl: http://localhost:8180/realms/horus-bank/protocol/openid-connect/token
           scopes:
-            svc:core-acl.read: Read accounts, holds and liens
+            svc:core-acl.read: Read accounts, holds, liens and billers
             svc:core-acl.write: Place and release holds and liens
   headers:
     IdempotencyReplayed:
@@ -744,6 +833,106 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CoreHold'
+    CoreBiller:
+      type: object
+      required:
+        - billerCode
+        - billerName
+        - kind
+        - settlementAccountId
+        - settlementBankCode
+        - referenceRegex
+      properties:
+        billerCode:
+          type: string
+          minLength: 1
+          maxLength: 35
+          example: OWN-CARD
+        billerName:
+          type: string
+          maxLength: 140
+          example: HORUS Credit Card
+        kind:
+          type: string
+          x-extensible-enum:
+            - OWN_CARD
+            - OWN_LOAN
+          description: What the biller is. Clients must tolerate a value they do not know and treat it as a plain biller.
+          example: OWN_CARD
+        settlementAccountId:
+          type: string
+          maxLength: 34
+          description: The processor's collection account, the destination of the payment. It never comes from the customer.
+          example: 100-900001-0
+        settlementBankCode:
+          type: string
+          maxLength: 11
+          description: The bank that holds the settlement account; the bank's own code for the own card and loan.
+          example: HORUSSGSG
+        referenceRegex:
+          type: string
+          maxLength: 200
+          description: The format a card number or loan reference must match.
+          example: ^[0-9]{16}$
+        referenceCheck:
+          type: string
+          x-extensible-enum:
+            - LUHN
+          description: An extra check digit rule on the reference; absent when there is none. A caller that does not know the rule skips it and the processor decides.
+          example: LUHN
+    CoreBillerList:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoreBiller'
+    CoreBillerFiguresRequest:
+      type: object
+      required:
+        - reference
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The card number or loan reference. It is personal data and is never logged.
+          example: '5555555555554444'
+    CoreBillerFigures:
+      type: object
+      description: What the processor returned for one reference. Every figure is optional; the caller shows a row only for a figure that is present.
+      required:
+        - billerCode
+        - kind
+        - customerId
+      properties:
+        billerCode:
+          type: string
+          example: OWN-CARD
+        kind:
+          type: string
+          x-extensible-enum:
+            - OWN_CARD
+            - OWN_LOAN
+          example: OWN_CARD
+        customerId:
+          type: string
+          maxLength: 64
+          description: The owner as the core knows it (CIF). `payments` shows the figures only to this customer.
+          example: C-1001
+        statementBalance:
+          $ref: '#/components/schemas/Money'
+        minimumDue:
+          $ref: '#/components/schemas/Money'
+        instalment:
+          $ref: '#/components/schemas/Money'
+        dueDate:
+          type: string
+          format: date
+          description: The date the minimum due or the instalment is due, in the bank's time zone.
+          example: '2026-12-28'
     Money:
       type: object
       required:

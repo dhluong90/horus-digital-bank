@@ -17,7 +17,7 @@ class SimulatorDefaultsTest {
 
     @Test
     void theControlApiIsOffWhenNothingIsSet() {
-        assertThat(new SimulatedCoreProperties(false, null, null, null, null).controlEnabled()).isFalse();
+        assertThat(new SimulatedCoreProperties(false, null, null, null, null, null).controlEnabled()).isFalse();
     }
 
     @Test
