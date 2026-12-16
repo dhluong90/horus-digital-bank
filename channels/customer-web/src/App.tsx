@@ -5,6 +5,7 @@ import { keys, useHome, useSignOut } from './api/queries';
 import { AppBar, TabBar, type Tab } from './components/Chrome';
 import { SignIn } from './features/auth/SignIn';
 import { HomeScreen, type QuickAction } from './features/home/Home';
+import { usePayMethods } from './api/methodsApi';
 import { PayHub, type HubAction } from './features/pay/PayHub';
 import { PayAccount } from './features/payacct/PayAccount';
 import { Payees } from './features/payees/Payees';
@@ -54,6 +55,7 @@ function Signed() {
   const [subview, setSubview] = useState(false);
   const signOut = useSignOut();
   const held = useHeldPayments();
+  const methods = usePayMethods();
 
   const accounts = home.data?.accounts ?? [];
   const qc = useQueryClient();
@@ -101,7 +103,7 @@ function Signed() {
       {tab === 'pay' ? (
         <>
           <AppBar root title={t('pay.title')} />
-          <PayHub onAction={onHub} />
+          <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} />
         </>
       ) : null}
       {tab === 'activity' ? (
