@@ -71,6 +71,11 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             if (o.qrPayload() != null) {
                 creditor.put("qrPayload", o.qrPayload());
             }
+        } else if (o.billerCode() != null) {
+            // A biller, including the bank's own card or loan (#310): payments looks up where the money goes; no account is sent.
+            creditor.put("kind", "BILLER");
+            creditor.put("billerCode", o.billerCode());
+            creditor.put("billReference", o.billReference());
         } else {
             creditor.put("kind", "ACCOUNT");
             creditor.put("accountNumber", o.creditorAccountNumber());

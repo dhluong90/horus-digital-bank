@@ -29,6 +29,7 @@ import com.horus.bap.paymentprocess.application.port.in.RepairStubSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountDirectory;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CaseStore;
+import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
@@ -98,6 +99,11 @@ class PaymentProcessConfig {
     /** A clock reading {@code source} truncated to whole microseconds, so every instant is stored exactly as read. */
     static Clock storablePrecision(Clock source) {
         return Clock.tick(source, Duration.ofNanos(1_000));
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences(CaseStore cases) {
+        return (tenantId, paymentId) -> cases.find(tenantId, paymentId).map(PaymentCase::billReference);
     }
 
     @Bean
@@ -304,8 +310,9 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault) {
-        return OrderV2ProcessSteps.create(steps, qrVault);
+    ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
+                                     com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences) {
+        return OrderV2ProcessSteps.create(steps, qrVault, billReferences);
     }
 
     @Bean
@@ -462,8 +469,8 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    ServiceAdapter billerStep(AccountValidationSteps steps) {
-        return SubprocessProcessSteps.biller(steps);
+    ServiceAdapter billerStep(AccountValidationSteps steps, com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences) {
+        return SubprocessProcessSteps.biller(steps, billReferences);
     }
 
     @Bean

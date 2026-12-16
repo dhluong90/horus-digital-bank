@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.10.0
+  version: 0.11.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -19,6 +19,8 @@ info:
 tags:
 - name: payments
   description: Send a payment and follow its status.
+- name: billers
+  description: Pay a biller, including the bank's own card or loan.
 - name: lookups
   description: Check who a proxy or QR belongs to, and list the banks.
 - name: proxy-registrations
@@ -224,6 +226,132 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+  /v1/payments/billers:
+    get:
+      operationId: listBillers
+      tags:
+      - billers
+      summary: List the billers the customer can pay
+      description: The registered billers and, as billers too, the bank's own card and loan. `kind` is an open list; a client treats an unknown value as a plain biller. The biller's settlement account is never shown.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The billers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_DIRECTORY_UNAVAILABLE
+      - SERVICE_UNAVAILABLE
+  /v1/payments/billers/{billerCode}:check-reference:
+    post:
+      operationId: checkBillReference
+      tags:
+      - billers
+      summary: Check a bill reference
+      description: Checks the format and, for a card, the check digit. It never says whether the account exists; a wrong format and a wrong check digit answer the same `422 BILLER_REFERENCE_INVALID`. The reference travels in the body, never in the URL.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: billerCode
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 35
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '204':
+          description: The reference fits the biller.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - VALIDATION_FAILED
+      - RATE_LIMITED
+      - BILLER_DIRECTORY_UNAVAILABLE
+      - SERVICE_UNAVAILABLE
+  /v1/payments/billers/{billerCode}:read-figures:
+    post:
+      operationId: readBillerFigures
+      tags:
+      - billers
+      summary: Show what is due on the bank's own card or loan
+      description: Returns only the figures the processor returned for the signed-in customer's own card or loan (D-114). A figure the processor did not return is absent, and the app shows no row for it. `204` when it returned nothing, for another customer's reference too; the payment is still allowed. Arrears are not requested. The number of reads per customer is limited.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: billerCode
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 35
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '200':
+          description: The figures the processor returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerFigures'
+        '204':
+          description: Nothing to show.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - VALIDATION_FAILED
+      - RATE_LIMITED
+      - BILLER_DIRECTORY_UNAVAILABLE
       - SERVICE_UNAVAILABLE
   /v1/payments/proxy-lookups:
     post:
@@ -1927,9 +2055,10 @@ components:
       - SG_FAST_ACCOUNT
       - PAYNOW_PROXY
       - SGQR
+      - BILL
       description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
         `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR
-        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.'
+        (`lookupId` and `qrPayload`). `BILL` pays a biller, including the bank''s own card or loan (`billerCode` and `billReference`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.'
     PaymentState:
       type: string
       enum:
@@ -1976,6 +2105,16 @@ components:
           description: >-
             The `lookupId` of the name check the customer confirmed (`POST /v1/payments/proxy-lookups`). Required for `PAYNOW_PROXY` and `SGQR`.
             No account number or bank code is sent. A used or expired name check is refused.
+        billerCode:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The biller to pay (`GET /v1/payments/billers`). Required for `BILL`, refused for any other type. No account is sent.
+        billReference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, or the card number or loan reference. Required for `BILL`. Personal data, forwarded and never logged or echoed.
         qrPayload:
           type: string
           minLength: 1
@@ -2362,6 +2501,69 @@ components:
         available:
           type: boolean
           description: False when the bank's profile or an operator has the type off. The app hides the method or shows it as not available.
+    Biller:
+      type: object
+      required:
+      - billerCode
+      - billerName
+      - kind
+      - referenceRegex
+      properties:
+        billerCode:
+          type: string
+          example: OWN-CARD
+        billerName:
+          type: string
+          example: HORUS Card
+        kind:
+          type: string
+          x-extensible-enum:
+          - UTILITY
+          - OWN_CARD
+          - OWN_LOAN
+          description: What the biller is. An open list; an unknown value is a plain biller.
+        referenceRegex:
+          type: string
+          description: The format a reference must have, for a hint while the customer types.
+          example: ^[0-9]{16}$
+        referenceCheck:
+          type: string
+          x-extensible-enum:
+          - LUHN
+          description: An extra check-digit rule, when the biller has one.
+    BillerList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Biller'
+    BillerReference:
+      type: object
+      required:
+      - reference
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          writeOnly: true
+          description: The customer's reference with the biller, or the card number or loan reference. Personal data; never logged.
+    BillerFigures:
+      type: object
+      description: Only the figures the processor returned. A card has a statement balance, a minimum due and a due date; a loan has an instalment and a due date.
+      properties:
+        statementBalance:
+          $ref: '#/components/schemas/Money'
+        minimumDue:
+          $ref: '#/components/schemas/Money'
+        instalment:
+          $ref: '#/components/schemas/Money'
+        dueDate:
+          type: string
+          format: date
     ParticipantList:
       type: object
       required:

@@ -58,6 +58,10 @@ public final class UpstreamErrors {
             Map.entry("LIMIT_TYPE_UNKNOWN", new Known(404, "LIMIT_TYPE_UNKNOWN", RefusalWording.contractWording("LIMIT_TYPE_UNKNOWN").orElseThrow())),
             Map.entry("LIMIT_CHANGED", new Known(409, "LIMIT_CHANGED", RefusalWording.contractWording("LIMIT_CHANGED").orElseThrow())),
             Map.entry("LIMIT_NO_RAISE_WAITING", new Known(409, "LIMIT_NO_RAISE_WAITING", RefusalWording.contractWording("LIMIT_NO_RAISE_WAITING").orElseThrow())),
+            Map.entry("BILLER_NOT_FOUND", new Known(404, "BILLER_NOT_FOUND", "This biller is not available. Choose another.")),
+            Map.entry("BILLER_REFERENCE_INVALID", new Known(422, "BILLER_REFERENCE_INVALID", "Check the reference and try again.")),
+            Map.entry("BILLER_LOOKUPS_LIMITED", new Known(429, "RATE_LIMITED", "Too many checks in a short time. Wait a minute, then try again.")),
+            Map.entry("BILLER_DIRECTORY_UNAVAILABLE", new Known(503, "BILLER_DIRECTORY_UNAVAILABLE", "We could not load the billers right now. Try again in a moment.")),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", new Known(422, "IDEMPOTENCY_KEY_REUSE_MISMATCH", "This key was already used for a different request.")),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", new Known(409, "IDEMPOTENCY_IN_FLIGHT", "The first request with this key is still running. Try again in a second.")));
 

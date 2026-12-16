@@ -49,6 +49,7 @@
         <horus:input name="payeeId" value="${instance.payeeId}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
         <horus:input name="qrRef" value="${instance.qrRef}"/>
+        <horus:input name="billerCode" value="${instance.billerCode}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="remittance" value="${instance.remittance}"/>
@@ -95,6 +96,8 @@
         <horus:input name="bankCode" value="${instance.bankCode}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
         <horus:input name="lookupId" value="${instance.lookupId}"/>
+        <horus:input name="billerCode" value="${instance.billerCode}"/>
+        <horus:input name="billRef" value="${instance.billRef}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="methodKind" value="${instance.methodKind}"/>
         <horus:input name="nameConfirmed" value="${instance.nameConfirmed}"/>

@@ -108,6 +108,9 @@ class CoreAclBillerTest {
 
     @Test
     void aBlankReferenceIsRefused() throws Exception {
-        figures("OWN-CARD", "").andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        // Not checked against the contract: the contract itself forbids a blank reference.
+        mvc.perform(post("/core/v1/billers/OWN-CARD:read-figures").with(CoreAclTest.payments(tenant))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reference\":\" \"}"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 }

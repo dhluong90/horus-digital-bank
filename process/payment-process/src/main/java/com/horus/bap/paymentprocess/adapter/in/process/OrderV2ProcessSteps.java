@@ -62,6 +62,11 @@ public final class OrderV2ProcessSteps {
     }
 
     /** The step for orders that carry no scanned QR (it refuses a case whose reference it cannot resolve). */
+    private static String billReference(com.horus.bap.paymentprocess.application.port.out.BillReferences references, String tenant,
+                                        String paymentId, String billerCode) {
+        return billerCode == null || billerCode.isBlank() ? null : references.find(tenant, paymentId).orElse(null);
+    }
+
     public static ServiceAdapter create(OrderV2Steps steps) {
         return create(steps, new QrPayloadVault() {
             @Override
@@ -78,10 +83,11 @@ public final class OrderV2ProcessSteps {
             public void discard(String tenantId, String qrRef) {
                 // nothing is held
             }
-        });
+        }, (tenantId, paymentId) -> java.util.Optional.empty());
     }
 
-    public static ServiceAdapter create(OrderV2Steps steps, QrPayloadVault qrVault) {
+    public static ServiceAdapter create(OrderV2Steps steps, QrPayloadVault qrVault,
+                                        com.horus.bap.paymentprocess.application.port.out.BillReferences references) {
         return new Remote("payments.createOrderV2", call -> {
             Map<String, Object> in = call.inputs();
             String paymentId = text(in, "paymentId");
@@ -101,7 +107,8 @@ public final class OrderV2ProcessSteps {
                 o = steps.create(tenant, key(call, "create", paymentId), new NewOrder(paymentId, text(in, "paymentType"),
                         text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
                         text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
-                        text(in, "uetr"), text(in, "payeeId"), text(in, "proxyLookupId"), qrPayload));
+                        text(in, "uetr"), text(in, "payeeId"), text(in, "proxyLookupId"), qrPayload,
+                        text(in, "billerCode"), billReference(references, tenant, paymentId, text(in, "billerCode"))));
             } catch (DownstreamUnavailableException e) {
                 throw e;
             } catch (RuntimeException e) {

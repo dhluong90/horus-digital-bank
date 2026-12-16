@@ -101,6 +101,8 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("lookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
         vars.put("proxyLookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
         vars.put("qrRef", c.qrRef() == null ? "" : c.qrRef());
+        vars.put("billerCode", c.billerCode() == null ? "" : c.billerCode());
+        vars.put("billRef", ""); // always empty: the reference stays in the case and is read where it is sent, never held in a variable
         vars.put("currency", c.amount().currency().getCurrencyCode());
         vars.put("amountMinor", c.amount().minorUnits());
         vars.put("remittance", c.remittanceInformation() == null ? "" : c.remittanceInformation());

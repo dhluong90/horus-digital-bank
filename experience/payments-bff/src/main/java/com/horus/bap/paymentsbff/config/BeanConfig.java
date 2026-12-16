@@ -88,6 +88,11 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.in.BillersUseCase billersUseCase(PaymentsGateway payments) {
+        return new com.horus.bap.paymentsbff.application.service.BillersService(payments);
+    }
+
+    @Bean
     LookupsUseCase lookupsUseCase(PaymentsGateway payments) {
         return new LookupsService(payments);
     }

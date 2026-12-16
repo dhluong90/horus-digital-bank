@@ -91,6 +91,8 @@ payment-process:
     SG_FAST_ACCOUNT: { method-kind: FAST_ACCOUNT, creditor: OTHER_BANK_ACCOUNT }
     # PayNow proxy and SGQR (#437): paid by a confirmed name check; the method kind only routes the validation to the proxy check.
     SG_P2P: { method-kind: PAYNOW_MOBILE, creditor: PROXY }
+    # Bills (#310), including the bank's own card and loan: the biller and the customer's reference, no account.
+    SG_BILL: { method-kind: BILLER, creditor: BILLER }
   start-token:
     # POST /process/v1/payments takes only a token the BFF exchanged for the customer's (ADR-0011): customer and tenant from its
     # claims, a jti used once, a lifetime no longer than max-lifetime. A header naming another customer or tenant is refused.

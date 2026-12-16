@@ -213,9 +213,10 @@ class PaymentsV2Config {
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
                                   PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees,
-                                  com.horus.bap.payments.application.port.in.ControlGate gate) {
+                                  com.horus.bap.payments.application.port.in.ControlGate gate,
+                                  com.horus.bap.payments.application.port.out.BillerDirectory billers) {
         return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction(), lookups, payees, gate);
+                v2.stepUp().orderSignAction(), lookups, payees, gate, billers);
     }
 
     @Bean

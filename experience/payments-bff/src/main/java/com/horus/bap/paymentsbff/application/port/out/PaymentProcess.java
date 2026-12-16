@@ -52,16 +52,22 @@ public interface PaymentProcess {
     }
 
     record Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId,
-                 String proxyLookupId, String qrPayload) {
+                 String proxyLookupId, String qrPayload, String billerCode, String billReference) {
         public Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId) {
-            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, null, null);
+            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, null, null, null, null);
+        }
+
+        public Start(String type, String fromAccountId, String toAccountId, Creditor creditor, Money amount, String reference, String payeeId,
+                     String proxyLookupId, String qrPayload) {
+            this(type, fromAccountId, toAccountId, creditor, amount, reference, payeeId, proxyLookupId, qrPayload, null, null);
         }
 
         /** The scanned QR payload is personal data; it is never printed. */
         @Override
         public String toString() {
             return "Start[type=" + type + ", fromAccountId=" + fromAccountId + ", amount=" + amount + ", proxyLookupId=" + proxyLookupId
-                    + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+                    + ", qrPayload=" + (qrPayload == null ? null : "****") + ", billerCode=" + billerCode
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
         }
     }
 

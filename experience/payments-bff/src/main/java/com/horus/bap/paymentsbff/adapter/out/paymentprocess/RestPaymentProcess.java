@@ -24,6 +24,9 @@ public class RestPaymentProcess implements PaymentProcess {
     private static final String OWN = "OWN_TRANSFER";
     static final String PAYNOW_PROXY = "PAYNOW_PROXY";
     static final String SGQR = "SGQR";
+    /** A bill, including the bank's own card or loan (#310): the channel type and the payments type of the bank profile. */
+    static final String BILL = "BILL";
+    private static final String BILL_TYPE = "SG_BILL";
     private static final String OTHER_BANK = "SG_FAST_ACCOUNT";
     /** The payments type of a PayNow proxy or SGQR payment; the channel types PAYNOW_PROXY and SGQR both map to it. */
     private static final String PROXY = "SG_P2P";
@@ -66,11 +69,12 @@ public class RestPaymentProcess implements PaymentProcess {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                    MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
-                   String proxyLookupId, String qrPayload, String channel) {
-        /** The scanned QR payload is personal data; it is never printed. */
+                   String proxyLookupId, String qrPayload, String channel, String billerCode, String billReference) {
+        /** The scanned QR payload and the bill reference are personal data; they are never printed. */
         @Override
         public String toString() {
-            return "Command[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+            return "Command[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
         }
     }
 
@@ -118,14 +122,16 @@ public class RestPaymentProcess implements PaymentProcess {
     public Started start(String tenantId, String customerId, String idempotencyKey, Start c) {
         boolean own = OWN.equals(c.type());
         boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type());
-        if (!own && !proxy && !OTHER_BANK.equals(c.type())) {
+        boolean bill = BILL.equals(c.type());
+        if (!own && !proxy && !bill && !OTHER_BANK.equals(c.type())) {
             throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported.");
         }
-        CreditorDto other = own || proxy ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
-        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
+        CreditorDto other = own || proxy || bill ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
+        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : bill ? BILL_TYPE : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
-                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient());
+                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient(),
+                bill ? c.billerCode() : null, bill ? c.billReference() : null);
         String exchanged = exchangedToken();
         try {
             // The start call carries the exchanged token only: no service token and no on-behalf headers (ADR-0011).
@@ -225,6 +231,9 @@ public class RestPaymentProcess implements PaymentProcess {
     private static String typeOf(Case c) {
         if (PROXY.equals(c.paymentType())) {
             return Boolean.TRUE.equals(c.scannedQr()) ? SGQR : PAYNOW_PROXY;
+        }
+        if (BILL_TYPE.equals(c.paymentType())) {
+            return BILL;
         }
         return c.creditorAccount() == null ? OWN : OTHER_BANK;
     }

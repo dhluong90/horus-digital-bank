@@ -55,6 +55,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        orders.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
         exemptionAuditDown = false;
@@ -181,12 +182,15 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return o;
     }
 
+    public final Map<String, OrdersV2Gateway.NewOrder> orders = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
         if (v2.containsKey(o.paymentId())) {
             return view(o.paymentId(), v2.get(o.paymentId()));
         }
         calls.add("createOrder");
+        orders.put(o.paymentId(), o);
         Money total = o.amount();
         for (Money earlier : orderAmount.values()) {
             total = total.plus(earlier);

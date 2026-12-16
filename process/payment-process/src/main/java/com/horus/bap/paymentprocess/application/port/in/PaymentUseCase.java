@@ -12,7 +12,16 @@ public interface PaymentUseCase {
      */
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
-                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId) {
+                        String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId,
+                        String billerCode, String billReference) {
+
+        /** A request with no biller named. */
+        public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
+                            String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
+                            String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId) {
+            this(tenantId, customerId, paymentType, debtorAccountId, creditorAccountId, creditorAccount, amount, remittanceInformation,
+                    endToEndId, payeeId, proxyLookupId, qrPayload, channel, deviceId, null, null);
+        }
 
         /** A request with no device named; the new-device cooling-off then treats the device as new. */
         public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
@@ -26,7 +35,8 @@ public interface PaymentUseCase {
         @Override
         public String toString() {
             return "StartPayment[paymentType=" + paymentType + ", debtorAccountId=" + debtorAccountId + ", amount=" + amount
-                    + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+                    + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
         }
     }
 

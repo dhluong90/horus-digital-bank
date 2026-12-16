@@ -49,7 +49,9 @@ public class JdbcBillerStore implements BillerStore {
             rs.getString("settlement_account_id"),
             rs.getString("settlement_bank_code"),
             rs.getString("reference_regex"),
-            BillerStatus.valueOf(rs.getString("status"))
+            BillerStatus.valueOf(rs.getString("status")),
+            rs.getString("kind"),
+            rs.getString("reference_check")
         );
     }
 }

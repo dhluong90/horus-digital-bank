@@ -26,11 +26,38 @@ final class Dtos {
     }
 
     record PaymentRequest(String type, String fromAccountId, String toAccountId, CreditorAccountDto creditorAccount, MoneyDto amount,
-                          String reference, String payeeId, String lookupId, String qrPayload) {
-        /** The scanned QR payload is personal data; it is never printed. */
+                          String reference, String payeeId, String lookupId, String qrPayload, String billerCode, String billReference) {
+        /** The scanned QR payload and the bill reference are personal data; they are never printed. */
         @Override
         public String toString() {
-            return "PaymentRequest[type=" + type + ", lookupId=" + lookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+            return "PaymentRequest[type=" + type + ", lookupId=" + lookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
+        }
+    }
+
+    record BillerDto(String billerCode, String billerName, String kind, String referenceRegex, String referenceCheck) {
+        static BillerDto of(com.horus.bap.paymentsbff.domain.model.Biller b) {
+            return new BillerDto(b.billerCode(), b.billerName(), b.kind(), b.referenceRegex(), b.referenceCheck());
+        }
+    }
+
+    record BillerList(List<BillerDto> data) {
+    }
+
+    record BillerReference(String reference) {
+        /** The reference can be a card number; it is never printed. */
+        @Override
+        public String toString() {
+            return "BillerReference[reference=****]";
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record BillerFiguresDto(MoneyDto statementBalance, MoneyDto minimumDue, MoneyDto instalment, java.time.LocalDate dueDate) {
+        static BillerFiguresDto of(com.horus.bap.paymentsbff.domain.model.BillerFigures f) {
+            return new BillerFiguresDto(f.statementBalance() == null ? null : MoneyDto.of(f.statementBalance()),
+                    f.minimumDue() == null ? null : MoneyDto.of(f.minimumDue()), f.instalment() == null ? null : MoneyDto.of(f.instalment()),
+                    f.dueDate());
         }
     }
 

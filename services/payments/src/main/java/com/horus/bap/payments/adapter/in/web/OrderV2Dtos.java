@@ -78,11 +78,21 @@ final class OrderV2Dtos {
                     : new RemittanceV2(o.remittance(), o.creditorReference());
             AuthorisationV2 auth = o.authorisationRef() == null ? null : new AuthorisationV2(o.authorisationRef(), o.authMethod(), o.signedAt());
             return new OrderV2Dto(o.paymentId(), o.status().name(), o.paymentType(), o.partyId(), Map.of("accountId", o.debtorAccountId()),
-                    MoneyV2.of(o.amount()), o.creditor(), o.creditorDisplayName(), remittance, o.uetr(), o.endToEndId(),
+                    MoneyV2.of(o.amount()), visible(o.creditor()), o.creditorDisplayName(), remittance, o.uetr(), o.endToEndId(),
                     o.requestedExecutionDate(), MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
                     o.hubPending(), SubmissionDto.of(o.submission()), o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), auth,
                     o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt());
         }
+    }
+
+    /** The settlement destination the service keeps for a biller is not part of the order's creditor as the channel sees it. */
+    static Map<String, Object> visible(Map<String, Object> creditor) {
+        Map<String, Object> shown = new java.util.LinkedHashMap<>(creditor);
+        shown.keySet().removeIf(k -> k.startsWith("settlement"));
+        if (shown.get("billReference") instanceof String ref) {
+            shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
+        }
+        return shown;
     }
 
     record OrderPageV2(List<OrderV2Dto> data, String nextCursor, boolean hasNext) {

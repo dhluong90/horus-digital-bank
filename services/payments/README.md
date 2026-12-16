@@ -126,6 +126,19 @@ A payment the process scores for a call-back is held at `POST /api/v1/callback-h
 - **Closed QR decoder** (`SgqrDecoder`). Length bound (1024), CRC-16/CCITT-FALSE of tag 63 before any tag is read, every TLV length inside its value, two levels at most, no I/O.
 - **Party binding.** An order may use only a lookup of its own `partyId` (`422 PROXY_LOOKUP_MISMATCH`). A record-mode, unconfirmed or expired lookup never counts where the payment type has `nameCheck: REQUIRED` (`422 NAME_CHECK_REQUIRED`).
 
+## Billers, including the bank's own card and loan (#310)
+
+- `GET /api/v1/billers` lists the bank's registered billers and the processor's, read from core-acl (`CORE_ACL_URL`). A processor outage shows the bank's own list only.
+- `POST /api/v1/billers/{code}:check-reference` checks format and, where the biller says so (`referenceCheck: LUHN`), the check digit. One refusal for both.
+- `POST /api/v1/billers/{code}:read-figures` returns what the processor returned for the caller's own reference; `204` for anyone else's or when it has nothing. Reads per customer are limited.
+- An order with a `BILLER` creditor stores the settlement destination from the directory at creation; the request never names it, and the response hides it and masks the reference.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `payments.billers.processor-directory` | `true` | Read the processor's billers from core-acl; `false` for a bank with none |
+| `payments.billers.figures.max-reads` | `10` | Figure reads per customer in the window |
+| `payments.billers.figures.window` | `PT1M` | The window |
+
 ## Paying a PayNow proxy
 
 Resolve mode of `POST /api/v1/proxy-lookups` takes `partyId`, a profile `method` and the proxy `value`. The method maps to the proxy type sent to the hub through `payments.proxy-lookup.methods` (default `PAYNOW_MOBILE: MOBILE`, `PAYNOW_NRIC: NRIC`, `PAYNOW_UEN: UEN`); any other method answers `422 PAYMENT_METHOD_UNKNOWN` before the hub is asked. The budget is spent first, then `payment-hub-acl` `POST /hub/v1/proxy-lookups` is called outside any transaction. The lookup stores the hub's own reference and bank code; the response carries the masked proxy and name only, never `bankCode` or `accountNumber`. It expires at the earlier of the hub's expiry and `payments.proxy-lookup.validity`. A replay with the same key answers the stored lookup without asking the hub again. 
