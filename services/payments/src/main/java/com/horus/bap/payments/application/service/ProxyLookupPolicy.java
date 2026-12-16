@@ -11,13 +11,41 @@ import java.util.Set;
  * The configured controls of proxy lookups (#364): how long a lookup lives and the lookup budget of one party.
  * The window is fixed and aligned to the epoch, so every replica counts into the same window.
  *
+ * @param tenantMaxLookups lookups all parties of one tenant may make in one window together; a stolen or scripted client that
+ *                         rotates party ids still meets this ceiling (#390)
+ * @param maxRechecksPerOrder how many times one order may ask the hub to re-check its proxy payee at submit (#384); past it the
+ *                         submit is refused without calling the hub
  * @param directoryMethods profile method code of each {@code PROXY_DIRECTORY} method to the proxy type it resolves (#292)
  * @param onUsBankCodes    bank codes of this bank: a proxy resolved to one of them is on-us
  * @param qrMethods        profile method code of each {@code QR_DECODER} method to its {@code resolveWith} map: the proxy type found in
  *                         the payload to the directory method that resolves it (#293)
  */
 public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
-                                Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods) {
+                                Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods,
+                                int tenantMaxLookups, int maxRechecksPerOrder) {
+
+    /** Prefix no client-sent party id may carry: it is kept for counters of the service itself (#390). */
+    public static final String RESERVED_PREFIX = "~";
+
+    /** Party id under which the tenant-wide count is kept in the budget store; no real party id starts with a tilde. */
+    public static final String TENANT_COUNTER = RESERVED_PREFIX + "tenant";
+
+    /** Prefix of the per-order re-check counters in the budget store (#384). */
+    public static final String RECHECK_PREFIX = RESERVED_PREFIX + "recheck:";
+
+    /** Default of {@code maxRechecksPerOrder} when a caller does not set it. */
+    public static final int DEFAULT_MAX_RECHECKS_PER_ORDER = 3;
+
+    public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
+                             Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods) {
+        this(validity, maxLookups, window, directoryMethods, onUsBankCodes, qrMethods, Integer.MAX_VALUE);
+    }
+
+    public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window, Map<String, String> directoryMethods,
+                             Set<String> onUsBankCodes, Map<String, Map<String, String>> qrMethods, int tenantMaxLookups) {
+        this(validity, maxLookups, window, directoryMethods, onUsBankCodes, qrMethods, tenantMaxLookups,
+            DEFAULT_MAX_RECHECKS_PER_ORDER);
+    }
 
     public ProxyLookupPolicy(Duration validity, int maxLookups, Duration window) {
         this(validity, maxLookups, window, Map.of(), Set.of(), Map.of());
@@ -38,6 +66,12 @@ public record ProxyLookupPolicy(Duration validity, int maxLookups, Duration wind
         Objects.requireNonNull(window, "window");
         if (maxLookups < 1) {
             throw new IllegalArgumentException("maxLookups must be at least 1");
+        }
+        if (tenantMaxLookups < 1) {
+            throw new IllegalArgumentException("tenantMaxLookups must be at least 1");
+        }
+        if (maxRechecksPerOrder < 1) {
+            throw new IllegalArgumentException("maxRechecksPerOrder must be at least 1");
         }
         if (window.toSeconds() < 1) {
             throw new IllegalArgumentException("window must be at least one second");
