@@ -159,14 +159,18 @@ Unchanged from M1 to M4: same tokens in `:root`, no new colour, size, radius or 
 
 ## Open questions for Mai
 
-1. **Purpose on PayNow India.** Does the corridor need a purpose code? The prototype asks only for bank transfer. If PayNow needs one too, add one tap before the amount.
-2. **Over the limit, offer bank transfer?** The limit screen could offer "Send by bank transfer instead" (no daily limit in this prototype). Is that wanted, or does it hide the point of the cap?
-3. **Quote length.** 60 seconds follows #333. Is that right for SWIFT, where people read fees carefully? A longer hold costs the bank more.
-4. **Our fee.** Shown S$1.00 for PayNow and S$12.00 for bank transfer, as placeholders. Who sets the real fees, and is there a fee table per corridor in the profile?
-5. **"They pay the fees".** Should this option exist at all? The amount they receive is then less, and the app can only estimate it.
-6. **Other corridors.** Malaysia and Thailand use the same screens as India with another network name. Is a mobile number the only way to pay there?
-7. **Tracking steps.** Three steps are drawn. Does the hub send more (for example "compliance check") that the customer should see?
-8. **Rate shown in S$ per unit or the reverse.** The prototype shows "1 US$ = S$1.3412" and "1 S$ = ₹63.72". Is one direction rule right for every currency?
+Ruled by Mai on 16 Dec 2026. Each answer is in [docs/decisions.md](../../docs/decisions.md).
+
+1. **Purpose on PayNow India.** Not asked; a per-corridor setting (D-131).
+2. **Over the limit, offer bank transfer?** Yes, as a plain link, with its own checks (D-132).
+3. **Quote length.** 60 seconds for PayNow, 120 for bank transfer, by setting (D-133).
+4. **Our fee.** Tenant configuration per corridor; the figures are placeholders. Fee levels are for Luong (D-134).
+5. **"They pay the fees".** Stays, shown as an estimate (D-135).
+6. **Other corridors.** The identifier per corridor is profile data (D-136).
+7. **Tracking steps.** At most four, never a compliance step (D-137).
+8. **Rate direction.** Set per currency pair in the profile (D-138).
+
+Follow-up for the prototype: show "about" on the amount when the recipient pays the fees, and the bank-transfer link under the limit refusal.
 
 ## Notes for the build
 

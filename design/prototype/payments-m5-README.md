@@ -150,13 +150,17 @@ Same tokens as the back-office prototype and the customer app: white and mint-ti
 
 ## Open questions for Mai
 
-1. **Who may claim a case?** The screens let a maker claim and hold a lease. How long is the lease, and may a checker claim as well? Shown: lease with a name, no time.
-2. **Operator block approval (D-065).** The block is on at once and approved afterwards. Does the maker or the checker see "lapses in 24 hours" as a countdown? The prototype shows the period as text only.
-3. **Hub evidence.** Is a hub status check enough evidence to resolve as settled, or must the operator attach the hub's report line? Shown: one status check, attached automatically.
-4. **Missing on one side (match).** Who owns a payment the hub has and we do not? Shown: no repair link, a note. A money case may be right.
-5. **Viewer export.** May a viewer export evidence? Shown: yes, logged with a reason.
-6. **Reject.** Does a rejected repair return to the same maker, or to the queue? Shown: back to the queue, unclaimed.
-7. **Overseas in repair.** A payment past its resolution deadline (#336) appears in the same queue. Shown with a red dot. Is that the right urgency?
+Ruled by Mai on 16 Dec 2026. Each answer is in [docs/decisions.md](../../docs/decisions.md).
+
+1. **Who may claim a case?** A maker only, 15-minute lease (D-124).
+2. **Operator block countdown.** Both people see the time left as text (D-129).
+3. **Hub evidence.** A stored hub status response, confirmed by the next match (D-126).
+4. **Missing on one side (match).** A money case owned by Payments Operations (D-127).
+5. **Viewer export.** Yes, with a reason, masked names only (D-128).
+6. **Reject.** Back to the queue, unclaimed, reason kept (D-125).
+7. **Overseas in repair.** Red dot and first in line (D-130).
+
+Follow-up for the prototype: show the lease time, the time left on a block, and the stored hub response on the case.
 
 ## Notes for the build
 
