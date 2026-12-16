@@ -15,6 +15,11 @@ class EvidenceTextTest {
     }
 
     @Test
+    void controlCharactersBecomeASpace() {
+        assertThat(EvidenceText.clean("wrong\u0007account", 105)).isEqualTo("wrong account");
+    }
+
+    @Test
     void blankIsNoEvidenceAndVietnameseAccentsSurvive() {
         assertThat(EvidenceText.clean("   \n ", 105)).isNull();
         assertThat(EvidenceText.clean(null, 105)).isNull();
@@ -23,7 +28,7 @@ class EvidenceTextTest {
 
     @Test
     void markupControlCharactersAndEmojiAreRefused() {
-        for (String bad : new String[] {"<b>hi</b>", "a\u0007b", "back\\slash", "tick`s", "oops 😀", "zero​width", "{\"a\":1}"}) {
+        for (String bad : new String[] {"<b>hi</b>", "back\\slash", "tick`s", "oops 😀", "zero​width", "{\"a\":1}"}) {
             assertThatThrownBy(() -> EvidenceText.clean(bad, 105)).as(bad).isInstanceOf(ProblemException.class);
         }
     }

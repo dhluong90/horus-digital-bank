@@ -417,7 +417,7 @@ class M4ApiTest {
     @Test
     void recallEvidenceWithMarkupOrTooLongIsRefusedAndNothingIsStored() throws Exception {
         settled();
-        for (String bad : List.of("<script>alert(1)</script>", "wrong account \\u0007 bell", "x".repeat(106))) {
+        for (String bad : List.of("<script>alert(1)</script>", "wrong account \\u200b zero width", "x".repeat(106))) {
             mvc.perform(post("/api/v1/payment-recalls").with(bffFor("C-1001")).header("Idempotency-Key", "ev").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"paymentId\":\"" + P1 + "\",\"reason\":\"MISTAKE\",\"evidence\":\"" + bad + "\"}"))
                     .andExpect(status().isUnprocessableEntity());
