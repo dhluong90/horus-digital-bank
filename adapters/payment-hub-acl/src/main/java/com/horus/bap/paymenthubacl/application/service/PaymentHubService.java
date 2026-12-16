@@ -38,6 +38,7 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Reject
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.SubmitOutcome;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.TimedOut;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Unavailable;
+import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
 import com.horus.bap.paymenthubacl.application.port.out.MessageLog.DueOrder;
@@ -409,6 +410,28 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         }
         events.publish(tenantId, m.status().eventType(), sub.paymentId(), sub.correlationId(), sub.uetr(), data);
         return true;
+    }
+
+    @Override
+    public boolean receive(String tenantId, CreditAdvice a) {
+        return Boolean.TRUE.equals(tx.execute(s -> {
+            if (!log.firstSeen(tenantId, a.hubMessageId())) {
+                return false;
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("accountId", a.accountId());
+            data.put("amount", Map.of("currency", a.amount().currency().getCurrencyCode(), "amountMinor", a.amount().minorUnits()));
+            putIfSet(data, "endToEndId", a.endToEndId());
+            putIfSet(data, "uetr", a.uetr());
+            putIfSet(data, "hubReference", a.hubReference());
+            putIfSet(data, "counterpartyNameMasked", a.counterpartyNameMasked());
+            putIfSet(data, "serviceLevel", a.serviceLevel());
+            data.put("hubMessageId", a.hubMessageId());
+            data.put("bookedAt", a.bookedAt().toString());
+            // Subject and Kafka key: the account, because a credit advice has no payment (tenantId:accountId).
+            events.publish(tenantId, "payment-hub.credit.received.v1", a.accountId(), a.hubMessageId(), a.uetr(), data);
+            return true;
+        }));
     }
 
     @Override

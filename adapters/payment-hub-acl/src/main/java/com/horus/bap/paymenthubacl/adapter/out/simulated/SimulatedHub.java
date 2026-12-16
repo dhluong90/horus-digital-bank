@@ -5,6 +5,7 @@ import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.paymenthubacl.application.port.in.HubInbound;
 import com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend;
+import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubCapabilities;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
@@ -12,6 +13,7 @@ import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,6 +28,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -409,6 +412,21 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                     + " window=" + (th.window == null ? "none" : th.window.state + " until " + th.window.endsAt)
                     + " lookupFault=" + th.lookupFault + " held=" + th.held.size() + " orders=" + th.orders.size();
         }
+    }
+
+    @Override
+    public String creditAccount(String tenantId, Credit credit) {
+        Instant now = clock.instant();
+        String messageId = credit.hubMessageId() != null ? credit.hubMessageId() : nextMessageId();
+        // The hub's reference follows the message id, so a repeated message is one booking and one event.
+        String reference = "CR-" + messageId;
+        String uetr = UUID.nameUUIDFromBytes((tenantId + ":" + messageId).getBytes(StandardCharsets.UTF_8)).toString();
+        CreditAdvice advice = new CreditAdvice(messageId, credit.accountId(), credit.amount(), null, uetr, reference,
+                credit.counterpartyNameMasked(), credit.serviceLevel(), now);
+        // The bank books first and then advises: the core is credited once, keyed by the hub reference.
+        deliver(() -> core.credit(tenantId, credit.accountId(), credit.amount(), reference));
+        deliver(() -> inbound.get().receive(tenantId, advice));
+        return messageId;
     }
 
     @Override

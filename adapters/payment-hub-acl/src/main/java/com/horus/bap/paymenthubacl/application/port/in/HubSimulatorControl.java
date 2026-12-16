@@ -48,8 +48,28 @@ public interface HubSimulatorControl {
      */
     boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode);
 
+    /**
+     * Announces a credit into one of the bank's accounts, as the hub does for an incoming PayNow or FAST payment (camt.054): one
+     * {@code payment-hub.credit.received.v1} event. With the core link on, the account is credited in the core first, once, keyed
+     * by the hub reference. The same {@code hubMessageId} sent twice is one event and one booking.
+     *
+     * @return the hub message id used
+     */
+    String creditAccount(String tenantId, Credit credit);
+
     /** Forgets every order, script and window of the tenant, restores the default mode and the seeded proxy directory. */
     void reset(String tenantId);
+
+    /**
+     * @param hubMessageId  the hub's message id; generated when null. The same id again is a duplicate the ACL ignores
+     * @param accountId     the account credited, as the bank's core knows it
+     * @param amount        what arrived
+     * @param counterpartyNameMasked the sender's name, already masked, or null
+     * @param serviceLevel  INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW or SWIFT, or null
+     */
+    record Credit(String hubMessageId, String accountId, com.horus.bap.commons.money.Money amount, String counterpartyNameMasked,
+                  String serviceLevel) {
+    }
 
     /**
      * @param endToEndId   the order the script applies to
