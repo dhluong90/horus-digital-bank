@@ -10,8 +10,8 @@ const PAGE = 20;
 
 const WORDS = {
   SETTLED: ['Sent', 'The money reached the receiving bank.'],
-  UNKNOWN: ['Checking your payment', 'We are confirming where it stands. Do not pay again; we will tell you as soon as we know.'],
-  RETURNED: ['It came back', 'The receiving bank sent it back. The money is back in your account.'],
+  UNKNOWN: ['Checking your payment', 'Do not pay again. We will tell you.'],
+  RETURNED: ['It came back', 'The money is back in your account.'],
 };
 const progress = (status) => ({ headline: WORDS[status][0], detail: WORDS[status][1] });
 
@@ -22,7 +22,7 @@ export function createM4() {
     const order = (n, status, type, payeeName, minor, created, settled) => ({ paymentId: pid(n), paymentType: type, status, pending: false, payeeName, reference: `HB 0912 0011 ${7000 + n}`, amount: sgd(minor), createdAt: created, ...(settled ? { settledAt: settled } : {}), progress: progress(status) });
     orders = new Map([
       [pid(1), order(1, 'SETTLED', 'SG_P2P', 'Ben L***', 25000, at(1, 20, 44), at(1, 20, 44))],
-      [pid(2), order(2, 'RETURNED', 'SG_P2P', 'Siti R***', 12000, at(1, 14, 10), at(1, 14, 10))],
+      [pid(2), order(2, 'RETURNED', 'SG_P2P', 'Siti R***', 12000, at(1, 14, 10), at(1, 14, 40))],
       [pid(3), order(3, 'UNKNOWN', 'SG_P2P', 'Island Telco', 4800, at(0, 9, 18))],
       [pid(4), order(4, 'SETTLED', 'BILL_PAYMENT', 'Sunrise Utilities', 9215, at(1, 9, 2), at(1, 9, 2))],
     ]);

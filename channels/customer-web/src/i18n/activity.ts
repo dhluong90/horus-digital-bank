@@ -37,6 +37,7 @@ export const activityEn = {
   'detail.error.title': 'We could not open this payment',
   'detail.sent': 'Sent',
   'detail.reached': 'Reached the receiving bank',
+  'detail.cameBack': 'Money came back',
   'detail.receipt': 'See receipt',
   'detail.askBack': 'Ask for it back',
   'detail.yourRequest': 'Your request',

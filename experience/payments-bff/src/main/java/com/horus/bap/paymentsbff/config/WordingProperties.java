@@ -54,8 +54,8 @@ public record WordingProperties(Map<String, Line> states) {
         d.put("SENT", new Line("On its way", "The payment network has it. This usually takes a few seconds."));
         d.put("SETTLED", new Line("Sent", "The money reached the receiving bank."));
         d.put("FAILED", new Line("Not sent", "The payment could not be completed. No money moved."));
-        d.put("UNKNOWN", new Line("Checking your payment", "We are confirming where it stands. Do not pay again; we will tell you as soon as we know."));
-        d.put("RETURNED", new Line("It came back", "The receiving bank sent it back. The money is back in your account."));
+        d.put("UNKNOWN", new Line("Checking your payment", "Do not pay again. We will tell you."));
+        d.put("RETURNED", new Line("It came back", "The money is back in your account."));
         return d;
     }
 }

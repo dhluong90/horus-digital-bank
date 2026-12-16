@@ -117,6 +117,23 @@ test('a recall the server will not take is refused in neutral words', async ({ p
   await expect(alert).toContainText('We cannot ask for this one back');
   await expect(alert).toContainText('Nothing has changed. Your payment stays as paid.');
   await expect(page.getByText(/scam|fraud|risk|window|30 days/i)).toHaveCount(0);
+  await snap(page, '20-r-ask-refused');
+});
+
+test('a recall the receiving bank refuses shows as a refused case', async ({ page }) => {
+  await signIn(page);
+  await openActivity(page);
+  await page.getByRole('button', { name: /Ben L\*\*\*/ }).click();
+  await page.getByRole('button', { name: 'Ask for it back' }).click();
+  await page.getByRole('button', { name: 'Send request' }).click();
+  await page.getByRole('button', { name: 'See your request' }).click();
+  await page.request.post(`${edge}/__m4/recall-refused`);
+  await page.reload();
+  await openActivity(page);
+  await page.getByRole('button', { name: /Ben L\*\*\*/ }).click();
+  await page.getByRole('button', { name: 'Your request' }).click();
+  await expect(page.getByRole('heading', { name: 'It could not be recalled' })).toBeVisible();
+  await expect(page.getByText('Nothing was returned.')).toBeVisible();
   await snap(page, '20-r-case-refused');
 });
 
@@ -129,6 +146,7 @@ test('alerts list money received and a return, and the note is only on the entry
   await snap(page, '12-alerts');
   await page.getByRole('button', { name: /It came back/ }).click();
   await expect(page.getByRole('heading', { name: 'It came back' })).toBeVisible();
+  await expect(page.getByText('Money came back')).toBeVisible();
   await snap(page, '22-d-returned');
   await page.getByRole('button', { name: 'Back' }).click();
   await page.getByRole('button', { name: /Money received/ }).click();

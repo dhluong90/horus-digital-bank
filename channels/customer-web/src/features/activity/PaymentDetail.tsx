@@ -67,6 +67,7 @@ function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { recei
   const p = receipt.payment;
   const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const settled = p.status === 'SETTLED' || p.status === 'COMPLETED';
+  const returned = p.status === 'RETURNED';
   return (
     <>
       <div className="content">
@@ -87,9 +88,15 @@ function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { recei
             <b>{from ? `${t('detail.sent')} · ${from.name}` : t('detail.sent')}</b>
             <span>{clock(p.createdAt)}</span>
           </li>
-          {p.settledAt ? (
+          {p.settledAt || returned ? (
             <li className="done">
               <b>{t('detail.reached')}</b>
+              <span>{returned ? '' : clock(p.settledAt)}</span>
+            </li>
+          ) : null}
+          {returned ? (
+            <li className="done">
+              <b>{t('detail.cameBack')}</b>
               <span>{clock(p.settledAt)}</span>
             </li>
           ) : null}
