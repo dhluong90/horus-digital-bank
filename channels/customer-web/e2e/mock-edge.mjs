@@ -20,6 +20,12 @@ let accounts;
 // Pay anyone (#297): FAST banks as seeded in payments V8, payees, step-up. Step-up proof accepted: STEP_UP_CODE.
 const STEP_UP_CODE = '246810';
 // HORUSSGSG regex follows services/payments migration V12 (accepts the core format NNN-NNNNNN-N).
+const METHODS = [
+  { type: 'OWN_TRANSFER', available: true },
+  { type: 'SG_FAST_ACCOUNT', available: true },
+  { type: 'PAYNOW_PROXY', available: true },
+  { type: 'SGQR', available: true },
+];
 const BANKS = [
   { bankCode: 'DBSSSGSG', bankName: 'DBS Bank Ltd', bic: 'DBSSSGSG', accountFormatRegex: '^[0-9][0-9-]{7,14}[0-9]$', minLength: 9, maxLength: 16, active: true },
   { bankCode: 'OCBCSGSG', bankName: 'OCBC Bank', bic: 'OCBCSGSG', accountFormatRegex: '^[0-9]{10,12}$', minLength: 10, maxLength: 12, active: true },
@@ -228,6 +234,7 @@ createServer(async (req, res) => {
     const data = [...payments.values()].filter((p) => p.status === 'PENDING' && p.hold).reverse().map((p) => ({ paymentId: p.paymentId, status: p.status, type: p.type, amount: p.amount, createdAt: p.createdAt ?? new Date().toISOString(), hold: p.hold, title: 'A payment is on hold', notice: 'If we cannot reach you by {holdExpiresAt}, we will cancel it' }));
     return json(res, 200, { data });
   }
+  if (path === '/v1/payments/methods' && req.method === 'GET') return json(res, 200, { data: METHODS }, { 'Cache-Control': 'no-store' });
   if (path === '/v1/payments/fast-participants') return json(res, 200, { data: BANKS });
   const holder = path.match(/^\/v1\/payments\/own-bank-accounts\/([^/]+)\/holder-name$/);
   if (holder) {
