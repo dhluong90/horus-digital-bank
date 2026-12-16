@@ -119,8 +119,16 @@ services:
       args: { MODULE_DIR: services/customer }
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/customer
-      DB_USER: customer
+      # The service connects as customer_app (DML only); Flyway runs as the migrator `customer` (owns the schema). See postgres-init.sh.
+      DB_USER: customer_app
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      SPRING_FLYWAY_USER: customer
+      SPRING_FLYWAY_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
+      CUSTOMER_DB_RUNTIME_ROLE: customer_app
+      # Demo profile, opted out of the bank floors on purpose (SINGLE roles). A bank supplies its own key and keeps the defaults.
+      CUSTOMER_RESCREEN_BANK_PROFILE: "false"
+      CUSTOMER_RESCREEN_ROLES_MODE: SINGLE
+      CUSTOMER_RESCREEN_HASH_KEY: demo-rescreen-hash-key-NOT-A-SECRET
       # Demo-only key for the laptop demo; a bank supplies its own secret and re-derives the seed fingerprints.
       CUSTOMER_NRIC_KEY_BANK_A: demo-nric-key-bank-a-NOT-A-SECRET
       NOTIFY_URL: http://notify-mock:9091

@@ -33,6 +33,7 @@ import javax.sql.DataSource;
 @SpringBootTest(properties = {
         "horus.events.relay-enabled=false",
         "spring.kafka.admin.fail-fast=false",
+        "customer.rescreen.hash-key=test-hash-key-NOT-A-SECRET",
         "spring.kafka.admin.auto-create=false"
 })
 public abstract class ContractBase {
@@ -74,7 +75,7 @@ public abstract class ContractBase {
 
     @BeforeEach
     void givenState() {
-        jdbc.sql("TRUNCATE cus_alert, cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox").update();
+        jdbc.sql("TRUNCATE cus_alert, cus_payee, cus_account_relationship, cus_party, cus_idempotency, cus_outbox CASCADE").update();
         new ResourceDatabasePopulator(new ClassPathResource("db/seed/R__demo_seed.sql")).execute(dataSource);
         var service = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
                 new SimpleGrantedAuthority("SCOPE_svc:customer.read"),
