@@ -936,6 +936,8 @@ The foundation and spike items of slice 0 go in the first batch. W79, W80, W81a 
 | W107b | Apply inbound `pacs.004` return (`COMPLETED` to `RETURNED`), trigger return-clearing posting (`L-2930` to `L-2020`) and customer notification | payments | W45, W107a | 6 |
 | W108a | **Superseded by ADR-0008 / D-076; replaced by: payment-hub-acl: `:recall` request and `payment-hub.recall.answered.v1`.** Was: Outbound `camt.056` recall request and `camt.029` recall answer endpoint and events | payment-hub-acl (was rail-fast) | W41a | 6 |
 | W108b | Four-eyes recall initiation from a completed order or dispute and handling of `camt.029` and `pacs.004` recall outcomes | payments | W107b, W108a | 6 |
+
+> **Recall in M4 (ADR-0013, D-123).** Outbound recall is built as a service-owned case in `payments` (four-eyes approval, hub call outside the transaction, retry sweeper), not as a process family. The `recalls` feature switch is unchanged. W108b moves to the Process Engine on the conditions in ADR-0013 decision 8.
 | W109 | Third reconciliation match: ingest `camt.053` settlement statement and reconcile against `A-1110` FAST settlement cycle totals | ledger | W68, W69 | 6 |
 | W110 | Per-subprocess history level (`audit` vs `full` from profile) and daily PostgreSQL partition plus 30-day archive migration for instance and history tables | payment-process | W70 | 6 |
 | W111a | Scheduled payment record (`SCHEDULED` status, execution date, cancel endpoint) and due-payment scheduler trigger | payments | W03b, W82 | 6 |

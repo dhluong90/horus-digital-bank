@@ -195,6 +195,19 @@ Flyway V40 adds `pay_order_return`, `pay_recall`, `pay_recall_audit` (append-onl
 
 - **Return** (#320). A hub return applies to the order only after it settles; an early one waits in `pay_order_return` and is applied when the order settles. Applied once per hub reference.
 - **Recall** (#319). `POST /api/v1/payment-recalls` (customer, `Idempotency-Key`) for a settled payment inside `payments.recall.window-days` (30). An operator approves or rejects (`svc:payments.callback-ops`, never the maker); approval asks the hub once. Events `payments.recall.*.v1`.
+  Recall is a service-owned case in `payments`, not a Process Engine instance in M4 ([ADR-0013](../../docs/adr/0013-recall-is-a-service-owned-case-in-payments.md), D-123). States: `REQUESTED`, `APPROVED`, `REJECTED`, `SENT`, `ACCEPTED`, `REFUSED`. The hub is called after the approval commit, with no transaction or row lock open, keyed by the recall id; a retry sweeper (`payments.recall.send-retry.*`: interval 30s, grace 15s, batch 50, max-age PT24H) re-sends `APPROVED` cases the hub has not accepted and raises `payments.recall.stuck.v1` past max-age (required by ADR-0013, TR-PAY-RCL-05; not yet built). The `recalls` feature switch (`features.recalls`, default on) refuses new requests with `422 RECALL_NOT_ALLOWED` and still drains open cases (TR-PAY-RCL-06; not yet wired). The move to the engine has stated conditions in ADR-0013 decision 8.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> REQUESTED: customer asks
+  REQUESTED --> APPROVED: operator approves
+  REQUESTED --> REJECTED: operator rejects
+  APPROVED --> SENT: hub accepted (inline or sweeper)
+  APPROVED --> REFUSED: hub refused at intake
+  SENT --> ACCEPTED: hub answer accepted
+  SENT --> REFUSED: hub answer refused
+```
 - **Alerts** (#321). `GET /api/v1/payment-alerts`: money received, and returns, once per hub reference. Event `payments.alert.raised.v1`.
 - **Activity and receipts** (#322, #318). `GET /api/v1/accounts/{accountId}/activity`, `.../activity/entry`, `GET /api/v1/payment-orders/{paymentId}/receipt`. History is read from core-acl on each call and never copied; a core that cannot answer is `503 CORE_UNAVAILABLE`. The payer note shows on the detail only.
 
