@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payment-hub-acl events
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Events of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub (ADR-0008, D-079),
     on topic `payment-hub-acl.events.v1`. Consumed by `payments` only (D-082); `payments` turns them into
@@ -17,6 +17,10 @@ info:
     Kafka key: `tenantId:paymentId` for every payment event, so all events of one payment stay in order on
     one partition; `tenantId:accountId` for credit advices, which have no payment. Reason codes are the
     canonical HORUS codes with the ISO 20022 code they came from (`libs/adapter-sdk/docs/acl-contracts.md`).
+
+    Mandate events (1.1.0, #350) are keyed `tenantId:mandateId`, so a mandate's changes and its debit advices stay
+    in order on one partition. `mandate.changed` carries the mandate `version`; a consumer drops an event whose version
+    is not higher than the one it holds and reads `GET /hub/v1/mandates/{mandateId}` after a gap.
 defaultContentType: application/json
 channels:
   payment_hub_acl_events_v1:
@@ -41,6 +45,12 @@ channels:
         $ref: '#/components/messages/RecallAnswered'
       CreditReceived:
         $ref: '#/components/messages/CreditReceived'
+      MandateRequested:
+        $ref: '#/components/messages/MandateRequested'
+      MandateChanged:
+        $ref: '#/components/messages/MandateChanged'
+      DebitAdvised:
+        $ref: '#/components/messages/DebitAdvised'
 operations:
   publishPaymentHubEvents:
     action: send
@@ -311,6 +321,78 @@ components:
                 const: payment-hub.credit.received.v1
               data:
                 $ref: '#/components/schemas/HubCreditAdvice'
+    MandateRequested:
+      name: payment-hub.mandate.requested.v1
+      title: A biller asked the customer for a direct debit (eDDA)
+      summary: A mandate request reached the bank. The mandate is PENDING_APPROVAL; payments notifies the customer, who approves or rejects through the hub API before `requestExpiresAt`. Keyed tenantId:mandateId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:mandateId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.mandate.requested.v1
+              data:
+                $ref: '#/components/schemas/HubMandateRequest'
+    MandateChanged:
+      name: payment-hub.mandate.changed.v1
+      title: A mandate changed state
+      summary: The mandate was approved, its limit changed, or it was rejected, cancelled or (as a request) expired, by the customer through this API, by the biller, or by the organisation's own request expiry. Emitted for the customer's own changes too, so payments converges on one source. Drop an event whose version is not higher than the held one.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:mandateId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.mandate.changed.v1
+              data:
+                $ref: '#/components/schemas/HubMandateChange'
+    DebitAdvised:
+      name: payment-hub.debit.advised.v1
+      title: A biller's debit under a mandate was accepted or refused
+      summary: The hub's answer to one collection. ACCEPTED means the hub took the debit within the mandate; the money booking is the bank's core (the customer's activity list reads it there). REFUSED carries the canonical reason. Emitted once per debitId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:mandateId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.debit.advised.v1
+              data:
+                $ref: '#/components/schemas/HubDebitAdvice'
   schemas:
     Envelope:
       type: object
@@ -339,7 +421,7 @@ components:
           type: string
         subject:
           type: string
-          description: The paymentId, or the accountId for a credit advice
+          description: The paymentId, the accountId for a credit advice, or the mandateId for a mandate event or debit advice
         time:
           type: string
           format: date-time
@@ -532,5 +614,161 @@ components:
         hubMessageId:
           type: string
         bookedAt:
+          type: string
+          format: date-time
+    HubMandateRequest:
+      type: object
+      description: Names the biller, never the customer; `customerId` is the bank's party id (AP-20). `requestedLimit` is the organisation's maximum per collection; the customer's limit never exceeds it (D-112).
+      required:
+        - mandateId
+        - version
+        - customerId
+        - accountId
+        - billerId
+        - billerName
+        - requestedLimit
+        - hubMessageId
+        - requestedAt
+        - requestExpiresAt
+      properties:
+        mandateId:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        customerId:
+          type: string
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+          maxLength: 140
+        billerReference:
+          type: string
+          maxLength: 64
+        requestedLimit:
+          $ref: '#/components/schemas/Money'
+        hubMessageId:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        requestExpiresAt:
+          type: string
+          format: date-time
+    HubMandateChange:
+      type: object
+      required:
+        - mandateId
+        - version
+        - customerId
+        - accountId
+        - status
+        - change
+        - changedBy
+        - hubMessageId
+        - changedAt
+      properties:
+        mandateId:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Rises by one on every change of the mandate.
+        customerId:
+          type: string
+        accountId:
+          type: string
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - REJECTED
+            - EXPIRED
+            - CANCELLED
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        change:
+          type: string
+          description: What happened. `LIMIT_CHANGED` keeps the status ACTIVE and carries the new `perDebitLimit`.
+          enum:
+            - APPROVED
+            - LIMIT_CHANGED
+            - REJECTED
+            - CANCELLED
+            - EXPIRED
+        changedBy:
+          type: string
+          enum:
+            - CUSTOMER
+            - BILLER
+            - BANK
+            - EXPIRY
+        hubMessageId:
+          type: string
+        changedAt:
+          type: string
+          format: date-time
+    DebitReasonCode:
+      type: string
+      description: |
+        Canonical reason for a refused debit. A subset of `ReasonCode` plus `NO_MANDATE` (ISO `MD01`), kept apart because
+        a value added to the shared `ReasonCode` enum is a breaking change for every payment event. They fold into one
+        enum at the next major version.
+      enum:
+        - NO_MANDATE
+        - LIMIT_EXCEEDED
+        - INSUFFICIENT_FUNDS
+        - ACCOUNT_BLOCKED
+        - UNMAPPED
+    HubDebitAdvice:
+      type: object
+      required:
+        - debitId
+        - mandateId
+        - customerId
+        - accountId
+        - amount
+        - outcome
+        - hubMessageId
+        - advisedAt
+      properties:
+        debitId:
+          type: string
+          description: The hub's id of the collection; one advice per debitId.
+        mandateId:
+          type: string
+          description: The mandate the biller named. Present even when the hub found it cancelled.
+        customerId:
+          type: string
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+          maxLength: 140
+        amount:
+          $ref: '#/components/schemas/Money'
+        outcome:
+          type: string
+          enum:
+            - ACCEPTED
+            - REFUSED
+        reasonCode:
+          $ref: '#/components/schemas/DebitReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        valueDate:
+          type: string
+          format: date
+        hubMessageId:
+          type: string
+        advisedAt:
           type: string
           format: date-time
