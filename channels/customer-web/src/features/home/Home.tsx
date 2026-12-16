@@ -11,10 +11,10 @@ import type { ApiError } from '../../api/client';
 
 export type QuickAction = 'paynow' | 'transfer' | 'bills' | 'payees';
 /** The one action that works end to end today carries the accent. */
-const ACTIONS: ReadonlyArray<{ id: QuickAction; icon: IconName; primary?: true; off?: true }> = [
+const ACTIONS: ReadonlyArray<{ id: QuickAction; icon: IconName; primary?: true }> = [
   { id: 'paynow', icon: 'plane' },
   { id: 'transfer', icon: 'swap', primary: true },
-  { id: 'bills', icon: 'bill', off: true },
+  { id: 'bills', icon: 'bill' },
   { id: 'payees', icon: 'people' },
 ];
 
@@ -65,8 +65,8 @@ export function HomeScreen({ home, error, onAction, onProfile, held = [], onOpen
       <div className="sheet">
         {error ? <ErrorBanner>{t('home.error')}</ErrorBanner> : null}
         <div className="acts">
-          {ACTIONS.map(({ id, icon, primary: pri, off }) => (
-            <button key={id} type="button" className={pri ? 'act pri' : 'act'} disabled={off} onClick={() => onAction(id)}>
+          {ACTIONS.map(({ id, icon, primary: pri }) => (
+            <button key={id} type="button" className={pri ? 'act pri' : 'act'} onClick={() => onAction(id)}>
               <span className="arch">
                 <Icon name={icon} />
               </span>

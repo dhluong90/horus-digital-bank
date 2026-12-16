@@ -1,5 +1,6 @@
 import type { components as C } from './generated/customer-bff';
 import type { components as P } from './generated/payments-bff';
+import type { components as G } from './generated/payments-bff-giro';
 
 export type Account = C['schemas']['Account'];
 export type Home = C['schemas']['Home'];
@@ -129,3 +130,10 @@ export function duplicateOf(status: PaymentStatus | null | undefined): EarlierPa
   if (typeof e.payeeNameMasked !== 'string' || !moneyOk || typeof e.createdAt !== 'string' || Number.isNaN(Date.parse(e.createdAt))) return null;
   return { payeeNameMasked: e.payeeNameMasked, amount: m, createdAt: e.createdAt };
 }
+
+export type Biller = P['schemas']['Biller'];
+export type BillerFigures = P['schemas']['BillerFigures'];
+export type StandingInstruction = P['schemas']['StandingInstruction'];
+export type Recurrence = P['schemas']['Recurrence'];
+export type DirectDebit = G['schemas']['DirectDebit'];
+export type DirectDebitDebit = G['schemas']['DirectDebitDebit'];

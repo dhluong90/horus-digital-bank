@@ -38,11 +38,13 @@ interface Props {
   rows: Rows;
   completedAt?: string | undefined;
   save?: SavePayee | undefined;
+  /** Words for a payment that is not an account payment, for example a bill. */
+  copy?: { sent: string } | undefined;
   onDone: () => void;
 }
 
 /** The result of a payment that arrived, with the next steps: save the payee, done. */
-export function Sent({ amount, name, rows, completedAt, save, onDone }: Props) {
+export function Sent({ amount, name, rows, completedAt, save, copy, onDone }: Props) {
   const add = useAddPayee();
   const cooldown = useCooldown();
   const [phase, setPhase] = useState<'idle' | 'working' | 'stepup' | 'saved' | 'error'>('idle');
@@ -90,7 +92,7 @@ export function Sent({ amount, name, rows, completedAt, save, onDone }: Props) {
           <div className="terminus">
             <Icon name="check" />
           </div>
-          <div className="caps accent">{t('acct.sent')}</div>
+          <div className="caps accent">{copy?.sent ?? t('acct.sent')}</div>
           <MoneyDisplay money={amount} className="amt disp" />
           <div className="to">
             {t('acct.sentTo')} <b>{name}</b>

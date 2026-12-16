@@ -53,7 +53,8 @@ test('journey: sign in, home, Pay hub', async ({ page }) => {
   await snap(page, 'journey-02-home');
   await page.getByRole('button', { name: 'Pay', exact: true }).click();
   await expect(page.getByRole('button', { name: /^PayNow/ })).toBeEnabled();
-  await expect(page.getByText('Coming soon')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Pay a bill/ })).toBeEnabled();
+  await expect(page.getByText('Coming soon')).toHaveCount(0);
   await expect(page.locator('.chip')).toHaveCount(0);
   await snap(page, 'pay-00-hub');
 });
