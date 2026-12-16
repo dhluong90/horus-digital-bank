@@ -1425,6 +1425,7 @@ paths:
         in: query
         schema:
           type: integer
+          format: int32
           minimum: 1
           maximum: 100
       - $ref: '#/components/parameters/CorrelationId'
@@ -1474,6 +1475,7 @@ paths:
         in: query
         schema:
           type: integer
+          format: int32
           minimum: 1
           maximum: 100
       - $ref: '#/components/parameters/CorrelationId'

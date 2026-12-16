@@ -322,9 +322,9 @@ class M4ApiTest {
         when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Unavailable("503"), new HubRecalls.Sent("HRC-2"));
         requestRecall("r1", "C-1001").andExpect(status().isCreated());
         decide("approve", "d1", "op-mai", "{}").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
-        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").with(service())).andExpect(status().isOk())
+        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").header("Idempotency-Key", "job-1").with(service())).andExpect(status().isOk())
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.status").value("SENT"));
-        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").with(service())).andExpect(status().isOk())
+        mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").header("Idempotency-Key", "job-1").with(service())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SENT"));
         verify(recalls, times(2)).request(eq(TENANT), any());
     }

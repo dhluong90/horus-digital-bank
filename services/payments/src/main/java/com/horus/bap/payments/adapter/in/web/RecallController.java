@@ -118,7 +118,7 @@ class RecallController {
 
     @PostMapping("/{recallId}:send")
     @PreAuthorize(PROCESS_WRITE)
-    StateDto send(@PathVariable String recallId) {
+    StateDto send(@PathVariable String recallId, @RequestHeader("Idempotency-Key") String idempotencyKey) {
         return StateDto.of(recalls.send(Caller.current().tenantId(), recallId, Correlation.current()));
     }
 

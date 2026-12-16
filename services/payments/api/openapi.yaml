@@ -3686,6 +3686,15 @@ paths:
         type: string
     post:
       operationId: sendPaymentRecall
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: One key per engine job (AP-08). The send is idempotent by recall id whatever the key; the recall id is the key the hub sees.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
       tags:
       - payment-recalls
       summary: Send an approved recall to the hub
@@ -3881,6 +3890,9 @@ paths:
         required: false
         schema:
           type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
       responses:
         '200':
           description: The cases.
@@ -3919,6 +3931,9 @@ paths:
         required: false
         schema:
           type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
       responses:
         '200':
           description: A page of alerts.
@@ -3965,6 +3980,9 @@ paths:
         required: false
         schema:
           type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
       responses:
         '200':
           description: A page of entries.
