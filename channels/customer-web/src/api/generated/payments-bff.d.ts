@@ -28,6 +28,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the ways to pay the bank allows
+         * @description The ways to pay the app can offer on screen 03, in display order, for the signed-in customer's tenant. Each entry is a `type` the app may send in `createPayment` and whether it is `available` now. The bank profile decides: a type is unavailable when the profile has its payment type off, an operator switched it off (kill switch), or the profile does not know it. The set of types and their order is configuration of this service (`payments-bff.methods.channel-types`), so a new type needs no app code to be shown. The list says nothing about one customer: a freeze or an operator block still refuses a payment. The tenant is the token's. The answer is not cached. If payments cannot be reached the answer is `503`; the app then hides no method and lets `createPayment` decide.
+         */
+        get: operations["listPayMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/fast-participants": {
         parameters: {
             query?: never;
@@ -38,7 +58,6 @@ export interface paths {
         /**
          * List the banks the customer can pay
          * @description The Singapore FAST banks with the account format the app may check while the customer types. Screens 04 and 05.
-         *     TODO: the payment method list (`GET /v1/payments/methods`, #191) is not built; the app shows the four ways to pay itself until it is.
          */
         get: operations["listFastParticipants"];
         put?: never;
@@ -774,6 +793,18 @@ export interface components {
             maxLength: number;
             active: boolean;
         };
+        MethodList: {
+            data: components["schemas"]["Method"][];
+        };
+        Method: {
+            /**
+             * @description A channel type the app may send in `createPayment`, for example `PAYNOW_PROXY`.
+             * @example PAYNOW_PROXY
+             */
+            type: string;
+            /** @description False when the bank's profile or an operator has the type off. The app hides the method or shows it as not available. */
+            available: boolean;
+        };
         ParticipantList: {
             data: components["schemas"]["Participant"][];
         };
@@ -1224,6 +1255,33 @@ export interface operations {
             422: components["responses"]["Problem422"];
             429: components["responses"]["Problem429"];
             502: components["responses"]["Problem502"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    listPayMethods: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ways to pay. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MethodList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
             503: components["responses"]["Problem503"];
         };
     };

@@ -63,7 +63,7 @@ Reading the "Calls" column: `hub:` is `/hub/v1`, `core:` is `/core/v1`, `sim:` i
 | Recall: operator approves, hub answers, outcome shown (#319) | `hub:requestPaymentRecall`, `hub:getPaymentRecall`, event `payment-hub.recall.answered.v1`; `sim:scriptHubOrder` `recallAnswer` | Covered |
 | A payment is returned; order shows RETURNED; customer alerted (#320) | `sim:scriptHubOrder` `RETURN_AFTER_SETTLEMENT`; event `payment-hub.payment.returned.v1` | Covered |
 | The return shows in history (#320) | the simulated core books nothing from the hub | Gap, #348 |
-| The simulator credits SGD 50 to Satish; he is alerted (#321) | event `payment-hub.credit.received.v1` exists; no simulator call raises it | Gap, #275 (existing) |
+| The simulator credits SGD 50 to Satish; he is alerted (#321) | event `payment-hub.credit.received.v1` exists; no simulator call raises it | Closed by #275: `POST /hub/v1/simulator/credits` |
 | Receipt and activity read from the core, cursor-paged (#322) | `core:getCoreAccount` only; no entries call | Gap, #349 (and #348 so entries exist) |
 
 ### M5 Repair, Trace and Match Payments
