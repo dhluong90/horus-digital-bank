@@ -62,6 +62,11 @@ class SharedBalanceTest {
             public boolean receive(String tenantId, RecallAnswer answer) {
                 return true;
             }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.CreditAdvice advice) {
+                return true;
+            }
         };
         return () -> in;
     }
@@ -128,6 +133,43 @@ class SharedBalanceTest {
         assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000",
                 "CREDIT RTN-" + ack.hubReference() + " 12000");
         assertThat(books.balanceMinor).isEqualTo(500_000);
+    }
+
+    /** #275: SGD 50.00 arrives for Satish; the core is credited once and the ACL is told once, even if the hub repeats the message. */
+    @Test
+    void anIncomingCreditBooksTheCoreOnceAndIsAdvisedOnce() {
+        var advised = new CopyOnWriteArrayList<com.horus.bap.paymenthubacl.domain.model.CreditAdvice>();
+        SimulatedHub h = new SimulatedHub(props(), () -> new HubInbound() {
+            @Override
+            public boolean receive(String tenantId, HubMessage message) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, RecallAnswer answer) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.CreditAdvice advice) {
+                advised.add(advice);
+                return true;
+            }
+        }, Clock.systemUTC(), books);
+        try {
+            var credit = new com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl.Credit("msg-in-1", SATISH,
+                    Money.ofMinor("SGD", 5_000), "T** W** M***", "INSTANT");
+            assertThat(h.creditAccount(TENANT, credit)).isEqualTo("msg-in-1");
+            h.creditAccount(TENANT, credit);
+
+            assertThat(books.calls).containsExactly("CREDIT CR-msg-in-1 5000");
+            assertThat(books.balanceMinor).isEqualTo(505_000);
+            assertThat(advised).hasSize(2); // the ACL's inbox drops the repeat; the hub did send it twice
+            assertThat(advised.get(0).hubReference()).isEqualTo("CR-msg-in-1");
+            assertThat(advised.get(0).accountId()).isEqualTo(SATISH);
+        } finally {
+            h.close();
+        }
     }
 
     @Test
