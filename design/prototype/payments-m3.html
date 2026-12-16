@@ -19,7 +19,7 @@
   --c-ground:#F6FAF7;        /* page ground, mint-tinted white */
   --c-surface:#FFFFFF;       /* cards, fields, sheets, tab bar */
   --c-hair:#E3ECE6;          /* hairline dividers, card borders */
-  --c-mint:#E4F3EA;          /* icon tiles, chips, quiet fills */
+  --c-mint:#E4F3EA;          /* icon tiles, quiet fills */
   --c-mint-2:#CDE8D9;        /* tracks, pressed, disabled */
   --c-control:#7D9A8B;       /* field borders (3:1 on white) */
   /* 30: structure */
@@ -29,7 +29,7 @@
   --c-sky:#E4F1F8;  --c-sky-ink:#1B6389;    /* PayNow tile */
   --c-sand:#FBF1DC; --c-sand-ink:#8A5300;   /* bills tile */
   /* 10: accent, forest green */
-  --c-accent:#0F6B47;        /* buttons, active tab, selected chip, money in */
+  --c-accent:#0F6B47;        /* buttons, active tab, selected row, money in */
   --c-accent-2:#137A4F;      /* gradient light end */
   --c-accent-deep:#0A4A32;   /* gradient dark end, accent text on mint */
   --c-on-accent:#FFFFFF;
@@ -224,9 +224,6 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .arow .amt{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;line-height:1.35}
 .arow .amt.in{color:var(--c-accent)}
 .arow .amt small{display:block;font-size:12px;font-weight:700;color:var(--c-error)}
-.chips{display:flex;gap:8px;margin-top:var(--s-2)}
-.fchip{height:40px;padding:0 18px;border-radius:var(--r-round);background:var(--c-surface);border:1px solid var(--c-hair);font-size:14px;font-weight:600;color:var(--c-ink-2);display:flex;align-items:center}
-.fchip.on{background:var(--c-accent);border-color:var(--c-accent);color:var(--c-on-accent)}
 .dayh{font-size:15px;font-weight:700;margin:var(--s-5) 0 2px;line-height:1.4}
 .emptyst{margin-top:48px;text-align:center;color:var(--c-ink-3);font-size:15px}
 .emptyst .tile{margin:0 auto 12px;width:56px;height:56px;border-radius:50%}
@@ -257,7 +254,6 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .lrow .tx span{display:block;font-size:var(--t-small);color:var(--c-ink-3);line-height:1.4}
 .lrow>.ic{color:var(--c-ink-3)}
 .panelcard .lrow+.lrow{border-top:1px solid var(--c-hair)}
-.chip{display:inline-block;font-size:12px;font-weight:700;padding:1px 9px;border-radius:var(--r-round);background:var(--c-mint);color:var(--c-accent-deep);vertical-align:2px;margin-left:6px;line-height:1.5}
 .group{margin-top:var(--s-5)}
 .group:first-child{margin-top:var(--s-2)}
 
@@ -516,10 +512,6 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .dtile small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c-ink-2)}
 .dtile b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
 .dtile.grey{background:var(--c-hair)}
-.ttabs{display:flex;gap:24px;border-bottom:1px solid var(--c-hair);margin:var(--s-2) 0 0}
-.ttabs button{height:44px;font-size:15px;font-weight:600;color:var(--c-ink-3);position:relative}
-.ttabs button.on{color:var(--c-accent-deep);font-weight:700}
-.ttabs button.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;border-radius:2px;background:var(--c-accent)}
 .cal{margin-top:12px;padding:12px 8px 8px;background:var(--c-surface);border:1px solid var(--c-hair);border-radius:var(--r-card);box-shadow:var(--e1)}
 .cal .mh{display:flex;align-items:center;justify-content:space-between;padding:0 8px 8px}
 .cal .mh b{font-size:16px;font-weight:700}
@@ -868,7 +860,7 @@ R['b-ref'] = () => { const b = S.bill.b, st = refState(), bad = S.bill.bad; retu
     <div class="who-card" style="margin-top:4px"><span class="tile ${b.tile}">${ic('bill')}</span><span class="tx"><b>${b.name}</b><span>${b.cat}</span></span></div>
     <div class="flabel">${b.label}</div>
     <label class="field ${bad?'error':'focus'}">${ic('hash')}<input id="refin" value="${esc(S.bill.ref)}" placeholder="${b.ph}" inputmode="${b.id==='tel'?'text':'numeric'}" aria-label="${b.label}" autocomplete="off"></label>
-    <div class="hint${bad?' error':''}">${bad ? ic('info')+'We could not find this account. Check it on your bill.' : (st.ok ? ic('check')+'Looks right' : b.hint)}</div>
+    <div class="hint${bad?' error':''}">${bad ? ic('info')+'We could not find this account. Check your bill.' : (st.ok ? ic('check')+'Looks right' : b.hint)}</div>
   </main>
   <footer class="dock">${btn('primary','refNext','Continue','',!st.ok)}</footer>`); };
 R['b-ref-err'] = R['b-ref'];
@@ -899,7 +891,7 @@ R['b-review'] = () => { const p = S.pay, c = cents(), t = p.to, later = p.mode!=
       ${leg('','',`<div class="name">${esc(t.name)}</div><div class="s">${p.kind==='bill'?S.bill.b.label+' ••• '+S.bill.ref.replace(/\s/g,'').slice(-4):t.line}</div>${p.kind==='paynow'?SRC.paynow():''}`,true)}
     </div>
     <div class="panelcard" style="margin-top:18px">${kv([['When', later ? `<b>${di.eff}</b>` : '<b>Today</b>'], ...(rep ? [['Repeats', rep]] : []), ['Fee','None']])}</div>
-    ${later ? `<div class="sline">${ic('shield')}<span>${di.shifted ? `${di.why}. It goes on ${di.eff}.` : 'We check it again on the day.'}</span></div>` : ''}
+    ${later ? `<div class="sline">${ic('shield')}<span>${di.shifted ? `${di.why}. It goes ${di.eff}.` : 'We check it again on the day.'}</span></div>` : ''}
   </main>
   <footer class="dock">${btn('primary','confirmPay', (later?'Schedule ':'Pay ')+fmt(c))}</footer>`); };
 R['s-review'] = R['b-review'];
@@ -926,7 +918,7 @@ R['s-when'] = () => { const p = S.pay, later = p.mode==='later', di = dinfo(p.m,
   <button class="opt${!later?' on':''}" data-act="mode" data-arg="now" style="margin-top:4px"><span class="radio">${!later?ic('check'):''}</span><span class="tx">Today<small>Sent straight away</small></span></button>
   <button class="opt${later?' on':''}" data-act="mode" data-arg="later"><span class="radio">${later?ic('check'):''}</span><span class="tx">On a date<small>${later?di.eff:'Choose a day'}</small></span></button>
   ${later ? calGrid() : ''}
-  ${later && di.shifted ? `<div class="sline">${ic('info')}<span>${di.why}. It goes on ${di.eff}.</span></div>` : later ? `<div class="sline">${ic('shield')}<span>We check it again on the day.</span></div>` : ''}
+  ${later && di.shifted ? `<div class="sline">${ic('info')}<span>${di.why}. It goes ${di.eff}.</span></div>` : later ? `<div class="sline">${ic('shield')}<span>We check it again on the day.</span></div>` : ''}
   <div class="panelcard" style="margin-top:16px"><button class="rowact" data-act="go" data-arg="s-repeat"><span class="tile">${ic('repeat')}</span><span class="tx">Repeat<small>${REPS[p.rep]}</small></span>${ic('chev')}</button></div>
   </main><footer class="dock">${btn('primary','back','Done')}</footer>`); };
 R['s-repeat'] = () => { const p = S.pay, on = k => p.rep===k;
@@ -1000,30 +992,30 @@ R['s-day-sent'] = () => outcome({label:'Sent', amount:50000, to:'to <b>Ben L***<
 const mRow = m => `<button class="lrow" data-act="openMand" data-arg="${m.id}"><span class="ring">${initials(m.org)}</span><span class="tx"><b>${esc(m.org)}</b><span>Up to ${fmt(m.limit)} each time</span></span>${ic('chev')}</button>`;
 R['g-list'] = () => { if (!S.mand.length && !S.req) return R['g-empty']();
   return view(`${appbar('Direct debits')}<main class="content">${topline('Who can collect from you','Cancel any of them at any time.')}
-  ${S.req ? `<button class="tip" data-act="go" data-arg="g-request"><span class="tile">${ic('bank')}</span><span class="who">Greatline Insurance<small>Asks to collect from you</small></span>${ic('chev')}</button>` : ''}
+  ${S.req ? `<button class="tip" data-act="go" data-arg="g-request"><span class="tile">${ic('bank')}</span><span class="who">Greatline Insurance<small>Asks to collect from you</small></span>${ic('chev')}</button><p class="lede2" style="margin-top:8px">A request left open lapses on its own.</p>` : ''}
   <div class="caps" style="margin-top:22px">Active</div>
   ${S.mand.length ? `<div class="panelcard" style="margin-top:8px">${S.mand.map(mRow).join('')}</div>` : `<p class="lede2" style="margin-top:8px">None yet.</p>`}
   </main>`); };
 R['g-empty'] = () => view(`${appbar('Direct debits')}<main class="content"><div class="emptyst"><span class="tile">${ic('bank')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">No direct debits</b><p style="margin-top:6px">Requests from organisations show here.</p></div></main>`);
 R['g-request'] = () => { const q = S.reqd || {org:'Greatline Insurance', cap:30000, limit:30000}; return view(`${appbar('Direct debit request')}<main class="content">
   <div class="statehead"><span class="tile">${ic('bank')}</span><div><h2>${q.org} asks to collect from you</h2><p>Check the details, then approve.</p></div></div>
-  <div class="panelcard">${kv([['Pay from', acctLine()],['Reference','Policy 8841 2207'],['Most each time', `<b>${fmt(q.limit)}</b>`],['Valid until','You cancel it']])}</div>
+  <div class="panelcard">${kv([['Pay from', acctLine()],['Reference','Policy 8841 2207'],['Most each time', `<b>${fmt(q.limit)}</b>`],['Valid','Until you cancel it']])}</div>
   <button class="btn quiet" data-act="go" data-arg="g-limit" style="margin-top:4px">${ic('edit')}Change the most each time</button></main>
   <footer class="dock">${btn('primary','go','Approve','g-stepup')}${btn('quiet','declineReq','Decline')}</footer>`); };
 R['g-limit'] = () => { const q = S.gFrom==='req' ? (S.reqd || {limit:30000, cap:30000}) : S.mand.find(m => m.id===S.gSel), cap = S.gFrom==='req' ? q.cap : 50000, c = toCents(S.gAmt), over = c > cap;
   return view(`${appbar('Most each time')}<main class="content"><div class="caps" style="margin-top:4px">The most they can collect at once</div>
     <div class="amount disp${over?' over':''}" style="margin-top:8px">${typed(S.gAmt,52)}</div>
-    <div class="hint${over?' error':''}">${over?ic('info')+`Choose ${fmt(cap)} or less.`:'Anything above this is refused.'}</div></main>
+    <div class="hint${over?' error':''}">${over?ic('info')+`Choose ${fmt(cap)} or less.`:(S.gFrom==='req'?'Anything above this is refused.':'Lowering is instant. Raising needs Face ID.')}</div></main>
   <footer class="dock">${keypad()}${btn('primary','saveG','Save','',!c||over)}</footer>`); };
 R['g-stepup'] = () => sheetOver('g-request', `<div class="stepup-head"><span class="tile">${ic('shield')}</span><div><h2>Confirm it's you</h2><p>Confirm it's you to continue.</p></div></div>
   <div style="display:grid;gap:2px;margin-top:16px"><button class="btn primary" data-act="face" data-arg="approveG">${ic('face')}Confirm with Face ID</button><button class="btn quiet" data-act="toast" data-arg="An SMS code would be sent">${ic('msg')}Send an SMS code instead</button></div>
   <div class="timer">This request expires in <span id="countdown">${cd()}</span></div>`, "Confirm it's you");
 R['g-approved'] = () => { const q = S.reqd || {limit:30000}; return outcome({label:'Approved', icon:'check', title:'Direct debit approved', sub:`Greatline Insurance can collect up to ${fmt(q.limit)} each time.`,
-  body: kv([['Pay from', acctLine()],['Most each time', fmt(q.limit)],['Valid until','You cancel it']]), dock: btn('primary','go','See my direct debits','g-list')+btn('quiet','home','Done')}); };
+  body: kv([['Pay from', acctLine()],['Most each time', fmt(q.limit)],['Valid','Until you cancel it']]), dock: btn('primary','go','See my direct debits','g-list')+btn('quiet','home','Done')}); };
 R['g-declined'] = () => outcome({kind:'neutral', label:'Declined', title:'You declined the request', sub:'Nothing was set up.', body: kv([['Organisation','Greatline Insurance'],['Money','Not moved']]), dock: btn('primary','go','See my direct debits','g-list')+btn('quiet','home','Done')});
 R['g-detail'] = () => { const m = S.mand.find(x => x.id===S.gSel) || S.mand[0]; return view(`${appbar('Direct debit')}<main class="content">
   <div class="phead"><span class="ring">${initials(m.org)}</span><b>${esc(m.org)}</b><span>Active since ${m.since}</span></div>
-  <div class="panelcard">${kv([['Pay from', acctLine()],['Reference', m.ref],['Most each time', `<b>${fmt(m.limit)}</b>`]])}</div>
+  <div class="panelcard">${kv([['Pay from', acctLine()],['Reference', m.ref],['Most each time', `<b>${fmt(m.limit)}</b>`],['Valid','Until you cancel it']])}</div>
   <div class="caps" style="margin-top:22px">Recent debits</div>
   ${m.debits.length ? m.debits.map(([d,c]) => `<div class="arow"><span class="dtile"><small>${d.split(' ')[1]}</small><b>${d.split(' ')[0]}</b></span><span class="who">${esc(m.org)}<small>Direct debit</small></span><span class="amt">${fmt(-c)}</span></div>`).join('') : `<p class="plain" style="margin-top:6px">No debits yet.</p>`}
   </main>

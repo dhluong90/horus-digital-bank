@@ -19,7 +19,7 @@
   --c-ground:#F6FAF7;        /* page ground, mint-tinted white */
   --c-surface:#FFFFFF;       /* cards, fields, sheets, tab bar */
   --c-hair:#E3ECE6;          /* hairline dividers, card borders */
-  --c-mint:#E4F3EA;          /* icon tiles, chips, quiet fills */
+  --c-mint:#E4F3EA;          /* icon tiles, quiet fills */
   --c-mint-2:#CDE8D9;        /* tracks, pressed, disabled */
   --c-control:#7D9A8B;       /* field borders (3:1 on white) */
   /* 30: structure */
@@ -29,7 +29,7 @@
   --c-sky:#E4F1F8;  --c-sky-ink:#1B6389;    /* PayNow tile */
   --c-sand:#FBF1DC; --c-sand-ink:#8A5300;   /* bills tile */
   /* 10: accent, forest green */
-  --c-accent:#0F6B47;        /* buttons, active tab, selected chip, money in */
+  --c-accent:#0F6B47;        /* buttons, active tab, selected row, money in */
   --c-accent-2:#137A4F;      /* gradient light end */
   --c-accent-deep:#0A4A32;   /* gradient dark end, accent text on mint */
   --c-on-accent:#FFFFFF;
@@ -224,9 +224,6 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .arow .amt{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;line-height:1.35}
 .arow .amt.in{color:var(--c-accent)}
 .arow .amt small{display:block;font-size:12px;font-weight:700;color:var(--c-error)}
-.chips{display:flex;gap:8px;margin-top:var(--s-2)}
-.fchip{height:40px;padding:0 18px;border-radius:var(--r-round);background:var(--c-surface);border:1px solid var(--c-hair);font-size:14px;font-weight:600;color:var(--c-ink-2);display:flex;align-items:center}
-.fchip.on{background:var(--c-accent);border-color:var(--c-accent);color:var(--c-on-accent)}
 .dayh{font-size:15px;font-weight:700;margin:var(--s-5) 0 2px;line-height:1.4}
 .emptyst{margin-top:48px;text-align:center;color:var(--c-ink-3);font-size:15px}
 .emptyst .tile{margin:0 auto 12px;width:56px;height:56px;border-radius:50%}
@@ -257,7 +254,6 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .lrow .tx span{display:block;font-size:var(--t-small);color:var(--c-ink-3);line-height:1.4}
 .lrow>.ic{color:var(--c-ink-3)}
 .panelcard .lrow+.lrow{border-top:1px solid var(--c-hair)}
-.chip{display:inline-block;font-size:12px;font-weight:700;padding:1px 9px;border-radius:var(--r-round);background:var(--c-mint);color:var(--c-accent-deep);vertical-align:2px;margin-left:6px;line-height:1.5}
 .group{margin-top:var(--s-5)}
 .group:first-child{margin-top:var(--s-2)}
 
@@ -516,10 +512,6 @@ h2.sh{font-size:18px;font-weight:700;line-height:1.35}
 .dtile small{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--c-ink-2)}
 .dtile b{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
 .dtile.grey{background:var(--c-hair)}
-.ttabs{display:flex;gap:24px;border-bottom:1px solid var(--c-hair);margin:var(--s-2) 0 0}
-.ttabs button{height:44px;font-size:15px;font-weight:600;color:var(--c-ink-3);position:relative}
-.ttabs button.on{color:var(--c-accent-deep);font-weight:700}
-.ttabs button.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;border-radius:2px;background:var(--c-accent)}
 .cal{margin-top:12px;padding:12px 8px 8px;background:var(--c-surface);border:1px solid var(--c-hair);border-radius:var(--r-card);box-shadow:var(--e1)}
 .cal .mh{display:flex;align-items:center;justify-content:space-between;padding:0 8px 8px}
 .cal .mh b{font-size:16px;font-weight:700}
@@ -781,7 +773,7 @@ function fresh(){
   S = {
     next:'checking', ev:600000, sv:1000000,
     payees:[ {id:'ben', nick:'Ben Lim', name:'Ben L***', line:'PayNow · +65 9123 4567'}, {id:'siti', nick:'Siti', name:'Siti R***', line:'PayNow · +65 8234 1190'} ],
-    p:null, d:{...PAID}, mode:'arrived', reason:'mistake', cs:null, acf:'all', more:false, inprog:true,
+    p:null, d:{...PAID}, mode:'arrived', reason:'mistake', cs:null, more:false, inprog:true,
     hist:[], cur:'login', toast:null, clock:0, seq:7730, unread:true
   };
 }
@@ -884,7 +876,7 @@ R['r-ask'] = () => { const d = S.d, o = (k,t) => `<button class="opt${S.reason==
   <div class="paycard"><div class="who">${esc(d.who)}<small>${d.kind} · ${d.date}</small></div><div class="a">${fmt(d.c)}</div></div>
   <div class="caps" style="margin-top:20px">Why</div>
   ${o('mistake','I sent it by mistake')}${o('amount','I paid the wrong amount')}${o('other','Something else')}
-  <div class="sline">${ic('clock')}<span>It can take a few days.</span></div></main>
+  <div class="sline">${ic('clock')}<span>It can take days. Ask within 30 days.</span></div></main>
   <footer class="dock">${btn('primary','go','Send request','r-stepup')}</footer>`); };
 R['r-stepup'] = () => sheetOverM4('r-ask', `<div class="stepup-head"><span class="tile">${ic('shield')}</span><div><h2>Confirm it's you</h2><p>Confirm it's you to continue.</p></div></div>
   <div style="display:grid;gap:2px;margin-top:16px"><button class="btn primary" data-act="face" data-arg="recall">${ic('face')}Confirm with Face ID</button><button class="btn quiet" data-act="toast" data-arg="An SMS code would be sent">${ic('msg')}Send an SMS code instead</button></div>
@@ -906,22 +898,20 @@ function caseView(mode){ const d = S.d;
 R['r-case-wait'] = () => caseView('wait'); R['r-case-accepted'] = () => caseView('ok'); R['r-case-refused'] = () => caseView('no');
 
 /* ---------- Journey 5: a return and money received (#320, #321) ---------- */
-R['in-detail'] = () => outcome({label:'Money received', icon:'arrowdown', amount:5000, to:'from <b>Tan W*** J***</b>', body: kv([['Into', acctLine()],['Time','Today, 9:19 am'],['Method','PayNow'],['Note','Dinner']]), dock: btn('primary','back','Done')});
+R['in-detail'] = () => outcome({label:'Money received', icon:'arrowdown', amount:5000, to:'from <b>Tan W*** J***</b>', body: kv([['Into', acctLine()],['Time','Today, 9:19 am'],['Method','PayNow'],['Note',esc(clip('Dinner'))]]), dock: btn('primary','back','Done')});
 
 /* ---------- Journey 6: activity from the core (#322) ---------- */
-const ACF = {all:'All', in:'Money in', out:'Money out'};
+const clip = (t,n=35) => { t = String(t); return t.length>n ? t.slice(0,n-1)+'…' : t; };
 const acSkel = () => `<div class="skrow"><span class="sk"></span><span><span class="sk" style="width:70%;margin-bottom:10px"></span><span class="sk" style="width:45%;height:11px"></span></span><span class="sk"></span></div>`;
 function dayGroups(list){ let out = '', last = ''; list.forEach(x => { if (x.day!==last){ out += `<div class="dayh">${x.day}</div>`; last = x.day; } out += aRow(x); }); return out; }
-function acList(){ let list = [...CORE, ...(S.more?CORE_MORE:[])]; if (S.acf==='in') list = list.filter(x => x.amt>0); if (S.acf==='out') list = list.filter(x => x.amt<0);
+function acList(){ let list = [...CORE, ...(S.more?CORE_MORE:[])];
   return view(`${appbar('Activity',{back:false})}<main class="content">
-    <div class="ttabs" role="tablist">${Object.entries(ACF).map(([k,l]) => `<button role="tab" class="${S.acf===k?'on':''}" aria-selected="${S.acf===k}" data-act="acf" data-arg="${k}">${l}</button>`).join('')}</div>
-    ${S.inprog&&S.acf!=='in' ? `<div class="dayh">In progress</div>${progRow(false)}` : ''}
+    ${S.inprog ? `<div class="dayh">In progress</div>${progRow(false)}` : ''}
     ${dayGroups(list)}
-    ${S.more ? `<p class="notice">That is all we have.</p>` : `<button class="btn quiet moreb" data-act="loadMore">Show earlier</button>`}
+    ${S.more ? `<p class="notice">That is everything from the last 12 months.</p>` : `<button class="btn quiet moreb" data-act="loadMore">Show earlier</button>`}
   </main>${tabs('activity')}`); }
 R.activity = acList; R['ac-list'] = acList; R['ac-more'] = acList;
-R['ac-loading'] = () => view(`${appbar('Activity',{back:false})}<main class="content" aria-busy="true"><div class="ttabs"><button class="on">All</button><button>Money in</button><button>Money out</button></div>
-  <div class="dayh">&nbsp;</div>${acSkel().repeat(5)}</main>${tabs('activity')}`);
+R['ac-loading'] = () => view(`${appbar('Activity',{back:false})}<main class="content" aria-busy="true">  <div class="dayh">&nbsp;</div>${acSkel().repeat(5)}</main>${tabs('activity')}`);
 R['ac-empty'] = () => view(`${appbar('Activity',{back:false})}<main class="content"><div class="emptyst"><span class="tile">${ic('clock')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">No activity yet</b><p style="margin-top:6px">Payments and money in will show here.</p></div></main>${tabs('activity')}`);
 R['ac-error'] = () => view(`${appbar('Activity',{back:false})}<main class="content"><div class="emptyst"><span class="tile">${ic('wifioff')}</span><b style="display:block;font-size:18px;color:var(--c-ink)">We could not load your activity</b><p style="margin-top:6px">Your money is not affected.</p><button class="btn outline" data-act="tab" data-arg="activity" style="margin-top:20px">Try again</button></div></main>${tabs('activity')}`);
 R['ac-core-only'] = () => { const x = S.core || CORE[5]; return view(`${appbar('Entry')}<main class="content">
@@ -975,7 +965,6 @@ const A = {...BASE,
   openAlert(to){ if (to==='d-arrived-tel'){ S.d = {who:'Island Telco', c:4800, ref:'HB 0912 0011 7732', time:'9:18 am', date:'Sun 13 Dec 2026', kind:'Bill payment'}; S.inprog = false; return go('d-arrived'); }
     if (to==='d-returned'){ S.mode='returned'; S.d = {who:'Siti R***', c:12000, ref:'HB 0912 0011 7728', time:'2:10 pm', date:'Sat 12 Dec 2026', kind:'PayNow'}; }
     if (to==='d-arrived'){ S.d = {...PAID}; } S.unread = false; go(to); },
-  acf(k){ S.acf = k; draw(); },
   loadMore(){ S.more = true; draw(); setTimeout(() => {}, 0); },
   reason(k){ S.reason = k; draw(); },
   share(){ toast('Receipt saved as a PDF'); draw(); },

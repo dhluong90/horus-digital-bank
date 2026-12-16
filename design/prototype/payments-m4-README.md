@@ -87,8 +87,8 @@ API names are proposed. Kiến fixes the contract in #324 before the app is buil
 | 22 | Payment: came back | See the money is back and why | #320 | order read, reason code mapped to words |
 | 23 | Alert: money received | Hear money arrived | #321 | `payment-hub.credit.received.v1` through `payments-bff` push |
 | 24 | Money received | See who, when, how much | #321 | the credit entry read from the core |
-| 25 | Activity | See recent entries; filter in and out | #322 | `GET /v1/payments/activity?cursor=` from the core, joined with orders |
-| 26 | Activity, earlier | Load the next page | #322 | same cursor |
+| 25 | Activity | See recent entries, 20 a page | #322 | `GET /v1/payments/activity?cursor=` from the core, joined with orders |
+| 26 | Activity, earlier | Load the next page, back 12 months | #322 | same cursor |
 | 27 to 29 | Loading, no activity, could not load | Wait, start, or try again | #322 | same |
 | 30 | Entry from the bank | Read an entry with no payment detail (interest, salary) | #322 | core entry only |
 
@@ -140,15 +140,18 @@ Unchanged from M1 to M3: same tokens in `:root`, no new colour, size, radius or 
 - **Names** are masked as the server returns them ("Ben L***", D-099). A payer's name on an inbound credit is masked by the bank's rule (#321).
 - **Times** are server instants, formatted in the Singapore time zone. "Today" and "Yesterday" are the app's labels on those instants.
 - **Receipt** shows amount, payee, date, reference, status and fee, and is shared as a file (#322). Share opens the phone's own share sheet.
-- **Recall** is allowed only on an arrived payment. Whether a payment may still be recalled, and for how long, is the server's answer; the app shows the button only when the read says so.
+- **Recall** is allowed only on an arrived payment. The window is 30 days from settlement (profile value `recall.windowDays`) and only for Pay Anyone by account and PayNow proxy. The server decides; the app shows the button only when the read says so.
 - The M1 offline, server-error and unavailable screens apply here too and are not repeated. English only, as the customer app prototype. All copy fits with 30 percent more text.
 
-## Open questions for Mai
+## Decisions from Mai
 
-1. How long after a payment may the customer ask for it back, and for which payment types (not bills or cards)?
-2. Is the recall reason list right (by mistake, wrong amount, something else)? Anything else belongs to the scam channel, which is not designed here.
-3. Should an inbound credit alert show the payer's note ("Dinner") if the hub passes one?
-4. How many days of activity does the first page cover, and how far back may the customer go?
+Product answers, logged as D-111 to D-117 in `docs/decisions.md`.
+
+1. **Recall:** 30 days from settlement, a profile value (`recall.windowDays`, default 30). Only Pay Anyone by account and PayNow proxy sent by the customer can be recalled. Not bills, the customer's own card or loan, GIRO or eDDA debits, SGQR merchant payments, or unsettled scheduled orders. Older cases are a dispute, not a recall. The server decides; the app shows the button only when the read allows it.
+2. **Recall reasons:** by mistake, wrong amount, something else. Anything that sounds like a scam goes to the scam channel and is not designed here.
+3. **Payer's note on money received:** the detail screen only (24), cut at 35 characters, escaped plain text. Never in the push (23) or the alert list. The payer's name stays masked.
+4. **Activity:** 20 entries per page; the customer can go back 12 months. Older entries stay on statements.
+5. **No in and out filter** on Activity (#322 does not ask for it).
 
 ## Design critique (seven-point rubric)
 
@@ -164,4 +167,4 @@ Unchanged from M1 to M3: same tokens in `:root`, no new colour, size, radius or 
 | 6 | Cohesion | PASS | Same shell, bars, sheets and result layout as M1 to M3. |
 | 7 | Micro-craft | PASS with notes | The bell icon is small at phone size; the unread dot is the only cue. |
 
-**How this was checked:** a Playwright script opened all 30 screens at 390 by 844, 1440 by 900 and 8 views at 1440 by 1200 with 0 page errors. A second script clicked through from Log in: pay Ben Lim with "we are checking", the Activity filter and paging, open a payment, ask for it back with Face ID. Each reached its expected screen. This is the designer's own critique, not an independent review. Vietnamese and dark mode are not drawn (the prototype is English, light only).
+**How this was checked:** a Playwright script opened all 30 screens at 390 by 844, 1440 by 900 and 8 views at 1440 by 1200 with 0 page errors. A second script clicked through from Log in: pay Ben Lim with "we are checking", Activity paging, open a payment, ask for it back with Face ID. Each reached its expected screen. This is the designer's own critique, not an independent review. Vietnamese and dark mode are not drawn (the prototype is English, light only).

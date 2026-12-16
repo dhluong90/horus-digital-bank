@@ -83,7 +83,7 @@ API names are proposed. Kiến fixes the contract in #316 before the app is buil
 | 04 | Choose a biller | Find a biller, or your own card or loan | #310 | `GET /v1/payments/billers` (biller directory; own card and loan are listed as billers) |
 | 05 | Bill reference | Type the reference; Continue stays off until the format fits | #310 | the biller's format rule from the directory |
 | 06 | Reference not found | Check it on your bill | #310 | `POST /v1/payments/billers/{id}:validate-reference`, a check-digit refusal as Problem Details |
-| 07 | Pay your card | Choose the statement balance, the minimum, or another amount | #310 | card or loan figures read through the ACL |
+| 07 | Pay your card | Choose the statement balance, the minimum, or another amount; a loan shows its instalment | #310 | card or loan figures read through the ACL; a row shows only when the processor returns it |
 | 08 | Amount and date | Type the amount; the When row shows today or the date | #310, #311 | `POST /v1/payments` with the biller creditor and `executeOn` |
 | 09 | Review | Confirm who, how much, when | #310, #311 | same |
 | 10 | Paid | Done | #310 | order read `GET /v1/payments/{id}` |
@@ -103,8 +103,8 @@ API names are proposed. Kiến fixes the contract in #316 before the app is buil
 | 26, 27 | Not sent: limit, money | Say nothing moved; say what happens next | #311, #312 | refusal as Problem Details `reasonCode`; the plan continues |
 | 28 | Sent | Done | #311 | order read |
 | 29 | Home, payment not sent | Find the refusal again | #311 | the customer's order list |
-| 30 | Your direct debits | See requests waiting and active direct debits | #313, #314 | `GET /v1/payments/mandates`, `GET /v1/payments/mandate-requests` |
-| 31 | Request to approve | Approve or decline an organisation's request | #313 | `POST /v1/payments/mandate-requests/{id}:approve` or `:decline` |
+| 30 | Your direct debits | See requests waiting (a request left open lapses) and active direct debits | #313, #314 | `GET /v1/payments/mandates`, `GET /v1/payments/mandate-requests` |
+| 31 | Request to approve | Approve or decline; valid until you cancel | #313 | `POST /v1/payments/mandate-requests/{id}:approve` or `:decline` |
 | 32 | Most each time | Set the most they can collect | #313, #314 | `limit` on approve; `POST /v1/payments/mandates/{id}:set-limit` |
 | 33 | Confirm it's you | Face ID before approving | #313, #301 | step-up (existing `/v1/payments/step-ups`) |
 | 34, 35 | Approved, Declined | Done | #313 | mandate read |
@@ -149,19 +149,22 @@ Unchanged from M1 and M2: same tokens in `:root`, no new colour, size, radius or
 ## Notes for the build
 
 - **Names.** Any name from a payment record is masked as the server returns it ("Ben L***", D-099). Biller names are shown in full. The customer's own references and the last four digits of an account number may be shown to them.
-- **Dates.** Every date comes from the server: the effective run date after the bank calendar (a weekend or a Singapore public holiday moves it), the next run dates of a plan, and the last debit dates. The app never computes a business day, adds months or counts payments. It formats instants in the tenant time zone.
+- **Dates.** Every date comes from the server: the effective run date after the bank calendar (a weekend or a Singapore public holiday moves it to the next working day; a plan keeps its original date), the next run dates of a plan, and the last debit dates. The app never computes a business day, adds months or counts payments. It formats instants in the tenant time zone.
 - **Checks on the day.** The "Checking again today" screen is the order state while the checks run; the app gets it by push with a fallback read (#318). A refusal on the day is a Problem Details answer with a `reasonCode`; the BFF maps the code to the wording above and never shows the code.
 - **Plans.** One refusal does not end a plan. The refusal screen shows the next date from the plan read.
-- **Direct debit limit.** The prototype lets the customer set a limit at or below what the organisation asked. See the questions for Mai.
+- **Direct debit limit.** The customer may set a limit at or below what the organisation asked, never above. Lowering needs no step-up; raising it again needs step-up.
 - **Step-up.** Approving and cancelling a direct debit need step-up (#313, #314). Scheduling follows the M2 rule: the server decides step-up or signing when the order is created and the approval covers the schedule. It is not asked again on the day.
 - The M1 offline, server-error and unavailable screens apply here too and are not repeated. English only, as the customer app prototype. All copy fits with 30 percent more text.
 
-## Open questions for Mai
+## Decisions from Mai
 
-1. A payment set for a weekend or holiday: does it go on the next working day (shown here) or the one before?
-2. May a customer set a direct debit limit above what the organisation asked? Here the cap is the request.
-3. Does changing a direct debit limit need step-up? Here lowering needs none; approve and cancel do.
-4. Which card and loan figures can the processor give us: statement balance, minimum due, instalment and due date?
+Product answers, logged as D-111 to D-117 in `docs/decisions.md`.
+
+1. **Weekend or holiday:** the payment runs on the next working day. A repeating plan keeps its original date, so a Sunday run does not move later months.
+2. **Direct debit limit:** capped at the organisation's request. Lowering it needs no step-up; raising it back toward the request does (screen 32 says so).
+3. **Direct debits have no expiry.** They are valid until the customer cancels (screens 31, 34, 36). #313 drops the expiry.
+4. **Unanswered request:** it lapses on the organisation's own date and the server returns it as expired. Screen 30 carries one line about it; no new screen.
+5. **Card and loan figures:** the app shows a row only when the processor returns it. Card: statement balance, minimum due, due date. Loan: instalment and due date.
 
 ## Design critique (seven-point rubric)
 
