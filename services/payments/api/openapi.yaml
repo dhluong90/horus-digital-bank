@@ -3515,6 +3515,7 @@ paths:
   /api/v1/billers/{billerCode}:check-reference:
     post:
       operationId: checkBillerReference
+      x-horus-query: true
       tags:
       - billers
       summary: Check a reference against the biller's format and check digit
@@ -3556,6 +3557,7 @@ paths:
   /api/v1/billers/{billerCode}:read-figures:
     post:
       operationId: readBillerFigures
+      x-horus-query: true
       tags:
       - billers
       summary: Read the card or loan figures for a reference

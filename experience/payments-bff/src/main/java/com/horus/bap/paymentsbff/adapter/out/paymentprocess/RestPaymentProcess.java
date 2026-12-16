@@ -233,7 +233,7 @@ public class RestPaymentProcess implements PaymentProcess {
             return Boolean.TRUE.equals(c.scannedQr()) ? SGQR : PAYNOW_PROXY;
         }
         if (BILL_TYPE.equals(c.paymentType())) {
-            return BILL;
+            return OTHER_BANK;
         }
         return c.creditorAccount() == null ? OWN : OTHER_BANK;
     }

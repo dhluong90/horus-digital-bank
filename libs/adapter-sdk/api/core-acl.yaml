@@ -574,6 +574,7 @@ paths:
   /core/v1/billers/{billerCode}:read-figures:
     post:
       operationId: readCoreBillerFigures
+      x-horus-query: true
       tags:
         - billers
       summary: Read card or loan figures for a reference
