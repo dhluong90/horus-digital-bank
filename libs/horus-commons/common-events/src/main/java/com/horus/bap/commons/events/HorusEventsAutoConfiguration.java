@@ -33,6 +33,6 @@ public class HorusEventsAutoConfiguration {
     @Bean
     @ConditionalOnProperty(prefix = "horus.events", name = "relay-enabled", havingValue = "true", matchIfMissing = true)
     OutboxRelay outboxRelay(JdbcClient jdbc, KafkaTemplate<String, String> kafka, PlatformTransactionManager tm, EventsProperties props) {
-        return new OutboxRelay(jdbc, kafka, new TransactionTemplate(tm), props.outboxTable(), props.batchSize());
+        return new OutboxRelay(jdbc, kafka, new TransactionTemplate(tm), props.outboxTable(), props.batchSize(), props.orderColumn());
     }
 }
