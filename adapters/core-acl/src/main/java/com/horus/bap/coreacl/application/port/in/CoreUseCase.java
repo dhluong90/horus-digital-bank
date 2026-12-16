@@ -6,6 +6,8 @@ import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
 import com.horus.bap.coreacl.domain.model.PlaceLien;
 import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
+import com.horus.bap.coreacl.domain.model.EntryPage;
+import java.time.LocalDate;
 import java.util.List;
 
 /** The {@code /core/v1} operations. The tenant always comes from the caller's token. */
@@ -27,6 +29,13 @@ public interface CoreUseCase {
 
     /** Releases the lien when {@code satisfied} is the restriction it was placed with, else 422 CORE_LIEN_RESTRICTION_NOT_MET. */
     LienAnswer releaseLien(String tenantId, String principal, String key, String lienId, ReleaseRestriction satisfied);
+
+    /**
+     * Entries of the account, newest first. When {@code customerId} is given and is not the account's owner the answer is the same
+     * {@code 404 CORE_ACCOUNT_NOT_FOUND} as for an unknown account. A cursor of another account or filter is 422.
+     */
+    EntryPage entries(String tenantId, String accountId, String customerId, LocalDate from, LocalDate to, String reference,
+                      String cursor, int limit);
 
     record LienAnswer(int status, Lien lien, boolean replayed) {
     }

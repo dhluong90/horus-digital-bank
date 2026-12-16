@@ -7,6 +7,9 @@ import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceLien;
 import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
+import com.horus.bap.coreacl.domain.model.EntryPage;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,6 +34,13 @@ public interface CoreBackend {
 
     /** Liens of the tenant, newest first; a null filter matches all. */
     List<Lien> findLiens(String tenantId, String accountId, String reference, int limit);
+
+    /**
+     * The account's entries, newest first by {@code postedAt} then {@code entryId}; empty when the account is unknown. The
+     * cursor is the last entry of the previous page, passed as {@code afterPostedAt} and {@code afterEntryId}.
+     */
+    Optional<EntryPage> entries(String tenantId, String accountId, LocalDate from, LocalDate to, String reference,
+                                Instant afterPostedAt, String afterEntryId, int limit);
 
     LienReleaseOutcome releaseLien(String tenantId, String lienId, ReleaseRestriction satisfied);
 

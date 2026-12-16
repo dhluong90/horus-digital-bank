@@ -39,6 +39,23 @@ public interface SimulatedCoreLink {
     /** Books a return or an inbound credit once. Throws if not booked. */
     void credit(String tenantId, String accountId, Money amount, String reference);
 
+    /**
+     * What the core records beside a booking, for the entries it later lists (#322): the type, the other party's name and our
+     * end-to-end id. Every field may be null.
+     */
+    record EntryDetail(String entryType, String counterpartyName, String endToEndId) {
+    }
+
+    /** As {@link #debit}, with the detail of the entry; a link that does not take the detail books without it. */
+    default void debit(String tenantId, String accountId, Money amount, String reference, String holdId, EntryDetail detail) {
+        debit(tenantId, accountId, amount, reference, holdId);
+    }
+
+    /** As {@link #credit}, with the detail of the entry. */
+    default void credit(String tenantId, String accountId, Money amount, String reference, EntryDetail detail) {
+        credit(tenantId, accountId, amount, reference);
+    }
+
     /** The answer of a funds check. */
     sealed interface FundsCheck permits Sufficient, Insufficient, Blocked, NotChecked, CoreUnreachable {
     }

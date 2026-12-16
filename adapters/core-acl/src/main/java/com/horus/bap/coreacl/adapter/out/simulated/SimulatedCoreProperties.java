@@ -18,11 +18,12 @@ import org.springframework.validation.annotation.Validated;
  * @param businessDate      the core's business date; null follows the calendar date in the bank's time zone
  * @param zone              the bank's time zone
  * @param accounts          the seeded accounts, the same as the demo core's seed
+ * @param earliestEntryDate the oldest booking date the entries read can return; null sets no limit
  */
 @Validated
 @ConfigurationProperties("acl.core.simulated")
 public record SimulatedCoreProperties(boolean controlEnabled, Boolean nativeIdempotency, LocalDate businessDate,
-                                      java.time.ZoneId zone, @Valid List<Account> accounts) {
+                                      java.time.ZoneId zone, @Valid List<Account> accounts, LocalDate earliestEntryDate) {
 
     public SimulatedCoreProperties {
         nativeIdempotency = nativeIdempotency == null || nativeIdempotency;

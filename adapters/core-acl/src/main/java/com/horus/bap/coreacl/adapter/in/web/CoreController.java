@@ -6,7 +6,10 @@ import com.horus.bap.commons.web.ProblemBody;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase.HoldAnswer;
+import com.horus.bap.coreacl.application.service.CoreService;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreEntry;
+import com.horus.bap.coreacl.domain.model.EntryPage;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.application.port.in.CoreUseCase.LienAnswer;
 import com.horus.bap.coreacl.domain.model.Lien;
@@ -97,6 +100,53 @@ class CoreController {
     @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
     CoreAccountDto account(@PathVariable String accountId) {
         return CoreAccountDto.of(core.account(Caller.current().tenantId(), accountId));
+    }
+
+    record CoreEntryDto(String entryId, String accountId, String direction, MoneyDto amount, String entryType, LocalDate bookingDate,
+                        LocalDate valueDate, Instant postedAt, String reference, String endToEndId, String holdId,
+                        String counterpartyNameMasked, String payerNote, String description, MoneyDto balanceAfter) {
+        static CoreEntryDto of(CoreEntry e) {
+            return new CoreEntryDto(e.entryId(), e.accountId(), e.direction(), MoneyDto.of(e.amount()), e.entryType(), e.bookingDate(),
+                    e.valueDate(), e.postedAt(), e.reference(), e.endToEndId(), e.holdId(), e.counterpartyNameMasked(), e.payerNote(),
+                    e.description(), MoneyDto.of(e.balanceAfter()));
+        }
+    }
+
+    record CoreEntryPageDto(List<CoreEntryDto> data, String nextCursor, boolean hasNext, LocalDate earliestAvailableDate) {
+    }
+
+    /** The account's entries (D-090). Personal data: never cached, never logged. */
+    @GetMapping("/core/v1/accounts/{accountId}/entries")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.read')")
+    ResponseEntity<CoreEntryPageDto> entries(@PathVariable String accountId, @RequestParam(required = false) String customerId,
+                                             @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to,
+                                             @RequestParam(required = false) String reference, @RequestParam(required = false) String cursor,
+                                             @RequestParam(defaultValue = "20") int limit) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (limit < 1 || limit > 100) {
+            v.add(new ProblemBody.Violation("limit", "INVALID", "is 1 to 100"));
+        }
+        if (customerId != null && (customerId.isBlank() || customerId.length() > 64)) {
+            v.add(new ProblemBody.Violation("customerId", "INVALID", "is 1 to 64 characters"));
+        }
+        if (reference != null && (reference.isBlank() || reference.length() > 64)) {
+            v.add(new ProblemBody.Violation("reference", "INVALID", "is 1 to 64 characters"));
+        }
+        if (cursor != null && cursor.length() > 512) {
+            v.add(new ProblemBody.Violation("cursor", "INVALID", "is at most 512 characters"));
+        }
+        if (from != null && to != null && (to.isBefore(from) || java.time.temporal.ChronoUnit.DAYS.between(from, to) > 366)) {
+            v.add(new ProblemBody.Violation("from", "INVALID", "from to to is a range of at most 366 days, from not after to"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(422, "VALIDATION_FAILED", "Validation failed", "The request does not match the contract.", v);
+        }
+        EntryPage page = core.entries(Caller.current().tenantId(), accountId, customerId, from, to, reference, cursor, limit);
+        String next = page.hasNext() && !page.data().isEmpty()
+                ? CoreService.cursorFor(accountId, from, to, reference, page.data().get(page.data().size() - 1)) : null;
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(new CoreEntryPageDto(page.data().stream().map(CoreEntryDto::of).toList(), next, page.hasNext(),
+                        page.earliestAvailableDate()));
     }
 
     @PostMapping("/core/v1/holds")

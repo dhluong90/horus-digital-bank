@@ -424,7 +424,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         CreditAdvice advice = new CreditAdvice(messageId, credit.accountId(), credit.amount(), null, uetr, reference,
                 credit.counterpartyNameMasked(), credit.serviceLevel(), now);
         // The bank books first and then advises: the core is credited once, keyed by the hub reference.
-        deliver(() -> core.credit(tenantId, credit.accountId(), credit.amount(), reference));
+        deliver(() -> core.credit(tenantId, credit.accountId(), credit.amount(), reference,
+                new SimulatedCoreLink.EntryDetail("CREDIT", credit.counterpartyNameMasked(), null)));
         deliver(() -> inbound.get().receive(tenantId, advice));
         return messageId;
     }
@@ -540,7 +541,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         if (settles) {
             // Settled: the core is debited once, keyed by the hub reference, before the status goes out.
             String holdId = consumeHold ? o.holdReference : null;
-            deliver(() -> core.debit(tenantId, o.debtorAccountId, o.amount, o.hubReference, holdId));
+            deliver(() -> core.debit(tenantId, o.debtorAccountId, o.amount, o.hubReference, holdId,
+                    new SimulatedCoreLink.EntryDetail("PAYMENT", o.creditorName, o.endToEndId)));
         }
         if (push) {
             deliver(() -> inbound.get().receive(tenantId, message));
@@ -566,7 +568,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             push = th.push;
         }
         // The money comes back: the core is credited once, keyed by the return reference.
-        deliver(() -> core.credit(tenantId, o.debtorAccountId, o.amount, message.returnReference()));
+        deliver(() -> core.credit(tenantId, o.debtorAccountId, o.amount, message.returnReference(),
+                new SimulatedCoreLink.EntryDetail("RETURN", o.creditorName, o.endToEndId)));
         if (push) {
             deliver(() -> inbound.get().receive(tenantId, message));
         }
@@ -676,6 +679,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         final Instant acknowledgedAt;
         final String holdReference;
         final String debtorAccountId;
+        final String creditorName;
         final Plan script;
         final Map<String, RecallView> recalls = new HashMap<>();
         HubStatus ackStatus = HubStatus.ACTC;
@@ -692,6 +696,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             this.acknowledgedAt = now;
             this.holdReference = in.holdReference();
             this.debtorAccountId = in.debtorAccountId();
+            this.creditorName = in.creditor() == null ? null : in.creditor().name();
             this.statusAt = now;
             this.script = script;
         }

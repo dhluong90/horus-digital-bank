@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: core-acl simulator control API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Control API of the `simulated` core backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.core.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the caller's
@@ -330,6 +330,25 @@ components:
         holdId:
           type: string
           description: DEBIT only; the channel hold the hub consumes with this debit.
+        entryType:
+          type: string
+          enum: [PAYMENT, HOLD_CAPTURE, RETURN, CREDIT, FEE, REVERSAL, OTHER]
+          description: What the core records the entry as. Default PAYMENT for a debit (HOLD_CAPTURE with a hold) and CREDIT for a credit.
+        counterpartyName:
+          type: string
+          maxLength: 140
+          description: The other party's raw name. Kept in the simulator only; the entries read returns it masked.
+        payerNote:
+          type: string
+          maxLength: 200
+          description: The payer's raw note on a credit. The entries read returns it cleaned and cut at 35 code points.
+        description:
+          type: string
+          maxLength: 200
+          description: The core's own text, returned only when there is no counterparty.
+        endToEndId:
+          type: string
+          maxLength: 35
     Booking:
       type: object
       required: [reference, accountId, direction, amount, replayed, balanceMinor, availableMinor]

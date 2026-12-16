@@ -33,6 +33,12 @@ import com.horus.bap.coreacl.domain.model.Lien;
 import com.horus.bap.coreacl.domain.model.PlaceHold;
 import com.horus.bap.coreacl.domain.model.PlaceLien;
 import com.horus.bap.coreacl.domain.model.ReleaseRestriction;
+import com.horus.bap.coreacl.domain.model.CoreEntry;
+import com.horus.bap.coreacl.domain.model.EntryPage;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -76,6 +82,41 @@ public final class CoreService implements CoreUseCase {
     @Override
     public List<Hold> findHolds(String tenantId, String reference, int limit) {
         return guarded(() -> backend.findHolds(tenantId, reference, limit));
+    }
+
+    @Override
+    public EntryPage entries(String tenantId, String accountId, String customerId, LocalDate from, LocalDate to, String reference,
+                             String cursor, int limit) {
+        CoreAccount owner = account(tenantId, accountId);
+        if (customerId != null && !customerId.equals(owner.customerId())) {
+            throw ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + ".");
+        }
+        String scope = accountId + "|" + from + "|" + to + "|" + reference;
+        Instant afterAt = null;
+        String afterId = null;
+        if (cursor != null && !cursor.isBlank()) {
+            try {
+                String[] p = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\\|", 3);
+                if (p.length != 3 || !p[0].equals(Integer.toHexString(scope.hashCode()))) {
+                    throw new IllegalArgumentException();
+                }
+                afterAt = Instant.parse(p[1]);
+                afterId = p[2];
+            } catch (RuntimeException e) {
+                throw ProblemException.validation("cursor", "is not a cursor of this account and filter");
+            }
+        }
+        final Instant at = afterAt;
+        final String id = afterId;
+        return guarded(() -> backend.entries(tenantId, accountId, from, to, reference, at, id, limit))
+                .orElseThrow(() -> ProblemException.notFound("CORE_ACCOUNT_NOT_FOUND", "No core account " + accountId + "."));
+    }
+
+    /** The cursor the controller hands out: scope hash, then the last entry of the page. */
+    public static String cursorFor(String accountId, LocalDate from, LocalDate to, String reference, CoreEntry last) {
+        String scope = accountId + "|" + from + "|" + to + "|" + reference;
+        String raw = Integer.toHexString(scope.hashCode()) + "|" + last.postedAt() + "|" + last.entryId();
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
     }
 
     // ---- place ----------------------------------------------------------------------------------------------------
