@@ -28,6 +28,10 @@ public interface SimulatedCoreLink {
         @Override
         public void credit(String tenantId, String accountId, Money amount, String reference) {
         }
+
+        @Override
+        public void advanceClock(String tenantId, java.time.Duration by) {
+        }
     };
 
     /** Reads the account in the core and says whether it can pay {@code amount} now. Never throws for a refusal. */
@@ -38,6 +42,9 @@ public interface SimulatedCoreLink {
 
     /** Books a return or an inbound credit once. Throws if not booked. */
     void credit(String tenantId, String accountId, Money amount, String reference);
+
+    /** Moves the simulated core's clock, and so its business date, forward by the same duration as the hub's (#353). Throws if it cannot. */
+    void advanceClock(String tenantId, java.time.Duration by);
 
     /**
      * What the core records beside a booking, for the entries it later lists (#322): the type, the other party's name and our

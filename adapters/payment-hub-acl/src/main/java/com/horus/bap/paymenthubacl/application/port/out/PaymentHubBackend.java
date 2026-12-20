@@ -1,10 +1,12 @@
 package com.horus.bap.paymenthubacl.application.port.out;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymenthubacl.domain.model.HubCapabilities;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import com.horus.bap.paymenthubacl.domain.model.TrackingStep;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -43,6 +45,22 @@ public interface PaymentHubBackend {
     /** Unlinks a registration; only the customer who made it may. */
     RemovalOutcome removeProxy(String tenantId, String registrationId, String customerId);
 
+    /**
+     * A firm FX quote (#352). A backend whose hub gives none keeps this default and answers {@link FxNotSupported}; the
+     * ACL then answers {@code 422 CAPABILITY_NOT_SUPPORTED}.
+     */
+    default FxQuoteOutcome requestFxQuote(String tenantId, FxQuoteQuery query) {
+        return new FxNotSupported();
+    }
+
+    /**
+     * The hub's orders for one business date and service level (null means every level), for the daily order report (#351).
+     * A hub with no report keeps this default and answers empty; the ACL then answers {@code 422 CAPABILITY_NOT_SUPPORTED}.
+     */
+    default Optional<OrderReportData> orderReport(String tenantId, LocalDate businessDate, ServiceLevel serviceLevel) {
+        return Optional.empty();
+    }
+
     /** The answer to a submission. */
     sealed interface SubmitOutcome {
     }
@@ -63,7 +81,61 @@ public interface PaymentHubBackend {
     record TimedOut() implements SubmitOutcome {
     }
 
-    record HubOrderStatus(String hubReference, HubStatus status, String isoReasonCode, Long hubSequence, Instant statusAt) {
+    /** {@code lastTracking} is the last tracking step of an overseas order, or null (#353). */
+    record HubOrderStatus(String hubReference, HubStatus status, String isoReasonCode, Long hubSequence, Instant statusAt,
+                          TrackingStep lastTracking) {
+
+        public HubOrderStatus(String hubReference, HubStatus status, String isoReasonCode, Long hubSequence, Instant statusAt) {
+            this(hubReference, status, isoReasonCode, hubSequence, statusAt, null);
+        }
+    }
+
+    /** The hub refused the quote the submission names: {@code FX_QUOTE_UNKNOWN}, {@code FX_QUOTE_EXPIRED} or {@code FX_QUOTE_MISMATCH}. */
+    record FxQuoteRefused(String code) implements SubmitOutcome {
+    }
+
+    /** What the customer is to receive, and the currency of the account to debit. */
+    record FxQuoteQuery(ServiceLevel serviceLevel, Money amount, String debitCurrency) {
+    }
+
+    /** One fee option: {@code chargeBearer} OUR, SHA or BEN; {@code total} is the debit for it. */
+    record FxFeeOption(String chargeBearer, Money fee, Money total, boolean estimate) {
+    }
+
+    /** The rate as the bank shows it: one unit of {@code baseCurrency} is {@code value} units of {@code quoteCurrency} (D-138). */
+    record FxDisplayRate(String baseCurrency, String quoteCurrency, String value) {
+    }
+
+    record FxQuote(String quoteId, ServiceLevel serviceLevel, Money amount, String fromCurrency, String toCurrency, String rate,
+                   Money convertedAmount, FxDisplayRate displayRate, List<FxFeeOption> feeOptions, Instant quotedAt,
+                   Instant expiresAt) {
+    }
+
+    sealed interface FxQuoteOutcome {
+    }
+
+    record FxQuoted(FxQuote quote) implements FxQuoteOutcome {
+    }
+
+    /** The hub quotes no rate for the pair, or has no fee table for the service level. */
+    record FxPairNotSupported() implements FxQuoteOutcome {
+    }
+
+    /** The amount is over the corridor's cap at the hub (D-132). */
+    record FxCorridorCapExceeded() implements FxQuoteOutcome {
+    }
+
+    /** The hub gives no firm quote at all. */
+    record FxNotSupported() implements FxQuoteOutcome {
+    }
+
+    /** One order of the hub's report. {@code settlementCycle} is null while the order is not in a cycle. */
+    record ReportedOrder(String endToEndId, String uetr, String hubReference, HubStatus status, String isoReasonCode, Money amount,
+                         ServiceLevel serviceLevel, String settlementCycle, Instant statusAt) {
+    }
+
+    /** The hub's whole report for the day; {@code hubBusinessDate} is today on the hub's clock, {@code closed} says the day is final. */
+    record OrderReportData(List<ReportedOrder> orders, LocalDate hubBusinessDate, boolean closed, Instant generatedAt) {
     }
 
     record RecallRequest(String reason, String caseReference, Instant customerDeclarationAt, String additionalInformation) {

@@ -4,8 +4,10 @@ import com.horus.bap.paymenthubacl.domain.model.HubStatus;
 import com.horus.bap.paymenthubacl.domain.model.Submission;
 import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The ACL's own record (payment flow design 7.6): one row per submission, an append-only log of every submission, status,
@@ -16,6 +18,9 @@ public interface MessageLog {
     Optional<Submission> findByPaymentId(String tenantId, String paymentId);
 
     Optional<Submission> findByEndToEndId(String tenantId, String endToEndId);
+
+    /** Which of these end-to-end ids this tenant has a submission for; used by the daily order report (#351). */
+    Set<String> knownEndToEndIds(String tenantId, Collection<String> endToEndIds);
 
     /** Inserts the row; false when the payment id or the end-to-end id is already known in this tenant. */
     boolean insert(Submission submission);

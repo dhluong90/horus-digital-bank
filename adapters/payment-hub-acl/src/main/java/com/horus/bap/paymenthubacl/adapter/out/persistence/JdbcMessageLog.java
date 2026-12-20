@@ -9,8 +9,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** The message log in PostgreSQL ({@code pha_submission}, {@code pha_message_log}, {@code pha_inbox}). */
@@ -36,6 +39,15 @@ public final class JdbcMessageLog implements MessageLog {
     public Optional<Submission> findByEndToEndId(String tenantId, String endToEndId) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM pha_submission WHERE tenant_id = ? AND end_to_end_id = ?")
                 .params(tenantId, endToEndId).query(JdbcMessageLog::row).optional();
+    }
+
+    @Override
+    public Set<String> knownEndToEndIds(String tenantId, Collection<String> endToEndIds) {
+        if (endToEndIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(jdbc.sql("SELECT end_to_end_id FROM pha_submission WHERE tenant_id = ? AND end_to_end_id = ANY (?)")
+                .params(tenantId, endToEndIds.toArray(String[]::new)).query(String.class).list());
     }
 
     @Override

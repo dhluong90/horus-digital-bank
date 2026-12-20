@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     The HORUS contract of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub
     (ADR-0008, D-079). Every backend (`simulated` first, later one per hub family such as `aci`) serves
@@ -48,6 +48,8 @@ tags:
     description: GIRO direct-debit mandates set up through eDDA; the customer decides on a biller's request.
   - name: reports
     description: The hub's own report of its orders, for reconciliation.
+  - name: fx-quotes
+    description: Firm FX quotes for cross-border and SWIFT payments, taken before the customer confirms.
   - name: availability
     description: Whether the hub accepts submissions now, per service level, including stand-in (D-081).
 paths:
@@ -63,6 +65,12 @@ paths:
         the hub. A replay with the same key and body returns the first answer: the same `202` with the same
         hub reference, or the same `422`. The ACL never forwards a submission after `validUntil` (it answers
         `422 VALID_UNTIL_PASSED`), and never resends one to a backend without native idempotency.
+
+        A submission that carries `fxQuoteId` is checked against the quote the hub gave (`requestFxQuote`): an unknown
+        id is `422 FX_QUOTE_UNKNOWN`, one past `expiresAt` is `422 FX_QUOTE_EXPIRED`, and one taken for another
+        amount, currency or service level is `422 FX_QUOTE_MISMATCH`. Nothing is sent to the scheme in any of the three.
+        The customer is shown a new quote and confirms again. The debit is the quote's `total` for the fee option
+        that matches `creditor.chargeBearer` (`DEBT` is `OUR`, `SHAR` is `SHA`, `CRED` is `BEN`; `SHA` when absent).
       security:
         - oidc:
             - svc:payment-hub-acl.write
@@ -109,6 +117,9 @@ paths:
         - HUB_REJECTED
         - VALID_UNTIL_PASSED
         - SERVICE_LEVEL_NOT_SUPPORTED
+        - FX_QUOTE_UNKNOWN
+        - FX_QUOTE_EXPIRED
+        - FX_QUOTE_MISMATCH
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
   /hub/v1/payment-orders/{endToEndId}:
@@ -934,6 +945,72 @@ paths:
         - CAPABILITY_NOT_SUPPORTED
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
+  /hub/v1/fx-quotes:
+    post:
+      operationId: requestFxQuote
+      x-horus-query: true
+      tags:
+        - fx-quotes
+      summary: Ask the hub for a firm FX quote
+      description: |
+        A read-only query sent as POST so the amount stays out of the URL (AP-16). The caller names the amount the
+        beneficiary is to receive (for example USD 1,000.00), the currency of the account to debit, and the service level
+        (`SWIFT` or `XB_PAYNOW`). The hub answers a firm rate, the fee of each fee option, what the customer's account
+        is debited for each, and `expiresAt`, after which the hub refuses a submission that quotes this id. No money
+        moves and the call changes nothing a customer can see; each call mints a new `quoteId`, and an earlier quote
+        stays valid until its own `expiresAt`. A refreshed quote is another call. The call takes no `Idempotency-Key`
+        and is safe to repeat. `payments` shows the rate, the fees and the total with a countdown to `expiresAt`, and
+        sets the submission's `validUntil` no later than it.
+
+        The fee table, the rate table, the life of a quote and the direction of `displayRate` belong to the tenant's hub
+        profile, with an effective date; none is fixed by this contract, and a simulated hub's figures are placeholders,
+        not a price list. A payment over the corridor's cap is `422 CORRIDOR_CAP_EXCEEDED`: a refusal, never split or
+        worked around by this API; `payments` may offer the other route.
+
+        `SWIFT` returns the three fee options `OUR`, `SHA` and `BEN`. `XB_PAYNOW` has no choice of who bears the charge
+        and returns one option, `SHA`. The rate is a decimal string, never a floating-point number; the converted amount
+        is rounded half up to the minor unit of the debit currency. `Cache-Control: no-store`.
+      security:
+        - oidc:
+            - svc:payment-hub-acl.read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FxQuoteRequest'
+      responses:
+        '200':
+          description: A firm quote.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FxQuote'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/HubProblem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+        - VALIDATION_FAILED
+        - FX_PAIR_NOT_SUPPORTED
+        - CORRIDOR_CAP_EXCEEDED
+        - CAPABILITY_NOT_SUPPORTED
+        - HUB_UNAVAILABLE
+        - HUB_TIMEOUT
   /hub/v1/availability:
     get:
       operationId: getHubAvailability
@@ -1066,6 +1143,12 @@ components:
         VALID_UNTIL_PASSED: the submission reached the ACL or the hub after `validUntil` and was not sent.
         IDEMPOTENCY_KEY_REUSE_MISMATCH, SERVICE_LEVEL_NOT_SUPPORTED, RECALL_NOT_ALLOWED,
         CAPABILITY_NOT_SUPPORTED: as named.
+        FX_QUOTE_UNKNOWN, FX_QUOTE_EXPIRED, FX_QUOTE_MISMATCH: the `fxQuoteId` of a submission is not one the hub gave,
+        is past `expiresAt`, or was taken for another amount, currency or service level (no `reasonCode`: these are
+        HORUS codes with no ISO 20022 source, listed in `acl-contracts.md`). FX_PAIR_NOT_SUPPORTED: the hub quotes no
+        rate for the currency pair or fee table of a quote request. CORRIDOR_CAP_EXCEEDED: the amount is over the
+        corridor's cap at the hub (for example the network limit of cross-border PayNow); the cap itself is the bank's
+        profile, and the refusal is final for this amount.
         PROXY_ALREADY_REGISTERED: the proxy is already linked at this bank, to this customer or another.
         PROXY_REGISTERED_AT_OTHER_BANK: the proxy is linked at another participant bank; the customer removes it
         there first (`bankCode` is not disclosed). PROXY_NOT_OWNED: the registration belongs to another customer.
@@ -1216,7 +1299,7 @@ components:
         purposeCode:
           type: string
           pattern: ^[A-Z]{4}$
-          description: ISO 20022 external purpose code, required by cross-border corridors.
+          description: ISO 20022 external purpose code. Optional here, because whether a corridor asks the customer for one (a SWIFT transfer does, a person-to-person PayNow to UPI transfer does not) is that corridor's profile in `payments` (D-131), which sends it when it asked.
         fxQuoteId:
           type: string
           maxLength: 64
@@ -1435,6 +1518,8 @@ components:
             Same meaning as on `SubmitAcknowledgement`. Present only when the submission carried `holdReference` and the hub
             has the order (any status other than `NOT_FOUND`). Lets the caller decide after a status query or a replay
             whether it must release the channel hold through `core-acl` (#277).
+        lastTrackingStep:
+          $ref: '#/components/schemas/TrackingStep'
       example:
         paymentId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
         endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CF
@@ -1950,6 +2035,251 @@ components:
         serviceLevel: INSTANT
         submissionSeen: false
         statusAt: '2026-12-16T02:15:08Z'
+    TrackingStep:
+      type: object
+      description: |
+        The last tracking step of an overseas payment, the same fields as the event `payment-hub.payment.tracked.v1`. Present
+        only when the hub tracks the order (a `SWIFT` payment, where the hub gives a tracker) and has reported at least one
+        step. A caller that missed an event reads it here.
+      required:
+        - step
+        - sequence
+        - trackedAt
+      properties:
+        step:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          description: |
+            `SENT` the hub released the payment to the network; `AT_INTERMEDIARY` an intermediary bank has it; `CREDITED` the
+            beneficiary bank credited the beneficiary, the last step. Open: a consumer shows an unknown step as "in progress"
+            and never fails on it. A hub status that is a screening or compliance hold is never a step: the ACL drops it
+            (a profile list), so no event and no field here ever tells a customer of a hold, in line with the rule against
+            tipping off. At most four steps per order (`sequence` 1 to 4).
+          x-extensible-enum:
+            - SENT
+            - AT_INTERMEDIARY
+            - CREDITED
+        agent:
+          $ref: '#/components/schemas/TrackingAgent'
+        sequence:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 4
+          description: 1 for the first step of this order, then 2, 3 and 4 at most. A consumer drops a step whose sequence is not higher than the one it holds.
+        trackedAt:
+          type: string
+          format: date-time
+          description: When the step happened, on the hub's clock (which a simulated hub can move).
+      example:
+        step: AT_INTERMEDIARY
+        agent:
+          bic: CITIUS33
+          name: Citibank N.A.
+        sequence: 2
+        trackedAt: '2026-12-17T02:00:00Z'
+    TrackingAgent:
+      type: object
+      description: The bank that reported the step. Never a customer or a person.
+      properties:
+        bic:
+          type: string
+          pattern: ^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$
+        name:
+          type: string
+          maxLength: 140
+    FxQuoteRequest:
+      type: object
+      required:
+        - serviceLevel
+        - amount
+        - debitCurrency
+      properties:
+        serviceLevel:
+          type: string
+          enum:
+            - SWIFT
+            - XB_PAYNOW
+        amount:
+          $ref: '#/components/schemas/Money'
+          description: What the beneficiary is to receive, in the beneficiary's currency (USD 100000 minor units is USD 1,000.00).
+        debitCurrency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The currency of the account the customer pays from; it differs from the currency of `amount`.
+      example:
+        serviceLevel: SWIFT
+        amount:
+          currency: USD
+          amountMinor: 100000
+        debitCurrency: SGD
+    FxQuote:
+      type: object
+      required:
+        - quoteId
+        - serviceLevel
+        - amount
+        - rate
+        - convertedAmount
+        - feeOptions
+        - quotedAt
+        - expiresAt
+      properties:
+        quoteId:
+          type: string
+          maxLength: 64
+          description: Quoted as `fxQuoteId` on the submission.
+        serviceLevel:
+          type: string
+          enum:
+            - SWIFT
+            - XB_PAYNOW
+        amount:
+          $ref: '#/components/schemas/Money'
+          description: What the beneficiary receives, as requested.
+        rate:
+          $ref: '#/components/schemas/FxRate'
+        convertedAmount:
+          $ref: '#/components/schemas/Money'
+          description: The amount at `rate`, in the debit currency, rounded half up to its minor unit, before any fee.
+        feeOptions:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/FxFeeOption'
+        displayRate:
+          $ref: '#/components/schemas/FxDisplayRate'
+        quotedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: After this instant the hub refuses a submission that quotes this id (`422 FX_QUOTE_EXPIRED`). The life is a tenant setting per route, by default 60 seconds for `XB_PAYNOW` and 120 seconds for `SWIFT`, 180 seconds at most. The server decides expiry; a countdown on a screen is display only.
+      example:
+        quoteId: fxq_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        serviceLevel: SWIFT
+        amount:
+          currency: USD
+          amountMinor: 100000
+        rate:
+          fromCurrency: USD
+          toCurrency: SGD
+          value: '1.34560000'
+        convertedAmount:
+          currency: SGD
+          amountMinor: 134560
+        feeOptions:
+          - chargeBearer: OUR
+            fee:
+              currency: SGD
+              amountMinor: 3500
+            total:
+              currency: SGD
+              amountMinor: 138060
+          - chargeBearer: SHA
+            fee:
+              currency: SGD
+              amountMinor: 1500
+            total:
+              currency: SGD
+              amountMinor: 136060
+          - chargeBearer: BEN
+            fee:
+              currency: SGD
+              amountMinor: 0
+            total:
+              currency: SGD
+              amountMinor: 134560
+        quotedAt: '2026-12-16T02:00:00Z'
+        expiresAt: '2026-12-16T02:01:00Z'
+    FxRate:
+      type: object
+      description: One unit of `fromCurrency` costs `value` units of `toCurrency`. A decimal string, never a floating-point number.
+      required:
+        - fromCurrency
+        - toCurrency
+        - value
+      properties:
+        fromCurrency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The currency the beneficiary receives.
+        toCurrency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The currency of the debit account.
+        value:
+          type: string
+          pattern: ^[0-9]{1,6}\.[0-9]{2,8}$
+    FxDisplayRate:
+      type: object
+      description: |
+        The same rate in the direction the bank shows it, set per currency pair in the hub's profile: "1 US$ = S$1.3412"
+        for US dollar, euro, pound and Australian dollar, and "S$1 = Rs 63.72" for rupee, ringgit and baht. It is for display
+        only, rounded half up to 4 decimals from `rate`; the amounts of a payment are always computed from `rate`.
+      required:
+        - baseCurrency
+        - quoteCurrency
+        - value
+      properties:
+        baseCurrency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The currency shown as one unit.
+        quoteCurrency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        value:
+          type: string
+          pattern: ^[0-9]{1,8}\.[0-9]{2,6}$
+          description: Units of `quoteCurrency` for one unit of `baseCurrency`. A decimal string.
+    FxFeeOption:
+      type: object
+      description: One way to share the charges and what it costs the customer.
+      required:
+        - chargeBearer
+        - fee
+        - total
+      properties:
+        chargeBearer:
+          type: string
+          enum:
+            - OUR
+            - SHA
+            - BEN
+          description: |
+            `OUR` the sender pays every charge, the beneficiary receives the full amount; `SHA` the sender pays this bank's fee
+            and the beneficiary pays the others; `BEN` the beneficiary bears every charge and this bank takes no fee. On the
+            submission the same choice is `creditor.chargeBearer` `DEBT`, `SHAR` or `CRED`.
+        fee:
+          $ref: '#/components/schemas/FeeAmount'
+        total:
+          $ref: '#/components/schemas/Money'
+          description: What the customer's account is debited for this option, the converted amount plus `fee`.
+        estimate:
+          type: boolean
+          default: false
+          description: |
+            true when the cost to the customer or the beneficiary is an estimate, not a fixed charge: `BEN`, where the
+            intermediary banks take their fees from the payment and the hub cannot know them exactly. `payments` then says
+            "about" next to the amount the beneficiary gets. `OUR` is a fixed charge, shown in full.
+    FeeAmount:
+      type: object
+      description: A fee in the debit currency; unlike `Money` it can be zero.
+      required:
+        - currency
+        - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9007199254740991
     HubAvailability:
       type: object
       required:
