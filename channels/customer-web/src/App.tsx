@@ -14,6 +14,11 @@ import { PayProxy } from './features/paynow/PayProxy';
 import { Receive } from './features/paynow/Receive';
 import { MoneyLock } from './features/moneylock/MoneyLock';
 import { Limits } from './features/limits/Limits';
+import { PayBill } from './features/bills/PayBill';
+import { Upcoming } from './features/schedule/Upcoming';
+import { DirectDebits } from './features/giro/DirectDebits';
+import { useDirectDebits } from './api/giroApi';
+import { giroEnabled } from './config';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
 import { ActivityHub } from './features/activity/ActivityHub';
@@ -22,7 +27,7 @@ import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts' | 'bills' | 'upcoming' | 'giro';
 
 export function App() {
   const home = useHome();
@@ -56,6 +61,8 @@ function Signed() {
   const signOut = useSignOut();
   const held = useHeldPayments();
   const methods = usePayMethods();
+  const giro = giroEnabled();
+  const directDebits = useDirectDebits(giro);
 
   const accounts = home.data?.accounts ?? [];
   const qc = useQueryClient();
@@ -82,6 +89,15 @@ function Signed() {
   if (overlay === 'alerts') {
     return <ActivityHub root="alerts" accounts={accounts} onExit={close} />;
   }
+  if (overlay === 'bills' && accounts.length >= 1) {
+    return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} />;
+  }
+  if (overlay === 'upcoming') {
+    return <Upcoming accounts={accounts} onPay={() => setOverlay('bills')} onExit={close} />;
+  }
+  if (overlay === 'giro' && giro) {
+    return <DirectDebits accounts={accounts} onExit={close} />;
+  }
   if (overlay === 'limits') {
     return <Limits onExit={close} />;
   }
@@ -93,6 +109,7 @@ function Signed() {
     if (a === 'transfer') setOverlay('transfer');
     else if (a === 'payees') setTab('payees');
     else if (a === 'paynow') setOverlay('paynow');
+    else if (a === 'bills') setOverlay('bills');
   };
   const onHub = (a: HubAction) => {
     setPayTarget(null);
@@ -106,7 +123,7 @@ function Signed() {
       {tab === 'pay' ? (
         <>
           <AppBar root title={t('pay.title')} />
-          <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} />
+          <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} giro={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
         </>
       ) : null}
       {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data ?? []} heldLoading={held.isPending} onSubview={setSubview} /> : null}

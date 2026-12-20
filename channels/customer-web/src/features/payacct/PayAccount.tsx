@@ -478,6 +478,8 @@ export function Sending(props: {
   /** What the result lists under the amount: where it went and where it came from. */
   rows: Rows;
   savePayee?: SavePayee | undefined;
+  /** Words for a payment that is not an account payment, for example a bill. */
+  copy?: { sending: string; sent: string } | undefined;
   onReject: (code: string | null, message: string | null) => void;
   onExit: () => void;
 }) {
@@ -527,6 +529,7 @@ export function Sending(props: {
         name={name}
         completedAt={status?.completedAt}
         save={props.savePayee}
+        copy={props.copy ? { sent: props.copy.sent } : undefined}
         rows={props.rows}
         onDone={props.onExit}
       />
@@ -537,7 +540,7 @@ export function Sending(props: {
     <div className="view">
       <div className="proc" role="status" aria-live="polite">
         <div className="caps accent">{t('transfer.sendingKicker')}</div>
-        <h2>{t('transfer.sending', { amount: formatMoney(amount) })}</h2>
+        <h2>{props.copy?.sending ?? t('transfer.sending', { amount: formatMoney(amount) })}</h2>
         <p>{t('acct.sendingTo', { name })}</p>
         <div className="route">
           <div className="leg done">
