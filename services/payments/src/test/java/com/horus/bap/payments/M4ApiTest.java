@@ -651,9 +651,12 @@ class M4ApiTest {
         assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'REQUESTED'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.requested.v1'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM pay_alert WHERE kind = 'RECALL_REQUESTED'")).isEqualTo(1);
+        // The alert is pushed (event) with the entry reference of the payment; the money alert list of the contract does not carry the new kind.
+        assertThat(jdbc.sql("SELECT entry_reference FROM pay_alert WHERE kind = 'RECALL_REQUESTED'").query(String.class).single()).isEqualTo("HUB-77");
+        assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
+                .contains("\"entryReference\": \"HUB-77\"").contains("RECALL_REQUESTED");
         mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.data[0].kind").value("RECALL_REQUESTED")).andExpect(jsonPath("$.data[0].entryReference").value("HUB-77"))
-                .andExpect(jsonPath("$.data[0].paymentId").value(P1));
+                .andExpect(jsonPath("$.data").isEmpty());
 
         // A second ask for the same payment returns the open case and adds nothing.
         String id = recallId();

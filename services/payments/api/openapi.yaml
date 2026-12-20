@@ -5177,7 +5177,6 @@ components:
           enum:
           - CREDIT_RECEIVED
           - PAYMENT_RETURNED
-          - RECALL_REQUESTED
         title:
           type: string
         body:
