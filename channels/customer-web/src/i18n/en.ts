@@ -1,5 +1,8 @@
 // All user-facing copy lives here. English first; a second language is another file with the same keys.
+import { activityEn } from './activity';
+
 export const en = {
+  ...activityEn,
   'app.name': 'Harbour Bank',
   'greeting.morning': 'Good morning',
   'greeting.afternoon': 'Good afternoon',
@@ -428,8 +431,7 @@ export const en = {
   'held.row.status': 'On hold',
   'held.notice': 'If we cannot reach you by {at}, we will cancel it',
   'held.none': 'Nothing on hold.',
-  'activity.title': 'Held payments',
-  'activity.sub': 'Payments waiting for our call.',
+  'activity.title': 'Activity',
   'reject.HOLD_CANCELLED.title': 'We could not reach you',
   'reject.HOLD_CANCELLED.body': 'Nothing was sent. Your money is available again.',
   'reject.holdAgain': 'Pay again',

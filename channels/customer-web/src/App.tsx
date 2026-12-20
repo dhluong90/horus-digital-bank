@@ -21,13 +21,13 @@ import { useDirectDebits } from './api/giroApi';
 import { giroEnabled } from './config';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
-import { Activity } from './features/activity/Activity';
+import { ActivityHub } from './features/activity/ActivityHub';
 import { heldKey, useHeldPayments } from './api/heldApi';
 import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'bills' | 'upcoming' | 'giro';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts' | 'bills' | 'upcoming' | 'giro';
 
 export function App() {
   const home = useHome();
@@ -86,6 +86,9 @@ function Signed() {
   if (overlay === 'moneylock' && accounts.length >= 1) {
     return <MoneyLock accounts={accounts} onExit={close} />;
   }
+  if (overlay === 'alerts') {
+    return <ActivityHub root="alerts" accounts={accounts} onExit={close} />;
+  }
   if (overlay === 'bills' && accounts.length >= 1) {
     return <PayBill accounts={accounts} onExit={close} onUpcoming={() => setOverlay('upcoming')} />;
   }
@@ -116,19 +119,14 @@ function Signed() {
 
   return (
     <div className="view">
-      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
+      {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
         <>
           <AppBar root title={t('pay.title')} />
           <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} giro={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
         </>
       ) : null}
-      {tab === 'activity' ? (
-        <>
-          <AppBar root title={t('tab.activity')} />
-          <Activity held={held.data ?? []} loading={held.isPending} />
-        </>
-      ) : null}
+      {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data ?? []} heldLoading={held.isPending} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (
         <Payees
           onSubview={setSubview}
@@ -178,7 +176,7 @@ function Signed() {
           </div>
         </>
       ) : null}
-      {tab === 'payees' && subview ? null : <TabBar current={tab} onSelect={setTab} />}
+      {(tab === 'payees' || tab === 'activity') && subview ? null : <TabBar current={tab} onSelect={setTab} />}
     </div>
   );
 }

@@ -4,6 +4,7 @@
 // Daily limit SGD 3,000 across the day; a LIMIT_EXCEEDED rejection carries the `limit` object (payments-bff contract).
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { createM4 } from './mock-m4.mjs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
 const DAILY_LIMIT = 300000;
@@ -88,6 +89,7 @@ function markScheduled(p) {
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
+const m4 = createM4();
 const sessions = new Set();
 function reset() {
   accounts = [
@@ -115,6 +117,7 @@ function reset() {
   payments.clear();
   keys.clear();
   sessions.clear();
+  m4.reset();
   instructions = [
     { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', runs: ['2026-12-18', '2027-01-18', '2027-02-18', '2027-03-18', '2027-04-18', '2027-05-18'] },
   ];
@@ -193,6 +196,7 @@ createServer(async (req, res) => {
     res.writeHead(204, { 'Set-Cookie': 'hb_session=; Max-Age=0; Path=/' });
     return res.end();
   }
+  if (path.startsWith('/__m4/')) { await m4.handle(req, res, { path, url, json, problem, body }); return; }
   // Test hook: the day a scheduled payment runs and a check refuses it.
   if (req.method === 'POST' && path === '/__refuse-scheduled') {
     const last = [...payments.values()].reverse().find((p) => p.scheduledFor && p.status === 'PENDING');
@@ -201,6 +205,7 @@ createServer(async (req, res) => {
   }
   if (!path.startsWith('/v1/')) { res.writeHead(404); return res.end(); }
   if (!authed(req)) return problem(res, 401, 'UNAUTHENTICATED', 'Unauthorized');
+  if (await m4.handle(req, res, { path, url, json, problem, body })) return;
 
   if (path === '/v1/home') return json(res, 200, { displayName: 'Satish', accounts });
   if (path === '/v1/accounts') return json(res, 200, { data: accounts, hasNext: false });

@@ -20,7 +20,7 @@ async function shot(page: Page, size: string, name: string) {
 for (const s of sizes) {
   test(`capture ${s.name}`, async ({ page }) => {
     // Each size starts from the seeded demo data, so both sets show the same numbers.
-    if (!process.env['E2E_BASE_URL']) await page.request.post('http://127.0.0.1:8099/__reset');
+    if (!process.env['E2E_BASE_URL']) await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__reset`);
     await page.setViewportSize({ width: s.width, height: s.height });
     await page.goto('/?hour=18');
     await page.getByLabel('Username').waitFor();
