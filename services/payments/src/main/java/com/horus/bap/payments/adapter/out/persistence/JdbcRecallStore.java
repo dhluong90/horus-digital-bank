@@ -95,9 +95,47 @@ public class JdbcRecallStore implements RecallStore {
     }
 
     @Override
-    public void markSendStalled(String tenantId, String recallId, Instant at) {
-        jdbc.sql("UPDATE pay_recall SET send_stalled_at = :at, next_send_at = NULL WHERE tenant_id = :t AND recall_id = :id")
-                .param("at", ts(at)).param("t", tenantId).param("id", recallId).update();
+    public boolean markSendStalled(String tenantId, String recallId, Instant at) {
+        return jdbc.sql("""
+                UPDATE pay_recall SET send_stalled_at = :at, next_send_at = NULL
+                WHERE tenant_id = :t AND recall_id = :id AND send_stalled_at IS NULL""")
+                .param("at", ts(at)).param("t", tenantId).param("id", recallId).update() == 1;
+    }
+
+    @Override
+    public void releaseLeases(java.util.List<Due> cases, Instant at) {
+        for (Due d : cases) {
+            jdbc.sql("""
+                    UPDATE pay_recall SET next_send_at = :at
+                    WHERE tenant_id = :t AND recall_id = :id AND status = 'APPROVED' AND send_stalled_at IS NULL""")
+                    .param("at", ts(at)).param("t", d.tenantId()).param("id", d.recallId()).update();
+        }
+    }
+
+    @Override
+    public int countOpened(String tenantId, String partyId, Instant from, Instant to) {
+        return jdbc.sql("""
+                SELECT count(*) FROM pay_recall
+                WHERE tenant_id = :t AND party_id = :p AND requested_at >= :from AND requested_at < :to""")
+                .param("t", tenantId).param("p", partyId).param("from", ts(from)).param("to", ts(to)).query(Integer.class).single();
+    }
+
+    @Override
+    public int lockAndCountOpened(String tenantId, String partyId, Instant from, Instant to) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))").param("k", "recall-cap|" + tenantId + "|" + partyId)
+                .query().singleRow();
+        return jdbc.sql("""
+                SELECT count(*) FROM pay_recall
+                WHERE tenant_id = :t AND party_id = :p AND requested_at >= :from AND requested_at < :to""")
+                .param("t", tenantId).param("p", partyId).param("from", ts(from)).param("to", ts(to)).query(Integer.class).single();
+    }
+
+    @Override
+    public boolean useStepUp(String tenantId, String authorisationRef, String paymentId, Instant at) {
+        return jdbc.sql("""
+                INSERT INTO pay_step_up_use (tenant_id, authorisation_ref, payment_id, used_at)
+                VALUES (:t, :ref, :id, :at) ON CONFLICT DO NOTHING""")
+                .param("t", tenantId).param("ref", authorisationRef).param("id", paymentId).param("at", ts(at)).update() == 1;
     }
 
     @Override

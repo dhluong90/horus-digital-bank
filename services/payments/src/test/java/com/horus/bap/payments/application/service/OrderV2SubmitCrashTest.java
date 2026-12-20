@@ -202,6 +202,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public List<PaymentOrderV2> pageScheduledOneOffs(String tenantId, String partyId, String afterCursor, int limit) {
+            return List.of();
+        }
+
+        @Override
         public Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency) {
             return Money.ofMinor(currency, 25_000);
         }

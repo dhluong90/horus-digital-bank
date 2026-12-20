@@ -22,7 +22,7 @@ public interface ActivityUseCase {
     record Detail(Item item, String payerNote) {
     }
 
-    record Receipt(Brief payment, String coreEntryId, LocalDate bookingDate, Recall recall) {
+    record Receipt(Brief payment, String coreEntryId, LocalDate bookingDate, Recall recall, RecallUseCase.Assessment recallOptions) {
     }
 
     /** One account, newest first. The account must be the customer's, else {@code ACCOUNT_NOT_FOUND}. */
@@ -31,5 +31,5 @@ public interface ActivityUseCase {
     Optional<Detail> entry(String tenantId, String partyId, String accountId, String reference);
 
     /** The receipt of one order of the customer, or 404. */
-    Receipt receipt(String tenantId, String partyId, String paymentId);
+    Receipt receipt(String tenantId, String partyId, String paymentId, String deviceId);
 }

@@ -43,8 +43,28 @@ public interface RecallStore {
     /** The case waits until {@code at} for its next attempt. */
     void scheduleNextSend(String tenantId, String recallId, Instant at);
 
-    /** The case is out of attempts: the sweeper leaves it alone. */
-    void markSendStalled(String tenantId, String recallId, Instant at);
+    /**
+     * The case is past {@code maxAge}: the sweeper leaves it alone.
+     *
+     * @return true for the call that stalled it, false when it already was (so the alert is raised once)
+     */
+    boolean markSendStalled(String tenantId, String recallId, Instant at);
+
+    /** Gives back the lease of cases a sweep took but did not call, so the next sweep may take them at once. */
+    void releaseLeases(java.util.List<Due> cases, Instant at);
+
+    /**
+     * Takes a transaction-scoped lock on the customer's recall requests and counts the cases the customer opened from {@code from}
+     * up to {@code to}, closed ones included. Call it, then {@link #insert}, in one transaction: two requests of one customer then
+     * run one after the other, so the cap cannot be passed by both (D-139).
+     */
+    int lockAndCountOpened(String tenantId, String partyId, Instant from, Instant to);
+
+    /** The same count as {@link #lockAndCountOpened} with no lock, for a read that stores nothing. */
+    int countOpened(String tenantId, String partyId, Instant from, Instant to);
+
+    /** Records that a step-up (the iam authorisation reference) was spent for this payment; false when it was used before. */
+    boolean useStepUp(String tenantId, String authorisationRef, String paymentId, Instant at);
 
     void update(Recall r);
 

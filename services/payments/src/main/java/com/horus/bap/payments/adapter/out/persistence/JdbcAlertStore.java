@@ -24,13 +24,13 @@ public class JdbcAlertStore implements AlertStore {
     public boolean insert(PaymentAlert a) {
         return jdbc.sql("""
                 INSERT INTO pay_alert (tenant_id, alert_id, party_id, kind, source_key, payment_id, account_id, currency, amount_minor,
-                    counterparty, reason_code, title, body, created_at)
-                VALUES (:t, :id, :p, :k, :src, :pay, :acc, :ccy, :amt, :cp, :rc, :title, :body, :at) ON CONFLICT DO NOTHING""")
+                    counterparty, reason_code, entry_reference, title, body, created_at)
+                VALUES (:t, :id, :p, :k, :src, :pay, :acc, :ccy, :amt, :cp, :rc, :entry, :title, :body, :at) ON CONFLICT DO NOTHING""")
                 .param("t", a.tenantId()).param("id", a.alertId()).param("p", a.partyId()).param("k", a.kind().name())
                 .param("src", a.sourceKey()).param("pay", a.paymentId()).param("acc", a.accountId())
                 .param("ccy", a.amount() == null ? null : a.amount().currency().getCurrencyCode())
                 .param("amt", a.amount() == null ? null : a.amount().minorUnits()).param("cp", a.counterparty())
-                .param("rc", a.reasonCode()).param("title", a.title()).param("body", a.body()).param("at", ts(a.createdAt())).update() == 1;
+                .param("rc", a.reasonCode()).param("entry", a.entryReference()).param("title", a.title()).param("body", a.body()).param("at", ts(a.createdAt())).update() == 1;
     }
 
     @Override
@@ -55,7 +55,7 @@ public class JdbcAlertStore implements AlertStore {
         return new PaymentAlert(rs.getString("tenant_id"), rs.getString("alert_id"), rs.getString("party_id"),
                 PaymentAlert.Kind.valueOf(rs.getString("kind")), rs.getString("source_key"), rs.getString("payment_id"),
                 rs.getString("account_id"), ccy == null ? null : Money.ofMinor(ccy.trim(), rs.getLong("amount_minor")),
-                rs.getString("counterparty"), rs.getString("reason_code"), rs.getString("title"), rs.getString("body"),
+                rs.getString("counterparty"), rs.getString("reason_code"), rs.getString("entry_reference"), rs.getString("title"), rs.getString("body"),
                 instant(rs, "created_at"), instant(rs, "read_at"));
     }
 }

@@ -43,7 +43,7 @@ public class HubAdviceService implements HubAdvices {
             LOG.warn("dropping credit advice {}: the core does not know the account or its customer", c.eventId());
             return false;
         }
-        return tx.inTransaction(() -> alerts.creditReceived(c.tenantId(), facts.get().partyId(), c.accountId(), c.amount(), source,
+        return tx.inTransaction(() -> alerts.creditReceived(c.tenantId(), facts.get().partyId(), c.accountId(), c.amount(), source, c.hubReference(),
                 c.counterpartyNameMasked(), c.bookedAt(), c.correlationId()));
     }
 

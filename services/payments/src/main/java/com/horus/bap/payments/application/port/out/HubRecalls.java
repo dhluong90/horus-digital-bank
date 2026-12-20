@@ -6,7 +6,7 @@ public interface HubRecalls {
     record Request(String endToEndId, String recallKey, String isoReason, String caseReference, String additionalInformation) {
     }
 
-    sealed interface Outcome permits Sent, Refused, Unavailable {
+    sealed interface Outcome permits Sent, Refused, Unavailable, NoAnswer {
     }
 
     /** {@code 202}: the hub has the request. */
@@ -19,6 +19,10 @@ public interface HubRecalls {
 
     /** {@code 503}, {@code 504} or no answer: the same call, with the same key, may be repeated. */
     record Unavailable(String detail) implements Outcome {
+    }
+
+    /** The hub did not answer in time, or the connection failed: the same call, with the same key, may be repeated. */
+    record NoAnswer(String detail) implements Outcome {
     }
 
     Outcome request(String tenantId, Request request);

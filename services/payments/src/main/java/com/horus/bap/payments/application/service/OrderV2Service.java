@@ -559,6 +559,15 @@ public class OrderV2Service implements OrderV2UseCase {
         return new Page(data.stream().map(o -> new View(o, null)).toList(), next);
     }
 
+    @Override
+    public Page scheduledOneOffs(String tenantId, String partyId, String cursor, int limit) {
+        List<PaymentOrderV2> rows = store.pageScheduledOneOffs(tenantId, partyId, cursor, limit);
+        boolean more = rows.size() > limit;
+        List<PaymentOrderV2> data = more ? rows.subList(0, limit) : rows;
+        String next = more ? data.getLast().requestedExecutionDate() + "|" + data.getLast().paymentId() : null;
+        return new Page(data.stream().map(o -> new View(o, null)).toList(), next);
+    }
+
     public static String cursorOf(PaymentOrderV2 o) {
         return o.createdAt().toString() + "|" + o.paymentId();
     }

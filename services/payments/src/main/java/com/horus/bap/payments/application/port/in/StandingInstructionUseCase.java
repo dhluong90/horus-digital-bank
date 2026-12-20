@@ -22,6 +22,17 @@ public interface StandingInstructionUseCase {
     StandingInstruction stop(String tenantId, String instructionId, String partyId, String correlationId);
 
     /**
+     * Changes the amount of the occurrences not yet started (D-122). Lowering needs no step-up and is audited. Raising follows the
+     * step-up rule of a payment on the new amount: where it asks for step-up, no token is {@code 422 STEP_UP_REQUIRED} and a token
+     * that does not approve this plan and amount is {@code 422 STEP_UP_INVALID}. A change of payee, account, frequency or run count
+     * is a new plan and is not possible here. The same amount again changes nothing. 409 when the plan is not ACTIVE.
+     *
+     * @param stepUpToken the customer's one-time token, spent here and not stored; null when not needed
+     */
+    StandingInstruction changeAmount(String tenantId, String instructionId, String partyId, com.horus.bap.commons.money.Money amount,
+                                     String stepUpToken, String idempotencyKey, String correlationId);
+
+    /**
      * Announces every occurrence whose day has come with {@code payments.standing-instruction.occurrence-due.v1} and moves each plan
      * to its next occurrence, in one transaction. The Process layer makes the payment, so it runs through the standard process.
      * Returns how many were announced.

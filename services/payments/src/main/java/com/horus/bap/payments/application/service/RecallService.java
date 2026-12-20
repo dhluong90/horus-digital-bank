@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.RecallUseCase;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.HubRecalls;
 import com.horus.bap.payments.application.port.out.M4Events;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
@@ -18,6 +19,12 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Set;
@@ -45,9 +52,18 @@ public class RecallService implements RecallUseCase {
     private final Clock clock;
     private final M4Properties.Recall props;
     private final M4Properties.RecallSend retry;
+    private final AlertService alerts;
+    private final StepUpRule stepUpRule;
+    private final CustomerStepUp stepUp;
+    private final ZoneId zone;
 
     public RecallService(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
-                         M4Properties.Recall props, M4Properties.RecallSend retry) {
+                         M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule stepUpRule,
+                         CustomerStepUp stepUp, ZoneId zone) {
+        this.alerts = alerts;
+        this.stepUpRule = stepUpRule;
+        this.stepUp = stepUp;
+        this.zone = zone;
         this.store = store;
         this.orders = orders;
         this.hub = hub;
@@ -77,25 +93,131 @@ public class RecallService implements RecallUseCase {
         if (!props.enabled()) {
             throw ProblemException.unprocessable("RECALL_NOT_ALLOWED", "Recall not allowed", "This payment cannot be recalled.");
         }
+        // Ownership and tenancy: the order is read by the tenant of the token and must belong to the customer; anything else is a 404.
         PaymentOrderV2 order = orders.find(r.tenantId(), r.paymentId()).filter(o -> o.partyId().equals(r.partyId()))
                 .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + r.paymentId() + " not found."));
         Instant now = clock.instant();
+        // A payment with an open case answers with that case: no second case, no step-up spent, no second alert.
+        Optional<Recall> open = store.latestForPayment(r.tenantId(), r.paymentId()).filter(c -> c.status().open());
+        if (open.isPresent()) {
+            return open.get();
+        }
         checkAllowed(order, now);
+        checkCap(r.tenantId(), r.partyId(), now, false);
+        CustomerStepUp.Consumed proof = null;
+        if (stepUpRule.required(r.tenantId(), r.partyId(), order.paymentType(), order.amount(), r.deviceId())) {
+            proof = spend(r, order);
+        }
+        CustomerStepUp.Consumed used = proof;
         Recall row = new Recall(r.tenantId(), recallId, r.paymentId(), r.partyId(), r.reason(), iso, evidence, Status.REQUESTED,
                 r.partyId(), null, null, null, "RCL-" + recallId.substring(4, 16).toUpperCase(), null, now, null, null, null);
         return tx.inTransaction(() -> {
+            // The lock and the count come before the insert, in this transaction: two requests of one customer run one after the other.
+            checkCap(r.tenantId(), r.partyId(), now, true);
+            if (used != null && !store.useStepUp(r.tenantId(), used.authorisationRef(), r.paymentId(), now)) {
+                LOG.warn("recall of {} refused: step-up {} was already used", r.paymentId(), used.authorisationRef());
+                throw stepUpInvalid();
+            }
             if (!store.insert(row)) {
                 // Either a concurrent request with the same key (the same case) or another case of the payment that is still open.
                 Optional<Recall> existing = store.find(r.tenantId(), recallId);
                 if (existing.isPresent()) {
                     return existing.get();
                 }
+                Optional<Recall> other = store.latestForPayment(r.tenantId(), r.paymentId()).filter(c -> c.status().open());
+                if (other.isPresent()) {
+                    return other.get();
+                }
                 throw ProblemException.conflict("RECALL_ALREADY_OPEN", "A recall of this payment is already open.");
             }
-            store.audit(r.tenantId(), recallId, "REQUESTED", r.partyId(), "reason=" + r.reason(), now);
+            store.audit(r.tenantId(), recallId, "REQUESTED", r.partyId(),
+                    "reason=" + r.reason() + (used == null ? "; step-up not required" : "; step-up " + used.authorisationRef()), now);
             events.recall("requested", row, r.correlationId());
+            String hubRef = order.submission() == null ? null : order.submission().hubReference();
+            alerts.recallRequested(r.tenantId(), r.partyId(), recallId, r.paymentId(), order.debtorAccountId(), order.amount(),
+                    order.creditorDisplayName(), hubRef, now, r.correlationId());
             return row;
         });
+    }
+
+    /** D-139: at most {@code maxPerDay} requests a customer opens in one business-zone day; a closed case still counts. */
+    private void checkCap(String tenantId, String partyId, Instant now, boolean lock) {
+        LocalDate today = now.atZone(zone).toLocalDate();
+        Instant from = today.atStartOfDay(zone).toInstant();
+        Instant to = today.plusDays(1).atStartOfDay(zone).toInstant();
+        int opened = lock ? store.lockAndCountOpened(tenantId, partyId, from, to) : store.countOpened(tenantId, partyId, from, to);
+        if (opened >= props.maxPerDay()) {
+            throw ProblemException.unprocessable("RECALL_DAILY_LIMIT_REACHED", "Daily limit reached",
+                    props.blockedWording().getOrDefault("RECALL_DAILY_LIMIT_REACHED", "Try again tomorrow."));
+        }
+    }
+
+    /** Spends the customer's token at iam for this payment only; the binding is rebuilt here from the stored order. */
+    private CustomerStepUp.Consumed spend(Request r, PaymentOrderV2 order) {
+        if (r.stepUpToken() == null || r.stepUpToken().isBlank()) {
+            throw ProblemException.unprocessable("STEP_UP_REQUIRED", "Step-up required", "Confirm it's you first, then repeat the request.");
+        }
+        Map<String, String> binding = new LinkedHashMap<>();
+        binding.put("paymentId", order.paymentId());
+        binding.put("currency", order.amount().currency().getCurrencyCode());
+        binding.put("amountMinor", Long.toString(order.amount().minorUnits()));
+        CustomerStepUp.Outcome outcome;
+        try {
+            outcome = stepUp.consume(r.tenantId(), r.partyId(), "pay-recall-" + digest(r.tenantId(), r.partyId(), order.paymentId(), r.key()),
+                    r.stepUpToken(), props.stepUpAction(), binding);
+        } catch (CustomerStepUp.Unavailable e) {
+            LOG.warn("recall of {} not requested: iam step-up unavailable ({})", order.paymentId(), e.getMessage());
+            throw ProblemException.unavailable("STEP_UP_UNAVAILABLE",
+                    "The step-up could not be checked; nothing was requested. Repeat the call with the same key.");
+        }
+        return switch (outcome) {
+            case CustomerStepUp.Consumed c -> c;
+            case CustomerStepUp.Refused refused -> {
+                LOG.info("recall of {} not requested: iam refused the step-up ({})", order.paymentId(), refused.code());
+                throw stepUpInvalid();
+            }
+        };
+    }
+
+    private static ProblemException stepUpInvalid() {
+        return ProblemException.unprocessable("STEP_UP_INVALID", "Step-up not accepted",
+                "The customer's step-up does not approve asking for this payment back. Ask the customer to confirm again.");
+    }
+
+    @Override
+    public Assessment assess(String tenantId, String partyId, String paymentId, String deviceId) {
+        PaymentOrderV2 order = orders.find(tenantId, paymentId).filter(o -> o.partyId().equals(partyId))
+                .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + paymentId + " not found."));
+        Instant now = clock.instant();
+        String code = null;
+        if (!props.enabled()) {
+            code = "RECALL_NOT_ALLOWED";
+        } else if (store.latestForPayment(tenantId, paymentId).filter(c -> c.status().open()).isPresent()) {
+            code = "RECALL_ALREADY_OPEN";
+        } else {
+            try {
+                checkAllowed(order, now);
+                checkCap(tenantId, partyId, now, false);
+            } catch (ProblemException e) {
+                code = e.code();
+            }
+        }
+        if (code != null) {
+            return new Assessment(false, code, props.blockedWording().getOrDefault(code, props.blockedWording().get("RECALL_NOT_ALLOWED")), false);
+        }
+        return new Assessment(true, null, null, stepUpRule.required(tenantId, partyId, order.paymentType(), order.amount(), deviceId));
+    }
+
+    @Override
+    public ReasonList reasons() {
+        List<Reason> list = new ArrayList<>();
+        props.reasonLabels().forEach((code, label) -> {
+            if (props.reasons().containsKey(code)) {
+                list.add(new Reason(code, label));
+            }
+        });
+        props.reasons().keySet().stream().sorted().filter(c -> !props.reasonLabels().containsKey(c)).forEach(c -> list.add(new Reason(c, c)));
+        return new ReasonList(List.copyOf(list), props.maxEvidence(), props.windowDays());
     }
 
     /** D-113: settled, sent by the customer, inside the window, of a payment type and creditor kind that may be recalled. */
@@ -179,15 +301,21 @@ public class RecallService implements RecallUseCase {
 
     @Override
     public Recall send(String tenantId, String recallId, String correlationId) {
+        return trySend(tenantId, recallId, correlationId).recall();
+    }
+
+    @Override
+    public SendResult trySend(String tenantId, String recallId, String correlationId) {
         Recall c = read(tenantId, recallId);
         if (c.status() != Status.APPROVED) {
-            return c;
+            return new SendResult(c, false);
         }
         PaymentOrderV2 order = orders.find(tenantId, c.paymentId()).orElseThrow(() -> notFound(recallId));
         String info = EvidenceText.cut(c.evidence(), HUB_INFO_LIMIT);
         HubRecalls.Outcome out = hub.request(tenantId, new HubRecalls.Request(order.endToEndId(), recallId, c.isoReason(),
                 c.caseReference(), info));
-        return tx.inTransaction(() -> {
+        boolean noAnswer = out instanceof HubRecalls.NoAnswer;
+        Recall after = tx.inTransaction(() -> {
             Recall cur = store.findForUpdate(tenantId, recallId).orElseThrow(() -> notFound(recallId));
             if (cur.status() != Status.APPROVED) {
                 return cur;
@@ -209,23 +337,32 @@ public class RecallService implements RecallUseCase {
                     return done;
                 }
                 case HubRecalls.Unavailable u -> {
-                    int failures = store.recordSendFailure(tenantId, recallId);
-                    if (failures >= retry.maxAttempts()) {
-                        store.markSendStalled(tenantId, recallId, now);
-                        if (failures == retry.maxAttempts()) {
-                            store.audit(tenantId, recallId, "SEND_STALLED", "payments-svc", failures + " failed sends", now);
-                            events.recall("stuck", cur, correlationId);
-                            LOG.error("recall {} is approved but the hub did not take it after {} attempts: {}", recallId, failures,
-                                    u.detail());
-                        }
-                    } else {
-                        store.scheduleNextSend(tenantId, recallId, now.plus(retry.backoff(failures)));
-                        LOG.warn("recall {} stays approved, the hub could not take it (attempt {}): {}", recallId, failures, u.detail());
-                    }
-                    return cur;
+                    return failed(cur, u.detail(), now, correlationId);
+                }
+                case HubRecalls.NoAnswer u -> {
+                    return failed(cur, u.detail(), now, correlationId);
                 }
             }
         });
+        return new SendResult(after, noAnswer);
+    }
+
+    /** The hub did not take it. Waits longer after each failure; once the case is {@code maxAge} old it is stalled and an operator is told. */
+    private Recall failed(Recall cur, String detail, Instant now, String correlationId) {
+        int failures = store.recordSendFailure(cur.tenantId(), cur.recallId());
+        Instant approved = cur.decidedAt() != null ? cur.decidedAt() : cur.requestedAt();
+        if (Duration.between(approved, now).compareTo(retry.maxAge()) >= 0) {
+            if (store.markSendStalled(cur.tenantId(), cur.recallId(), now)) {
+                store.audit(cur.tenantId(), cur.recallId(), "SEND_STALLED", "payments-svc", failures + " failed sends in " + retry.maxAge(), now);
+                events.recall("stuck", cur, correlationId);
+                LOG.error("recall {} is approved but the hub did not take it in {} ({} attempts): {}", cur.recallId(), retry.maxAge(),
+                        failures, detail);
+            }
+        } else {
+            store.scheduleNextSend(cur.tenantId(), cur.recallId(), now.plus(retry.backoff(failures)));
+            LOG.warn("recall {} stays approved, the hub could not take it (attempt {}): {}", cur.recallId(), failures, detail);
+        }
+        return cur;
     }
 
     @Override

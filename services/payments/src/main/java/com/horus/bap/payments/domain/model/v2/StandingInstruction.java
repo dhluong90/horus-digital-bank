@@ -50,6 +50,12 @@ public record StandingInstruction(String tenantId, String instructionId, String 
                 creditorReference, recurrence, firstDate, Status.STOPPED, nextOccurrence, null, createdAt, now);
     }
 
+    /** The same plan with another amount for the occurrences not yet started; payee, account, frequency and run count never change here (D-122). */
+    public StandingInstruction withAmount(Money newAmount, Instant now) {
+        return new StandingInstruction(tenantId, instructionId, partyId, paymentType, debtorAccountId, newAmount, creditor, remittance,
+                creditorReference, recurrence, firstDate, status, nextOccurrence, nextRun, createdAt, now);
+    }
+
     public boolean active() {
         return status == Status.ACTIVE;
     }

@@ -129,6 +129,26 @@ public class JdbcOrderV2Store implements OrderV2Store {
     }
 
     @Override
+    public List<PaymentOrderV2> pageScheduledOneOffs(String tenantId, String partyId, String afterCursor, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT * FROM pay_order o WHERE o.tenant_id = ? AND o.party_id = ? AND o.status = 'SCHEDULED' "
+                + "AND o.api_version = 2 AND NOT EXISTS (SELECT 1 FROM pay_standing_instruction_order l "
+                + "WHERE l.tenant_id = o.tenant_id AND l.payment_id = o.payment_id)");
+        List<Object> params = new ArrayList<>(List.of(tenantId, partyId));
+        if (afterCursor != null) {
+            String[] parts = afterCursor.split("\\|", 2);
+            if (parts.length != 2) {
+                throw new IllegalArgumentException("cursor is not one this service issued");
+            }
+            sql.append(" AND (o.requested_execution_date, o.payment_id) > (?, ?)");
+            params.add(Date.valueOf(java.time.LocalDate.parse(parts[0])));
+            params.add(parts[1]);
+        }
+        sql.append(" ORDER BY o.requested_execution_date, o.payment_id LIMIT ?");
+        params.add(limit + 1);
+        return jdbc.sql(sql.toString()).params(params).query(this::map).list();
+    }
+
+    @Override
     public Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency) {
         long minor = jdbc.sql("SELECT COALESCE(SUM(amount_minor), 0) FROM pay_order WHERE tenant_id = ? AND party_id = ? "
                         + "AND payment_type = ? AND business_date = ? AND currency = ? AND status NOT IN " + NOT_COUNTED)

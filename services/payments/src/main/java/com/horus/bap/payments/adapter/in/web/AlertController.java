@@ -34,10 +34,10 @@ class AlertController {
     }
 
     record AlertDto(String alertId, String kind, String title, String body, String paymentId, String accountId, MoneyDto amount,
-                    String counterpartyNameMasked, String reasonCode, Instant createdAt) {
+                    String counterpartyNameMasked, String reasonCode, String entryReference, Instant createdAt) {
         static AlertDto of(PaymentAlert a) {
             return new AlertDto(a.alertId(), a.kind().name(), a.title(), a.body(), a.paymentId(), a.accountId(), MoneyDto.of(a.amount()),
-                    a.counterparty(), a.reasonCode(), a.createdAt());
+                    a.counterparty(), a.reasonCode(), a.entryReference(), a.createdAt());
         }
     }
 
