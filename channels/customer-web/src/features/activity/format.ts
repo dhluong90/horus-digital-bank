@@ -1,0 +1,52 @@
+import { BANK_TIME_ZONE, formatDay, formatInstant, formatTime, now } from '../../clock';
+import { t, type MessageKey } from '../../i18n';
+import { formatMoney, type Money } from '../../money';
+import type { ActEntry, ActPayment } from '../../api/activityApi';
+
+const dayKey = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: BANK_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+
+/** The instant an entry is shown at: when it posted, else the start of its booking day. */
+export function entryInstant(e: ActEntry): string | undefined {
+  return e.postedAt ?? (e.bookingDate ? `${e.bookingDate}T00:00:00+08:00` : undefined);
+}
+
+/** "Today", "Yesterday" or "12 Dec": the app's labels on server instants, in the bank's time zone. */
+export function dayLabel(iso: string | undefined, from: Date = now()): string {
+  if (!iso) return '';
+  const at = new Date(iso);
+  if (dayKey(at) === dayKey(from)) return t('activity.today');
+  // Singapore has no daylight saving: the day before is 24 hours back.
+  if (dayKey(at) === dayKey(new Date(from.getTime() - 86_400_000))) return t('activity.yesterday');
+  return formatDay(iso);
+}
+
+/** Entries grouped by day label, in the order the server sent them. */
+export function groupByDay(entries: ActEntry[], from: Date = now()): Array<{ label: string; entries: ActEntry[] }> {
+  const groups: Array<{ label: string; entries: ActEntry[] }> = [];
+  for (const e of entries) {
+    const label = dayLabel(entryInstant(e), from);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.entries.push(e);
+    else groups.push({ label, entries: [e] });
+  }
+  return groups;
+}
+
+const KNOWN_TYPES = new Set(['SG_FAST', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_BILL', 'BILL_PAYMENT', 'OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_INTERNAL_OWN', 'SG_INTERNAL_THIRD_PARTY']);
+
+/** A type this app does not know reads as a plain "Payment" (D-107). */
+export const methodLabel = (type: string | undefined): string =>
+  type && KNOWN_TYPES.has(type) ? t(`activity.type.${type}` as MessageKey) : t('activity.type.other');
+
+/** "−S$250.00" out, "+S$50.00" in. Integer minor units only. */
+export function signed(money: Money, direction: 'DEBIT' | 'CREDIT'): string {
+  const abs = { currency: money.currency, amountMinor: Math.abs(money.amountMinor) };
+  return `${direction === 'CREDIT' ? '+' : '−'}${formatMoney(abs)}`;
+}
+
+/** A payment is settled, or came back: the two states in which the money has moved for good. */
+export const MOVED = new Set(['SETTLED', 'COMPLETED', 'RETURNED']);
+export const isMoved = (p: ActPayment): boolean => MOVED.has(p.status);
+
+export const when = (iso: string | undefined): string => (iso ? formatInstant(iso) : '');
+export const clock = (iso: string | undefined): string => (iso ? formatTime(iso) : '');
