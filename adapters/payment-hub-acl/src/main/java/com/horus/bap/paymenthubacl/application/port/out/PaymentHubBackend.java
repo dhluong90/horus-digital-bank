@@ -90,12 +90,16 @@ public interface PaymentHubBackend {
         }
     }
 
-    /** The hub refused the quote the submission names: {@code FX_QUOTE_UNKNOWN}, {@code FX_QUOTE_EXPIRED} or {@code FX_QUOTE_MISMATCH}. */
+    /**
+     * The hub refused the order on its quote: {@code FX_QUOTE_REQUIRED} (an overseas order names none), {@code FX_QUOTE_UNKNOWN},
+     * {@code FX_QUOTE_EXPIRED}, {@code FX_QUOTE_USED} (already consumed by another order), {@code FX_QUOTE_MISMATCH}
+     * (tenant, customer, debit account, amount or service level differ) or {@code CORRIDOR_CAP_EXCEEDED} (D-132, checked again).
+     */
     record FxQuoteRefused(String code) implements SubmitOutcome {
     }
 
-    /** What the customer is to receive, and the currency of the account to debit. */
-    record FxQuoteQuery(ServiceLevel serviceLevel, Money amount, String debitCurrency) {
+    /** What the customer is to receive, the currency of the account to debit, and the customer and account the quote is bound to. */
+    record FxQuoteQuery(ServiceLevel serviceLevel, Money amount, String debitCurrency, String customerId, String debtorAccountId) {
     }
 
     /** One fee option: {@code chargeBearer} OUR, SHA or BEN; {@code total} is the debit for it. */
@@ -134,8 +138,11 @@ public interface PaymentHubBackend {
                          ServiceLevel serviceLevel, String settlementCycle, Instant statusAt) {
     }
 
-    /** The hub's whole report for the day; {@code hubBusinessDate} is today on the hub's clock, {@code closed} says the day is final. */
-    record OrderReportData(List<ReportedOrder> orders, LocalDate hubBusinessDate, boolean closed, Instant generatedAt) {
+    /** The hub's whole report for the day; {@code hubBusinessDate} is today on the hub's clock; {@code closed} says
+     * the day's orders are complete, not that the report is final (a return can still follow); {@code windowStart} and {@code cutOffAt}
+     * bound the business date on the hub's clock. */
+    record OrderReportData(List<ReportedOrder> orders, LocalDate hubBusinessDate, boolean closed, Instant generatedAt,
+                           Instant windowStart, Instant cutOffAt) {
     }
 
     record RecallRequest(String reason, String caseReference, Instant customerDeclarationAt, String additionalInformation) {

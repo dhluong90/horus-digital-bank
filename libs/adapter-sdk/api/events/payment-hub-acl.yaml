@@ -584,9 +584,10 @@ components:
         step:
           type: string
           pattern: ^[A-Z][A-Z0-9_]*$
-          description: SENT, AT_INTERMEDIARY or CREDITED, the last. Open; a consumer shows an unknown step as "in progress" and never fails on it. Never a screening or compliance hold; the ACL drops those (D-137).
+          description: SENT, AT_INTERMEDIARY or CREDITED, the last, or IN_PROGRESS for any other hub step (D-137). The ACL lists the steps a customer may see, not the ones to hide, so a screening or compliance hold is IN_PROGRESS, with no agent; the raw step is only in the ACL's message log. Open; a consumer shows an unknown step as "in progress" and never fails on it.
           x-extensible-enum:
             - SENT
+            - IN_PROGRESS
             - AT_INTERMEDIARY
             - CREDITED
         agent:
@@ -604,7 +605,7 @@ components:
           format: int32
           minimum: 1
           maximum: 4
-          description: 1 for the first step of this order, then 2, 3 and 4 at most. A consumer drops a step whose sequence is not higher than the one it holds.
+          description: The step's place on the customer ladder (SENT 1, IN_PROGRESS 2, AT_INTERMEDIARY 3, CREDITED 4), not the hub's number. A consumer drops a step whose sequence is not higher than the one it holds, so IN_PROGRESS shows only between SENT and the next listed step.
         trackedAt:
           type: string
           format: date-time

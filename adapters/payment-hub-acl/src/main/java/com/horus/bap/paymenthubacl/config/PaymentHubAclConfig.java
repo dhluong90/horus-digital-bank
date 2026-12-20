@@ -70,14 +70,14 @@ class PaymentHubAclConfig {
 
     @Bean
     OrderReportService orderReportService(PaymentHubBackend backend, JdbcClient jdbc, Clock clock, PaymentHubAclProperties props) {
-        return new OrderReportService(backend, new JdbcMessageLog(jdbc), clock, props.reportSnapshotLifetime());
+        return new OrderReportService(backend, new JdbcMessageLog(jdbc, clock), clock, props.reportSnapshotLifetime(), props.reportOursOnlyGrace());
     }
 
     @Bean
     PaymentHubService paymentHubService(PaymentHubBackend backend, JdbcClient jdbc, Outbox outbox, ObjectMapper json,
                                         PlatformTransactionManager tm, Clock clock, PaymentHubAclProperties props) {
-        return new PaymentHubService(backend, new JdbcMessageLog(jdbc), new OutboxHubEvents(outbox),
+        return new PaymentHubService(backend, new JdbcMessageLog(jdbc, clock), new OutboxHubEvents(outbox),
                 new JdbcAnswerStore(new Idempotency(jdbc, "pha_idempotency"), json), new TransactionTemplate(tm), clock,
-                () -> Ulid.prefixed("rcl"), props.pollSchedule(), props.validUntilGrace(), props.trackingHiddenSteps());
+                () -> Ulid.prefixed("rcl"), props.pollSchedule(), props.validUntilGrace(), props.trackingVisibility());
     }
 }

@@ -48,7 +48,7 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
         proxies = proxies == null ? List.of() : List.copyOf(proxies);
         ownBankCode = ownBankCode == null || ownBankCode.isBlank() ? "HORUSSGSG" : ownBankCode;
         coreLink = coreLink == null ? new CoreLink(false, null, null, null, null, null) : coreLink;
-        fx = fx == null ? new Fx(null, null, null, null, null, null) : fx;
+        fx = fx == null ? new Fx(null, null, null, null, null, null, null) : fx;
         tracking = tracking == null ? new Tracking(true, null) : tracking;
     }
 
@@ -62,13 +62,18 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
      * @param rates       the pairs the hub quotes; default USD, EUR, GBP, AUD, INR, MYR and THB to SGD
      * @param fees        the fee of each fee option per service level, with an optional effective date. The default figures are
      *                    placeholders for a demo, not a price list (D-134): SWIFT OUR 35.00, SHA 15.00, BEN 0.00, PayNow SHA 0.50
-     * @param caps        the most one payment of a service level may convert to, in the debit currency; default PayNow SGD 1,000.00 (D-132)
+     * @param caps        the most one payment to a corridor may convert to, in the debit currency; the corridor is the currency the
+     *                    beneficiary receives, so one corridor's scheme limit changes alone (D-132). Default: INR, MYR and THB over
+     *                    XB_PAYNOW, SGD 1,000.00 each
+     * @param rounding    how the converted amount is rounded once, to the minor unit of the debit currency; default HALF_UP. A bank that
+     *                    rounds against the customer so it is never short sets UP; the rate is the customer rate, not the mid rate
      * @param tenants     a whole table for a tenant that differs; a tenant not listed uses this one (fees are tenant configuration, D-134)
      */
     public record Fx(Map<String, Duration> quoteTtl, String feeCurrency, List<@Valid Rate> rates, List<@Valid Fee> fees,
-                     List<@Valid Cap> caps, Map<String, Fx> tenants) {
+                     List<@Valid Cap> caps, java.math.RoundingMode rounding, Map<String, Fx> tenants) {
 
         public Fx {
+            rounding = rounding == null ? java.math.RoundingMode.HALF_UP : rounding;
             quoteTtl = quoteTtl == null || quoteTtl.isEmpty() ? Map.of("XB_PAYNOW", Duration.ofSeconds(60), "SWIFT", Duration.ofSeconds(120))
                     : Map.copyOf(quoteTtl);
             quoteTtl.forEach((level, ttl) -> {
@@ -76,7 +81,8 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
                     throw new IllegalArgumentException("quote-ttl of " + level + " must be 1 to 180 seconds");
                 }
             });
-            caps = caps == null ? List.of(new Cap("XB_PAYNOW", "SGD", 100_000)) : List.copyOf(caps);
+            caps = caps == null ? List.of(new Cap("INR", "XB_PAYNOW", "SGD", 100_000), new Cap("MYR", "XB_PAYNOW", "SGD", 100_000),
+                    new Cap("THB", "XB_PAYNOW", "SGD", 100_000)) : List.copyOf(caps);
             tenants = tenants == null ? Map.of() : Map.copyOf(tenants);
             feeCurrency = feeCurrency == null || feeCurrency.isBlank() ? "SGD" : feeCurrency;
             rates = rates == null || rates.isEmpty() ? List.of(new Rate("USD", "SGD", "1.34560000"),
@@ -120,8 +126,12 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
         }
     }
 
-    /** The most one payment of a service level may convert to, in minor units of {@code currency}, the debit currency. */
-    public record Cap(@NotBlank String serviceLevel, @NotBlank String currency, long maxMinor) {
+    /**
+     * The most one payment to a corridor may convert to, in minor units of {@code currency}, the debit currency. The corridor is
+     * the currency the beneficiary receives ({@code *} for every corridor); {@code serviceLevel} narrows the cap to one route and
+     * is null for every route. The most specific cap that matches holds.
+     */
+    public record Cap(@NotBlank String corridor, String serviceLevel, @NotBlank String currency, long maxMinor) {
     }
 
     /**

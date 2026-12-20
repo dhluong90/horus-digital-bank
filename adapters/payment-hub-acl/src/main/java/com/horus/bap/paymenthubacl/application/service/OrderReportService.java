@@ -12,6 +12,7 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.OrderR
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ReportedOrder;
 import com.horus.bap.paymenthubacl.domain.model.ReasonCodes;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import com.horus.bap.paymenthubacl.domain.model.StatusClass;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -37,17 +38,20 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class OrderReportService implements OrderReportUseCase {
 
     static final int MAX_OPEN_PER_DATE = 2;
+    private static final int MAX_SENT = 20_000;
+    private static final int MAX_ITEMS = 500;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final PaymentHubBackend backend;
     private final MessageLog log;
     private final Clock clock;
     private final Duration lifetime;
+    private final Duration oursOnlyGrace;
     private final Map<String, Snapshot> snapshots = new ConcurrentHashMap<>();
     /** Snapshots being taken, which count against the cap so two concurrent first pages cannot open a third. */
     private final Set<Key> pending = new java.util.HashSet<>();
 
-    public OrderReportService(PaymentHubBackend backend, MessageLog log, Clock clock, Duration lifetime) {
+    public OrderReportService(PaymentHubBackend backend, MessageLog log, Clock clock, Duration lifetime, Duration oursOnlyGrace) {
         if (lifetime.compareTo(Duration.ofMinutes(1)) < 0 || lifetime.compareTo(Duration.ofMinutes(30)) > 0) {
             throw new IllegalArgumentException("the snapshot lifetime is 1 to 30 minutes");
         }
@@ -55,13 +59,14 @@ public final class OrderReportService implements OrderReportUseCase {
         this.log = log;
         this.clock = clock;
         this.lifetime = lifetime;
+        this.oursOnlyGrace = oursOnlyGrace;
     }
 
     private record Key(String tenantId, LocalDate businessDate, ServiceLevel serviceLevel, String callerId) {
     }
 
-    private record Snapshot(String id, Key key, Instant expiresAt, Instant generatedAt, boolean closed, List<ReportedOrder> orders,
-                            ControlTotals totals) {
+    private record Snapshot(String id, Key key, Instant expiresAt, Instant generatedAt, boolean closed, Instant cutOffAt,
+                            Instant lastChangeAt, List<ReportedOrder> orders, ControlTotals totals, OursOnly oursOnly) {
     }
 
     @Override
@@ -118,7 +123,9 @@ public final class OrderReportService implements OrderReportUseCase {
                 throw badRequest("businessDate", "must not be in the future");
             }
             List<ReportedOrder> sorted = data.orders().stream().sorted(Comparator.comparing(ReportedOrder::hubReference)).toList();
-            Snapshot created = new Snapshot(newId(), key, now.plus(lifetime), data.generatedAt(), data.closed(), sorted, totals(sorted));
+            Instant lastChange = sorted.stream().map(ReportedOrder::statusAt).max(Comparator.naturalOrder()).orElse(null);
+            Snapshot created = new Snapshot(newId(), key, now.plus(lifetime), data.generatedAt(), data.closed(), data.cutOffAt(),
+                    lastChange, sorted, totals(sorted), oursOnly(key, data, sorted));
             synchronized (this) {
                 snapshots.put(created.id(), created);
             }
@@ -144,18 +151,49 @@ public final class OrderReportService implements OrderReportUseCase {
                     o.isoReasonCode(), o.amount(), o.serviceLevel(), seen.contains(o.endToEndId()), o.settlementCycle(), o.statusAt()));
         }
         boolean hasNext = end < s.orders().size();
-        return new ReportPage(s.key().businessDate(), s.id(), s.expiresAt(), s.totals(), s.closed(), s.generatedAt(), data,
-                hasNext ? encode(s.id(), end) : null, hasNext);
+        return new ReportPage(s.key().businessDate(), s.id(), s.expiresAt(), s.totals(),
+                s.closed() ? DayStatus.CLOSED_PROVISIONAL : DayStatus.OPEN, s.cutOffAt(), s.lastChangeAt(), s.generatedAt(),
+                offset == 0 ? s.oursOnly() : null, data, hasNext ? encode(s.id(), end) : null, hasNext);
     }
 
+    /** Per status class and in all: the count and the sum per currency, so each class ties to its own line at the bank. */
     private static ControlTotals totals(List<ReportedOrder> orders) {
-        Map<String, Long> sums = new LinkedHashMap<>();
-        for (ReportedOrder o : orders) {
-            sums.merge(o.amount().currency().getCurrencyCode(), o.amount().minorUnits(), Long::sum);
+        List<StatusTotal> classes = new ArrayList<>();
+        for (StatusClass c : StatusClass.values()) {
+            List<ReportedOrder> in = orders.stream().filter(o -> StatusClass.of(o.status()) == c).toList();
+            Map<String, Long> sums = new LinkedHashMap<>();
+            for (ReportedOrder o : in) {
+                sums.merge(o.amount().currency().getCurrencyCode(), o.amount().minorUnits(), Long::sum);
+            }
+            List<Money> amounts = new ArrayList<>();
+            sums.forEach((currency, minor) -> amounts.add(Money.ofMinor(currency, minor)));
+            classes.add(new StatusTotal(c, in.size(), amounts));
         }
-        List<Money> amounts = new ArrayList<>();
-        sums.forEach((currency, minor) -> amounts.add(Money.ofMinor(currency, minor)));
-        return new ControlTotals(orders.size(), amounts);
+        return new ControlTotals(orders.size(), classes);
+    }
+
+    /**
+     * Orders this ACL sent in the business date that the hub's report does not list. In flight until {@code oursOnlyGrace} after
+     * they were sent; rolling to the next date when sent within the grace of the cut-off; an exception after that.
+     */
+    private OursOnly oursOnly(Key key, OrderReportData data, List<ReportedOrder> listed) {
+        if (data.windowStart() == null || data.cutOffAt() == null) {
+            return new OursOnly(0, false, List.of());
+        }
+        Set<String> hubHas = new java.util.HashSet<>();
+        listed.forEach(o -> hubHas.add(o.endToEndId()));
+        List<MessageLog.SentOrder> sent = log.sentBetween(key.tenantId(), data.windowStart(), data.cutOffAt(), key.serviceLevel(), MAX_SENT + 1);
+        boolean truncated = sent.size() > MAX_SENT;
+        List<OursOnlyOrder> missing = new ArrayList<>();
+        for (MessageLog.SentOrder o : sent.subList(0, Math.min(sent.size(), MAX_SENT))) {
+            if (hubHas.contains(o.endToEndId())) {
+                continue;
+            }
+            OursOnlyClass c = !o.sentAt().isBefore(data.cutOffAt().minus(oursOnlyGrace)) ? OursOnlyClass.ROLLS_TO_NEXT_DAY
+                    : data.generatedAt().isBefore(o.sentAt().plus(oursOnlyGrace)) ? OursOnlyClass.IN_FLIGHT : OursOnlyClass.EXCEPTION;
+            missing.add(new OursOnlyOrder(o.paymentId(), o.endToEndId(), o.uetr(), o.serviceLevel(), o.state(), o.sentAt(), c));
+        }
+        return new OursOnly(missing.size(), truncated, missing.size() > MAX_ITEMS ? missing.subList(0, MAX_ITEMS) : missing);
     }
 
     private static String newId() {

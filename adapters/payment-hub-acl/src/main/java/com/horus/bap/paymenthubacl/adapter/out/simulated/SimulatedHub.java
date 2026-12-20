@@ -111,7 +111,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     @Override
     public SubmitOutcome submit(String tenantId, PaymentInstruction in) {
         TenantHub th = hub(tenantId);
-        Money debit = debitAmount(th, in, clock.instant());
+        Money debit = debitAmount(tenantId, th, in, clock.instant());
         SubmitOutcome refused = debit == null ? null : checkFunds(tenantId, th, in, debit);
         if (refused != null) {
             return refused;
@@ -129,7 +129,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             }
             // A firm quote the hub does not know, has let lapse or was taken for another payment is refused before anything else
             // happens to the order, and leaves its script for the next try (#352).
-            FxQuoteRefused badQuote = quoteProblem(th, in, now);
+            FxQuoteRefused badQuote = quoteProblem(tenantId, th, in, now);
             if (badQuote != null) {
                 return badQuote;
             }
@@ -155,6 +155,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 return new Rejected(script.isoOr("AM04"), null);
             }
             order = new Order(in, nextReference(th), now, script, businessDate(now), debit == null ? in.amount() : debit);
+            consume(th, in); // single use: the quote belongs to this order from here on, in the same lock as the check
             th.orders.put(in.endToEndId(), order);
             if (window != null) {
                 // End of day: the bank's stand-in or store-and-forward holds the order pending (D-081), shown as the
@@ -477,13 +478,10 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         }
         BigDecimal rateValue = new BigDecimal(rate.get().rate());
         java.util.Currency debitCurrency = java.util.Currency.getInstance(q.debitCurrency());
-        BigDecimal convertedAmount = q.amount().amount().multiply(rateValue).setScale(debitCurrency.getDefaultFractionDigits(), RoundingMode.HALF_UP);
+        BigDecimal convertedAmount = q.amount().amount().multiply(rateValue).setScale(debitCurrency.getDefaultFractionDigits(), fx.rounding());
         Money converted = new Money(debitCurrency, convertedAmount);
-        for (SimulatedHubProperties.Cap cap : fx.caps()) {
-            if (cap.serviceLevel().equals(level) && cap.currency().equals(q.debitCurrency())
-                    && converted.minorUnits() > cap.maxMinor()) {
-                return new FxCorridorCapExceeded();
-            }
+        if (overCap(fx, from, level, q.debitCurrency(), converted.minorUnits())) {
+            return new FxCorridorCapExceeded();
         }
         List<FxFeeOption> options = new ArrayList<>();
         for (String bearer : List.of("OUR", "SHA", "BEN")) {
@@ -493,7 +491,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 options.add(new FxFeeOption(bearer, fee, converted.plus(fee), "BEN".equals(bearer))); // BEN: intermediary fees are an estimate (D-135)
             }
         }
-        Quote quote = new Quote(Ulid.prefixed("fxq"), q.serviceLevel(), q.amount(), now.plus(fx.ttl(level)), options);
+        Quote quote = new Quote(Ulid.prefixed("fxq"), q.serviceLevel(), q.amount(), q.debitCurrency(), q.customerId(), q.debtorAccountId(),
+                rateValue, now.plus(fx.ttl(level)), options);
         TenantHub th = hub(tenantId);
         synchronized (th) {
             th.quotes.values().removeIf(old -> now.isAfter(old.expiresAt.plus(Duration.ofHours(1)))); // a lapsed quote is kept an hour, to say "expired"
@@ -519,35 +518,77 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         return new FxDisplayRate(r.from(), r.to(), rate.setScale(4, RoundingMode.HALF_UP).toPlainString());
     }
 
-    /** The debit for an order: the quote's total for its fee option when it names a valid quote, else its own amount; null when the quote is not valid. */
-    private Money debitAmount(TenantHub th, PaymentInstruction in, Instant now) {
+    /**
+     * The cap that holds for a payment to this corridor, the currency the beneficiary receives (D-132): a cap of the corridor beats
+     * one for every corridor, and one for the route beats one for every route. True when the converted amount is over it.
+     */
+    private static boolean overCap(SimulatedHubProperties.Fx fx, String corridor, String level, String debitCurrency, long convertedMinor) {
+        return fx.caps().stream()
+                .filter(c -> c.currency().equals(debitCurrency) && (c.corridor().equals(corridor) || c.corridor().equals("*"))
+                        && (c.serviceLevel() == null || c.serviceLevel().equals(level)))
+                .max(Comparator.comparingInt((SimulatedHubProperties.Cap c) -> (c.corridor().equals("*") ? 0 : 2)
+                        + (c.serviceLevel() == null ? 0 : 1)))
+                .map(c -> convertedMinor > c.maxMinor()).orElse(false);
+    }
+
+    /**
+     * Why the hub refuses the quote an order names, or null when it is good: an overseas order must name one; it must be known to
+     * this tenant, not used by another order, not lapsed, bound to this customer, debit account, amount and service level, and
+     * the corridor's cap is checked again on the amount submitted. Called with the hub's lock held, or for a read-only peek.
+     */
+    private String quoteRefusal(String tenantId, TenantHub th, PaymentInstruction in, Instant now) {
         if (in.fxQuoteId() == null) {
+            return in.overseas() ? "FX_QUOTE_REQUIRED" : null;
+        }
+        Quote q = th.quotes.get(in.fxQuoteId());
+        if (q == null) {
+            return "FX_QUOTE_UNKNOWN";
+        }
+        if (q.consumedBy != null) {
+            return "FX_QUOTE_USED";
+        }
+        if (!now.isBefore(q.expiresAt)) {
+            return "FX_QUOTE_EXPIRED";
+        }
+        if (!q.matches(in)) {
+            return "FX_QUOTE_MISMATCH";
+        }
+        BigDecimal converted = in.amount().amount().multiply(q.rate)
+                .setScale(java.util.Currency.getInstance(q.debitCurrency).getDefaultFractionDigits(), props.fx().forTenant(tenantId).rounding());
+        long convertedMinor = new Money(java.util.Currency.getInstance(q.debitCurrency), converted).minorUnits();
+        return overCap(props.fx().forTenant(tenantId), in.amount().currency().getCurrencyCode(), in.serviceLevel().name(), q.debitCurrency,
+                convertedMinor) ? "CORRIDOR_CAP_EXCEEDED" : null;
+    }
+
+    /** Marks the quote an accepted order names as used by it; called with the hub's lock held, at the moment the order is created. */
+    private static void consume(TenantHub th, PaymentInstruction in) {
+        if (in.fxQuoteId() != null) {
+            Quote q = th.quotes.get(in.fxQuoteId());
+            if (q != null) {
+                q.consumedBy = in.endToEndId();
+            }
+        }
+    }
+
+    /** The debit for an order: the quote's total for its fee option when it names a good quote, else its own amount; null when the quote is refused. */
+    private Money debitAmount(String tenantId, TenantHub th, PaymentInstruction in, Instant now) {
+        if (in.fxQuoteId() == null && !in.overseas()) {
             return in.amount();
         }
         synchronized (th) {
             if (th.orders.containsKey(in.endToEndId())) {
                 return in.amount(); // a replay: the order exists and keeps its own debit
             }
-            Quote q = th.quotes.get(in.fxQuoteId());
-            if (q == null || !now.isBefore(q.expiresAt) || !q.matches(in)) {
+            if (quoteRefusal(tenantId, th, in, now) != null) {
                 return null; // quoteProblem() names it
             }
-            return q.total(in.chargeBearer());
+            return th.quotes.get(in.fxQuoteId()).total(in.chargeBearer());
         }
     }
 
-    private FxQuoteRefused quoteProblem(TenantHub th, PaymentInstruction in, Instant now) {
-        if (in.fxQuoteId() == null) {
-            return null;
-        }
-        Quote q = th.quotes.get(in.fxQuoteId());
-        if (q == null) {
-            return new FxQuoteRefused("FX_QUOTE_UNKNOWN");
-        }
-        if (!now.isBefore(q.expiresAt)) {
-            return new FxQuoteRefused("FX_QUOTE_EXPIRED");
-        }
-        return q.matches(in) ? null : new FxQuoteRefused("FX_QUOTE_MISMATCH");
+    private FxQuoteRefused quoteProblem(String tenantId, TenantHub th, PaymentInstruction in, Instant now) {
+        String code = quoteRefusal(tenantId, th, in, now);
+        return code == null ? null : new FxQuoteRefused(code);
     }
 
     // ---- the daily order report (#351) ----------------------------------------------------------------------------------
@@ -566,7 +607,9 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 }
             }
         }
-        return Optional.of(new OrderReportData(out, today, businessDate.isBefore(today), now));
+        java.time.ZonedDateTime start = businessDate.atStartOfDay(props.zone());
+        return Optional.of(new OrderReportData(out, today, businessDate.isBefore(today), now, start.toInstant(),
+                businessDate.plusDays(1).atStartOfDay(props.zone()).toInstant()));
     }
 
     /** The cycle an order settles in: set once it is in settlement (ACSP and after), four six-hour cycles a day. */
@@ -783,7 +826,15 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 LOG.info("simulated hub dropped {}: it landed after validUntil", in.endToEndId());
                 return;
             }
+            if (in.fxQuoteId() != null) {
+                Quote q = th.quotes.get(in.fxQuoteId());
+                if (q != null && q.consumedBy != null && !q.consumedBy.equals(in.endToEndId())) {
+                    LOG.info("simulated hub dropped {}: its FX quote went to another order while it was on the way", in.endToEndId());
+                    return;
+                }
+            }
             order = new Order(in, nextReference(th), now, script, businessDate(now), in.amount());
+            consume(th, in);
             th.orders.put(in.endToEndId(), order);
         }
         schedule(tenantId, order, Plan.settle(in.endToEndId()));
@@ -1041,25 +1092,42 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     private record Step(HubStatus status, String iso, Duration after, boolean push, boolean duplicate) {
     }
 
-    /** One firm quote the hub gave; it is valid until {@code expiresAt} on the hub's clock. */
+    /**
+     * One firm quote the hub gave; it is valid until {@code expiresAt} on the hub's clock, for one customer, one debit account and
+     * one amount, and for one order only: {@code consumedBy} is the end-to-end id of the order that took it.
+     */
     private static final class Quote {
         final String id;
         final ServiceLevel serviceLevel;
         final Money amount;
+        final String debitCurrency;
+        final String customerId;
+        final String debtorAccountId;
+        final BigDecimal rate;
         final Instant expiresAt;
         final List<FxFeeOption> options;
+        String consumedBy;
 
-        Quote(String id, ServiceLevel serviceLevel, Money amount, Instant expiresAt, List<FxFeeOption> options) {
+        Quote(String id, ServiceLevel serviceLevel, Money amount, String debitCurrency, String customerId, String debtorAccountId,
+              BigDecimal rate, Instant expiresAt, List<FxFeeOption> options) {
             this.id = id;
             this.serviceLevel = serviceLevel;
             this.amount = amount;
+            this.debitCurrency = debitCurrency;
+            this.customerId = customerId;
+            this.debtorAccountId = debtorAccountId;
+            this.rate = rate;
             this.expiresAt = expiresAt;
             this.options = options;
         }
 
-        /** The quote was taken for this payment's amount and service level. */
+        /**
+         * The quote was taken for this payment: same service level, same amount and so the same corridor, the same debit account
+         * (which fixes the debit currency) and the same customer. A payment that names no customer never matches.
+         */
         boolean matches(PaymentInstruction in) {
-            return serviceLevel == in.serviceLevel() && amount.equals(in.amount());
+            return serviceLevel == in.serviceLevel() && amount.equals(in.amount()) && debtorAccountId.equals(in.debtorAccountId())
+                    && customerId.equals(in.customerId());
         }
 
         /** The debit for the order's charge bearer: DEBT is OUR, CRED is BEN, SHAR (and none) is SHA; the cheapest option if the quote has no such one. */

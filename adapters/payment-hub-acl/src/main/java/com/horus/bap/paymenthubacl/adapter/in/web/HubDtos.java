@@ -47,7 +47,7 @@ final class HubDtos {
         }
     }
 
-    record DebtorDto(String accountId, String name, Map<String, Object> address) {
+    record DebtorDto(String accountId, String name, Map<String, Object> address, String customerId) {
     }
 
     record CreditorDto(String kind, String proxyLookupId, String accountId, String bankCode, String iban, String bic, String name,
@@ -85,8 +85,14 @@ final class HubDtos {
                     || ("IBAN".equals(creditor.kind()) && blank(creditor.iban()))) {
                 v.add(new ProblemBody.Violation("creditor", "REQUIRED", "the field for kind " + creditor.kind() + " is required"));
             }
+            if (debtor != null && debtor.customerId() != null && debtor.customerId().length() > 64) {
+                v.add(new ProblemBody.Violation("debtor.customerId", "INVALID", "at most 64 characters"));
+            }
             if (fxQuoteId != null && (fxQuoteId.isBlank() || fxQuoteId.length() > 64)) {
                 v.add(new ProblemBody.Violation("fxQuoteId", "INVALID", "at most 64 characters"));
+            }
+            if (fxQuoteId != null && debtor != null && blank(debtor.customerId())) {
+                v.add(new ProblemBody.Violation("debtor.customerId", "REQUIRED", "is required with fxQuoteId: the quote is bound to the customer"));
             }
             if (creditor != null && creditor.chargeBearer() != null && !CHARGE_BEARERS.contains(creditor.chargeBearer())) {
                 v.add(new ProblemBody.Violation("creditor.chargeBearer", "INVALID", "must be DEBT, CRED or SHAR"));
@@ -99,7 +105,7 @@ final class HubDtos {
                     creditor.iban(), creditor.bic(), creditor.proxyLookupId(), creditor.name());
             return new PaymentInstruction(paymentId, endToEndId, uetr, level, money, requestedExecutionDate, validUntil,
                     debtor.accountId(), debtor.name(), c, remittanceInformation, purposeCode, holdReference, fxQuoteId,
-                    creditor.chargeBearer());
+                    creditor.chargeBearer(), debtor.customerId());
         }
     }
 
@@ -174,7 +180,7 @@ final class HubDtos {
 
     // ---- firm FX quotes (#352) ----------------------------------------------------------------------------------
 
-    record FxQuoteRequestDto(String serviceLevel, MoneyDto amount, String debitCurrency) {
+    record FxQuoteRequestDto(String serviceLevel, MoneyDto amount, String debitCurrency, String customerId, String debtorAccountId) {
 
         FxQuoteQuery toDomain() {
             List<ProblemBody.Violation> v = new ArrayList<>();
@@ -190,12 +196,14 @@ final class HubDtos {
             } else if (amount != null && debitCurrency.equals(amount.currency())) {
                 v.add(new ProblemBody.Violation("debitCurrency", "INVALID", "must differ from the currency of amount"));
             }
+            required(v, "customerId", customerId, 64);
+            required(v, "debtorAccountId", debtorAccountId, 34);
             if (!v.isEmpty()) {
                 throw badRequest(v);
             }
             try {
                 return new FxQuoteQuery(ServiceLevel.valueOf(serviceLevel), Money.ofMinor(amount.currency(), amount.amountMinor()),
-                        java.util.Currency.getInstance(debitCurrency).getCurrencyCode());
+                        java.util.Currency.getInstance(debitCurrency).getCurrencyCode(), customerId, debtorAccountId);
             } catch (IllegalArgumentException e) {
                 throw badRequest(List.of(new ProblemBody.Violation("amount", "INVALID", "unknown ISO 4217 currency")));
             }
@@ -241,17 +249,33 @@ final class HubDtos {
         }
     }
 
-    record OrderControlTotalsDto(long orderCount, List<MoneyDto> amounts) {
+    record StatusTotalDto(String statusClass, long orderCount, List<MoneyDto> amounts) {
+    }
+
+    record OrderControlTotalsDto(long orderCount, List<StatusTotalDto> byStatusClass) {
+    }
+
+    record OursOnlyOrderDto(String paymentId, String endToEndId, String uetr, String serviceLevel, String submissionState,
+                            Instant sentAt, String classification) {
+    }
+
+    record OursOnlyDto(long count, boolean truncated, List<OursOnlyOrderDto> items) {
     }
 
     record HubOrderReportPageDto(LocalDate businessDate, String snapshotId, Instant snapshotExpiresAt,
-                                 OrderControlTotalsDto controlTotals, boolean businessDateClosed, Instant generatedAt,
-                                 List<HubReportOrderDto> data, String nextCursor, boolean hasNext) {
+                                 OrderControlTotalsDto controlTotals, String dayStatus, Instant cutOffAt, Instant lastChangeAt,
+                                 Instant generatedAt, OursOnlyDto oursOnly, List<HubReportOrderDto> data, String nextCursor,
+                                 boolean hasNext) {
         static HubOrderReportPageDto of(ReportPage p) {
             return new HubOrderReportPageDto(p.businessDate(), p.snapshotId(), p.snapshotExpiresAt(),
-                    new OrderControlTotalsDto(p.controlTotals().orderCount(), p.controlTotals().amounts().stream().map(MoneyDto::of).toList()),
-                    p.businessDateClosed(), p.generatedAt(), p.data().stream().map(HubReportOrderDto::of).toList(), p.nextCursor(),
-                    p.hasNext());
+                    new OrderControlTotalsDto(p.controlTotals().orderCount(), p.controlTotals().byStatusClass().stream()
+                            .map(t -> new StatusTotalDto(t.statusClass().name(), t.orderCount(), t.amounts().stream().map(MoneyDto::of).toList()))
+                            .toList()),
+                    p.dayStatus().name(), p.cutOffAt(), p.lastChangeAt(), p.generatedAt(),
+                    p.oursOnly() == null ? null : new OursOnlyDto(p.oursOnly().count(), p.oursOnly().truncated(), p.oursOnly().items().stream()
+                            .map(o -> new OursOnlyOrderDto(o.paymentId(), o.endToEndId(), o.uetr(), o.serviceLevel().name(), o.state().name(),
+                                    o.sentAt(), o.classification().name())).toList()),
+                    p.data().stream().map(HubReportOrderDto::of).toList(), p.nextCursor(), p.hasNext());
         }
     }
 

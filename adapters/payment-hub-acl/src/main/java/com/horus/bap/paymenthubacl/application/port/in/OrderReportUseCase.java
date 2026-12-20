@@ -3,6 +3,8 @@ package com.horus.bap.paymenthubacl.application.port.in;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import com.horus.bap.paymenthubacl.domain.model.StatusClass;
+import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -27,11 +29,45 @@ public interface OrderReportUseCase {
                        String settlementCycle, Instant statusAt) {
     }
 
-    /** The hub's totals over the whole snapshot, one amount per currency. */
-    record ControlTotals(long orderCount, List<Money> amounts) {
+    /** The hub's totals over the whole snapshot: all orders, and per status class, so each ties to what the bank holds for it. */
+    record ControlTotals(long orderCount, List<StatusTotal> byStatusClass) {
     }
 
+    /** The count of one status class and its sum per currency; every class is listed, with zero when it has no order. */
+    record StatusTotal(StatusClass statusClass, long orderCount, List<Money> amounts) {
+    }
+
+    /** OPEN: the day is running, and the report changes. CLOSED_PROVISIONAL: the day's orders are complete, but a return can still follow. */
+    enum DayStatus {
+        OPEN, CLOSED_PROVISIONAL
+    }
+
+    /** How the ACL classifies an order it sent that the hub's report does not list. */
+    enum OursOnlyClass {
+        /** Sent within the grace period of the report: it may still be on its way. */
+        IN_FLIGHT,
+        /** Sent shortly before the cut-off: the hub may report it under the next business date. */
+        ROLLS_TO_NEXT_DAY,
+        /** Sent earlier and still not listed: ask the hub by status query, and treat `NOT_FOUND` as an exception to work. */
+        EXCEPTION
+    }
+
+    /** An order sent through this ACL that the hub's report does not list. */
+    record OursOnlyOrder(String paymentId, String endToEndId, String uetr, ServiceLevel serviceLevel, SubmissionState state,
+                         Instant sentAt, OursOnlyClass classification) {
+    }
+
+    /** The ours-only side, whole on the first page of a snapshot (at most {@code items.size()} shown; {@code count} is the full count). */
+    record OursOnly(long count, boolean truncated, List<OursOnlyOrder> items) {
+    }
+
+    /**
+     * {@code cutOffAt} is the end of the business date on the hub's clock; {@code lastChangeAt} is the latest status time of the
+     * day's orders, a revision marker: a later snapshot with a later value has changed (a late return, for example).
+     * {@code oursOnly} is null on every page but the first.
+     */
     record ReportPage(LocalDate businessDate, String snapshotId, Instant snapshotExpiresAt, ControlTotals controlTotals,
-                      boolean businessDateClosed, Instant generatedAt, List<ReportOrder> data, String nextCursor, boolean hasNext) {
+                      DayStatus dayStatus, Instant cutOffAt, Instant lastChangeAt, Instant generatedAt, OursOnly oursOnly,
+                      List<ReportOrder> data, String nextCursor, boolean hasNext) {
     }
 }

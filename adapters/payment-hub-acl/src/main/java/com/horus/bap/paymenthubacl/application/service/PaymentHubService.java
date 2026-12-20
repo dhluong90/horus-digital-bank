@@ -58,6 +58,7 @@ import com.horus.bap.paymenthubacl.domain.model.Submission;
 import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
 import com.horus.bap.paymenthubacl.domain.model.TrackingStep;
 import com.horus.bap.paymenthubacl.domain.model.TrackingUpdate;
+import com.horus.bap.paymenthubacl.domain.model.TrackingVisibility;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -83,9 +84,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     static final String REGISTER_PROXY = "registerProxy";
     static final String REMOVE_PROXY = "removeProxyRegistration";
 
-    private static final int MAX_TRACKING_STEPS = 4;
-
-    private final java.util.Set<String> hiddenTrackingSteps;
+    private final TrackingVisibility trackingVisibility;
     private final PaymentHubBackend backend;
     private final MessageLog log;
     private final HubEvents events;
@@ -99,14 +98,14 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
                              TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
                              Duration validUntilGrace) {
-        this(backend, log, events, answers, tx, clock, recallIds, poll, validUntilGrace, java.util.Set.of());
+        this(backend, log, events, answers, tx, clock, recallIds, poll, validUntilGrace, TrackingVisibility.defaults());
     }
 
-    /** {@code hiddenTrackingSteps}: hub tracking steps never reported, and a step past the fourth is dropped too (D-137). */
+    /** {@code trackingVisibility}: the allowlist that maps a hub tracking step to what a customer may see (D-137). */
     public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
                              TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
-                             Duration validUntilGrace, java.util.Set<String> hiddenTrackingSteps) {
-        this.hiddenTrackingSteps = hiddenTrackingSteps;
+                             Duration validUntilGrace, TrackingVisibility trackingVisibility) {
+        this.trackingVisibility = trackingVisibility;
         this.backend = backend;
         this.log = log;
         this.events = events;
@@ -125,6 +124,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         if (!key.equals(instruction.paymentId())) {
             throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "Idempotency-Key must equal paymentId.",
                     List.of(new ProblemBody.Violation("Idempotency-Key", "MISMATCH", "must equal paymentId")));
+        }
+        if (instruction.overseas() && instruction.fxQuoteId() == null) {
+            // An overseas order converts currency at a firm rate and passes the corridor cap, both fixed by a quote (D-132, #352).
+            throw ProblemException.unprocessable("FX_QUOTE_REQUIRED", "FX quote required", fxQuoteDetail("FX_QUOTE_REQUIRED"));
         }
         String hash = Idempotency.hash(instruction.toString());
         Optional<AnswerStore.Stored<SubmitAnswer>> stored = answers.claim(tenantId, SUBMIT, key, hash, SubmitAnswer.class);
@@ -220,7 +223,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     private static String fxQuoteDetail(String code) {
         return switch (code) {
             case "FX_QUOTE_EXPIRED" -> "The FX quote has expired. Ask for a new quote and confirm again.";
-            case "FX_QUOTE_MISMATCH" -> "The FX quote was taken for another amount, currency or service level.";
+            case "FX_QUOTE_MISMATCH" -> "The FX quote was taken for another customer, debit account, amount or service level.";
+            case "FX_QUOTE_USED" -> "The FX quote was already used by another order. A quote is single use; ask for a new one.";
+            case "FX_QUOTE_REQUIRED" -> "An overseas payment must name the firm FX quote the customer confirmed.";
+            case "CORRIDOR_CAP_EXCEEDED" -> "The amount is over the cap of this corridor; it is refused, not split.";
             default -> "The hub does not know this FX quote. Ask for a new quote and confirm again.";
         };
     }
@@ -499,16 +505,13 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         }));
     }
 
-    /** The tracking step a customer may be told of: not a hold, not past the fourth. */
+    /** The tracking step a customer may be told of: a listed step, or the neutral one (D-137). */
     private TrackingStep shown(TrackingStep step) {
-        return step == null || hiddenTrackingSteps.contains(step.step()) || step.sequence() > MAX_TRACKING_STEPS ? null : step;
+        return step == null ? null : trackingVisibility.forCustomer(step);
     }
 
     @Override
     public boolean receive(String tenantId, TrackingUpdate update) {
-        if (hiddenTrackingSteps.contains(update.step().step()) || update.step().sequence() > MAX_TRACKING_STEPS) {
-            return false; // a screening or compliance hold, or a fifth step: never told to the customer (D-137)
-        }
         return Boolean.TRUE.equals(tx.execute(s -> {
             if (!log.firstSeen(tenantId, update.hubMessageId())) {
                 return false;
@@ -518,8 +521,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 return false; // a step for an order this ACL never submitted; kept in the inbox only
             }
             Submission sub = seen.get();
-            TrackingStep step = update.step();
-            log.append(tenantId, sub.paymentId(), sub.uetr(), "TRACKED", step.sequence() + " " + step.step() + " " + update.hubMessageId());
+            TrackingStep raw = update.step();
+            // The raw hub step, whatever it is, stays in the message log for operations and compliance. No event carries it.
+            log.append(tenantId, sub.paymentId(), sub.uetr(), "TRACKED", raw.sequence() + " " + raw.step() + " " + update.hubMessageId());
+            TrackingStep step = trackingVisibility.forCustomer(raw);
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("paymentId", sub.paymentId());
             data.put("endToEndId", sub.endToEndId());

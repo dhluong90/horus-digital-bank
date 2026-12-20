@@ -66,10 +66,16 @@ paths:
         hub reference, or the same `422`. The ACL never forwards a submission after `validUntil` (it answers
         `422 VALID_UNTIL_PASSED`), and never resends one to a backend without native idempotency.
 
-        A submission that carries `fxQuoteId` is checked against the quote the hub gave (`requestFxQuote`): an unknown
-        id is `422 FX_QUOTE_UNKNOWN`, one past `expiresAt` is `422 FX_QUOTE_EXPIRED`, and one taken for another
-        amount, currency or service level is `422 FX_QUOTE_MISMATCH`. Nothing is sent to the scheme in any of the three.
-        The customer is shown a new quote and confirms again. The debit is the quote's `total` for the fee option
+        A submission at an overseas service level (`XB_PAYNOW`, `SWIFT`) must carry `fxQuoteId`: without one it is
+        `422 FX_QUOTE_REQUIRED`, whatever the amount. The quote is checked against the one the hub gave (`requestFxQuote`):
+        an unknown id (or one of another tenant) is `422 FX_QUOTE_UNKNOWN`, one past `expiresAt` is `422 FX_QUOTE_EXPIRED`,
+        one already taken by another order is `422 FX_QUOTE_USED`, and one taken for another customer, debit account
+        (which fixes the debit currency), amount or service level is `422 FX_QUOTE_MISMATCH`. The corridor cap (D-132) is
+        checked again on the submitted amount: over it is `422 CORRIDOR_CAP_EXCEEDED`, a quote or not. Nothing is sent to
+        the scheme in any of these. A quote is single use: it is consumed atomically when the hub accepts the order, and a
+        replay of the same payment (same key, same body) gets the first answer, not `FX_QUOTE_USED`. A quote on an order
+        that is then rejected is spent; the customer is shown a new quote and confirms again. The hub's cap is a per-payment
+        check only: the daily and the aggregate limit, and splitting, are `payments`' to enforce on the server. The debit is the quote's `total` for the fee option
         that matches `creditor.chargeBearer` (`DEBT` is `OUR`, `SHAR` is `SHA`, `CRED` is `BEN`; `SHA` when absent).
       security:
         - oidc:
@@ -117,9 +123,12 @@ paths:
         - HUB_REJECTED
         - VALID_UNTIL_PASSED
         - SERVICE_LEVEL_NOT_SUPPORTED
+        - FX_QUOTE_REQUIRED
         - FX_QUOTE_UNKNOWN
         - FX_QUOTE_EXPIRED
+        - FX_QUOTE_USED
         - FX_QUOTE_MISMATCH
+        - CORRIDOR_CAP_EXCEEDED
         - HUB_UNAVAILABLE
         - HUB_TIMEOUT
   /hub/v1/payment-orders/{endToEndId}:
@@ -872,8 +881,29 @@ paths:
         already has an open snapshot reuses it (same `snapshotId`, same `snapshotExpiresAt`) rather than making
         another; a call that would open a third is `429 REPORT_SNAPSHOT_LIMIT` with `Retry-After`. The ACL keeps a
         snapshot in memory or encrypted storage, deletes it at expiry and does not log its content. The report lists no
-        names: its data class is financial, not personal; it is sent with `Cache-Control: no-store`. `businessDateClosed` is true once the hub has closed the day; before that the report can still change
-        and the caller does not treat a gap as final. The call is a read: no idempotency key, repeatable. A failed page
+        names: its data class is financial, not personal; it is sent with `Cache-Control: no-store`. The report is for
+        reconciliation staff and the services that serve them only, never for a customer channel: it carries the hub's
+        `isoReasonCode`, which may be a compliance reason a customer must not see. `payments` alone decides what a
+        customer is told.
+
+        `dayStatus` is `OPEN` while the day runs, and `CLOSED_PROVISIONAL` once the day's orders are complete. A closed
+        day is never final: a return (`RETURNED`, after settlement, or a late SWIFT return) arrives after close and
+        changes the original order's status and the day's totals in a later snapshot. A return is reported under the
+        business date of the original order, as a status change of that order (its `statusAt` is the return time), never
+        as a new line; `lastChangeAt` is the latest status time of the day's orders, so a snapshot with a later value
+        than the one reconciled has changed, and the caller reconciles the difference. `cutOffAt` is the end of the
+        business date on the hub's clock: an order sent shortly before it may be reported under the next date.
+
+        `controlTotals` are split by status class (`SETTLED`, `IN_FLIGHT`, `REJECTED`, `RETURNED`), each with its count
+        and its sum per currency, so the settled line ties to the hub's settlement statement and the settlement GL and
+        the others to their own lines; the total over all classes ties to nothing a bank holds and is only a count.
+
+        Unmatched items, both ways. Hub-only: an order in `data` with `submissionSeen=false` (D-127). Ours-only: on the
+        first page, `oursOnly` lists the orders this ACL sent in the business date that the hub's report does not list,
+        each classified `IN_FLIGHT` (sent less than the grace period before the report, default 5 minutes),
+        `ROLLS_TO_NEXT_DAY` (sent within the grace of the cut-off) or `EXCEPTION` (sent earlier and still not listed: ask
+        the hub by status query, and `NOT_FOUND` is an exception to work). `count` is the full count; `items` is at most
+        500; `truncated` is true when the ACL stopped reading its log at 20,000 rows. The call is a read: no idempotency key, repeatable. A failed page
         (`503`, `504`) ends the run; the caller never concludes "missing" from a partial report, and starts a new
         snapshot rather than resuming an expired one (`410 REPORT_SNAPSHOT_EXPIRED`). A backend whose hub gives no
         report answers `422 CAPABILITY_NOT_SUPPORTED`; reconciliation then covers only orders `payments` knows, by status query.
@@ -954,18 +984,31 @@ paths:
       summary: Ask the hub for a firm FX quote
       description: |
         A read-only query sent as POST so the amount stays out of the URL (AP-16). The caller names the amount the
-        beneficiary is to receive (for example USD 1,000.00), the currency of the account to debit, and the service level
-        (`SWIFT` or `XB_PAYNOW`). The hub answers a firm rate, the fee of each fee option, what the customer's account
+        beneficiary is to receive (for example USD 1,000.00), the currency of the account to debit, the customer and the
+        debit account, and the service level (`SWIFT` or `XB_PAYNOW`). The quote is bound to that customer, account,
+        amount and service level, and to the tenant of the token, and the hub checks all of them when the order is
+        accepted. It is single use: the order that takes it consumes it. The hub answers a firm rate, the fee of each fee option, what the customer's account
         is debited for each, and `expiresAt`, after which the hub refuses a submission that quotes this id. No money
         moves and the call changes nothing a customer can see; each call mints a new `quoteId`, and an earlier quote
-        stays valid until its own `expiresAt`. A refreshed quote is another call. The call takes no `Idempotency-Key`
+        stays valid until its own `expiresAt` or until an order takes it. A refreshed quote is another call. The call takes no `Idempotency-Key`
         and is safe to repeat. `payments` shows the rate, the fees and the total with a countdown to `expiresAt`, and
         sets the submission's `validUntil` no later than it.
 
         The fee table, the rate table, the life of a quote and the direction of `displayRate` belong to the tenant's hub
         profile, with an effective date; none is fixed by this contract, and a simulated hub's figures are placeholders,
         not a price list. A payment over the corridor's cap is `422 CORRIDOR_CAP_EXCEEDED`: a refusal, never split or
-        worked around by this API; `payments` may offer the other route.
+        worked around by this API; `payments` may offer the other route. A corridor is the currency the beneficiary
+        receives (a cap may also name a service level), so one scheme's limit changes alone. The hub checks the cap on
+        the quote and again on the order, per payment; the daily and per-customer limits are the bank's and `payments`'
+        to enforce on the server.
+
+        What the beneficiary receives is exact only when the customer pays the charges (`OUR`). With `SHA` and `BEN`
+        the intermediary and beneficiary-bank deductions reduce what is credited, so `amount` is the amount sent, and
+        the customer text must say the credited amount may be lower; `estimate` marks the fee that is not exact. `rate`
+        is the customer rate (the mid rate plus the bank's margin), not the mid rate, so the FX result posted in the core
+        is the difference to the mid rate. The converted amount is rounded once, to the minor unit of the debit
+        currency; the rounding mode is a hub profile setting, `HALF_UP` by default, and a bank that rounds against the
+        customer sets it so.
 
         `SWIFT` returns the three fee options `OUR`, `SHA` and `BEN`. `XB_PAYNOW` has no choice of who bears the charge
         and returns one option, `SHA`. The rate is a decimal string, never a floating-point number; the converted amount
@@ -1143,8 +1186,9 @@ components:
         VALID_UNTIL_PASSED: the submission reached the ACL or the hub after `validUntil` and was not sent.
         IDEMPOTENCY_KEY_REUSE_MISMATCH, SERVICE_LEVEL_NOT_SUPPORTED, RECALL_NOT_ALLOWED,
         CAPABILITY_NOT_SUPPORTED: as named.
-        FX_QUOTE_UNKNOWN, FX_QUOTE_EXPIRED, FX_QUOTE_MISMATCH: the `fxQuoteId` of a submission is not one the hub gave,
-        is past `expiresAt`, or was taken for another amount, currency or service level (no `reasonCode`: these are
+        FX_QUOTE_REQUIRED, FX_QUOTE_UNKNOWN, FX_QUOTE_EXPIRED, FX_QUOTE_USED, FX_QUOTE_MISMATCH: an overseas submission names no
+        `fxQuoteId`, or the one it names is not one the hub gave to this tenant, is past `expiresAt`, was already taken by
+        another order, or was taken for another customer, debit account, amount or service level (no `reasonCode`: these are
         HORUS codes with no ISO 20022 source, listed in `acl-contracts.md`). FX_PAIR_NOT_SUPPORTED: the hub quotes no
         rate for the currency pair or fee table of a quote request. CORRIDOR_CAP_EXCEEDED: the amount is over the
         corridor's cap at the hub (for example the network limit of cross-border PayNow); the cap itself is the bank's
@@ -1303,7 +1347,10 @@ components:
         fxQuoteId:
           type: string
           maxLength: 64
-          description: Firm FX quote taken before the customer confirmed (D-078). The hub rejects an expired quote id.
+          description: |
+            Firm FX quote taken before the customer confirmed (D-078). Required for `XB_PAYNOW` and `SWIFT`, absent for a
+            domestic order. Single use, and bound to the tenant, `debtor.customerId`, `debtor.accountId`, the amount and the
+            service level it was taken for. The hub refuses an unknown, expired, used or mismatched quote id.
         holdReference:
           type: string
           maxLength: 64
@@ -1342,6 +1389,10 @@ components:
         accountId:
           type: string
           maxLength: 34
+        customerId:
+          type: string
+          maxLength: 64
+          description: "The bank's party id of the debtor. Required when `fxQuoteId` is set, because the quote is bound to this customer."
         name:
           type: string
           maxLength: 140
@@ -1500,7 +1551,7 @@ components:
         isoReasonCode:
           type: string
           pattern: ^[A-Z0-9]{4}$
-          description: The ISO 20022 reason code the canonical code came from, when there is one.
+          description: The ISO 20022 reason code the canonical code came from, when there is one. For `payments` and staff only; never relayed to a customer, since it may be a compliance reason.
         validUntil:
           type: string
           format: date-time
@@ -1932,7 +1983,9 @@ components:
         - businessDate
         - snapshotId
         - snapshotExpiresAt
-        - businessDateClosed
+        - controlTotals
+        - dayStatus
+        - cutOffAt
         - generatedAt
         - data
         - hasNext
@@ -1951,12 +2004,25 @@ components:
           description: Creation time plus the snapshot lifetime (default 15 minutes, 1 to 30). Fixed; use does not extend it.
         controlTotals:
           $ref: '#/components/schemas/OrderControlTotals'
-        businessDateClosed:
-          type: boolean
-          description: true once the hub has closed the day; the report is then final.
+        dayStatus:
+          type: string
+          enum:
+            - OPEN
+            - CLOSED_PROVISIONAL
+          description: OPEN while the day runs; CLOSED_PROVISIONAL once the day's orders are complete. Never final, because a return can follow.
+        cutOffAt:
+          type: string
+          format: date-time
+          description: The end of the business date on the hub's clock. Orders sent after it, or just before it, may be reported under the next date.
+        lastChangeAt:
+          type: string
+          format: date-time
+          description: The latest status time of the day's orders; a revision marker. Absent when the day has no order.
         generatedAt:
           type: string
           format: date-time
+        oursOnly:
+          $ref: '#/components/schemas/OursOnly'
         data:
           type: array
           maxItems: 500
@@ -1970,11 +2036,39 @@ components:
       type: object
       description: >-
         The hub's totals over the whole snapshot, the same on every page, so the caller checks its own sums against
-        them after the last page (a page lost or an order dropped shows as a difference).
+        them after the last page (a page lost or an order dropped shows as a difference). Split by status class, so
+        each ties to the line a bank holds for it.
       required:
+        - orderCount
+        - byStatusClass
+      properties:
+        orderCount:
+          type: integer
+          format: int64
+          minimum: 0
+        byStatusClass:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/StatusClassTotal'
+    StatusClassTotal:
+      type: object
+      description: >-
+        SETTLED is `ACSC`; IN_FLIGHT is `ACTC`, `ACCP`, `PDNG` and `ACSP`; REJECTED is `RJCT`; RETURNED is `RETURNED`. Every
+        class is listed, with zero when it has no order.
+      required:
+        - statusClass
         - orderCount
         - amounts
       properties:
+        statusClass:
+          type: string
+          enum:
+            - SETTLED
+            - IN_FLIGHT
+            - REJECTED
+            - RETURNED
         orderCount:
           type: integer
           format: int64
@@ -1982,9 +2076,58 @@ components:
         amounts:
           type: array
           maxItems: 20
-          description: One Money per currency; the sum of every order's `amount` in that currency.
+          description: One Money per currency; the sum of the `amount` of every order of this class in that currency.
           items:
             $ref: '#/components/schemas/Money'
+    OursOnly:
+      type: object
+      description: Orders this ACL sent in the business date that the hub's report does not list. Present on the first page only.
+      required:
+        - count
+        - truncated
+        - items
+      properties:
+        count:
+          type: integer
+          format: int64
+          minimum: 0
+        truncated:
+          type: boolean
+        items:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required:
+              - paymentId
+              - endToEndId
+              - serviceLevel
+              - submissionState
+              - sentAt
+              - classification
+            properties:
+              paymentId:
+                type: string
+              endToEndId:
+                type: string
+                maxLength: 35
+              uetr:
+                type: string
+                format: uuid
+              serviceLevel:
+                $ref: '#/components/schemas/ServiceLevel'
+              submissionState:
+                type: string
+                description: The state of the ACL's submission row, for example ACKNOWLEDGED or UNCONFIRMED.
+              sentAt:
+                type: string
+                format: date-time
+              classification:
+                type: string
+                enum:
+                  - IN_FLIGHT
+                  - ROLLS_TO_NEXT_DAY
+                  - EXCEPTION
     HubReportOrder:
       type: object
       required:
@@ -2011,6 +2154,7 @@ components:
         isoReasonCode:
           type: string
           pattern: ^[A-Z0-9]{4}$
+          description: Staff and service use only; never relayed to a customer, since it may be a compliance reason.
         amount:
           $ref: '#/components/schemas/Money'
         serviceLevel:
@@ -2050,13 +2194,19 @@ components:
           type: string
           pattern: ^[A-Z][A-Z0-9_]*$
           description: |
-            `SENT` the hub released the payment to the network; `AT_INTERMEDIARY` an intermediary bank has it; `CREDITED` the
-            beneficiary bank credited the beneficiary, the last step. Open: a consumer shows an unknown step as "in progress"
-            and never fails on it. A hub status that is a screening or compliance hold is never a step: the ACL drops it
-            (a profile list), so no event and no field here ever tells a customer of a hold, in line with the rule against
-            tipping off. At most four steps per order (`sequence` 1 to 4).
+            What a customer may be told, from an allowlist (a profile list, default `SENT`, `AT_INTERMEDIARY`, `CREDITED`): `SENT`
+            the hub released the payment to the network; `AT_INTERMEDIARY` an intermediary bank has it; `CREDITED` the
+            beneficiary bank credited the beneficiary, the last step; `IN_PROGRESS` any other hub step, the neutral step, shown
+            with no agent. A hub names its steps freely, so the ACL never lists the steps to hide: every step that is not on the
+            allowlist, whatever its name or case, becomes `IN_PROGRESS`, so no event and no field here ever tells a customer of
+            a hold, in line with the rule against tipping off. The raw hub step stays in the ACL's message log for operations
+            and compliance and is in no event. At most four steps: `sequence` is the step's place on the customer ladder
+            (`SENT` 1, `IN_PROGRESS` 2, `AT_INTERMEDIARY` 3, `CREDITED` 4), not the hub's number, so a skipped number leaks
+            nothing and a consumer that drops a step whose sequence is not higher than the one it holds shows `IN_PROGRESS`
+            only between `SENT` and the next listed step. Open: a consumer shows an unknown step as "in progress".
           x-extensible-enum:
             - SENT
+            - IN_PROGRESS
             - AT_INTERMEDIARY
             - CREDITED
         agent:
@@ -2066,7 +2216,7 @@ components:
           format: int32
           minimum: 1
           maximum: 4
-          description: 1 for the first step of this order, then 2, 3 and 4 at most. A consumer drops a step whose sequence is not higher than the one it holds.
+          description: The step's place on the customer ladder (`SENT` 1, `IN_PROGRESS` 2, `AT_INTERMEDIARY` 3, `CREDITED` 4), not the hub's number. A consumer drops a step whose sequence is not higher than the one it holds.
         trackedAt:
           type: string
           format: date-time
@@ -2094,6 +2244,8 @@ components:
         - serviceLevel
         - amount
         - debitCurrency
+        - customerId
+        - debtorAccountId
       properties:
         serviceLevel:
           type: string
@@ -2107,12 +2259,22 @@ components:
           type: string
           pattern: ^[A-Z]{3}$
           description: The currency of the account the customer pays from; it differs from the currency of `amount`.
+        customerId:
+          type: string
+          maxLength: 64
+          description: The customer the quote is for. The order must name the same one in `debtor.customerId`.
+        debtorAccountId:
+          type: string
+          maxLength: 34
+          description: The account to debit, in `debitCurrency`. The order must debit the same account.
       example:
         serviceLevel: SWIFT
         amount:
           currency: USD
           amountMinor: 100000
         debitCurrency: SGD
+        customerId: cus_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        debtorAccountId: 100-200001-1
     FxQuote:
       type: object
       required:
@@ -2128,7 +2290,7 @@ components:
         quoteId:
           type: string
           maxLength: 64
-          description: Quoted as `fxQuoteId` on the submission.
+          description: Quoted as `fxQuoteId` on the submission; single use.
         serviceLevel:
           type: string
           enum:
