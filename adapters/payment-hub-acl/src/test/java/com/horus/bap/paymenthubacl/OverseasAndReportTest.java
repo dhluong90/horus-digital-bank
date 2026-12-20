@@ -428,6 +428,7 @@ class OverseasAndReportTest {
         inject("INJ-D-" + e2e, "RJCT", null);
         report(date).andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.controlTotals.orderCount").value(4))
                 .andExpect(jsonPath("$.controlTotals.byStatusClass.length()").value(4))
+                .andExpect(jsonPath("$.controlTotals.amounts[0].amountMinor").value(48000)).andExpect(jsonPath("$.businessDateClosed").value(false))
                 .andExpect(jsonPath("$.controlTotals.byStatusClass[?(@.statusClass=='SETTLED')].orderCount").value(2))
                 .andExpect(jsonPath("$.controlTotals.byStatusClass[?(@.statusClass=='SETTLED')].amounts[0].amountMinor").value(24000))
                 .andExpect(jsonPath("$.controlTotals.byStatusClass[?(@.statusClass=='IN_FLIGHT')].orderCount").value(1))

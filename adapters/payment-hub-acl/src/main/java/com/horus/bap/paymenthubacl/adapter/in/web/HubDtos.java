@@ -252,7 +252,7 @@ final class HubDtos {
     record StatusTotalDto(String statusClass, long orderCount, List<MoneyDto> amounts) {
     }
 
-    record OrderControlTotalsDto(long orderCount, List<StatusTotalDto> byStatusClass) {
+    record OrderControlTotalsDto(long orderCount, List<MoneyDto> amounts, List<StatusTotalDto> byStatusClass) {
     }
 
     record OursOnlyOrderDto(String paymentId, String endToEndId, String uetr, String serviceLevel, String submissionState,
@@ -263,15 +263,16 @@ final class HubDtos {
     }
 
     record HubOrderReportPageDto(LocalDate businessDate, String snapshotId, Instant snapshotExpiresAt,
-                                 OrderControlTotalsDto controlTotals, String dayStatus, Instant cutOffAt, Instant lastChangeAt,
+                                 OrderControlTotalsDto controlTotals, boolean businessDateClosed, String dayStatus, Instant cutOffAt, Instant lastChangeAt,
                                  Instant generatedAt, OursOnlyDto oursOnly, List<HubReportOrderDto> data, String nextCursor,
                                  boolean hasNext) {
         static HubOrderReportPageDto of(ReportPage p) {
             return new HubOrderReportPageDto(p.businessDate(), p.snapshotId(), p.snapshotExpiresAt(),
-                    new OrderControlTotalsDto(p.controlTotals().orderCount(), p.controlTotals().byStatusClass().stream()
+                    new OrderControlTotalsDto(p.controlTotals().orderCount(), p.controlTotals().amounts().stream().map(MoneyDto::of).toList(),
+                            p.controlTotals().byStatusClass().stream()
                             .map(t -> new StatusTotalDto(t.statusClass().name(), t.orderCount(), t.amounts().stream().map(MoneyDto::of).toList()))
                             .toList()),
-                    p.dayStatus().name(), p.cutOffAt(), p.lastChangeAt(), p.generatedAt(),
+                    "CLOSED_PROVISIONAL".equals(p.dayStatus().name()), p.dayStatus().name(), p.cutOffAt(), p.lastChangeAt(), p.generatedAt(),
                     p.oursOnly() == null ? null : new OursOnlyDto(p.oursOnly().count(), p.oursOnly().truncated(), p.oursOnly().items().stream()
                             .map(o -> new OursOnlyOrderDto(o.paymentId(), o.endToEndId(), o.uetr(), o.serviceLevel().name(), o.state().name(),
                                     o.sentAt(), o.classification().name())).toList()),

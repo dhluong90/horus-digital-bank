@@ -29,8 +29,11 @@ public interface OrderReportUseCase {
                        String settlementCycle, Instant statusAt) {
     }
 
-    /** The hub's totals over the whole snapshot: all orders, and per status class, so each ties to what the bank holds for it. */
-    record ControlTotals(long orderCount, List<StatusTotal> byStatusClass) {
+    /**
+     * The hub's totals over the whole snapshot: per status class, so each ties to what the bank holds for it, and {@code amounts},
+     * the sum of every order per currency whatever its class, kept for the first version of the contract; it ties to nothing.
+     */
+    record ControlTotals(long orderCount, List<Money> amounts, List<StatusTotal> byStatusClass) {
     }
 
     /** The count of one status class and its sum per currency; every class is listed, with zero when it has no order. */

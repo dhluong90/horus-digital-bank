@@ -896,7 +896,7 @@ paths:
 
         `controlTotals` are split by status class (`SETTLED`, `IN_FLIGHT`, `REJECTED`, `RETURNED`), each with its count
         and its sum per currency, so the settled line ties to the hub's settlement statement and the settlement GL and
-        the others to their own lines; the total over all classes ties to nothing a bank holds and is only a count.
+        the others to their own lines; `amounts` and `businessDateClosed` of 1.2.0 stay, deprecated, so no client breaks: the sum over all classes ties to nothing a bank holds.
 
         Unmatched items, both ways. Hub-only: an order in `data` with `submissionSeen=false` (D-127). Ours-only: on the
         first page, `oursOnly` lists the orders this ACL sent in the business date that the hub's report does not list,
@@ -1983,9 +1983,7 @@ components:
         - businessDate
         - snapshotId
         - snapshotExpiresAt
-        - controlTotals
-        - dayStatus
-        - cutOffAt
+        - businessDateClosed
         - generatedAt
         - data
         - hasNext
@@ -2004,6 +2002,12 @@ components:
           description: Creation time plus the snapshot lifetime (default 15 minutes, 1 to 30). Fixed; use does not extend it.
         controlTotals:
           $ref: '#/components/schemas/OrderControlTotals'
+        businessDateClosed:
+          type: boolean
+          deprecated: true
+          description: >-
+            Kept from 1.2.0; use `dayStatus`. true once the day's orders are complete, which is `CLOSED_PROVISIONAL`. It does
+            not mean the report is final: a return can follow. (1.2.0 said final; that was wrong.)
         dayStatus:
           type: string
           enum:
@@ -2040,12 +2044,19 @@ components:
         each ties to the line a bank holds for it.
       required:
         - orderCount
-        - byStatusClass
+        - amounts
       properties:
         orderCount:
           type: integer
           format: int64
           minimum: 0
+        amounts:
+          type: array
+          maxItems: 20
+          deprecated: true
+          description: Kept from 1.2.0. One Money per currency; the sum of every order's `amount` in that currency, whatever its status. It ties to nothing a bank holds; use `byStatusClass`.
+          items:
+            $ref: '#/components/schemas/Money'
         byStatusClass:
           type: array
           minItems: 4

@@ -169,7 +169,13 @@ public final class OrderReportService implements OrderReportUseCase {
             sums.forEach((currency, minor) -> amounts.add(Money.ofMinor(currency, minor)));
             classes.add(new StatusTotal(c, in.size(), amounts));
         }
-        return new ControlTotals(orders.size(), classes);
+        Map<String, Long> all = new LinkedHashMap<>();
+        for (ReportedOrder o : orders) {
+            all.merge(o.amount().currency().getCurrencyCode(), o.amount().minorUnits(), Long::sum);
+        }
+        List<Money> allAmounts = new ArrayList<>();
+        all.forEach((currency, minor) -> allAmounts.add(Money.ofMinor(currency, minor)));
+        return new ControlTotals(orders.size(), allAmounts, classes);
     }
 
     /**
