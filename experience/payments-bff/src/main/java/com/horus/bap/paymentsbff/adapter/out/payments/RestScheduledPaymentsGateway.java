@@ -8,6 +8,8 @@ import com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway;
 import com.horus.bap.paymentsbff.domain.model.StandingInstruction;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
+import tools.jackson.databind.JsonNode;
 import java.util.Map;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -97,6 +99,64 @@ public class RestScheduledPaymentsGateway implements ScheduledPaymentsGateway {
     @Override
     public StandingInstruction stop(String tenantId, String customerId, String idempotencyKey, String instructionId) {
         return act(tenantId, customerId, idempotencyKey, instructionId, "stop");
+    }
+
+    @Override
+    public JsonNode scheduledOneOffs(String tenantId, String customerId, String cursor, Integer limit) {
+        try {
+            return client.get().uri(b -> {
+                b.path("/api/v1/scheduled-payments").queryParam("partyId", customerId);
+                if (cursor != null) {
+                    b.queryParam("cursor", cursor);
+                }
+                if (limit != null) {
+                    b.queryParam("limit", limit);
+                }
+                return b.build();
+            }).headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(JsonNode.class);
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public StandingInstruction changeAmount(String tenantId, String customerId, String key, String instructionId, Money amount,
+                                            String stepUpToken) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("partyId", customerId);
+        body.put("amount", Map.of("currency", amount.currency(), "amountMinor", amount.minorUnits()));
+        if (stepUpToken != null && !stepUpToken.isBlank()) {
+            body.put("stepUpToken", stepUpToken);
+        }
+        try {
+            return client.post().uri(PLANS + "/{id}:change-amount", instructionId).headers(h -> tokens.apply(h, tenantId, customerId)).header("Idempotency-Key", key).body(body).retrieve().body(PlanDto.class).toDomain();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    /** The order is read by id and kept only when it is the customer's own; another customer's payment is the same as none. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record OrderDto(String partyId, LocalDate requestedExecutionDate) {
+    }
+
+    @Override
+    public Optional<LocalDate> runsOn(String tenantId, String customerId, String paymentId) {
+        try {
+            OrderDto o = client.get().uri("/api/v2/payment-orders/{id}", paymentId).headers(h -> tokens.apply(h, tenantId, customerId))
+                    .retrieve().body(OrderDto.class);
+            return o != null && customerId.equals(o.partyId()) ? Optional.ofNullable(o.requestedExecutionDate()) : Optional.empty();
+        } catch (org.springframework.web.client.HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
     }
 
     private StandingInstruction act(String tenantId, String customerId, String key, String id, String action) {

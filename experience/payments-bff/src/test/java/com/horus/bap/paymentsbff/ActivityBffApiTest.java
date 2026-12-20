@@ -63,13 +63,33 @@ class ActivityBffApiTest {
 
     @Test
     void aRecallIsAskedForTheSessionCustomerAndNeverBodyIds() throws Exception {
-        when(payments.requestRecall("bank-a", "C-1002", "k-1", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", "DUPLICATE", null))
+        when(payments.requestRecall("bank-a", "C-1002", "k-1", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", "DUPLICATE", null, null, null))
                 .thenReturn(JSON.readTree("{\"recallId\":\"rcl_1\",\"status\":\"REQUESTED\"}"));
         mvc.perform(post("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/recall").with(customer("C-1002")).header("Idempotency-Key", "k-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"DUPLICATE\",\"customerId\":\"C-1001\",\"tenantId\":\"bank-b\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("REQUESTED"));
-        verify(payments, never()).requestRecall(any(), org.mockito.ArgumentMatchers.eq("C-1001"), any(), any(), any(), any());
+        verify(payments, never()).requestRecall(any(), org.mockito.ArgumentMatchers.eq("C-1001"), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void theStepUpTokenAndTheDeviceOfTheTokenReachPaymentsAndTheDeviceOfTheBodyDoesNot() throws Exception {
+        when(payments.requestRecall("bank-a", "C-1001", "k-3", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", "MISTAKE", null, "stp-77", "dev-iphone-1"))
+                .thenReturn(JSON.readTree("{\"recallId\":\"rcl_2\",\"status\":\"REQUESTED\"}"));
+        mvc.perform(post("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/recall")
+                        .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001").claim("device_id", "dev-iphone-1"))
+                                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write")))
+                        .header("Idempotency-Key", "k-3").header("X-Device-Id", "dev-old").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"MISTAKE\",\"stepUpToken\":\"stp-77\"}"))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC));
+    }
+
+    @Test
+    void theRecallReasonsAreThePaymentsListNotACopy() throws Exception {
+        when(payments.recallReasons("bank-a", "C-1001")).thenReturn(JSON.readTree(
+                "{\"data\":[{\"code\":\"MISTAKE\",\"label\":\"I sent it by mistake\"}],\"maxEvidenceLength\":105,\"windowDays\":30}"));
+        mvc.perform(get("/v1/payments/recall-reasons").with(customer("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].code").value("MISTAKE")).andExpect(header().string("Cache-Control", "no-store"));
     }
 
     @Test
@@ -81,7 +101,7 @@ class ActivityBffApiTest {
 
     @Test
     void theReceiptIsAlsoAvailableAsPlainText() throws Exception {
-        when(payments.receipt("bank-a", "C-1001", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA")).thenReturn(JSON.readTree(
+        when(payments.receipt("bank-a", "C-1001", "pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA", null)).thenReturn(JSON.readTree(
                 "{\"payment\":{\"paymentId\":\"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA\",\"reference\":\"Rent\",\"status\":\"COMPLETED\","
                         + "\"amount\":{\"currency\":\"SGD\",\"amountMinor\":12050},\"payeeName\":\"T*** W***\"},\"hubReference\":\"H-9\"}"));
         mvc.perform(get("/v1/payments/pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA/receipt").with(customer("C-1001")).accept(MediaType.TEXT_PLAIN))

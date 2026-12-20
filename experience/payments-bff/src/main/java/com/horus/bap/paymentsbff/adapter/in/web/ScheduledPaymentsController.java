@@ -12,6 +12,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import tools.jackson.databind.JsonNode;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,6 +33,41 @@ class ScheduledPaymentsController {
 
     ScheduledPaymentsController(ScheduledPaymentsUseCase scheduled) {
         this.scheduled = scheduled;
+    }
+
+    /** @param stepUpToken one-time token, needed when the new amount is higher; payments answers {@code 422 STEP_UP_REQUIRED} without it */
+    record AmountChange(MoneyDto amount, String stepUpToken) {
+    }
+
+    @GetMapping("/v1/payments/scheduled")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<JsonNode> scheduledList(@RequestParam(required = false) String cursor, @RequestParam(required = false) Integer limit) {
+        if (limit != null && (limit < 1 || limit > 100) || cursor != null && cursor.length() > 256) {
+            throw ProblemException.validation("limit", "limit is 1 to 100; cursor is at most 256 characters");
+        }
+        Caller caller = Caller.current();
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(scheduled.scheduledOneOffs(caller.tenantId(), caller.requireCustomer(), cursor, limit));
+    }
+
+    @PostMapping("/v1/payments/standing-instructions/{instructionId}:change-amount")
+    @PreAuthorize("hasAuthority('SCOPE_payments:write')")
+    PlanDto changeAmount(@RequestHeader("Idempotency-Key") String key, @PathVariable String instructionId, @RequestBody AmountChange b) {
+        if (b == null || b.amount() == null || b.amount().currency() == null || b.amount().amountMinor() <= 0) {
+            throw ProblemException.validation("amount", "is required and positive");
+        }
+        if (b.stepUpToken() != null && b.stepUpToken().length() > 100) {
+            throw ProblemException.validation("stepUpToken", "is at most 100 characters");
+        }
+        Caller caller = Caller.current();
+        com.horus.bap.commons.money.Money amount;
+        try {
+            amount = com.horus.bap.commons.money.Money.ofMinor(b.amount().currency(), b.amount().amountMinor());
+        } catch (RuntimeException e) {
+            throw ProblemException.validation("amount.currency", "is not a currency");
+        }
+        return PlanDto.of(scheduled.changeAmount(caller.tenantId(), caller.requireCustomer(), key, checked(instructionId), amount,
+                b.stepUpToken()));
     }
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)

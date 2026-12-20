@@ -20,6 +20,7 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Start;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Started;
 import com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway;
+import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import com.horus.bap.paymentsbff.domain.model.StandingInstruction;
 import java.time.LocalDate;
@@ -121,5 +122,47 @@ class ScheduledPaymentsBffApiTest {
         when(scheduled.skip("bank-a", "C-1001", "k-skip", STI)).thenReturn(rent("ACTIVE"));
         mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":skip").with(satish()).header("Idempotency-Key", "k-skip"))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.instructionId").value(STI));
+    }
+
+    @Test
+    void theScheduledListIsTheSessionCustomersAndPassedOnWithItsRunDay() throws Exception {
+        when(scheduled.scheduledOneOffs("bank-a", "C-1001", null, 20)).thenReturn(new tools.jackson.databind.ObjectMapper().readTree(
+                "{\"data\":[{\"paymentId\":\"" + PMT + "\",\"paymentType\":\"SG_FAST_ACCOUNT\",\"status\":\"SCHEDULED\","
+                        + "\"amount\":{\"currency\":\"SGD\",\"amountMinor\":50000},\"payeeName\":\"T*** M***\",\"runsOn\":\"2027-01-04\","
+                        + "\"createdAt\":\"2026-12-20T01:00:00Z\"}],\"hasNext\":false}"));
+        mvc.perform(get("/v1/payments/scheduled").param("limit", "20").with(satish())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].runsOn").value("2027-01-04"));
+        mvc.perform(get("/v1/payments/scheduled").param("limit", "500").with(satish())).andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void changingTheAmountSendsTheSessionCustomerAndTheToken() throws Exception {
+        when(scheduled.changeAmount("bank-a", "C-1001", "k-amt", STI, Money.ofMinor("SGD", 60_000), "stp-1")).thenReturn(rent("ACTIVE"));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":change-amount")
+                        .with(satish()).header("Idempotency-Key", "k-amt").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":60000},\"stepUpToken\":\"stp-1\"}"))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.instructionId").value(STI));
+    }
+
+    @Test
+    void aRaiseWithoutAStepUpTokenIsTheRefusalPaymentsGives() throws Exception {
+        when(scheduled.changeAmount("bank-a", "C-1001", "k-raise", STI, Money.ofMinor("SGD", 200_000), null))
+                .thenThrow(new Refused(422, "STEP_UP_REQUIRED", "Please confirm this change."));
+        mvc.perform(post("/v1/payments/standing-instructions/" + STI + ":change-amount").with(satish()).header("Idempotency-Key", "k-raise")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":200000}}"))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("STEP_UP_REQUIRED"));
+    }
+
+    @Test
+    void theRunDayOfAWaitingPaymentIsShownOnlyWhenPaymentsSaysItIsTheirs() throws Exception {
+        PaymentStatus waiting = new PaymentStatus(PMT, State.PENDING, "SG_FAST_ACCOUNT", "100-200001-1", "0123456789", Money.ofMinor("SGD", 50_000),
+                "Rent", null, null, null, java.time.Instant.parse("2026-12-20T01:00:00Z"), null, null, null, null, null,
+                LocalDate.parse("2027-01-02"));
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(java.util.Optional.of(waiting));
+        when(scheduled.runsOn("bank-a", "C-1001", PMT)).thenReturn(java.util.Optional.of(LocalDate.parse("2027-01-04")));
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.scheduledFor").value("2027-01-02")).andExpect(jsonPath("$.runsOn").value("2027-01-04"));
+        when(scheduled.runsOn("bank-a", "C-1001", PMT)).thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(jsonPath("$.runsOn").doesNotExist());
     }
 }
