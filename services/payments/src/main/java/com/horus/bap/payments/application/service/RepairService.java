@@ -44,9 +44,11 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
     private final Transactions tx;
     private final OpsProperties.Repair props;
     private final OpsProperties.MoneyCase moneyProps;
+    private final AlertService alerts;
 
     public RepairService(RepairStore store, MoneyCaseStore moneyCases, OpsEvents events, HubStatusReads hub, OrderV2UseCase orders,
-                         TraceStore orderRows, Transactions tx, OpsProperties props) {
+                         TraceStore orderRows, Transactions tx, OpsProperties props, AlertService alerts) {
+        this.alerts = alerts;
         this.store = store;
         this.moneyCases = moneyCases;
         this.events = events;
@@ -326,20 +328,34 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
 
     private void apply(RepairCase c, OpsActor checker, HubCheck evidence, String correlationId) {
         switch (c.preparedAction()) {
-            case RESOLVE_SETTLED, RESOLVE_FAILED -> orders.resolve(c.tenantId(), c.paymentId(),
+            case RESOLVE_SETTLED, RESOLVE_FAILED -> tellCustomer(c, orders.resolve(c.tenantId(), c.paymentId(),
                     new OrderV2UseCase.Resolve(c.preparedAction() == Action.RESOLVE_SETTLED, "hub:" + evidence.hubReference() + "@" + evidence.checkId(),
-                            c.caseId(), c.preparedBy(), checker.id(), c.preparedReasonCode()), correlationId);
-            case RELEASE -> orders.releaseByRepair(c.tenantId(), c.paymentId(), c.preparedReasonCode(), correlationId);
+                            c.caseId(), c.preparedBy(), checker.id(), c.preparedReasonCode()), correlationId),
+                    c.preparedAction() == Action.RESOLVE_SETTLED ? AlertService.RepairOutcome.SETTLED : AlertService.RepairOutcome.FAILED, correlationId);
+            case RELEASE -> tellCustomer(c, orders.releaseByRepair(c.tenantId(), c.paymentId(), c.preparedReasonCode(), correlationId),
+                    AlertService.RepairOutcome.RELEASED, correlationId);
             case RAISE_MONEY_CASE -> raiseMoneyCase(c, evidence, correlationId);
         }
     }
 
+    /** The customer is told what became of the payment, in the transaction of the approval, through the alert and its outbox event (#328). */
+    private void tellCustomer(RepairCase c, OrderV2UseCase.View view, AlertService.RepairOutcome outcome, String correlationId) {
+        var o = view.order();
+        alerts.repairResolved(c.tenantId(), o.partyId(), c.caseId(), c.paymentId(), o.debtorAccountId(), o.amount(), o.creditorDisplayName(), outcome,
+                store.now(), correlationId);
+    }
+
     private void raiseMoneyCase(RepairCase c, HubCheck evidence, String correlationId) {
         Instant now = store.now();
-        MoneyCase made = moneyCases.insertOnce(new MoneyCase(c.tenantId(), Ulid.prefixed("mny"), MoneyCase.Source.REPAIR, c.caseId(), c.paymentId(),
-                evidence == null ? null : evidence.hubReference(), c.currency(), c.amountMinor(), moneyProps.owner(), moneyProps.financeInvolved(),
-                now.plus(moneyProps.due()), false, c.preparedNote(), c.preparedBy(), c.preparedByName(), now));
-        events.moneyCaseRaised(made, correlationId);
+        MoneyCaseStore.Stored stored = moneyCases.insertOnce(new MoneyCase(c.tenantId(), Ulid.prefixed("mny"), MoneyCase.Source.REPAIR, c.caseId(),
+                c.paymentId(), evidence == null ? null : evidence.hubReference(), c.currency(), c.amountMinor(), moneyProps.owner(),
+                moneyProps.financeInvolved(), now.plus(moneyProps.due()), false, c.preparedNote(), c.preparedBy(), c.preparedByName(), now));
+        // Only the call that stored the case raises it: a replay sends no second event and writes no second audit row.
+        if (stored.inserted()) {
+            moneyCases.audit(c.tenantId(), "MONEY_CASE_RAISED", stored.moneyCase().moneyCaseId(), c.preparedBy(), c.preparedByName(), MAKER,
+                    "from repair case " + c.caseId(), now);
+            events.moneyCaseRaised(stored.moneyCase(), correlationId);
+        }
     }
 
     @Override

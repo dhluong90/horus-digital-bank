@@ -10,6 +10,7 @@ import com.horus.bap.payments.adapter.in.web.OpsDtos.Page;
 import com.horus.bap.payments.adapter.in.web.OpsDtos.RunDto;
 import com.horus.bap.payments.application.port.in.MatchUseCase;
 import com.horus.bap.payments.config.OpsAccess;
+import com.horus.bap.payments.config.OpsSla;
 import com.horus.bap.payments.domain.model.ops.MatchOutcome;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import java.time.LocalDate;
@@ -35,8 +36,11 @@ class MatchController {
     private final OpsIdempotency outside;
     private final com.horus.bap.commons.web.IdempotentExecutor idempotent;
     private final OpsAccess access;
+    private final OpsSla sla;
 
-    MatchController(MatchUseCase match, OpsIdempotency outside, com.horus.bap.commons.web.IdempotentExecutor idempotent, OpsAccess access) {
+    MatchController(MatchUseCase match, OpsIdempotency outside, com.horus.bap.commons.web.IdempotentExecutor idempotent, OpsAccess access,
+                    OpsSla sla) {
+        this.sla = sla;
         this.match = match;
         this.outside = outside;
         this.idempotent = idempotent;
@@ -98,7 +102,7 @@ class MatchController {
         ResponseEntity<Map<String, Object>> r = (ResponseEntity) OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "openMatchRepair", key,
                 "repair|" + itemId + "|" + actor.id(), 200, Map.class, () -> {
                     MatchUseCase.Linked l = match.openRepair(caller.tenantId(), itemId, actor, Correlation.current());
-                    return OpsDtos.linked(ItemDto.of(l.item()), CaseDto.of(l.repairCase()), null);
+                    return OpsDtos.linked(ItemDto.of(l.item()), CaseDto.of(l.repairCase(), sla), null);
                 }));
         return r;
     }
@@ -114,7 +118,7 @@ class MatchController {
         ResponseEntity<Map<String, Object>> r = (ResponseEntity) OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "openMatchMoneyCase", key,
                 "money|" + itemId + "|" + actor.id() + "|" + note, 200, Map.class, () -> {
                     MatchUseCase.Linked l = match.openMoneyCase(caller.tenantId(), itemId, actor, note, Correlation.current());
-                    return OpsDtos.linked(ItemDto.of(l.item()), null, MoneyCaseDto.of(l.moneyCase()));
+                    return OpsDtos.linked(ItemDto.of(l.item()), null, MoneyCaseDto.of(l.moneyCase(), sla));
                 }));
         return r;
     }
@@ -122,7 +126,7 @@ class MatchController {
     @GetMapping("/api/v1/money-cases")
     @PreAuthorize(OpsAuth.READ)
     Page<MoneyCaseDto> moneyCases(@RequestParam(required = false) String cursor, @RequestParam(defaultValue = "0") int limit) {
-        return Page.of(match.moneyCases(Caller.current().tenantId(), cursor, limit), MoneyCaseDto::of);
+        return Page.of(match.moneyCases(Caller.current().tenantId(), cursor, limit), m -> MoneyCaseDto.of(m, sla));
     }
 
     private static LocalDate date(String v) {

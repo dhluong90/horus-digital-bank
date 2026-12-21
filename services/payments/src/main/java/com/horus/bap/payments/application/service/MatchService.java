@@ -20,9 +20,11 @@ import com.horus.bap.payments.domain.model.ops.MatchRun;
 import com.horus.bap.payments.domain.model.ops.MoneyCase;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import com.horus.bap.payments.domain.model.ops.RepairCase;
+import com.horus.bap.payments.domain.model.ops.StatusClass;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,9 +45,12 @@ public class MatchService implements MatchUseCase {
     private final Transactions tx;
     private final OpsProperties props;
     private final Clock clock;
+    private final ZoneId businessZone;
 
+    /** @param businessZone the zone of the tenant profile ({@code payments.business-zone}) whose midnight starts and ends a business day */
     public MatchService(MatchStore store, HubOrderReports reports, RepairUseCase repair, RepairStore repairStore, MoneyCaseStore moneyCases,
-                        OpsEvents events, Transactions tx, OpsProperties props, Clock clock) {
+                        OpsEvents events, Transactions tx, OpsProperties props, Clock clock, ZoneId businessZone) {
+        this.businessZone = businessZone;
         this.store = store;
         this.reports = reports;
         this.repair = repair;
@@ -69,40 +74,65 @@ public class MatchService implements MatchUseCase {
             throw ProblemException.unavailable("HUB_REPORT_INCOMPLETE",
                     "The hub's report could not be read in full, so nothing was concluded. Run the match again. " + e.getMessage());
         }
-        Optional<MatchRun> same = store.findByMarker(tenantId, day, report.lastChangeAt());
+        Instant from = day.atStartOfDay(businessZone).toInstant();
+        Instant to = day.plusDays(1).atStartOfDay(businessZone).toInstant();
+        List<MatchEngine.Ours> ours = store.ordersSubmitted(tenantId, from, to);
+        String fingerprint = fingerprint(ours);
+        Optional<MatchRun> same = store.findByMarker(tenantId, day, report.lastChangeAt(), fingerprint);
         if (same.isPresent()) {
             return new RunResult(same.get(), false);
         }
-        Instant from = day.atStartOfDay(m.businessZone()).toInstant();
-        Instant to = day.plusDays(1).atStartOfDay(m.businessZone()).toInstant();
-        List<MatchEngine.Ours> ours = store.ordersSubmitted(tenantId, from, to);
-        List<MatchItem> items = MatchEngine.compare(ours, report, m.oursOnlyGrace());
+        List<MatchItem> items = MatchEngine.compare(ours, report, m.oursOnlyGrace(), store.prior(tenantId, day).orElse(null));
         Map<String, String> cases = store.openRepairCases(tenantId, items.stream().map(MatchItem::paymentId).filter(java.util.Objects::nonNull).toList());
         items = items.stream().map(i -> i.paymentId() != null && cases.containsKey(i.paymentId()) ? i.withLinks(cases.get(i.paymentId()), null) : i).toList();
         var ourTotals = MatchEngine.totalsOf(ours);
-        boolean tie = MatchEngine.tie(report.totals(), MatchEngine.totalsOfLines(report.lines())) && report.orderCount() == report.lines().size();
+        var difference = MatchEngine.difference(ourTotals, report.totals());
+        // The hub's own lines must carry its declared totals too, else a lost page hides inside the difference.
+        boolean hubIntact = MatchEngine.tie(report.totals(), MatchEngine.totalsOfLines(report.lines())) && report.orderCount() == report.lines().size();
+        boolean explained = hubIntact && MatchEngine.explained(ourTotals, report.totals(), items);
+        HubReport.ClassTotal settled = difference.get(StatusClass.SETTLED);
+        boolean settledAgrees = settled.count() == 0 && settled.minorByCurrency().values().stream().allMatch(v -> v == 0);
+        int changedAfterClose = (int) items.stream().filter(i -> i.classification() != null && i.classification().endsWith("_AFTER_CLOSE")
+                || MatchEngine.LATE_ITEM.equals(i.classification())).count();
         Instant now = clock.instant();
         MatchRun run = new MatchRun(tenantId, Ulid.prefixed("mrn"), day, 0, report.dayStatus(), report.cutOffAt(), report.lastChangeAt(),
                 report.snapshotId(), report.generatedAt(), ours.size(), report.lines().size(), count(items, MatchOutcome.MATCHED),
                 count(items, MatchOutcome.MISMATCH), count(items, MatchOutcome.HUB_ONLY),
                 (int) items.stream().filter(i -> i.outcome() == MatchOutcome.OURS_ONLY && MatchItem.EXCEPTION.equals(i.classification())).count(),
                 (int) items.stream().filter(i -> i.outcome() == MatchOutcome.OURS_ONLY && !MatchItem.EXCEPTION.equals(i.classification())).count(),
-                tie, report.totals(), ourTotals, actor.id(), now);
+                changedAfterClose, MatchEngine.isZero(difference), explained, settledAgrees, report.totals(), ourTotals, difference, fingerprint,
+                actor.id(), now);
         List<MatchItem> toStore = items;
         return tx.inTransaction(() -> {
             MatchRun withRevision = withRevision(run, store.nextRevision(tenantId, day));
             if (!store.insertRun(withRevision, toStore)) {
-                return new RunResult(store.findByMarker(tenantId, day, report.lastChangeAt()).orElseThrow(), false);
+                return new RunResult(store.findByMarker(tenantId, day, report.lastChangeAt(), fingerprint).orElseThrow(), false);
             }
+            moneyCases.audit(tenantId, "RUN_STARTED", withRevision.runId(), actor.id(), actor.name(), actor.roleName(),
+                    day + " revision " + withRevision.revision() + ", " + withRevision.mismatched() + " mismatched, " + withRevision.hubOnly() + " hub-only", now);
             events.matchCompleted(withRevision, null);
             return new RunResult(withRevision, true);
         });
     }
 
+    /** A hash of our side of the day (order, status, currency, amount): a repair applied later makes a different run of the same hub report. */
+    private static String fingerprint(List<MatchEngine.Ours> ours) {
+        StringBuilder sb = new StringBuilder();
+        ours.stream().sorted(java.util.Comparator.comparing(MatchEngine.Ours::paymentId)).forEach(o -> sb.append(o.paymentId()).append('|')
+                .append(o.status()).append('|').append(o.currency()).append('|').append(o.amountMinor()).append('\n'));
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static MatchRun withRevision(MatchRun r, int revision) {
         return new MatchRun(r.tenantId(), r.runId(), r.businessDate(), revision, r.dayStatus(), r.cutOffAt(), r.lastChangeAt(), r.snapshotId(),
                 r.generatedAt(), r.ourCount(), r.hubCount(), r.matched(), r.mismatched(), r.hubOnly(), r.oursOnlyExceptions(), r.oursOnlyPending(),
-                r.totalsAgree(), r.hubTotals(), r.ourTotals(), r.startedBy(), r.createdAt());
+                r.changedAfterClose(), r.totalsAgree(), r.differenceExplained(), r.settledAgrees(), r.hubTotals(), r.ourTotals(), r.totalsDifference(),
+                r.oursFingerprint(), r.startedBy(), r.createdAt());
     }
 
     private static int count(List<MatchItem> items, MatchOutcome o) {
@@ -172,12 +202,16 @@ public class MatchService implements MatchUseCase {
         return tx.inTransaction(() -> {
             MatchItem locked = store.findItemForUpdate(tenantId, itemId).orElseThrow(() -> itemNotFound(itemId));
             Instant now = clock.instant();
-            MoneyCase made = moneyCases.insertOnce(new MoneyCase(tenantId, Ulid.prefixed("mny"), MoneyCase.Source.MATCH, itemId, null,
+            MoneyCaseStore.Stored stored = moneyCases.insertOnce(new MoneyCase(tenantId, Ulid.prefixed("mny"), MoneyCase.Source.MATCH, itemId, null,
                     locked.hubReference(), locked.currency(), locked.amountMinor(), mc.owner(), mc.financeInvolved(), now.plus(mc.due()),
                     props.match().hubOnlyRaisesSecurity(), note == null || note.isBlank() ? locked.detail() : note.strip(), actor.id(), actor.name(),
                     now));
+            MoneyCase made = stored.moneyCase();
             store.linkItem(tenantId, itemId, locked.repairCaseId(), made.moneyCaseId());
-            if (made.createdAt().equals(now)) {
+            // Only the call that stored the case raises it. A timestamp cannot tell: the database keeps microseconds, the clock nanoseconds.
+            if (stored.inserted()) {
+                moneyCases.audit(tenantId, "MONEY_CASE_RAISED", made.moneyCaseId(), actor.id(), actor.name(), actor.roleName(),
+                        "from match item " + itemId, now);
                 events.moneyCaseRaised(made, correlationId);
             }
             return new Linked(locked.withLinks(locked.repairCaseId(), made.moneyCaseId()), null, made);

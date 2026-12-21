@@ -22,8 +22,8 @@ public class JdbcMoneyCaseStore implements MoneyCaseStore {
     }
 
     @Override
-    public MoneyCase insertOnce(MoneyCase c) {
-        jdbc.sql("""
+    public Stored insertOnce(MoneyCase c) {
+        int n = jdbc.sql("""
                 INSERT INTO pay_money_case (tenant_id, money_case_id, source, source_ref, payment_id, hub_reference, currency, amount_minor, owner,
                     finance_involved, due_at, security_raised, note, raised_by, raised_by_name, created_at)
                 VALUES (:t, :id, :src, :ref, :p, :hr, :ccy, :amt, :o, :f, :due, :sec, :note, :by, :byn, :at)
@@ -32,7 +32,16 @@ public class JdbcMoneyCaseStore implements MoneyCaseStore {
                 .param("p", c.paymentId()).param("hr", c.hubReference()).param("ccy", c.currency()).param("amt", c.amountMinor())
                 .param("o", c.owner()).param("f", c.financeInvolved()).param("due", ts(c.dueAt())).param("sec", c.securityRaised())
                 .param("note", c.note()).param("by", c.raisedBy()).param("byn", c.raisedByName()).param("at", ts(c.createdAt())).update();
-        return findBySource(c.tenantId(), c.source(), c.sourceRef()).orElseThrow();
+        return new Stored(findBySource(c.tenantId(), c.source(), c.sourceRef()).orElseThrow(), n == 1);
+    }
+
+    @Override
+    public void audit(String tenantId, String action, String subjectId, String actor, String actorName, String actorRole, String detail, Instant at) {
+        jdbc.sql("""
+                INSERT INTO pay_recon_audit (tenant_id, audit_id, action, subject_id, actor, actor_name, actor_role, detail, at)
+                VALUES (:t, :id, :a, :s, :ac, :an, :ar, :d, :at)""")
+                .param("t", tenantId).param("id", com.horus.bap.commons.web.Ulid.prefixed("rca")).param("a", action).param("s", subjectId)
+                .param("ac", actor).param("an", actorName).param("ar", actorRole).param("d", detail).param("at", ts(at)).update();
     }
 
     @Override

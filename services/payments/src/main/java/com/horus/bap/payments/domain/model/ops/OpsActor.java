@@ -19,4 +19,9 @@ public record OpsActor(String id, String name, Set<OpsRole> roles) {
     public boolean has(OpsRole role) {
         return roles.contains(role);
     }
+
+    /** The highest role the person holds, for the audit trail. */
+    public String roleName() {
+        return has(OpsRole.CHECKER) ? "CHECKER" : has(OpsRole.MAKER) ? "MAKER" : "VIEWER";
+    }
 }

@@ -23,6 +23,7 @@ import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.RepairStore;
 import com.horus.bap.payments.application.port.out.TraceStore;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.application.service.AlertService;
 import com.horus.bap.payments.application.service.MatchService;
 import com.horus.bap.payments.application.service.RepairService;
 import com.horus.bap.payments.application.service.TraceService;
@@ -43,6 +44,11 @@ class OpsConfig {
     @Bean
     OpsAccess opsAccess(OperatorSession session, OpsProperties props) {
         return new OpsAccess(session, props);
+    }
+
+    @Bean
+    OpsSla opsSla(OpsProperties props, Clock clock) {
+        return new OpsSla(props, clock);
     }
 
     @Bean
@@ -95,8 +101,8 @@ class OpsConfig {
 
     @Bean
     RepairService repairService(RepairStore store, MoneyCaseStore moneyCases, OpsEvents events, HubStatusReads hub, OrderV2UseCase orders,
-                                TraceStore traceStore, Transactions tx, OpsProperties props) {
-        return new RepairService(store, moneyCases, events, hub, orders, traceStore, tx, props);
+                                TraceStore traceStore, Transactions tx, OpsProperties props, AlertService alerts) {
+        return new RepairService(store, moneyCases, events, hub, orders, traceStore, tx, props, alerts);
     }
 
     @Bean
@@ -106,7 +112,7 @@ class OpsConfig {
 
     @Bean
     MatchUseCase matchUseCase(MatchStore store, HubOrderReports reports, RepairUseCase repair, RepairStore repairStore, MoneyCaseStore moneyCases,
-                              OpsEvents events, Transactions tx, OpsProperties props, Clock clock) {
-        return new MatchService(store, reports, repair, repairStore, moneyCases, events, tx, props, clock);
+                              OpsEvents events, Transactions tx, OpsProperties props, Clock clock, PaymentsProperties payments) {
+        return new MatchService(store, reports, repair, repairStore, moneyCases, events, tx, props, clock, java.time.ZoneId.of(payments.businessZone()));
     }
 }

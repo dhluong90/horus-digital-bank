@@ -17,7 +17,11 @@ public interface MatchStore {
     /** The open or latest repair case of each payment, to link a mismatch to it: payment id to case id. */
     java.util.Map<String, String> openRepairCases(String tenantId, List<String> paymentIds);
 
-    Optional<MatchRun> findByMarker(String tenantId, LocalDate day, Instant lastChangeAt);
+    /** The run of the same report (its last-change marker) over the same orders of ours (their fingerprint), if one is stored. */
+    Optional<MatchRun> findByMarker(String tenantId, LocalDate day, Instant lastChangeAt, String oursFingerprint);
+
+    /** The hub's lines of the latest revision of the day, to mark what changed since; empty for the first run of the day. */
+    Optional<MatchEngine.Prior> prior(String tenantId, LocalDate day);
 
     int nextRevision(String tenantId, LocalDate day);
 

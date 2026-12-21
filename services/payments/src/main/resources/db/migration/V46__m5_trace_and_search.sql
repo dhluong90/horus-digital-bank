@@ -1,4 +1,4 @@
--- M5 search and trace (#329, D-128). Additive. Rollback: DROP TABLE pay_ops_audit, pay_rule_decision; DROP INDEX pay_order_tenant_created,
+-- M5 search and trace (#329, D-128). Additive. Rollback: DROP TABLE pay_ops_audit, pay_rule_decision; DROP INDEX pay_outbox_key, pay_order_tenant_created,
 -- pay_order_e2e, pay_order_hub_reference, pay_order_uetr, pay_order_amount.
 
 -- A rule decision on one payment, with the rule set and its version, as the process that took it reported it (the trace shows which
@@ -55,3 +55,6 @@ CREATE INDEX pay_order_e2e ON pay_order (tenant_id, end_to_end_id) WHERE end_to_
 CREATE INDEX pay_order_hub_reference ON pay_order (tenant_id, hub_reference) WHERE hub_reference IS NOT NULL;
 CREATE INDEX pay_order_uetr ON pay_order (tenant_id, uetr);
 CREATE INDEX pay_order_amount ON pay_order (tenant_id, currency, amount_minor, created_at DESC);
+
+-- The trace reads the outbox by tenant and event key (the payment id); without this every trace and export scans the whole table.
+CREATE INDEX pay_outbox_key ON pay_outbox (tenant_id, event_key, seq);

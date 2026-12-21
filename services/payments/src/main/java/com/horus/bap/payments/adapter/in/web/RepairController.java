@@ -12,6 +12,7 @@ import com.horus.bap.payments.adapter.in.web.OpsDtos.MoneyCaseDto;
 import com.horus.bap.payments.adapter.in.web.OpsDtos.Page;
 import com.horus.bap.payments.application.port.in.RepairUseCase;
 import com.horus.bap.payments.config.OpsAccess;
+import com.horus.bap.payments.config.OpsSla;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import com.horus.bap.payments.domain.model.ops.RepairCase;
 import org.springframework.http.ResponseEntity;
@@ -38,8 +39,10 @@ class RepairController {
     private final IdempotentExecutor idempotent;
     private final OpsIdempotency outside;
     private final OpsAccess access;
+    private final OpsSla sla;
 
-    RepairController(RepairUseCase repair, IdempotentExecutor idempotent, OpsIdempotency outside, OpsAccess access) {
+    RepairController(RepairUseCase repair, IdempotentExecutor idempotent, OpsIdempotency outside, OpsAccess access, OpsSla sla) {
+        this.sla = sla;
         this.repair = repair;
         this.idempotent = idempotent;
         this.outside = outside;
@@ -69,7 +72,7 @@ class RepairController {
         return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "openRepairCase", key,
                 "open|" + b.paymentId() + "|" + b.kind() + "|" + b.reasonCode(), 201, CaseDto.class,
                 () -> CaseDto.of(repair.open(new RepairUseCase.Open(caller.tenantId(), b.paymentId().trim(), b.kind().trim(), b.reasonCode(),
-                        b.reasonText(), Correlation.current())))));
+                        b.reasonText(), Correlation.current())), sla)));
     }
 
     @GetMapping
@@ -87,17 +90,17 @@ class RepairController {
         if (limit < 1 || limit > 200) {
             throw ProblemException.validation("limit", "limit must be 1 to 200");
         }
-        return Page.of(repair.list(Caller.current().tenantId(), s, kind, cursor, limit), CaseDto::of);
+        return Page.of(repair.list(Caller.current().tenantId(), s, kind, cursor, limit), c -> CaseDto.of(c, sla));
     }
 
     @GetMapping("/{caseId}")
     @PreAuthorize(OpsAuth.READ)
     CaseDetailDto get(@PathVariable String caseId) {
         RepairUseCase.Detail d = repair.detail(Caller.current().tenantId(), caseId);
-        return new CaseDetailDto(CaseDto.of(d.repairCase()), d.hubChecks().stream().map(HubCheckDto::of).toList(),
+        return new CaseDetailDto(CaseDto.of(d.repairCase(), sla), d.hubChecks().stream().map(HubCheckDto::of).toList(),
                 d.audit().stream().map(a -> new AuditDto(a.action(), a.actor(), a.actorName(), a.actorRole(), a.otherActor(), a.otherName(),
                         a.detail(), a.at())).toList(),
-                d.moneyCase() == null ? null : MoneyCaseDto.of(d.moneyCase()));
+                d.moneyCase() == null ? null : MoneyCaseDto.of(d.moneyCase(), sla));
     }
 
     @PostMapping("/{caseId}:claim")
@@ -106,7 +109,7 @@ class RepairController {
         Caller caller = Caller.current();
         OpsActor actor = access.actor(auth);
         return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "claimRepairCase", key, "claim|" + caseId + "|" + actor.id(), 200,
-                CaseDto.class, () -> CaseDto.of(repair.claim(caller.tenantId(), caseId, actor, Correlation.current()))));
+                CaseDto.class, () -> CaseDto.of(repair.claim(caller.tenantId(), caseId, actor, Correlation.current()), sla)));
     }
 
     @PostMapping("/{caseId}:release-lease")
@@ -115,7 +118,7 @@ class RepairController {
         Caller caller = Caller.current();
         OpsActor actor = access.actor(auth);
         return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "releaseRepairLease", key, "release|" + caseId + "|" + actor.id(), 200,
-                CaseDto.class, () -> CaseDto.of(repair.releaseLease(caller.tenantId(), caseId, actor, Correlation.current()))));
+                CaseDto.class, () -> CaseDto.of(repair.releaseLease(caller.tenantId(), caseId, actor, Correlation.current()), sla)));
     }
 
     /** Asks the hub for the order's status and stores the answer. The hub call runs outside any transaction. */
@@ -147,7 +150,7 @@ class RepairController {
                 String.join("|", "prepare", caseId, actor.id(), b.action(), String.valueOf(b.reasonCode()), String.valueOf(b.note()),
                         String.valueOf(b.hubCheckId())), 200, CaseDto.class,
                 () -> CaseDto.of(repair.prepare(caller.tenantId(), caseId, actor,
-                        new RepairUseCase.Prepare(action, b.reasonCode(), b.note(), b.hubCheckId()), Correlation.current()))));
+                        new RepairUseCase.Prepare(action, b.reasonCode(), b.note(), b.hubCheckId()), Correlation.current()), sla)));
     }
 
     /** May ask the hub again when the stored answer is old, so the claim and the effect keep their own transactions. */
@@ -159,7 +162,7 @@ class RepairController {
         OpsActor actor = access.actor(auth);
         String note = b == null ? null : b.note();
         return outside.outside(caller.tenantId(), "approveRepairCase", key, "approve|" + caseId + "|" + actor.id() + "|" + note, 200,
-                CaseDto.class, () -> CaseDto.of(repair.approve(caller.tenantId(), caseId, actor, note, Correlation.current())));
+                CaseDto.class, () -> CaseDto.of(repair.approve(caller.tenantId(), caseId, actor, note, Correlation.current()), sla));
     }
 
     @PostMapping("/{caseId}:reject")
@@ -172,7 +175,7 @@ class RepairController {
         Caller caller = Caller.current();
         OpsActor actor = access.actor(auth);
         return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "rejectRepairCase", key, "reject|" + caseId + "|" + actor.id() + "|" + b.reason(),
-                200, CaseDto.class, () -> CaseDto.of(repair.reject(caller.tenantId(), caseId, actor, b.reason(), Correlation.current()))));
+                200, CaseDto.class, () -> CaseDto.of(repair.reject(caller.tenantId(), caseId, actor, b.reason(), Correlation.current()), sla)));
     }
 
     private static boolean isBlank(String s) {

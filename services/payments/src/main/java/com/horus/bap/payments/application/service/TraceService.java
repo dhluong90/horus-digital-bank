@@ -149,7 +149,7 @@ public class TraceService implements TraceUseCase {
     }
 
     private static String role(OpsActor a) {
-        return a.has(OpsRole.CHECKER) ? "CHECKER" : a.has(OpsRole.MAKER) ? "MAKER" : "VIEWER";
+        return a.roleName();
     }
 
     private static String fingerprint(Trace t) {

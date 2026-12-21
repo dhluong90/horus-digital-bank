@@ -76,6 +76,14 @@ class OpsPaymentsController {
         Caller caller = Caller.current();
         var actor = access.actor(auth);
         boolean unmasked = Boolean.TRUE.equals(b.unmasked());
+        if (unmasked) {
+            // Unmasked names need the check scope as well as the checker role (least privilege). The body is never kept in the idempotency
+            // table: a repeat of the same key builds the evidence again and is audited again, so no plain customer name rests there.
+            if (auth.getAuthorities().stream().noneMatch(a -> "SCOPE_svc:payments.ops.check".equals(a.getAuthority()))) {
+                throw new ProblemException(403, "UNMASKED_EXPORT_FORBIDDEN", "Forbidden", "An unmasked export needs the check scope and a checker.");
+            }
+            return ResponseEntity.ok(trace.exportEvidence(caller.tenantId(), paymentId, actor, b.reason(), true));
+        }
         return OpsIdempotency.answer(idempotent.execute(caller.tenantId(), "exportEvidence", key,
                 "export|" + paymentId + "|" + actor.id() + "|" + unmasked + "|" + b.reason(), 200, TraceUseCase.Evidence.class,
                 () -> trace.exportEvidence(caller.tenantId(), paymentId, actor, b.reason(), unmasked)));
