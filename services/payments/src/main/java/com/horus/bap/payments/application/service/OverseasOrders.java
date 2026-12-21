@@ -5,6 +5,7 @@ import com.horus.bap.commons.web.ProblemBody.Violation;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase.Create;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
+import com.horus.bap.payments.application.port.out.BillReferenceProtector;
 import com.horus.bap.payments.application.port.out.FxQuoteStore;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.PaymentHub;
@@ -32,6 +33,11 @@ public class OverseasOrders {
     private static final Pattern IBAN = Pattern.compile("^[A-Z]{2}[0-9]{2}[A-Z0-9]{1,30}$");
     private static final Pattern PURPOSE = Pattern.compile("^[A-Z]{4}$");
     private static final Pattern COUNTRY = Pattern.compile("^[A-Z]{2}$");
+    private static final Pattern ABA = Pattern.compile("^[0-9]{9}$");
+    private static final Pattern IFSC = Pattern.compile("^[A-Z]{4}0[A-Z0-9]{6}$");
+    /** Separates the parts of a sealed address; it cannot be typed into a form field. */
+    private static final char UNIT = '\u001f';
+    private static final List<String> ADDRESS_PARTS = List.of("streetName", "buildingNumber", "postCode", "townName", "country");
     /** The charge bearer an order says when none is chosen: the customer pays this bank's fee, the beneficiary the others. */
     static final String DEFAULT_BEARER = "SHAR";
 
@@ -40,13 +46,17 @@ public class OverseasOrders {
     private final FxQuoteStore quotes;
     private final OrderV2Store store;
     private final ProxyLookupUseCase lookups;
+    private final BillReferenceProtector seal;
 
-    public OverseasOrders(OverseasPolicy policy, OrderV2Policy orders, FxQuoteStore quotes, OrderV2Store store, ProxyLookupUseCase lookups) {
+    /** @param seal seals the beneficiary of a SWIFT order at rest (AES-256-GCM, bound to the tenant), the same key as a bill reference */
+    public OverseasOrders(OverseasPolicy policy, OrderV2Policy orders, FxQuoteStore quotes, OrderV2Store store, ProxyLookupUseCase lookups,
+                          BillReferenceProtector seal) {
         this.policy = policy;
         this.orders = orders;
         this.quotes = quotes;
         this.store = store;
         this.lookups = lookups;
+        this.seal = seal;
     }
 
     /** True when the payment type is submitted at an overseas service level, so it may carry an OVERSEAS creditor. */
@@ -112,6 +122,50 @@ public class OverseasOrders {
         return stored;
     }
 
+    private void sealedNumber(Map<String, Object> out, String tenant, String field, String clear) {
+        if (clear != null) {
+            out.put(field, BillReferenceProtector.mask(clear));
+            out.put(field + "Enc", seal.seal(tenant, clear));
+            out.put(field + "Key", seal.blindIndex(tenant, clear));
+        }
+    }
+
+    /** Each word keeps its first letter, as the proxy name check shows a name: {@code Jane Roe} reads {@code J*** R**}. */
+    static String maskName(String name) {
+        StringBuilder out = new StringBuilder();
+        for (String word : name.trim().split("\\s+")) {
+            if (out.length() > 0) {
+                out.append(' ');
+            }
+            int first = word.offsetByCodePoints(0, 1);
+            out.append(word, 0, first).append("*".repeat(Math.max(1, word.codePointCount(first, word.length()))));
+        }
+        return out.toString();
+    }
+
+    private static String packAddress(Map<String, Object> address) {
+        StringBuilder sb = new StringBuilder();
+        for (String part : ADDRESS_PARTS) {
+            if (sb.length() > 0 || !part.equals(ADDRESS_PARTS.get(0))) {
+                sb.append(UNIT);
+            }
+            Object v = address.get(part);
+            sb.append(v == null ? "" : v.toString());
+        }
+        return sb.toString();
+    }
+
+    private static Map<String, Object> unpackAddress(String packed) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        String[] values = packed.split(String.valueOf(UNIT), -1);
+        for (int i = 0; i < ADDRESS_PARTS.size() && i < values.length; i++) {
+            if (!values[i].isEmpty()) {
+                out.put(ADDRESS_PARTS.get(i), values[i]);
+            }
+        }
+        return out;
+    }
+
     private static Map<String, Object> clean(Map<?, ?> m) {
         Map<String, Object> out = new LinkedHashMap<>();
         m.forEach((k, v) -> {
@@ -124,7 +178,15 @@ public class OverseasOrders {
 
     private Money creditAmount(Map<String, Object> in, OverseasPolicy.Corridor corridor) {
         Object raw = in.get("creditAmount");
-        if (!(raw instanceof Map<?, ?> m) || m.get("currency") == null || !(m.get("amountMinor") instanceof Number n) || n.longValue() <= 0) {
+        if (!(raw instanceof Map<?, ?> m) || m.get("currency") == null || !(m.get("amountMinor") instanceof Number n)) {
+            throw ProblemException.validation("creditor.creditAmount", "is required: what the beneficiary receives");
+        }
+        // Minor units are whole numbers: a fraction is refused, never cut off.
+        if (!(n instanceof Integer || n instanceof Long || n instanceof Short || n instanceof Byte || n instanceof BigInteger)
+                || n instanceof BigInteger big && big.bitLength() > 63) {
+            throw ProblemException.validation("creditor.creditAmount.amountMinor", "must be a whole number of minor units");
+        }
+        if (n.longValue() <= 0) {
             throw ProblemException.validation("creditor.creditAmount", "is required: what the beneficiary receives");
         }
         if (!corridor.currency().equals(m.get("currency").toString())) {
@@ -204,14 +266,21 @@ public class OverseasOrders {
             throw new ProblemException(422, "BENEFICIARY_INCOMPLETE", "Beneficiary details needed",
                     "The details of the beneficiary do not fit what " + country + " needs.", missing);
         }
+        // The beneficiary is sealed at rest (AES-256-GCM, tenant-bound); the order keeps only a masked copy to read and a keyed index to
+        // bind a signature to. The hub gets the clear values from the sealed copy when the order is sent (open).
         Map<String, Object> out = new LinkedHashMap<>();
-        put(out, "name", text(b, "name"));
+        String tenant = c.tenantId();
+        String name = text(b, "name");
+        if (name != null) {
+            out.put("name", maskName(name));
+            out.put("nameEnc", seal.seal(tenant, name));
+        }
         Map<String, Object> address = clean(map(b.get("address")));
         if (!address.isEmpty()) {
-            out.put("address", address);
+            out.put("addressEnc", seal.seal(tenant, packAddress(address)));
         }
-        put(out, "accountNumber", text(b, "accountNumber"));
-        put(out, "iban", text(b, "iban"));
+        sealedNumber(out, tenant, "accountNumber", text(b, "accountNumber"));
+        sealedNumber(out, tenant, "iban", text(b, "iban"));
         Map<String, Object> keptBank = clean(bank);
         if (!keptBank.isEmpty()) {
             stored.put("bank", keptBank);
@@ -262,6 +331,9 @@ public class OverseasOrders {
             case IBAN -> text(b, "iban") == null ? "REQUIRED" : validIban(text(b, "iban")) ? null : "INVALID";
             case BANK_BIC -> text(bank, "bic") == null ? "REQUIRED" : BIC.matcher(text(bank, "bic")).matches() ? null : "INVALID";
             case BANK_CLEARING_CODE -> text(bank, "localClearingCode") == null ? "REQUIRED" : null;
+            case BANK_ABA -> text(bank, "localClearingCode") == null ? "REQUIRED" : validAba(text(bank, "localClearingCode")) ? null : "INVALID";
+            case BANK_IFSC -> text(bank, "localClearingCode") == null ? "REQUIRED"
+                    : IFSC.matcher(text(bank, "localClearingCode")).matches() ? null : "INVALID";
         };
     }
 
@@ -272,8 +344,21 @@ public class OverseasOrders {
             case ACCOUNT_NUMBER -> "creditor.beneficiary.accountNumber";
             case IBAN -> "creditor.beneficiary.iban";
             case BANK_BIC -> "creditor.bank.bic";
-            case BANK_CLEARING_CODE -> "creditor.bank.localClearingCode";
+            case BANK_CLEARING_CODE, BANK_ABA, BANK_IFSC -> "creditor.bank.localClearingCode";
         };
+    }
+
+    /** A US ABA routing number: nine digits whose weighted sum (3, 7, 1 repeated) is a multiple of ten. */
+    static boolean validAba(String aba) {
+        if (!ABA.matcher(aba).matches()) {
+            return false;
+        }
+        int[] w = {3, 7, 1, 3, 7, 1, 3, 7, 1};
+        int sum = 0;
+        for (int i = 0; i < 9; i++) {
+            sum += (aba.charAt(i) - '0') * w[i];
+        }
+        return sum % 10 == 0;
     }
 
     /** ISO 13616 shape and check digits (mod 97). */
@@ -317,12 +402,28 @@ public class OverseasOrders {
         return quotes.findByPayment(order.tenantId(), order.paymentId()).map(FxQuote::expiresAt);
     }
 
+    /** The beneficiary of a SWIFT order as the hub is told it: opened from the sealed copy, for the instruction only. */
+    public record Beneficiary(String name, String accountNumber, String iban, String bic, String clearingCode, Map<String, Object> address) {
+    }
+
+    public Beneficiary open(PaymentOrderV2 o) {
+        Map<String, Object> b = map(o.creditor().get("beneficiary"));
+        Map<String, Object> bank = map(o.creditor().get("bank"));
+        String tenant = o.tenantId();
+        return new Beneficiary(opened(tenant, b, "name"), opened(tenant, b, "accountNumber"), opened(tenant, b, "iban"), text(bank, "bic"),
+                text(bank, "localClearingCode"), text(b, "addressEnc") == null ? Map.of() : unpackAddress(seal.open(tenant, text(b, "addressEnc"))));
+    }
+
+    private String opened(String tenant, Map<String, Object> b, String field) {
+        String sealed = text(b, field + "Enc");
+        return sealed != null ? seal.open(tenant, sealed) : text(b, field);
+    }
+
     /** What the hub is told beyond a domestic order. */
     public PaymentHub.Overseas hubExtras(PaymentOrderV2 o) {
-        Map<String, Object> beneficiary = map(o.creditor().get("beneficiary"));
-        Map<String, Object> bank = map(o.creditor().get("bank"));
+        Beneficiary b = open(o);
         return new PaymentHub.Overseas(o.creditorField("fxQuoteRef"), o.partyId(), o.creditorField("purposeCode"),
-                o.creditorField("chargeBearer"), text(beneficiary, "iban"), text(bank, "bic"), map(beneficiary.get("address")));
+                o.creditorField("chargeBearer"), b.iban(), b.bic(), b.address());
     }
 
     /** What the beneficiary receives: the amount the hub's instruction carries, as the quote was taken for it. */

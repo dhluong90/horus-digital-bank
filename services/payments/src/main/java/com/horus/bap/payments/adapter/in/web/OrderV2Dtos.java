@@ -105,7 +105,9 @@ final class OrderV2Dtos {
         // An overseas beneficiary's account number and IBAN are shown by their last four, like a bill reference.
         if (shown.get("beneficiary") instanceof Map<?, ?> b) {
             Map<String, Object> masked = new java.util.LinkedHashMap<>();
+            // The sealed copies, the keyed indexes and the address never reach a channel; the name is shown as stored, initials only.
             b.forEach((k, v) -> masked.put(String.valueOf(k), v));
+            masked.keySet().removeIf(k -> k.endsWith("Enc") || k.endsWith("Key"));
             for (String f : new String[] {"accountNumber", "iban"}) {
                 if (masked.get(f) instanceof String n) {
                     masked.put(f, n.length() <= 4 ? "****" : "*".repeat(n.length() - 4) + n.substring(n.length() - 4));

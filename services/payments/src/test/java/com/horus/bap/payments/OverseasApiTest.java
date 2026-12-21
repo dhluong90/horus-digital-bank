@@ -119,14 +119,28 @@ class OverseasApiTest {
         return service("bank-a");
     }
 
+    /** The signed-in customer: the quote and the tracking take the party from the token, never from the request. */
+    static RequestPostProcessor customer(String party) {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", party))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+    }
+
+    static RequestPostProcessor customer(String party, String tenant) {
+        return jwt().jwt(j -> j.claim("tenant_id", tenant).claim("customer_id", party))
+                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+    }
+
     private static Money sgd(long minor) {
         return Money.ofMinor("SGD", minor);
     }
 
     /** The hub's answer to a quote request: converted at {@code rate}, fees of the demo table (SWIFT OUR 35.00, SHA 15.00, BEN 0.00; PayNow SHA 0.50). */
     private void hubQuotes(String level, String creditCcy, long creditMinor, long convertedMinor, Instant expiresAt) {
+        hubQuotes(level, creditCcy, creditMinor, convertedMinor, expiresAt, 3500);
+    }
+
+    private void hubQuotes(String level, String creditCcy, long creditMinor, long convertedMinor, Instant expiresAt, long our) {
         boolean swift = level.equals("SWIFT");
-        long our = 3500;
         long sha = swift ? 1500 : 50;
         List<FeeOption> options = swift
                 ? List.of(new FeeOption("OUR", sgd(our), sgd(convertedMinor + our), false),
@@ -139,9 +153,9 @@ class OverseasApiTest {
     }
 
     private ResultActions quote(String type, String country, String ccy, long minor) throws Exception {
-        return mvc.perform(post("/api/v2/fx-quotes").with(service()).contentType(MediaType.APPLICATION_JSON)
+        return mvc.perform(post("/api/v2/fx-quotes").with(customer("C-1001")).contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"partyId":"C-1001","paymentType":"%s","debtorAccount":{"accountId":"%s"},"country":"%s",
+                        {"paymentType":"%s","debtorAccount":{"accountId":"%s"},"country":"%s",
                          "creditAmount":{"currency":"%s","amountMinor":%d}}""".formatted(type, ACC, country, ccy, minor)));
     }
 
@@ -159,7 +173,7 @@ class OverseasApiTest {
                  "creditAmount":{"currency":"USD","amountMinor":100000}%s,
                  "beneficiary":{"name":"Jane Roe","accountNumber":"123456789012",
                    "address":{"townName":"New York","country":"US"}},
-                 "bank":{"bic":"CHASUS33"}}""".formatted(quoteId, bearer, extra);
+                 "bank":{"bic":"CHASUS33","localClearingCode":"021000021"}}""".formatted(quoteId, bearer, extra);
     }
 
     private ResultActions createOrder(int n, String type, long amountMinor, String creditor) throws Exception {
@@ -299,7 +313,7 @@ class OverseasApiTest {
                 .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("PURPOSE_REQUIRED"));
         createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"XXXX\"")).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("PURPOSE_NOT_ALLOWED"));
-        String noBank = swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"").replace(",\n \"bank\":{\"bic\":\"CHASUS33\"}", "")
+        String noBank = swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"").replace(",\n \"bank\":{\"bic\":\"CHASUS33\",\"localClearingCode\":\"021000021\"}", "")
                 .replace("\"accountNumber\":\"123456789012\",", "");
         createOrder(1, "SG_SWIFT_OUT", 137620, noBank).andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value("BENEFICIARY_INCOMPLETE"))
@@ -431,15 +445,15 @@ class OverseasApiTest {
         // a word the bank does not list becomes the neutral step and keeps no agent
         assertThat(consumer.handle(trackedEvent("e9", "COMPLIANCE_REVIEW", 2, "Someone", 1))).as("below the credited step").isFalse();
 
-        mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").param("partyId", "C-1001").with(service()))
+        mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").with(customer("C-1001")))
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.steps.length()").value(2)).andExpect(jsonPath("$.steps[0].step").value("SENT"))
                 .andExpect(jsonPath("$.steps[1].title").value("Credited")).andExpect(jsonPath("$.steps[1].agentName").value("Chase"))
                 .andExpect(jsonPath("$.late").value(false));
         // another customer, and another tenant, find nothing
-        mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").param("partyId", "C-2002").with(service()))
+        mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").param("partyId", "C-1001").with(customer("C-2002")))
                 .andExpect(status().isNotFound());
-        mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").param("partyId", "C-1001").with(service("bank-b")))
+        mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").with(customer("C-1001", "bank-b")))
                 .andExpect(status().isNotFound());
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.tracked.v1'").query(Long.class).single())
                 .isEqualTo(2L);
@@ -450,7 +464,7 @@ class OverseasApiTest {
         sentSwiftOrder(1);
         HubEventConsumer consumer = new HubEventConsumer(orders, null, tracking, json);
         assertThat(consumer.handle(trackedEvent("e1", "COMPLIANCE_REVIEW", 2, "Someone", 1))).isTrue();
-        String body = mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").param("partyId", "C-1001").with(service()))
+        String body = mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").with(customer("C-1001")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.steps[0].step").value("IN_PROGRESS"))
                 .andExpect(jsonPath("$.steps[0].agentName").doesNotExist()).andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("COMPLIANCE", "Someone");
@@ -460,17 +474,173 @@ class OverseasApiTest {
     void aSwiftPaymentPastItsDeadlineGoesToRepairAndTheCustomerIsToldWeAreLookingIntoIt() throws Exception {
         sentSwiftOrder(1);
         sentSwiftOrder(2);
-        // payment 1 was sent six days ago (the deadline is five); payment 2 just now
-        jdbc.sql("UPDATE pay_order SET submitted_at = now() - interval '6 days' WHERE payment_id = ?").param(pid(1)).update();
+        // payment 1 was sent fifteen days ago (the deadline is five working days); payment 2 just now
+        jdbc.sql("UPDATE pay_order SET submitted_at = now() - interval '15 days' WHERE payment_id = ?").param(pid(1)).update();
 
         assertThat(tracking.sweepOverdue(50)).isEqualTo(1);
         assertThat(jdbc.sql("SELECT status FROM pay_order WHERE payment_id = ?").param(pid(1)).query(String.class).single()).isEqualTo("UNKNOWN");
         assertThat(jdbc.sql("SELECT status FROM pay_order WHERE payment_id = ?").param(pid(2)).query(String.class).single()).isNotEqualTo("UNKNOWN");
         assertThat(tracking.sweepOverdue(50)).as("repeating the sweep moves nothing").isZero();
 
-        String body = mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").param("partyId", "C-1001").with(service()))
+        String body = mvc.perform(get("/api/v2/payment-orders/" + pid(1) + "/tracking").with(customer("C-1001")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.late").value(true))
                 .andExpect(jsonPath("$.lateNotice.title").value("We are looking into it")).andReturn().getResponse().getContentAsString();
         assertThat(body.toLowerCase()).doesNotContain("repair", "unknown");
+    }
+
+    // ---- review fixes of #522 ------------------------------------------------------------------------------------------------
+
+    private long holdSeconds(String quoteId) {
+        return jdbc.sql("SELECT extract(epoch FROM expires_at - quoted_at)::bigint FROM pay_fx_quote WHERE quote_id = ?").param(quoteId)
+                .query(Long.class).single();
+    }
+
+    @Test
+    void theHoldOfAQuoteIsPerRouteSwiftGetsTwoMinutesPayNowOneAndTheHubCannotKeepItLonger() throws Exception {
+        // a hub that would keep every quote five minutes: the bank's route hold wins (D-133)
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(300));
+        assertThat(holdSeconds(quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000).andExpect(status().isOk())))).isEqualTo(120L);
+        hubQuotes("XB_PAYNOW", "INR", 2_000_000, 32_199, Instant.now().plusSeconds(300));
+        assertThat(holdSeconds(quoteId(quote("SG_XB_PAYNOW", "IN", "INR", 2_000_000).andExpect(status().isOk())))).isEqualTo(60L);
+        // a hub that holds it for less keeps its own shorter figure
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(30));
+        assertThat(holdSeconds(quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000)))).isBetween(29L, 31L);
+    }
+
+    @Test
+    void aHubFeeThatIsNotTheBanksFeeInForceIsNotShownToTheCustomer() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60), 4000); // the bank's table says OUR 35.00
+        quote("SG_SWIFT_OUT", "US", "USD", 100000).andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("HUB_UNAVAILABLE"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_fx_quote").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void eachCorridorOffersItsOwnPurposesAndAPurposeOfAnotherCorridorIsRefused() throws Exception {
+        mvc.perform(get("/api/v2/overseas/corridors").with(customer("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[?(@.country=='US')].routes[0].purposes[*].code").value(org.hamcrest.Matchers.hasItems("SUPP", "SERV")))
+                .andExpect(jsonPath("$.data[?(@.country=='US')].routes[0].purposes[*].code").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.hasItem("ALMY"))))
+                .andExpect(jsonPath("$.data[?(@.country=='IN')].routes[?(@.route=='SWIFT')].purposes[*].code").value(
+                        org.hamcrest.Matchers.hasItems("EDUC", "ALMY")));
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        // ALMY (family support) is offered to India only
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"ALMY\"")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PURPOSE_NOT_ALLOWED"));
+    }
+
+    @Test
+    void anAbaRoutingNumberIsCheckedForTheUsAndAnIfscForIndia() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        String purpose = ",\"purposeCode\":\"SUPP\"";
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", purpose).replace("021000021", "021000022"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("BENEFICIARY_INCOMPLETE"))
+                .andExpect(jsonPath("$.violations[0].field").value("creditor.bank.localClearingCode"));
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", purpose).replace(",\"localClearingCode\":\"021000021\"", ""))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.violations[0].code").value("REQUIRED"));
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", purpose)).andExpect(status().isCreated());
+
+        // India over SWIFT: an IFSC is four letters, a zero and six characters
+        hubQuotes("SWIFT", "INR", 5_000_000, 80_500, Instant.now().plusSeconds(60));
+        String in = quoteId(quote("SG_SWIFT_OUT", "IN", "INR", 5_000_000));
+        String india = """
+                {"kind":"OVERSEAS","route":"SWIFT","country":"IN","fxQuoteRef":"%s","chargeBearer":"SHAR","purposeCode":"EDUC",
+                 "creditAmount":{"currency":"INR","amountMinor":5000000},
+                 "beneficiary":{"name":"Asha Rao","accountNumber":"50100123456789","address":{"townName":"Pune","country":"IN"}},
+                 "bank":{"bic":"HDFCINBB","localClearingCode":"%s"}}""";
+        createOrder(2, "SG_SWIFT_OUT", 82_000, india.formatted(in, "HDFC1234567")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.violations[0].field").value("creditor.bank.localClearingCode"));
+        createOrder(2, "SG_SWIFT_OUT", 82_000, india.formatted(in, "HDFC0001234")).andExpect(status().isCreated());
+    }
+
+    @Test
+    void theSwiftBeneficiaryIsSealedAtRestMaskedInEveryReplyAndOpenedOnlyForTheHub() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        String created = createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\""))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.creditor.beneficiary.name").value("J*** R**")).andReturn().getResponse().getContentAsString();
+        assertThat(created).doesNotContain("Jane", "Roe", "123456789012", "New York", "Enc\"", "Key\"");
+        String stored = jdbc.sql("SELECT creditor::text FROM pay_order WHERE payment_id = ?").param(pid(1)).query(String.class).single();
+        assertThat(stored).doesNotContain("Jane", "Roe", "123456789012", "New York").contains("nameEnc", "accountNumberEnc", "addressEnc");
+
+        authorise(1, "Jane Roe");
+        sendAccepted();
+        call(1, ":submit-to-hub", "s1", null).andExpect(status().isOk());
+        ArgumentCaptor<Instruction> sent = ArgumentCaptor.forClass(Instruction.class);
+        verify(hub).submit(eq("bank-a"), sent.capture());
+        assertThat(sent.getValue().creditorName()).isEqualTo("Jane Roe");
+        assertThat(sent.getValue().creditorAccountNumber()).isEqualTo("123456789012");
+        assertThat(sent.getValue().creditorBankCode()).as("the routing number goes ahead of the BIC").isEqualTo("021000021");
+        assertThat(sent.getValue().overseas().address()).containsEntry("townName", "New York");
+    }
+
+    @Test
+    void theSealedBeneficiaryIsDroppedWhenTheOrderEndsAndTheMaskedCopyStays() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"")).andExpect(status().isCreated());
+        authorise(1, "Jane Roe");
+        jdbc.sql("UPDATE pay_fx_quote SET expires_at = now() - interval '1 second' WHERE quote_id = ?").param(q).update();
+        call(1, ":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
+        String stored = jdbc.sql("SELECT creditor::text FROM pay_order WHERE payment_id = ?").param(pid(1)).query(String.class).single();
+        assertThat(stored).doesNotContain("nameEnc", "accountNumberEnc", "addressEnc").contains("J*** R**", "accountNumberKey");
+    }
+
+    @Test
+    void aFractionalCreditAmountIsRefusedNotCutOff() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        for (String bad : new String[] {"100000.5", "100000.0", "1e5"}) {
+            createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"").replace("\"amountMinor\":100000",
+                    "\"amountMinor\":" + bad)).andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.violations[0].field").value("creditor.creditAmount.amountMinor"));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void theCustomerIsTheTokensAndAPartyInTheRequestIsNotRead() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        // C-2002 asks for a quote on C-1001's account and names C-1001 in the body: the token is C-2002's, so the account is not theirs
+        mvc.perform(post("/api/v2/fx-quotes").with(customer("C-2002")).contentType(MediaType.APPLICATION_JSON).content(
+                        """
+                        {"partyId":"C-1001","paymentType":"SG_SWIFT_OUT","debtorAccount":{"accountId":"%s"},"country":"US",
+                         "creditAmount":{"currency":"USD","amountMinor":100000}}""".formatted(ACC)))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+        // a token with no customer is refused
+        mvc.perform(post("/api/v2/fx-quotes").with(service()).contentType(MediaType.APPLICATION_JSON).content(
+                        """
+                        {"paymentType":"SG_SWIFT_OUT","debtorAccount":{"accountId":"%s"},"country":"US",
+                         "creditAmount":{"currency":"USD","amountMinor":100000}}""".formatted(ACC)))
+                .andExpect(status().isForbidden());
+        // a quote is held by the token's customer
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        assertThat(jdbc.sql("SELECT party_id FROM pay_fx_quote WHERE quote_id = ?").param(q).query(String.class).single()).isEqualTo("C-1001");
+    }
+
+    @Test
+    void twentyFiveQuotesAskedAtOnceStoreNoMoreThanTheCeiling() throws Exception {
+        hubQuotes("XB_PAYNOW", "INR", 2_000_000, 32_199, Instant.now().plusSeconds(60));
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(25);
+        try {
+            List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (int i = 0; i < 25; i++) {
+                results.add(pool.submit(() -> quote("SG_XB_PAYNOW", "IN", "INR", 2_000_000).andReturn().getResponse().getStatus()));
+            }
+            int ok = 0;
+            int limited = 0;
+            for (var r : results) {
+                int code = r.get();
+                ok += code == 200 ? 1 : 0;
+                limited += code == 429 ? 1 : 0;
+            }
+            assertThat(ok).isEqualTo(20);
+            assertThat(limited).isEqualTo(5);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_fx_quote WHERE party_id = 'C-1001'").query(Long.class).single()).isEqualTo(20L);
     }
 }

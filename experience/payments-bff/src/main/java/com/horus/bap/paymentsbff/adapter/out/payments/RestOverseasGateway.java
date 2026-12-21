@@ -27,7 +27,7 @@ public class RestOverseasGateway implements OverseasGateway {
     @Override
     public JsonNode quote(String tenantId, String customerId, Map<String, Object> body) {
         Map<String, Object> sent = new LinkedHashMap<>(body);
-        sent.put("partyId", customerId);
+        sent.remove("partyId"); // payments takes the customer from the token the call is made on behalf of
         try {
             return client.post().uri("/api/v2/fx-quotes").headers(h -> tokens.apply(h, tenantId, customerId)).body(sent).retrieve()
                     .body(JsonNode.class);
@@ -53,7 +53,7 @@ public class RestOverseasGateway implements OverseasGateway {
     @Override
     public JsonNode tracking(String tenantId, String customerId, String paymentId) {
         try {
-            return client.get().uri(b -> b.path("/api/v2/payment-orders/{id}/tracking").queryParam("partyId", customerId).build(paymentId))
+            return client.get().uri("/api/v2/payment-orders/{id}/tracking", paymentId)
                     .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(JsonNode.class);
         } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);

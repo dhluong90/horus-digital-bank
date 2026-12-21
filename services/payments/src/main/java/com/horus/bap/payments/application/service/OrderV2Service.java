@@ -1072,12 +1072,10 @@ public class OrderV2Service implements OrderV2UseCase {
                     o.creditorField("name"), null);
         }
         if ("OVERSEAS".equals(o.creditorKind()) && !proxied(o)) {
-            // A SWIFT beneficiary: the hub is told the IBAN or the account and the bank's BIC; the extras carry the rest (instruction()).
-            Map<String, Object> b = OverseasOrders.map(o.creditor().get("beneficiary"));
-            Map<String, Object> bank = OverseasOrders.map(o.creditor().get("bank"));
-            String bic = OverseasOrders.text(bank, "bic");
-            String clearing = OverseasOrders.text(bank, "localClearingCode");
-            return new Route("ACCOUNT", OverseasOrders.text(b, "accountNumber"), bic != null ? bic : clearing, OverseasOrders.text(b, "name"), null);
+            // A SWIFT beneficiary: the hub is told the IBAN or the account and the bank's code; the extras carry the rest (instruction()).
+            // The sealed copy is opened here, for the instruction only. A local clearing code (ABA, IFSC) routes ahead of the BIC.
+            OverseasOrders.Beneficiary b = overseas().open(o);
+            return new Route("ACCOUNT", b.accountNumber(), b.clearingCode() != null ? b.clearingCode() : b.bic(), b.name(), null);
         }
         if (!proxied(o)) {
             return new Route(o.creditorKind(), o.creditorField("accountNumber"), o.creditorField("bankCode"), o.creditorField("name"),
