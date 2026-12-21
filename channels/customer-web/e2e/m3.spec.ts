@@ -20,7 +20,7 @@ async function snap(page: Page, name: string) {
 }
 
 async function signIn(page: Page, giro = false) {
-  if (!process.env['E2E_BASE_URL']) await page.request.post('http://127.0.0.1:8099/__reset');
+  if (!process.env['E2E_BASE_URL']) await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__reset`);
   if (giro) await page.addInitScript(() => localStorage.setItem('horus.feature.giro', 'on'));
   await page.goto('/?hour=8');
   await page.getByLabel('Username').fill('satish');
@@ -173,7 +173,7 @@ test('a scheduled payment refused on the day says nothing was sent', async ({ pa
   await page.getByRole('button', { name: 'Schedule S$85.00' }).click();
   await expect(page.getByRole('heading', { name: /^Goes on/ })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'See upcoming payments' }).click();
-  await page.request.post('http://127.0.0.1:8099/__refuse-scheduled?reason=limit');
+  await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__refuse-scheduled?reason=limit`);
   await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
   await expect(page.getByRole('heading', { name: 'We could not send your payment today' })).toBeVisible();
   await expect(page.getByText('Nothing was sent. Your limit is S$200.00 a day.')).toBeVisible();
