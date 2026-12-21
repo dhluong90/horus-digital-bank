@@ -272,3 +272,19 @@ Sample (customer token with `svc:payments.customer.read` and `X-Customer-Id`):
 ```bash
 curl -s -H "Authorization: Bearer $TOKEN" -H "X-Customer-Id: C-1001" localhost:8082/api/v1/accounts/100-200001-1/activity
 ```
+
+## Overseas payments: firm FX quote, corridors and tracking (#333 to #336, D-131 to D-138)
+
+- `POST /api/v2/fx-quotes` asks the hub for a firm rate. The quote is bound to the tenant, customer, debit account, amount and service level, lives
+  about 60 seconds and is used by one order. It is kept in `pay_fx_quote` (V42) so the order is checked without calling the hub. A quote that has
+  run out before submit ends the order FAILED with `FX_QUOTE_EXPIRED` and releases the limit; nothing goes to the hub.
+- `GET /api/v2/overseas/corridors` lists the countries, currencies, purposes and one-payment caps the tenant allows. The PayNow cap is read on the
+  converted amount in the debit currency.
+- `GET /api/v2/payment-orders/{paymentId}/tracking?partyId=` shows the steps Sent, In progress, At another bank, Credited (V43). Steps only move
+  forward. A hub word the service does not know shows as In progress and is never stored. An order past its resolution time shows Sent with the
+  notice "We are looking into it" while the order is sent to repair.
+- Fees come from the tenant fee table; the hub simulator's values and the corridors, caps and purposes in `payments.overseas` of `application.yml` are
+  DEMO VALUES. The real levels are the product owner's decision.
+- Environment: `PAYMENTS_OVERSEAS_MAX_OPEN_QUOTES` (open quotes per customer), `PAYMENTS_OVERSEAS_SWEEP_ENABLED` (default true) and
+  `PAYMENTS_OVERSEAS_SWEEP_INTERVAL` (how often overdue orders are looked at).
+- Demo: `tools/demo-m6.sh` (rate for USD 1,000 by SWIFT, a PayNow rate to an Indian mobile number, a refusal over the cap).

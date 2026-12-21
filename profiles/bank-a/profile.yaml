@@ -42,7 +42,7 @@ paymentTypes:
   SG_FAST_ACCOUNT:   { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT], schedule: RECURRING }
   SG_P2P:            { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT, PROXY], methods: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR], nameCheck: REQUIRED, schedule: ONE_OFF }
   SG_BILL:           { family: payment-order, serviceLevel: INSTANT, creditorKinds: [BILLER], methods: [BILLERS], schedule: RECURRING }
-  SG_XB_PAYNOW:      { family: payment-order, serviceLevel: XB_PAYNOW, creditorKinds: [OVERSEAS], routes: [PAYNOW_XB], methods: [XB_PROXY, FX_HUB], fxQuote: REQUIRED, nameCheck: REQUIRED, limits: { daily: { currency: SGD, amountMinor: 100000 } } }   # D-078; corridor cap to verify per corridor
+  SG_XB_PAYNOW:      { family: payment-order, serviceLevel: XB_PAYNOW, creditorKinds: [OVERSEAS], routes: [PAYNOW_XB], methods: [XB_PROXY, XB_VPA, FX_HUB], fxQuote: REQUIRED, nameCheck: REQUIRED, limits: { daily: { currency: SGD, amountMinor: 100000 } } }   # D-078; the per-payment cap is per corridor, see corridors
   SG_SWIFT_OUT:      { family: payment-order, serviceLevel: SWIFT, creditorKinds: [OVERSEAS], routes: [SWIFT], methods: [FX_HUB], fxQuote: REQUIRED }   # D-078
   SG_INBOUND_CREDIT: { family: payment-inbound-credit, direction: INBOUND }   # alert on the hub credit advice only (ADR-0008)
 methods:
@@ -51,8 +51,36 @@ methods:
   PAYNOW_UEN:    { plugin: PROXY_DIRECTORY, provider: hub, proxyType: UEN }
   SGQR:          { plugin: QR_DECODER, provider: sgqr, resolveWith: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN } }   # decoded in payments; the proxy type found in the payload picks the method that resolves it through the hub (a merchant QR usually carries a UEN)
   BILLERS:       { plugin: BILLER_DIRECTORY, provider: local }
-  XB_PROXY:      { plugin: PROXY_DIRECTORY, provider: hub, proxyType: FOREIGN }   # foreign proxy name lookup over the PayNow links
+  XB_PROXY:      { plugin: PROXY_DIRECTORY, provider: hub, proxyType: FOREIGN_MOBILE }   # a foreign mobile number over the PayNow links
+  XB_VPA:        { plugin: PROXY_DIRECTORY, provider: hub, proxyType: VPA }   # an Indian UPI address
   FX_HUB:        { plugin: FX_QUOTE_PROVIDER, provider: hub, quoteValidity: PT60S }   # POST /hub/v1/fx-quotes
+corridors:       # M6 (D-131 to D-136): per-payment caps are the simulator's SGD 1,000.00 and are demo values until the bank sets its own
+  IN:
+    name: India
+    currency: INR
+    routes:
+      PAYNOW_XB: { cap: { currency: SGD, amountMinor: 100000 }, purposeRequired: false, identifierMethods: [XB_PROXY, XB_VPA] }
+      SWIFT: { purposeRequired: true, beneficiaryFields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC] }
+  MY:
+    name: Malaysia
+    currency: MYR
+    routes:
+      PAYNOW_XB: { cap: { currency: SGD, amountMinor: 100000 }, purposeRequired: false, identifierMethods: [XB_PROXY] }
+  TH:
+    name: Thailand
+    currency: THB
+    routes:
+      PAYNOW_XB: { cap: { currency: SGD, amountMinor: 100000 }, purposeRequired: false, identifierMethods: [XB_PROXY] }
+  US:
+    name: United States
+    currency: USD
+    routes:
+      SWIFT: { purposeRequired: true, beneficiaryFields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC] }
+  GB:
+    name: United Kingdom
+    currency: GBP
+    routes:
+      SWIFT: { purposeRequired: true, beneficiaryFields: [NAME, ADDRESS, IBAN, BANK_BIC] }
 serviceLevels:   # ADR-0008: the hub chooses the scheme; replaces rails
   ONUS:      { enabled: true, currencies: [SGD], hours: always, nameCheck: true }
   INSTANT:   { enabled: true, currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 }, hours: always, statusQuery: true, hubStatusTimeout: PT20S, resolutionDeadline: PT30M }

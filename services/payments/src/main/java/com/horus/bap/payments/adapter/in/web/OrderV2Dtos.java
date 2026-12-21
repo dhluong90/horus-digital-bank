@@ -102,6 +102,17 @@ final class OrderV2Dtos {
         if (shown.get("billReference") instanceof String ref) {
             shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
         }
+        // An overseas beneficiary's account number and IBAN are shown by their last four, like a bill reference.
+        if (shown.get("beneficiary") instanceof Map<?, ?> b) {
+            Map<String, Object> masked = new java.util.LinkedHashMap<>();
+            b.forEach((k, v) -> masked.put(String.valueOf(k), v));
+            for (String f : new String[] {"accountNumber", "iban"}) {
+                if (masked.get(f) instanceof String n) {
+                    masked.put(f, n.length() <= 4 ? "****" : "*".repeat(n.length() - 4) + n.substring(n.length() - 4));
+                }
+            }
+            shown.put("beneficiary", masked);
+        }
         return shown;
     }
 

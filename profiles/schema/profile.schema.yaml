@@ -68,6 +68,40 @@ properties:
     description: Hub service levels the bank offers (ADR-0008; the hub chooses the scheme). Replaces rails.
     propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
     additionalProperties: { $ref: '#/$defs/serviceLevel' }
+  corridors:
+    type: object
+    description: |
+      Overseas corridors (M6, D-131 to D-136): the country of the beneficiary's account (ISO 3166 alpha-2) and, per route, what the bank asks and caps.
+      A route not listed for a country is not offered there. The cap is per payment, on the amount converted to the debit currency, and is a refusal
+      (CORRIDOR_CAP_EXCEEDED), never a split. The purpose codes a customer may pick are service configuration (payments.overseas), not profile.
+    propertyNames: { pattern: '^[A-Z]{2}$' }
+    additionalProperties:
+      type: object
+      required: [name, currency, routes]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        currency: { type: string, pattern: '^[A-Z]{3}$', description: The currency the beneficiary receives. }
+        routes:
+          type: object
+          minProperties: 1
+          propertyNames: { enum: [PAYNOW_XB, SWIFT] }
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            properties:
+              cap: { $ref: '#/$defs/money' }
+              purposeRequired: { type: boolean, default: false }
+              identifierMethods:
+                type: array
+                uniqueItems: true
+                description: For PAYNOW_XB, the PROXY_DIRECTORY methods that name the beneficiary; each must exist in methods.
+                items: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+              beneficiaryFields:
+                type: array
+                uniqueItems: true
+                description: For SWIFT, what the order must carry about the beneficiary (D-136).
+                items: { enum: [NAME, ADDRESS, ACCOUNT_NUMBER, IBAN, BANK_BIC, BANK_CLEARING_CODE] }
   duplicateCheck:
     type: object
     description: Repeat-payment warning (#303, D-103). Payments looks for the customer's own earlier order to the same payee, amount and type inside the window.

@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -83,6 +83,8 @@ channels:
         $ref: '#/components/messages/OrderEventV2'
       StandingInstructionChanged:
         $ref: '#/components/messages/StandingInstructionChanged'
+      OrderTracked:
+        $ref: '#/components/messages/OrderTracked'
 operations:
   publishPaymentsEvents:
     action: send
@@ -602,6 +604,20 @@ components:
           bindingVersion: 0.5.0
       payload:
         $ref: '#/components/schemas/EnvelopeStandingInstructionChanged'
+    OrderTracked:
+      name: payments.order.tracked.v1
+      title: An overseas payment passed a tracking step
+      summary: Published once per step the hub reported for an overseas payment (M6, #336), after the step was recorded in the same transaction. It never changes the order's status. Steps only move forward (`sequence` 1 to 4) and can be days apart. `step` is one of the four words a customer may read, or the neutral IN_PROGRESS; the hub's own step never leaves the ACL. The agent is a bank, never a person. Keyed tenantId:paymentId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderTracked'
     OrderEventV2:
       name: payments.order.v2
       title: Payment Order v2 lifecycle event
@@ -1531,6 +1547,77 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/StandingInstructionEvent'
+    OrderTrackedEvent:
+      type: object
+      required:
+      - paymentId
+      - partyId
+      - step
+      - sequence
+      - trackedAt
+      properties:
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        step:
+          type: string
+          description: SENT, IN_PROGRESS, AT_INTERMEDIARY or CREDITED. Consumers must tolerate a word they do not know and show it as in progress.
+          x-extensible-enum:
+          - SENT
+          - IN_PROGRESS
+          - AT_INTERMEDIARY
+          - CREDITED
+        sequence:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 4
+        trackedAt:
+          type: string
+          format: date-time
+        agentName:
+          type: string
+          description: The bank that reported the step. Absent on IN_PROGRESS.
+    EnvelopeOrderTracked:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.tracked.v1
+        subject:
+          type: string
+          description: The paymentId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/OrderTrackedEvent'
     CallBackHoldEvent:
       type: object
       required:
