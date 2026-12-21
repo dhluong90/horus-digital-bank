@@ -238,10 +238,12 @@ class PaymentsV2Config {
                                   com.horus.bap.payments.application.port.out.BillReferenceProtector references,
                                   com.horus.bap.payments.application.service.Scheduling scheduling,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderReturnHooks> returnHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks,
                                   org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas) {
         OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
                 v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
         returnHooks.ifAvailable(service::useReturnHooks);
+        service.useRepairHooks(repairHooks::getIfAvailable);
         overseas.ifAvailable(service::useOverseas);
         return service;
     }

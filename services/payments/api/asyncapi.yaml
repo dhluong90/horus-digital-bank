@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -83,6 +83,12 @@ channels:
         $ref: '#/components/messages/OrderEventV2'
       StandingInstructionChanged:
         $ref: '#/components/messages/StandingInstructionChanged'
+      RepairChanged:
+        $ref: '#/components/messages/RepairChanged'
+      MoneyCaseRaised:
+        $ref: '#/components/messages/MoneyCaseRaised'
+      MatchCompleted:
+        $ref: '#/components/messages/MatchCompleted'
       OrderTracked:
         $ref: '#/components/messages/OrderTracked'
 operations:
@@ -721,6 +727,27 @@ components:
               hubReference: HUB-20261209-000123
               hubStatus: ACCP
               statusAt: '2026-12-09T09:12:46Z'
+    RepairChanged:
+      name: payments.repair.changed.v1
+      title: A repair case changed
+      summary: Published on every state change of a four-eyes repair case (payments.repair.opened.v1, .prepared.v1, .approved.v1, .rejected.v1); the same transaction writes the append-only audit row with both people. `approved` carries the outcome after the order changed. Keyed by tenantId:caseId. No customer data (#328, D-124 to D-126)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeRepairChanged'
+    MoneyCaseRaised:
+      name: payments.money-case.raised.v1
+      title: A money case was raised
+      summary: Published once per money case, raised from a repair case or from an order only the hub holds (D-127). Owner Payments Operations; consumed by Finance and, when `securityRaised`, by Security and Fraud (#330)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMoneyCaseRaised'
+    MatchCompleted:
+      name: payments.match.completed.v1
+      title: A reconciliation run completed
+      summary: Published once per stored match run (one per tenant, business date and hub report revision) with the counts only; the lines are read by API (#330)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMatchCompleted'
   schemas:
     Money:
       type: object
@@ -2038,6 +2065,7 @@ components:
           - CREDIT_RECEIVED
           - PAYMENT_RETURNED
           - RECALL_REQUESTED
+          - REPAIR_RESOLVED
         paymentId:
           type: string
         accountId:
@@ -2197,3 +2225,251 @@ components:
             - HUB_SETTLEMENT
             - REPAIR
           description: What changed the row; REPAIR only under maker-checker
+    EnvelopeRepairChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.repair.opened.v1
+          - payments.repair.prepared.v1
+          - payments.repair.approved.v1
+          - payments.repair.rejected.v1
+        subject:
+          type: string
+          description: The caseId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/RepairEvent'
+    EnvelopeMoneyCaseRaised:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.money-case.raised.v1
+        subject:
+          type: string
+          description: The moneyCaseId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MoneyCaseEvent'
+    EnvelopeMatchCompleted:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.match.completed.v1
+        subject:
+          type: string
+          description: The runId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MatchEvent'
+    RepairEvent:
+      type: object
+      required:
+      - caseId
+      - paymentId
+      - kind
+      - status
+      - reasonCode
+      - amount
+      properties:
+        caseId:
+          type: string
+        paymentId:
+          type: string
+        kind:
+          type: string
+        status:
+          type: string
+          enum:
+          - OPEN
+          - AWAITING_APPROVAL
+          - DONE
+        reasonCode:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        action:
+          type: string
+          enum:
+          - RELEASE
+          - RESOLVE_SETTLED
+          - RESOLVE_FAILED
+          - RAISE_MONEY_CASE
+        preparedBy:
+          type: string
+        decidedBy:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - RELEASED
+          - SETTLED
+          - FAILED
+          - MONEY_CASE_RAISED
+          - SUPERSEDED
+        rejectCount:
+          type: integer
+          format: int32
+        flaggedForSupervisor:
+          type: boolean
+    MoneyCaseEvent:
+      type: object
+      required:
+      - moneyCaseId
+      - source
+      - sourceRef
+      - owner
+      - financeInvolved
+      - securityRaised
+      - dueAt
+      properties:
+        moneyCaseId:
+          type: string
+        source:
+          type: string
+          enum:
+          - REPAIR
+          - MATCH
+        sourceRef:
+          type: string
+        paymentId:
+          type: string
+        hubReference:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        owner:
+          type: string
+        financeInvolved:
+          type: boolean
+        securityRaised:
+          type: boolean
+        dueAt:
+          type: string
+          format: date-time
+    MatchEvent:
+      type: object
+      required:
+      - runId
+      - businessDate
+      - revision
+      - dayStatus
+      - matched
+      - mismatched
+      - hubOnly
+      - oursOnlyExceptions
+      - totalsAgree
+      properties:
+        runId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        revision:
+          type: integer
+          format: int32
+        dayStatus:
+          type: string
+        matched:
+          type: integer
+          format: int32
+        mismatched:
+          type: integer
+          format: int32
+        hubOnly:
+          type: integer
+          format: int32
+        oursOnlyExceptions:
+          type: integer
+          format: int32
+        totalsAgree:
+          type: boolean

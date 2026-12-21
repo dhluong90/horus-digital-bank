@@ -166,6 +166,10 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("You asked for a payment back") String recallRequestedTitle,
                          @NotBlank @DefaultValue("You asked the bank to get this payment back. We will tell you what the receiving bank says.")
                          String recallRequestedText,
+                         @NotBlank @DefaultValue("An update on your payment") String repairTitle,
+                         @NotBlank @DefaultValue("Your payment went through. We have confirmed it with the receiving bank.") String repairSettledText,
+                         @NotBlank @DefaultValue("Your payment did not go through and no money has left your account.") String repairFailedText,
+                         @NotBlank @DefaultValue("Your payment was not sent and the money held for it is released.") String repairReleasedText,
                          @Min(1) @Max(100) @DefaultValue("20") int pageSize) {
 
         public Alerts {
