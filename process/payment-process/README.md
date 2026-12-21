@@ -13,6 +13,7 @@ The types this process runs are configuration (`payment-process.payment-types` i
 | `INTERNAL_TRANSFER` | Another account of the customer here | `creditorAccountId` | Ledger account facts (`ON_US_ACCOUNT`) |
 | `SG_FAST_ACCOUNT` | An account at another bank in Singapore | `creditorAccount`: `accountNumber`, `bankCode` and the `name` the customer typed | FAST participant and account format (`FAST_ACCOUNT`) |
 | `SG_P2P` | A PayNow proxy or a scanned SGQR (#437) | `proxyLookupId` of the confirmed name check, and `qrPayload` for a QR; no account | The proxy lookup is confirmed in payments (`PAYNOW_*`) |
+| `SG_XB_PAYNOW`, `SG_SWIFT_OUT` | A beneficiary abroad on a firm FX quote (M6, #334, #335) | `creditorAccount` with `kind` `OVERSEAS`: `country`, `beneficiary`, `bank`, `quoteId`, `creditAmount`, `chargeBearer`, `purposeCode`; no `creditorAccountId` | None at this bank: payments checks the corridor, the quote and the beneficiary (`OVERSEAS`) |
 
 A proxy or QR order quotes the lookup to payments; if payments refuses it (`QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`, `QR_EXPIRED`, `PROXY_LOOKUP_MISMATCH` and so on) no order exists there and the case ends `REJECTED` with that code. The `qrPayload` waits in `prc_qr_payload` (V8) under an opaque `qr_ref`; the case, the engine variables and the job inputs hold only that reference. It is deleted when payments has answered the order (accepted or refused); a row an interrupted instance leaves is removed after `horus.payment-process.qr-payload-ttl` (default `PT1H`). It is never logged or returned.
 
@@ -24,6 +25,17 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 - The typed account is checked before anything is stored: account number 1 to 34 letters or digits, bank code 1 to 11 letters or digits, and a name of 1 to 140 characters (letters, digits, spaces and . , ' / & ( ) -, Unicode form C). Anything else answers `422 VALIDATION_FAILED`.
 - The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).
 - The rule sets treat it exactly as `SG_FAST`, with the same values: the FAST limits of `pay-limits` (retail S$50,000.00 a day and S$20,000.00 a payment), and the scam, screening fail-closed, step-up, cooling-off, eligibility and SGD-account rules.
+
+## Overseas payments (M6, #334, #335)
+
+`SG_XB_PAYNOW` (route `PAYNOW_XB`) and `SG_SWIFT_OUT` (route `SWIFT`) are `payment-types` entries with creditor `OVERSEAS` and a `route`. The route comes from the type, never from the caller; payments refuses an order whose route differs from its profile.
+
+- **Creditor.** `creditorAccount.kind=OVERSEAS` carries the fields of the payments order: `country`, `beneficiary` (name, address, account number, IBAN, proxy), `bank` (BIC, local clearing code such as a US ABA or an Indian IFSC, name), `quoteId` (the firm FX quote, sent to payments as `fxQuoteRef`), `creditAmount`, `chargeBearer` and `purposeCode`. Names, codes and country are checked for shape and size here; the corridor rules (cap, purposes, charge bearers, completeness) are payments'. The beneficiary is sealed in the case (AES-GCM, `PROCESS_BILL_REFERENCE_KEY`) and deleted when the case ends; the process variables hold only kind, route, country and the bank name.
+- **Idempotency.** The overseas fields are part of the request fingerprint (hashed, so no personal data sits in the key row): the same key with another beneficiary, country, quote, amount, bearer or purpose answers `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`.
+- **Screening.** The beneficiary name with its country, and the bank with its country, are screened on every overseas payment. A missing name or country is a screening error, so a payment with no `creditorAccountId` can never skip the check. The scam step fails closed without name or country.
+- **Refusals.** Payments' `FX_QUOTE_*`, `CORRIDOR_*`, `BENEFICIARY_INCOMPLETE`, `PURPOSE_*`, `CHARGE_BEARER_NOT_OFFERED` and `CREDITOR_KIND_NOT_ALLOWED` end the case REJECTED with that code and a fixed customer message. An overseas creditor on another type answers `422 CREDITOR_KIND_NOT_ALLOWED`. A schedule is not allowed for an overseas type.
+- **Case reads** return `overseasCreditor` (country, bank, `J*** S***`, `***9012`, `quoteId`); never the full beneficiary.
+- **Daily totals** of the two types are configuration, read by `pay-limits` (see the environment table).
 
 ## Step-up wait (#409, ADR-0010)
 
@@ -110,6 +122,7 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `START_TOKEN_ALLOWED_AZP`, `START_TOKEN_MAX_LIFETIME`, `START_TOKEN_RETENTION_SKEW` | `payments-bff-svc`, PT120S, PT120S (retention skew, at least 120 s) | `POST /process/v1/payments` takes only a token the payments BFF exchanged for the customer's (ADR-0011): customer and tenant from its claims, a single-use `jti`, lifetime (`exp - iat`) at most the ceiling. `X-Customer-Id` and `X-Tenant-Id` are not read and a disagreeing value is refused. Refusals are audited in `prc_start_token_refusal` |
 | `STEP_UP_MAX_REFUSED` | 3 | refused tokens one order accepts before it expires |
 | `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |
+| `OVERSEAS_LIMIT_CURRENCY`, `OVERSEAS_LIMIT_PAYNOW_DAILY_MINOR`, `OVERSEAS_LIMIT_SWIFT_DAILY_MINOR` | `SGD`, 100000, 5000000 | the customer's daily totals for `SG_XB_PAYNOW` (S$1,000.00) and `SG_SWIFT_OUT` (S$50,000.00), minor units; demo values until the bank sets its own. A tenant overrides any of them under `payment-process.limits.overseas.tenants.<tenantId>.{currency,paynow-cross-border-daily-minor,swift-out-daily-minor}` |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |
 | `HORUS_DEMO_PASSWORD` | empty | password of the demo cockpit operator (dev only) |
