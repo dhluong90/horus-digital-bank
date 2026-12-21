@@ -18,6 +18,7 @@ public class AesGcmBillReferenceCipher implements BillReferenceCipher {
     private static final int TAG_BITS = 128;
 
     private final SecretKeySpec key;
+    private final SecretKeySpec fingerprintKey;
     private final SecureRandom random = new SecureRandom();
 
     public AesGcmBillReferenceCipher(String secret) {
@@ -28,6 +29,7 @@ public class AesGcmBillReferenceCipher implements BillReferenceCipher {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             this.key = new SecretKeySpec(mac.doFinal("seal".getBytes(StandardCharsets.UTF_8)), "AES");
+            this.fingerprintKey = new SecretKeySpec(mac.doFinal("fingerprint".getBytes(StandardCharsets.UTF_8)), "HmacSHA256");
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
@@ -64,6 +66,17 @@ public class AesGcmBillReferenceCipher implements BillReferenceCipher {
             return new String(cipher.doFinal(all, NONCE_BYTES, all.length - NONCE_BYTES), StandardCharsets.UTF_8);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
             throw new IllegalStateException("the bill reference could not be opened", e);
+        }
+    }
+
+    @Override
+    public String fingerprint(String tenantId, String value) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(fingerprintKey);
+            return java.util.HexFormat.of().formatHex(mac.doFinal((tenantId + "|" + value).getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("the fingerprint could not be made", e);
         }
     }
 

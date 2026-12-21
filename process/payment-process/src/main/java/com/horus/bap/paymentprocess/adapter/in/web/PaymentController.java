@@ -50,11 +50,14 @@ class PaymentController {
     private final DuplicateAnswers duplicates;
     private final NewDeviceProperties newDevice;
     private final com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds;
+    private final com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher;
 
     PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
                       NewDeviceProperties newDevice, DuplicateAnswers duplicates,
-                      com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds) {
+                      com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds,
+                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
         this.holds = holds;
+        this.cipher = cipher;
         this.duplicates = duplicates;
         this.newDevice = newDevice;
         this.payments = payments;
@@ -143,7 +146,7 @@ class PaymentController {
         ExternalCreditor creditorAccount = overseas ? null : creditor(b.creditorAccount());
         OverseasCreditor overseasCreditor = overseas ? overseas(b) : null;
         Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
-                fingerprint(b, remittance, creditorAccount) + overseasFingerprint(overseasCreditor)
+                fingerprint(b, remittance, creditorAccount) + overseasFingerprint(who.tenantId(), overseasCreditor)
                         + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
@@ -219,15 +222,16 @@ class PaymentController {
     /**
      * Everything of the overseas creditor, as a hash of a canonical form (sorted fields, length-prefixed values), so a replay with another
      * beneficiary, bank, country, quote, charge bearer or purpose under the same key is a mismatch, and the key row never holds the
-     * beneficiary's account. Empty for any other payment, so keys stored before this release still match.
+     * beneficiary's account. The hash is keyed (HMAC-SHA-256 under a key derived from the service secret), so a low-entropy account
+     * number cannot be guessed from the stored fingerprint. Empty for any other payment, so keys stored before this release still match.
      */
-    static String overseasFingerprint(OverseasCreditor o) {
+    String overseasFingerprint(String tenantId, OverseasCreditor o) {
         if (o == null) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
         canonical(o.toMap(), sb);
-        return "#overseas=" + sha256(sb.toString());
+        return "#overseas=" + cipher.fingerprint(tenantId, sb.toString());
     }
 
     private static void canonical(Object value, StringBuilder sb) {
