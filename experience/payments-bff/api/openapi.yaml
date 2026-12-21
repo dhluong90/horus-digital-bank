@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.15.0
+  version: 0.16.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -19,6 +19,8 @@ info:
 tags:
 - name: payments
   description: Send a payment and follow its status.
+- name: overseas
+  description: Pay abroad. A firm rate before confirming, the countries on offer, and following a payment over days.
 - name: billers
   description: Pay a biller, including the bank's own card or loan.
 - name: lookups
@@ -1864,6 +1866,140 @@ paths:
           $ref: '#/components/responses/Problem404'
         '503':
           $ref: '#/components/responses/Problem503'
+  /v1/payments/fx-quotes:
+    post:
+      operationId: requestFxQuote
+      x-horus-query: true
+      tags:
+      - overseas
+      summary: Get a firm rate for a payment abroad
+      description: 'What the beneficiary receives is `creditAmount`; the reply is the rate, the fee under each way to share the charges and `expiresAt`. The rate is for this payment only: confirm on it before it expires or ask again. A payment over the country''s limit answers `422 CORRIDOR_CAP_EXCEEDED`; it is refused, never split. The customer is the session''s.
+
+        '
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FxQuoteRequest'
+            examples:
+              satish:
+                value:
+                  paymentType: SG_SWIFT_OUT
+                  debtorAccount:
+                    accountId: acc_01JD00000000000000000000A1
+                  country: US
+                  creditAmount:
+                    currency: USD
+                    amountMinor: 100000
+      responses:
+        '200':
+          description: The firm quote. It is never cached.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FxQuote'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - CORRIDOR_NOT_AVAILABLE
+      - FX_PAIR_NOT_SUPPORTED
+      - CORRIDOR_CAP_EXCEEDED
+      - ACCOUNT_NOT_FOUND
+      - FX_QUOTE_RATE_LIMITED
+      - SERVICE_UNAVAILABLE
+  /v1/payments/overseas/corridors:
+    get:
+      operationId: listOverseasCorridors
+      tags:
+      - overseas
+      summary: Where and how I can pay abroad
+      description: The countries the bank sends to, by route, with the limit per payment, whether a purpose is asked (and the purposes to pick from), what a bank transfer beneficiary must carry, and the ways to name a recipient on a PayNow link.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The corridors. Never cached.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverseasCorridorList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - SERVICE_UNAVAILABLE
+  /v1/payments/{paymentId}/tracking:
+    get:
+      operationId: getOverseasTracking
+      tags:
+      - overseas
+      summary: Follow a payment abroad
+      description: 'The steps the payment has passed, with the words to show: at most four, in order. When it takes longer than usual `late` is true and `lateNotice` says we are looking into it. Another customer''s payment and one that is not abroad answer `404`.
+
+        '
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The tracking. Never cached.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverseasTracking'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - SERVICE_UNAVAILABLE
   /v1/payments/{paymentId}:cancel:
     post:
       operationId: cancelScheduledPayment
@@ -3727,6 +3863,208 @@ components:
           type: string
           maxLength: 100
           description: The one-time step-up token, when the receipt said the request needs it.
+    FxQuoteRequest:
+      type: object
+      description: The customer is the session's; no body names one.
+      required:
+      - paymentType
+      - debtorAccount
+      - country
+      - creditAmount
+      properties:
+        paymentType:
+          type: string
+          description: A bank-profile payment type of kind OVERSEAS, for example SG_XB_PAYNOW or SG_SWIFT_OUT.
+        debtorAccount:
+          type: object
+          required:
+          - accountId
+          properties:
+            accountId:
+              type: string
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: ISO 3166-1 alpha-2 country of the beneficiary's account.
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+    FxQuote:
+      type: object
+      description: A firm quote the hub gave, valid until `expiresAt` and for one payment.
+      required:
+      - quoteId
+      - paymentType
+      - country
+      - creditAmount
+      - convertedAmount
+      - rate
+      - feeOptions
+      - quotedAt
+      - expiresAt
+      properties:
+        quoteId:
+          type: string
+          description: Goes in `creditor.fxQuoteRef` of the order.
+        paymentType:
+          type: string
+        country:
+          type: string
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+        convertedAmount:
+          $ref: '#/components/schemas/Money'
+        rate:
+          type: string
+          description: The customer rate as a decimal string; amounts come from `convertedAmount`, never from this.
+        displayRate:
+          type: object
+          description: The pair the way the bank shows it, for example 1 US$ = S$1.3412. Display only.
+          properties:
+            baseCurrency:
+              type: string
+            quoteCurrency:
+              type: string
+            value:
+              type: string
+        feeOptions:
+          type: array
+          items:
+            type: object
+            required:
+            - chargeBearer
+            - fee
+            - total
+            - estimate
+            properties:
+              chargeBearer:
+                type: string
+                enum:
+                - OUR
+                - SHA
+                - BEN
+                description: OUR the customer pays all charges (the order says DEBT), SHA shared (SHAR), BEN the beneficiary pays (CRED).
+              fee:
+                $ref: '#/components/schemas/Money'
+              total:
+                $ref: '#/components/schemas/Money'
+                description: What leaves the customer's account under this option.
+              estimate:
+                type: boolean
+                description: True where the deductions of other banks are not known (BEN).
+        quotedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    OverseasCorridorList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required:
+            - country
+            - name
+            - currency
+            - routes
+            properties:
+              country:
+                type: string
+              name:
+                type: string
+              currency:
+                type: string
+              routes:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - route
+                  - purposeRequired
+                  - purposes
+                  - beneficiaryFields
+                  - identifierMethods
+                  properties:
+                    route:
+                      type: string
+                      enum:
+                      - PAYNOW_XB
+                      - SWIFT
+                    cap:
+                      $ref: '#/components/schemas/Money'
+                    purposeRequired:
+                      type: boolean
+                    purposes:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          label:
+                            type: string
+                    beneficiaryFields:
+                      type: array
+                      items:
+                        type: string
+                    identifierMethods:
+                      type: array
+                      items:
+                        type: string
+    OverseasTracking:
+      type: object
+      required:
+      - paymentId
+      - status
+      - steps
+      - late
+      properties:
+        paymentId:
+          type: string
+        status:
+          type: string
+        steps:
+          type: array
+          items:
+            type: object
+            required:
+            - step
+            - sequence
+            - title
+            - line
+            - trackedAt
+            properties:
+              step:
+                type: string
+                description: SENT, IN_PROGRESS, AT_INTERMEDIARY or CREDITED. Open; show an unknown step as in progress.
+              sequence:
+                type: integer
+                format: int32
+                minimum: 1
+                maximum: 4
+              title:
+                type: string
+              line:
+                type: string
+              agentName:
+                type: string
+                description: The bank that reported the step, never a person.
+              trackedAt:
+                type: string
+                format: date-time
+        late:
+          type: boolean
+        lateNotice:
+          type: object
+          properties:
+            title:
+              type: string
+            line:
+              type: string
     Problem:
       type: object
       required:

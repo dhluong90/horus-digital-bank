@@ -41,7 +41,20 @@ public final class RefusalWording {
             Map.entry("LIMIT_ABOVE_BANK_MAXIMUM", "That is more than the bank allows. Nothing was changed. Choose a lower limit."),
             Map.entry("LIMIT_TYPE_UNKNOWN", "There is no limit for this type of payment."),
             Map.entry("LIMIT_CHANGED", "Your limit changed. Open Limits to see where it stands."),
-            Map.entry("LIMIT_NO_RAISE_WAITING", "There is no higher limit waiting to start."));
+            Map.entry("LIMIT_NO_RAISE_WAITING", "There is no higher limit waiting to start."),
+            Map.entry("CORRIDOR_CAP_EXCEEDED", "This is more than you can send to that country in one payment. Nothing was sent. Lower the amount."),
+            Map.entry("CORRIDOR_NOT_AVAILABLE", "We cannot send to that country this way. Nothing was sent. Try another way to pay."),
+            Map.entry("FX_PAIR_NOT_SUPPORTED", "We cannot send that currency from this account. Nothing was sent. Try another currency."),
+            Map.entry("FX_QUOTE_RATE_LIMITED", "Too many rate requests. Wait a moment, then ask again."),
+            Map.entry("FX_QUOTE_EXPIRED", "The rate has run out. Nothing was sent. Get a new rate and confirm again."),
+            Map.entry("FX_QUOTE_USED", "This rate was already used. Nothing was sent. Get a new rate."),
+            Map.entry("FX_QUOTE_MISMATCH", "The payment no longer matches the rate you saw. Nothing was sent. Get a new rate."),
+            Map.entry("FX_QUOTE_UNKNOWN", "We do not have that rate any more. Nothing was sent. Get a new rate."),
+            Map.entry("FX_QUOTE_REQUIRED", "Get a rate before you pay. Nothing was sent."),
+            Map.entry("PURPOSE_REQUIRED", "Choose the reason for this payment."),
+            Map.entry("BENEFICIARY_INCOMPLETE", "Some details of the person you are paying are missing. Nothing was sent."));
+
+    /** Shown
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
