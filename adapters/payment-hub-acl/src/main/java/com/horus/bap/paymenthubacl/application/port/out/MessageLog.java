@@ -1,11 +1,14 @@
 package com.horus.bap.paymenthubacl.application.port.out;
 
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
+import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
 import com.horus.bap.paymenthubacl.domain.model.Submission;
 import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The ACL's own record (payment flow design 7.6): one row per submission, an append-only log of every submission, status,
@@ -16,6 +19,16 @@ public interface MessageLog {
     Optional<Submission> findByPaymentId(String tenantId, String paymentId);
 
     Optional<Submission> findByEndToEndId(String tenantId, String endToEndId);
+
+    /** Which of these end-to-end ids this tenant has a submission for; used by the daily order report (#351). */
+    Set<String> knownEndToEndIds(String tenantId, Collection<String> endToEndIds);
+
+    /**
+     * The submissions of this tenant, and of one service level when given, created in {@code [from, to)} that may be at the hub:
+     * written before the call, acknowledged or unconfirmed. Refused, not sent, rejected and final "not received" are not. At most
+     * {@code limit} rows, oldest first; used by the daily order report for orders the hub's report does not list (#351).
+     */
+    List<SentOrder> sentBetween(String tenantId, Instant from, Instant to, ServiceLevel serviceLevel, int limit);
 
     /** Inserts the row; false when the payment id or the end-to-end id is already known in this tenant. */
     boolean insert(Submission submission);
@@ -48,6 +61,10 @@ public interface MessageLog {
     List<DueOrder> claimDue(Instant now, int limit);
 
     void reschedule(String tenantId, String paymentId, Instant nextPollAt);
+
+    /** An order this ACL sent, for the report's ours-only side; {@code sentAt} is the time its row was written. */
+    record SentOrder(String paymentId, String endToEndId, String uetr, ServiceLevel serviceLevel, SubmissionState state, Instant sentAt) {
+    }
 
     /** One claimed order and the number of polls since it last learned a status. */
     record DueOrder(Submission submission, int attempts) {

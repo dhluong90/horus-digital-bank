@@ -118,6 +118,12 @@ public final class RestSimulatedCoreLink implements SimulatedCoreLink {
         }
     }
 
+    @Override
+    public void advanceClock(String tenantId, Duration by) {
+        client.post().uri("/core/v1/simulator/clock:advance").headers(h -> headers(h, tenantId))
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("durationSeconds", by.toSeconds())).retrieve().toBodilessEntity();
+    }
+
     private static void putIfSet(Map<String, Object> body, String key, String value) {
         if (value != null && !value.isBlank()) {
             body.put(key, value);

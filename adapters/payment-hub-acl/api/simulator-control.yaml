@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl simulator control API
-  version: 1.3.0
+  version: 1.4.0
   description: |
     Control API of the `simulated` hub backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.payment-hub.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the
@@ -14,6 +14,10 @@ info:
     Shared balance (#348): with `acl.payment-hub.simulated.core-link.enabled=true` (simulator-only, off by default) the
     simulated hub refuses a submission with AM04 when the simulated core's available balance is short, and books a payment
     that reaches ACSC as a debit and a return as a credit, each once, through the core simulator's control API.
+    Time (#353): the hub's clock can be moved with `clock:advance`. A SWIFT payment that reaches `ACSP` is tracked
+    (`payment-hub.payment.tracked.v1`): `SENT` at once, `AT_INTERMEDIARY` one hub day later and `CREDITED` two hub days
+    later by default; the later steps run, in order, when the clock passes them. The same clock gives a firm FX quote its
+    life (`expiresAt`), so advancing it past `expiresAt` is how a demo expires a quote.
 paths:
   /hub/v1/simulator/scripts:
     post:
@@ -361,6 +365,53 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/clock:advance:
+    post:
+      operationId: advanceHubClock
+      tags: [simulator]
+      summary: Move the hub's clock forward and run the steps that fall due
+      description: |
+        Moves the simulated bank's clock forward by `durationSeconds` (1 second to 31 days). Real time keeps running on top,
+        so the clock never goes back; only `:reset` of the service restarts it. Every scheduled step that is now due runs
+        before the call returns, in order of its due time and then of its sequence: a SWIFT payment's tracking steps, each
+        with `trackedAt` set to the time it was due, not the time of the jump. With the core link on (#348) the same
+        duration is applied to the simulated core's clock (`/core/v1/simulator/clock:advance`) first, so the core's business
+        date moves with the hub's; if the core cannot be reached the call is `503` and the hub's clock is not moved.
+        The clock is the service's, not the tenant's: the demo runs one bank.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durationSeconds]
+              properties:
+                durationSeconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 2678400
+      responses:
+        '200':
+          description: The clock after the move, and how many steps ran.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClockAfterAdvance'
+        '400':
+          description: Missing, zero, negative or too large a duration.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: The linked core could not be reached; nothing moved.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /hub/v1/simulator:
     get:
       operationId: describeHub
@@ -395,6 +446,23 @@ components:
           scopes:
             svc:payment-hub-acl.simulate: Drive the simulated hub
   schemas:
+    ClockAfterAdvance:
+      type: object
+      required: [now, businessDate, stepsRun]
+      properties:
+        now:
+          type: string
+          format: date-time
+          description: The hub's clock after the move.
+        businessDate:
+          type: string
+          format: date
+          description: The hub's business date at `now`, in the bank's time zone.
+        stepsRun:
+          type: integer
+          format: int32
+          minimum: 0
+          description: How many scheduled steps ran because of this move.
     Problem:
       type: object
       description: RFC 9457 problem details, as in the product contract.

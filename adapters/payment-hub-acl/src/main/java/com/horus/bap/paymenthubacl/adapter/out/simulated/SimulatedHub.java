@@ -13,6 +13,11 @@ import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymenthubacl.domain.model.TrackingStep;
+import com.horus.bap.paymenthubacl.domain.model.TrackingUpdate;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -23,8 +28,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.PriorityQueue;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -54,6 +61,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
 
     private static final Logger LOG = LoggerFactory.getLogger(SimulatedHub.class);
     private static final int PUSH_ATTEMPTS = 5;
+    private static final int MAX_QUOTES = 10_000;
 
     /** The scripted cases; SETTLE is what an unscripted order does. */
     enum Scenario {
@@ -103,7 +111,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     @Override
     public SubmitOutcome submit(String tenantId, PaymentInstruction in) {
         TenantHub th = hub(tenantId);
-        SubmitOutcome refused = checkFunds(tenantId, th, in);
+        Money debit = debitAmount(tenantId, th, in, clock.instant());
+        SubmitOutcome refused = debit == null ? null : checkFunds(tenantId, th, in, debit);
         if (refused != null) {
             return refused;
         }
@@ -117,6 +126,12 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 return existing.paymentId.equals(in.paymentId())
                         ? new Acknowledged(existing.hubReference, existing.ackStatus, existing.acknowledgedAt)
                         : new Rejected("AM05", null);
+            }
+            // A firm quote the hub does not know, has let lapse or was taken for another payment is refused before anything else
+            // happens to the order, and leaves its script for the next try (#352).
+            FxQuoteRefused badQuote = quoteProblem(tenantId, th, in, now);
+            if (badQuote != null) {
+                return badQuote;
             }
             script = Optional.ofNullable(th.scripts.remove(in.endToEndId())).orElse(Plan.settle(in.endToEndId()));
             Scenario scenario = script.scenario();
@@ -139,7 +154,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             if (scenario == Scenario.REJECT_AT_SUBMIT) {
                 return new Rejected(script.isoOr("AM04"), null);
             }
-            order = new Order(in, nextReference(th), now, script);
+            order = new Order(in, nextReference(th), now, script, businessDate(now), debit == null ? in.amount() : debit);
+            consume(th, in); // single use: the quote belongs to this order from here on, in the same lock as the check
             th.orders.put(in.endToEndId(), order);
             if (window != null) {
                 // End of day: the bank's stand-in or store-and-forward holds the order pending (D-081), shown as the
@@ -173,7 +189,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
      * submission that carries a {@code holdReference} is covered by the channel hold (pattern B) and is not checked again;
      * a replay, a scripted refusal and a closed window answer as they would without the link.
      */
-    private SubmitOutcome checkFunds(String tenantId, TenantHub th, PaymentInstruction in) {
+    private SubmitOutcome checkFunds(String tenantId, TenantHub th, PaymentInstruction in, Money debit) {
         if (core == SimulatedCoreLink.OFF || in.holdReference() != null) {
             return null;
         }
@@ -185,7 +201,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 return null;
             }
         }
-        SubmitOutcome refused = switch (core.checkFunds(tenantId, in.debtorAccountId(), in.amount())) {
+        SubmitOutcome refused = switch (core.checkFunds(tenantId, in.debtorAccountId(), debit)) {
             case SimulatedCoreLink.Sufficient ok -> null;
             case SimulatedCoreLink.NotChecked n -> null;
             case SimulatedCoreLink.Insufficient i -> new Rejected("AM04", null);
@@ -209,7 +225,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         synchronized (th) {
             Order o = th.orders.get(endToEndId);
             return o == null ? Optional.empty()
-                    : Optional.of(new HubOrderStatus(o.hubReference, o.status, o.isoReasonCode, o.sequence, o.statusAt));
+                    : Optional.of(new HubOrderStatus(o.hubReference, o.status, o.isoReasonCode, o.sequence, o.statusAt, o.lastTracking));
         }
     }
 
@@ -410,7 +426,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         synchronized (th) {
             return "statusPush=" + th.push + " honoursValidUntil=" + th.honoursValidUntil + " consumesHold=" + th.consumesHold
                     + " window=" + (th.window == null ? "none" : th.window.state + " until " + th.window.endsAt)
-                    + " lookupFault=" + th.lookupFault + " held=" + th.held.size() + " orders=" + th.orders.size();
+                    + " lookupFault=" + th.lookupFault + " held=" + th.held.size() + " orders=" + th.orders.size()
+                    + " quotes=" + th.quotes.size() + " trackingDue=" + th.tracking.size() + " clock=" + clock.instant();
         }
     }
 
@@ -433,6 +450,305 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     @Override
     public boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode) {
         return directory.set(tenantId, proxyType, proxyValue, maskedName, bankCode);
+    }
+
+    // ---- firm FX quotes (#352) ----------------------------------------------------------------------------------------
+
+    @Override
+    public FxQuoteOutcome requestFxQuote(String tenantId, FxQuoteQuery q) {
+        SimulatedHubProperties.Fx fx = props.fx().forTenant(tenantId);
+        String from = q.amount().currency().getCurrencyCode();
+        String level = q.serviceLevel().name();
+        if (!fx.feeCurrency().equals(q.debitCurrency())) {
+            return new FxPairNotSupported();
+        }
+        Optional<SimulatedHubProperties.Rate> rate = fx.rates().stream()
+                .filter(r -> r.from().equals(from) && r.to().equals(q.debitCurrency())).findFirst();
+        Instant now = clock.instant();
+        // Per service level and option, the row with the latest effective date on or before today holds (D-134).
+        LocalDate today = businessDate(now);
+        Map<String, SimulatedHubProperties.Fee> latest = new java.util.TreeMap<>();
+        for (SimulatedHubProperties.Fee f : fx.fees()) {
+            if (f.serviceLevel().equals(level) && (f.effectiveFrom() == null || !f.effectiveFrom().isAfter(today))) {
+                latest.merge(f.chargeBearer(), f, (x, y) -> eff(y).isAfter(eff(x)) || eff(y).equals(eff(x)) ? y : x);
+            }
+        }
+        if (rate.isEmpty() || latest.isEmpty()) {
+            return new FxPairNotSupported();
+        }
+        BigDecimal rateValue = new BigDecimal(rate.get().rate());
+        java.util.Currency debitCurrency = java.util.Currency.getInstance(q.debitCurrency());
+        BigDecimal convertedAmount = q.amount().amount().multiply(rateValue).setScale(debitCurrency.getDefaultFractionDigits(), fx.rounding());
+        Money converted = new Money(debitCurrency, convertedAmount);
+        if (overCap(fx, from, level, q.debitCurrency(), converted.minorUnits())) {
+            return new FxCorridorCapExceeded();
+        }
+        List<FxFeeOption> options = new ArrayList<>();
+        for (String bearer : List.of("OUR", "SHA", "BEN")) {
+            SimulatedHubProperties.Fee f = latest.get(bearer);
+            if (f != null) {
+                Money fee = Money.ofMinor(q.debitCurrency(), f.minor());
+                options.add(new FxFeeOption(bearer, fee, converted.plus(fee), "BEN".equals(bearer))); // BEN: intermediary fees are an estimate (D-135)
+            }
+        }
+        Quote quote = new Quote(Ulid.prefixed("fxq"), q.serviceLevel(), q.amount(), q.debitCurrency(), q.customerId(), q.debtorAccountId(),
+                rateValue, now.plus(fx.ttl(level)), options);
+        TenantHub th = hub(tenantId);
+        synchronized (th) {
+            th.quotes.values().removeIf(old -> now.isAfter(old.expiresAt.plus(Duration.ofHours(1)))); // a lapsed quote is kept an hour, to say "expired"
+            if (th.quotes.size() >= MAX_QUOTES) {
+                throw new HubUnavailable("too many open quotes");
+            }
+            th.quotes.put(quote.id, quote);
+        }
+        return new FxQuoted(new FxQuote(quote.id, q.serviceLevel(), q.amount(), from, q.debitCurrency(),
+                rateValue.setScale(8, RoundingMode.HALF_UP).toPlainString(), converted, displayRate(rate.get(), rateValue), options, now,
+                quote.expiresAt));
+    }
+
+    private static LocalDate eff(SimulatedHubProperties.Fee f) {
+        return f.effectiveFrom() == null ? LocalDate.MIN : f.effectiveFrom();
+    }
+
+    /** The rate in the direction the bank shows it (D-138), 4 decimals half up; display only. */
+    private static FxDisplayRate displayRate(SimulatedHubProperties.Rate r, BigDecimal rate) {
+        if (r.displayBase() != null && r.displayBase().equals(r.to())) {
+            return new FxDisplayRate(r.to(), r.from(), BigDecimal.ONE.divide(rate, 4, RoundingMode.HALF_UP).toPlainString());
+        }
+        return new FxDisplayRate(r.from(), r.to(), rate.setScale(4, RoundingMode.HALF_UP).toPlainString());
+    }
+
+    /**
+     * The cap that holds for a payment to this corridor, the currency the beneficiary receives (D-132): a cap of the corridor beats
+     * one for every corridor, and one for the route beats one for every route. True when the converted amount is over it.
+     */
+    private static boolean overCap(SimulatedHubProperties.Fx fx, String corridor, String level, String debitCurrency, long convertedMinor) {
+        return fx.caps().stream()
+                .filter(c -> c.currency().equals(debitCurrency) && (c.corridor().equals(corridor) || c.corridor().equals("*"))
+                        && (c.serviceLevel() == null || c.serviceLevel().equals(level)))
+                .max(Comparator.comparingInt((SimulatedHubProperties.Cap c) -> (c.corridor().equals("*") ? 0 : 2)
+                        + (c.serviceLevel() == null ? 0 : 1)))
+                .map(c -> convertedMinor > c.maxMinor()).orElse(false);
+    }
+
+    /**
+     * Why the hub refuses the quote an order names, or null when it is good: an overseas order must name one; it must be known to
+     * this tenant, not used by another order, not lapsed, bound to this customer, debit account, amount and service level, and
+     * the corridor's cap is checked again on the amount submitted. Called with the hub's lock held, or for a read-only peek.
+     */
+    private String quoteRefusal(String tenantId, TenantHub th, PaymentInstruction in, Instant now) {
+        if (in.fxQuoteId() == null) {
+            return in.overseas() ? "FX_QUOTE_REQUIRED" : null;
+        }
+        Quote q = th.quotes.get(in.fxQuoteId());
+        if (q == null) {
+            return "FX_QUOTE_UNKNOWN";
+        }
+        if (q.consumedBy != null) {
+            return "FX_QUOTE_USED";
+        }
+        if (!now.isBefore(q.expiresAt)) {
+            return "FX_QUOTE_EXPIRED";
+        }
+        if (!q.matches(in)) {
+            return "FX_QUOTE_MISMATCH";
+        }
+        BigDecimal converted = in.amount().amount().multiply(q.rate)
+                .setScale(java.util.Currency.getInstance(q.debitCurrency).getDefaultFractionDigits(), props.fx().forTenant(tenantId).rounding());
+        long convertedMinor = new Money(java.util.Currency.getInstance(q.debitCurrency), converted).minorUnits();
+        return overCap(props.fx().forTenant(tenantId), in.amount().currency().getCurrencyCode(), in.serviceLevel().name(), q.debitCurrency,
+                convertedMinor) ? "CORRIDOR_CAP_EXCEEDED" : null;
+    }
+
+    /** Marks the quote an accepted order names as used by it; called with the hub's lock held, at the moment the order is created. */
+    private static void consume(TenantHub th, PaymentInstruction in) {
+        if (in.fxQuoteId() != null) {
+            Quote q = th.quotes.get(in.fxQuoteId());
+            if (q != null) {
+                q.consumedBy = in.endToEndId();
+            }
+        }
+    }
+
+    /** The debit for an order: the quote's total for its fee option when it names a good quote, else its own amount; null when the quote is refused. */
+    private Money debitAmount(String tenantId, TenantHub th, PaymentInstruction in, Instant now) {
+        if (in.fxQuoteId() == null && !in.overseas()) {
+            return in.amount();
+        }
+        synchronized (th) {
+            if (th.orders.containsKey(in.endToEndId())) {
+                return in.amount(); // a replay: the order exists and keeps its own debit
+            }
+            if (quoteRefusal(tenantId, th, in, now) != null) {
+                return null; // quoteProblem() names it
+            }
+            return th.quotes.get(in.fxQuoteId()).total(in.chargeBearer());
+        }
+    }
+
+    private FxQuoteRefused quoteProblem(String tenantId, TenantHub th, PaymentInstruction in, Instant now) {
+        String code = quoteRefusal(tenantId, th, in, now);
+        return code == null ? null : new FxQuoteRefused(code);
+    }
+
+    // ---- the daily order report (#351) ----------------------------------------------------------------------------------
+
+    @Override
+    public Optional<OrderReportData> orderReport(String tenantId, LocalDate businessDate, ServiceLevel level) {
+        TenantHub th = hub(tenantId);
+        Instant now = clock.instant();
+        LocalDate today = businessDate(now);
+        List<ReportedOrder> out = new ArrayList<>();
+        synchronized (th) {
+            for (Order o : th.orders.values()) {
+                if (o.businessDate.equals(businessDate) && (level == null || o.serviceLevel == level)) {
+                    out.add(new ReportedOrder(o.endToEndId, o.uetr, o.hubReference, o.status, o.isoReasonCode, o.amount, o.serviceLevel,
+                            cycleOf(o), o.statusAt));
+                }
+            }
+        }
+        java.time.ZonedDateTime start = businessDate.atStartOfDay(props.zone());
+        return Optional.of(new OrderReportData(out, today, businessDate.isBefore(today), now, start.toInstant(),
+                businessDate.plusDays(1).atStartOfDay(props.zone()).toInstant()));
+    }
+
+    /** The cycle an order settles in: set once it is in settlement (ACSP and after), four six-hour cycles a day. */
+    private String cycleOf(Order o) {
+        if (o.settlementCycle != null) {
+            return o.settlementCycle;
+        }
+        if (o.status != HubStatus.ACSP && o.status != HubStatus.ACSC && o.status != HubStatus.RETURNED) {
+            return null;
+        }
+        java.time.ZonedDateTime at = o.statusAt.atZone(props.zone());
+        String scheme = switch (o.serviceLevel) {
+            case INSTANT -> "FAST";
+            case GIRO -> "GIRO";
+            case HIGH_VALUE -> "MEPS";
+            case XB_PAYNOW -> "XBPN";
+            case SWIFT -> "SWIFT";
+        };
+        return scheme + "-" + at.toLocalDate() + "-" + (at.getHour() / 6 + 1);
+    }
+
+    @Override
+    public String injectOrder(String tenantId, InjectedOrder in) {
+        HubStatus status = in.hubStatus() == null ? HubStatus.ACSC : hubStatus(in.hubStatus());
+        ServiceLevel level;
+        try {
+            level = in.serviceLevel() == null ? ServiceLevel.INSTANT : ServiceLevel.valueOf(in.serviceLevel());
+        } catch (IllegalArgumentException e) {
+            throw ProblemException.validation("serviceLevel", "unknown service level " + in.serviceLevel());
+        }
+        TenantHub th = hub(tenantId);
+        Instant now = clock.instant();
+        synchronized (th) {
+            if (th.orders.containsKey(in.endToEndId())) {
+                throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed",
+                        "The hub already holds an order with this end-to-end id.");
+            }
+            Order o = Order.injected(in.endToEndId(), nextReference(th), in.amount(), level, status,
+                    in.businessDate() == null ? businessDate(now) : in.businessDate(), in.settlementCycle(), now);
+            th.orders.put(in.endToEndId(), o);
+            return o.hubReference;
+        }
+    }
+
+    // ---- time and tracking (#353) ---------------------------------------------------------------------------------------
+
+    @Override
+    public ClockMove advanceClock(String tenantId, Duration by) {
+        if (!(clock instanceof AdvanceableClock movable)) {
+            throw new ProblemException(409, "CLOCK_NOT_MOVABLE", "Clock not movable", "This hub's clock cannot be moved.");
+        }
+        if (by == null || by.compareTo(Duration.ofSeconds(1)) < 0 || by.compareTo(Duration.ofDays(31)) > 0) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "durationSeconds must be between 1 and 2678400.");
+        }
+        try {
+            core.advanceClock(tenantId, by); // first: if the core cannot be moved, nothing moves
+        } catch (RuntimeException e) {
+            LOG.warn("simulated hub could not move the core's clock: {}", e.toString());
+            throw ProblemException.unavailable("CORE_UNAVAILABLE", "The simulated core could not be reached; no clock was moved.");
+        }
+        Instant now = movable.advance(by);
+        int ran = 0;
+        for (String tenant : List.copyOf(tenants.keySet())) {
+            ran += runDueTracking(tenant);
+        }
+        return new ClockMove(now, businessDate(now), ran);
+    }
+
+    private LocalDate businessDate(Instant at) {
+        return LocalDate.ofInstant(at, props.zone());
+    }
+
+    /** Called with the hub's lock held when a SWIFT order reaches ACSP: queues its tracking steps. True when it queued any. */
+    private boolean beginTracking(TenantHub th, Order o, Instant now) {
+        if (!props.tracking().enabled() || o.serviceLevel != ServiceLevel.SWIFT || o.trackingBegun) {
+            return false;
+        }
+        o.trackingBegun = true;
+        List<SimulatedHubProperties.TrackStep> steps = props.tracking().steps();
+        for (int i = 0; i < steps.size(); i++) {
+            SimulatedHubProperties.TrackStep cfg = steps.get(i);
+            String bic = i == steps.size() - 1 && o.creditorBic != null ? o.creditorBic : cfg.agentBic();
+            String name = i == steps.size() - 1 && o.creditorBic != null ? null : cfg.agentName();
+            if (bic == null && name == null && i == 0 && props.ownBankCode() != null
+                    && props.ownBankCode().matches("[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?")) {
+                bic = props.ownBankCode(); // the first agent is this bank, when its code is a BIC
+            }
+            if (bic != null && !bic.matches("[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?")) {
+                bic = null; // a creditor BIC the contract would refuse is not echoed
+            }
+            th.tracking.add(new TrackingTask(now.plus(cfg.after()), ++th.trackingSeq, o,
+                    new TrackingStep(cfg.step(), bic, name, i + 1, null)));
+        }
+        return true;
+    }
+
+    /**
+     * Runs every tracking step that is due on the hub's clock, in order of its due time and then of its sequence, and reports each
+     * as {@code trackedAt} its due time. One thread at a time per tenant, so the steps of a tenant leave in order. Returns how
+     * many ran.
+     */
+    private int runDueTracking(String tenantId) {
+        TenantHub th = tenants.get(tenantId);
+        if (th == null) {
+            return 0;
+        }
+        int ran = 0;
+        synchronized (th.trackingTurn) {
+            while (true) {
+                TrackingTask task;
+                boolean push;
+                TrackingStep step;
+                Order o;
+                synchronized (th) {
+                    task = th.tracking.peek();
+                    if (task == null || task.dueAt.isAfter(clock.instant())) {
+                        break;
+                    }
+                    th.tracking.poll();
+                    o = task.order;
+                    if (th.orders.get(o.endToEndId) != o) {
+                        continue; // reset meanwhile
+                    }
+                    step = new TrackingStep(task.step.step(), task.step.agentBic(), task.step.agentName(), task.step.sequence(), task.dueAt);
+                    o.lastTracking = step;
+                    push = th.push;
+                }
+                ran++;
+                if (push) {
+                    TrackingUpdate update = new TrackingUpdate("trk-" + o.hubReference + "-" + step.sequence(), o.endToEndId,
+                            o.hubReference, step);
+                    deliver(() -> inbound.get().receive(tenantId, update));
+                    if (o.script.scenario() == Scenario.DUPLICATE_STATUS) {
+                        deliver(() -> inbound.get().receive(tenantId, update)); // same hub message id, sent twice
+                    }
+                }
+            }
+        }
+        return ran;
     }
 
     @Override
@@ -510,7 +826,15 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 LOG.info("simulated hub dropped {}: it landed after validUntil", in.endToEndId());
                 return;
             }
-            order = new Order(in, nextReference(th), now, script);
+            if (in.fxQuoteId() != null) {
+                Quote q = th.quotes.get(in.fxQuoteId());
+                if (q != null && q.consumedBy != null && !q.consumedBy.equals(in.endToEndId())) {
+                    LOG.info("simulated hub dropped {}: its FX quote went to another order while it was on the way", in.endToEndId());
+                    return;
+                }
+            }
+            order = new Order(in, nextReference(th), now, script, businessDate(now), in.amount());
+            consume(th, in);
             th.orders.put(in.endToEndId(), order);
         }
         schedule(tenantId, order, Plan.settle(in.endToEndId()));
@@ -523,10 +847,12 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         boolean push;
         boolean settles;
         boolean consumeHold;
+        boolean startTracking;
         synchronized (th) {
             if (th.orders.get(o.endToEndId) != o) {
                 return; // reset meanwhile
             }
+            startTracking = s.status == HubStatus.ACSP && !o.status.isFinal() && beginTracking(th, o, now);
             settles = !o.status.isFinal() && s.status == HubStatus.ACSC; // only the first move to ACSC debits
             consumeHold = th.consumesHold && o.holdReference != null;
             // The status of record never leaves a final status; a stale push still goes out, as a real hub may send it.
@@ -541,7 +867,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         if (settles) {
             // Settled: the core is debited once, keyed by the hub reference, before the status goes out.
             String holdId = consumeHold ? o.holdReference : null;
-            deliver(() -> core.debit(tenantId, o.debtorAccountId, o.amount, o.hubReference, holdId,
+            deliver(() -> core.debit(tenantId, o.debtorAccountId, o.debitAmount, o.hubReference, holdId,
                     new SimulatedCoreLink.EntryDetail("PAYMENT", o.creditorName, o.endToEndId)));
         }
         if (push) {
@@ -549,6 +875,9 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             if (s.duplicate) {
                 deliver(() -> inbound.get().receive(tenantId, message)); // same hub message id, sent twice
             }
+        }
+        if (startTracking) {
+            runDueTracking(tenantId); // SENT is due at once; the later steps wait for the clock
         }
     }
 
@@ -568,7 +897,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             push = th.push;
         }
         // The money comes back: the core is credited once, keyed by the return reference.
-        deliver(() -> core.credit(tenantId, o.debtorAccountId, o.amount, message.returnReference(),
+        deliver(() -> core.credit(tenantId, o.debtorAccountId, o.debitAmount, message.returnReference(),
                 new SimulatedCoreLink.EntryDetail("RETURN", o.creditorName, o.endToEndId)));
         if (push) {
             deliver(() -> inbound.get().receive(tenantId, message));
@@ -642,6 +971,13 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         boolean honoursValidUntil;
         boolean consumesHold;
         long referenceSequence;
+        long trackingSeq;
+        final Map<String, Quote> quotes = new HashMap<>();
+        /** Tracking steps not yet due, earliest first; they run when the hub's clock passes them (#353). */
+        final PriorityQueue<TrackingTask> tracking = new PriorityQueue<>(
+                Comparator.comparing(TrackingTask::dueAt).thenComparingLong(TrackingTask::seq));
+        /** Held while this tenant's due steps are delivered, so they leave in order. */
+        final Object trackingTurn = new Object();
         /** NONE, TIMEOUT, UNAVAILABLE or RATE_LIMITED: how every proxy lookup fails (simulator control). */
         String lookupFault = "NONE";
 
@@ -681,6 +1017,16 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         final String debtorAccountId;
         final String creditorName;
         final Plan script;
+        final String uetr;
+        final ServiceLevel serviceLevel;
+        final LocalDate businessDate;
+        /** What the debtor's account is debited: the quote's total for an overseas payment, else {@code amount}. */
+        final Money debitAmount;
+        final String creditorBic;
+        /** The cycle named by an injected order; null otherwise. */
+        final String settlementCycle;
+        boolean trackingBegun;
+        TrackingStep lastTracking;
         final Map<String, RecallView> recalls = new HashMap<>();
         HubStatus ackStatus = HubStatus.ACTC;
         HubStatus status = HubStatus.ACTC;
@@ -688,7 +1034,13 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         long sequence = 1;
         Instant statusAt;
 
-        Order(PaymentInstruction in, String hubReference, Instant now, Plan script) {
+        Order(PaymentInstruction in, String hubReference, Instant now, Plan script, LocalDate businessDate, Money debitAmount) {
+            this.uetr = in.uetr();
+            this.serviceLevel = in.serviceLevel();
+            this.businessDate = businessDate;
+            this.debitAmount = debitAmount;
+            this.creditorBic = in.creditor() == null ? null : in.creditor().bic();
+            this.settlementCycle = null;
             this.paymentId = in.paymentId();
             this.endToEndId = in.endToEndId();
             this.hubReference = hubReference;
@@ -701,6 +1053,34 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             this.script = script;
         }
 
+        private Order(String endToEndId, String hubReference, Money amount, ServiceLevel level, HubStatus status,
+                       LocalDate businessDate, String settlementCycle, Instant now) {
+            this.paymentId = "injected:" + endToEndId;
+            this.endToEndId = endToEndId;
+            this.hubReference = hubReference;
+            this.amount = amount;
+            this.debitAmount = amount;
+            this.acknowledgedAt = now;
+            this.holdReference = null;
+            this.debtorAccountId = null;
+            this.creditorName = null;
+            this.creditorBic = null;
+            this.uetr = null;
+            this.serviceLevel = level;
+            this.businessDate = businessDate;
+            this.settlementCycle = settlementCycle;
+            this.script = Plan.settle(endToEndId);
+            this.status = status;
+            this.ackStatus = status;
+            this.statusAt = now;
+        }
+
+        /** An order the ACL never forwarded, at the hub's status; nothing follows it. */
+        static Order injected(String endToEndId, String hubReference, Money amount, ServiceLevel level, HubStatus status,
+                              LocalDate businessDate, String settlementCycle, Instant now) {
+            return new Order(endToEndId, hubReference, amount, level, status, businessDate, settlementCycle, now);
+        }
+
         void set(HubStatus next, String iso, Instant at) {
             status = next;
             isoReasonCode = iso;
@@ -710,6 +1090,59 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     private record Step(HubStatus status, String iso, Duration after, boolean push, boolean duplicate) {
+    }
+
+    /**
+     * One firm quote the hub gave; it is valid until {@code expiresAt} on the hub's clock, for one customer, one debit account and
+     * one amount, and for one order only: {@code consumedBy} is the end-to-end id of the order that took it.
+     */
+    private static final class Quote {
+        final String id;
+        final ServiceLevel serviceLevel;
+        final Money amount;
+        final String debitCurrency;
+        final String customerId;
+        final String debtorAccountId;
+        final BigDecimal rate;
+        final Instant expiresAt;
+        final List<FxFeeOption> options;
+        String consumedBy;
+
+        Quote(String id, ServiceLevel serviceLevel, Money amount, String debitCurrency, String customerId, String debtorAccountId,
+              BigDecimal rate, Instant expiresAt, List<FxFeeOption> options) {
+            this.id = id;
+            this.serviceLevel = serviceLevel;
+            this.amount = amount;
+            this.debitCurrency = debitCurrency;
+            this.customerId = customerId;
+            this.debtorAccountId = debtorAccountId;
+            this.rate = rate;
+            this.expiresAt = expiresAt;
+            this.options = options;
+        }
+
+        /**
+         * The quote was taken for this payment: same service level, same amount and so the same corridor, the same debit account
+         * (which fixes the debit currency) and the same customer. A payment that names no customer never matches.
+         */
+        boolean matches(PaymentInstruction in) {
+            return serviceLevel == in.serviceLevel() && amount.equals(in.amount()) && debtorAccountId.equals(in.debtorAccountId())
+                    && customerId.equals(in.customerId());
+        }
+
+        /** The debit for the order's charge bearer: DEBT is OUR, CRED is BEN, SHAR (and none) is SHA; the cheapest option if the quote has no such one. */
+        Money total(String chargeBearer) {
+            String want = chargeBearer == null ? "SHA" : switch (chargeBearer) {
+                case "DEBT" -> "OUR";
+                case "CRED" -> "BEN";
+                default -> "SHA";
+            };
+            return options.stream().filter(o -> o.chargeBearer().equals(want)).findFirst()
+                    .orElseGet(() -> options.get(0)).total();
+        }
+    }
+
+    private record TrackingTask(Instant dueAt, long seq, Order order, TrackingStep step) {
     }
 
     /** A control script with its scenario parsed. */

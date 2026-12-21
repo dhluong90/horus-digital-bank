@@ -52,6 +52,15 @@ public interface CoreSimulatorControl {
                    Money balance, Money availableBalance) {
     }
 
+    /**
+     * Moves the core's clock forward by {@code by} (1 second to 31 days), so bookings, hold expiry and entry dates read the
+     * moved time (#353). The clock is the service's, not the tenant's, and never goes back.
+     *
+     * @return the clock after the move
+     * @throws IllegalStateException when this deployment's clock cannot be moved
+     */
+    java.time.Instant advanceClock(java.time.Duration by);
+
     String describe(String tenantId);
 
     /** Restores the seeded accounts and forgets every hold of the tenant. */

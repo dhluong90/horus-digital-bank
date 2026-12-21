@@ -1,6 +1,8 @@
 package com.horus.bap.paymenthubacl.application.port.in;
 
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Availability;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuote;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteQuery;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyQuery;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistration;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistrationRequest;
@@ -9,6 +11,7 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Recall
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
+import com.horus.bap.paymenthubacl.domain.model.TrackingStep;
 import java.time.Instant;
 import java.util.List;
 
@@ -18,6 +21,9 @@ public interface PaymentHubUseCase {
     SubmitAnswer submit(String tenantId, String idempotencyKey, PaymentInstruction instruction, String correlationId);
 
     OrderStatus status(String tenantId, String endToEndId);
+
+    /** A firm FX quote (#352): a query that changes nothing a customer can see. */
+    FxQuote requestFxQuote(String tenantId, FxQuoteQuery query);
 
     RecallAnswerView requestRecall(String tenantId, String idempotencyKey, String endToEndId, RecallRequest request);
 
@@ -69,6 +75,14 @@ public interface PaymentHubUseCase {
      */
     record OrderStatus(String paymentId, String endToEndId, String uetr, String hubReference, HubStatus hubStatus,
                        boolean finalStatus, boolean submissionSeen, String reasonCode, String isoReasonCode,
-                       Instant validUntil, Instant statusAt, Long hubSequence, Boolean holdConsumedByHub) {
+                       Instant validUntil, Instant statusAt, Long hubSequence, Boolean holdConsumedByHub,
+                       TrackingStep lastTrackingStep) {
+
+        public OrderStatus(String paymentId, String endToEndId, String uetr, String hubReference, HubStatus hubStatus,
+                           boolean finalStatus, boolean submissionSeen, String reasonCode, String isoReasonCode,
+                           Instant validUntil, Instant statusAt, Long hubSequence, Boolean holdConsumedByHub) {
+            this(paymentId, endToEndId, uetr, hubReference, hubStatus, finalStatus, submissionSeen, reasonCode, isoReasonCode,
+                    validUntil, statusAt, hubSequence, holdConsumedByHub, null);
+        }
     }
 }

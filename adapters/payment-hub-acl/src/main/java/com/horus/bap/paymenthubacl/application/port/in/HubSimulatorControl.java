@@ -1,6 +1,9 @@
 package com.horus.bap.paymenthubacl.application.port.in;
 
+import com.horus.bap.commons.money.Money;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
@@ -57,8 +60,42 @@ public interface HubSimulatorControl {
      */
     String creditAccount(String tenantId, Credit credit);
 
+    /**
+     * Puts an order in the hub's log that the ACL never forwarded (#351), for the reconciliation demo: it appears in the daily
+     * order report with {@code submissionSeen: false}.
+     *
+     * @return the order's hub reference
+     * @throws com.horus.bap.commons.web.ProblemException {@code 400} when the hub already holds the end-to-end id
+     */
+    String injectOrder(String tenantId, InjectedOrder order);
+
+    /**
+     * Moves the hub's clock forward by {@code by} (1 second to 31 days), and the linked core's clock with it (#353), then runs,
+     * in order of their due time, the scheduled steps that are now due. The clock is the service's, not the tenant's.
+     *
+     * @throws com.horus.bap.commons.web.ProblemException {@code 503} when the linked core cannot be reached (nothing moved),
+     *         {@code 409} when this deployment's clock cannot be moved
+     */
+    ClockMove advanceClock(String tenantId, Duration by);
+
     /** Forgets every order, script and window of the tenant, restores the default mode and the seeded proxy directory. */
     void reset(String tenantId);
+
+    /**
+     * @param endToEndId      the end-to-end id the order is held under; the hub must not hold it already
+     * @param amount          the order's amount
+     * @param hubStatus       ACTC, ACCP, PDNG, ACSP, ACSC or RJCT; ACSC when null
+     * @param serviceLevel    the service level; INSTANT when null
+     * @param businessDate    the hub's business date of the order; today on the hub's clock when null
+     * @param settlementCycle the cycle the report shows; the cycle of the order's status time when null
+     */
+    record InjectedOrder(String endToEndId, Money amount, String hubStatus, String serviceLevel, LocalDate businessDate,
+                         String settlementCycle) {
+    }
+
+    /** The clock after a move, the hub's business date at that time, and how many scheduled steps ran because of it. */
+    record ClockMove(Instant now, LocalDate businessDate, int stepsRun) {
+    }
 
     /**
      * @param hubMessageId  the hub's message id; generated when null. The same id again is a duplicate the ACL ignores

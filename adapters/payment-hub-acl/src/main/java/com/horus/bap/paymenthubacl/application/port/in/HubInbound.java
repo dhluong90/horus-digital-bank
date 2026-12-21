@@ -3,6 +3,7 @@ package com.horus.bap.paymenthubacl.application.port.in;
 import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
 import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
+import com.horus.bap.paymenthubacl.domain.model.TrackingUpdate;
 
 /**
  * Where hub messages enter the ACL: a webhook, a queue listener, the poller or the simulated hub. Each call stores the
@@ -18,4 +19,7 @@ public interface HubInbound {
 
     /** An inbound credit advice: one {@code payment-hub.credit.received.v1} event, once per hub message id. @return false for a duplicate */
     boolean receive(String tenantId, CreditAdvice advice);
+
+    /** A tracking step of an overseas payment: one {@code payment-hub.payment.tracked.v1} event, once per hub message id. @return false for a duplicate or an unknown payment */
+    boolean receive(String tenantId, TrackingUpdate update);
 }

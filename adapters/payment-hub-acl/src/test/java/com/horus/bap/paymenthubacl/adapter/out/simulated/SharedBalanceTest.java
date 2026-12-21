@@ -47,7 +47,7 @@ class SharedBalanceTest {
 
     static SimulatedHubProperties props() {
         return new SimulatedHubProperties(false, null, null, null, Duration.ofMillis(20), Duration.ofMillis(200),
-                Duration.ofMillis(20), null, null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null));
+                Duration.ofMillis(20), null, null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null), null, null);
     }
 
     java.util.function.Supplier<HubInbound> inbound() {
@@ -65,6 +65,11 @@ class SharedBalanceTest {
 
             @Override
             public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.CreditAdvice advice) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.TrackingUpdate update) {
                 return true;
             }
         };
@@ -155,6 +160,11 @@ class SharedBalanceTest {
                 advised.add(advice);
                 return true;
             }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.TrackingUpdate update) {
+                return true;
+            }
         }, Clock.systemUTC(), books);
         try {
             var credit = new com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl.Credit("msg-in-1", SATISH,
@@ -201,7 +211,7 @@ class SharedBalanceTest {
 
     @Test
     void theLinkIsOffByDefault() {
-        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null);
+        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null, null, null);
         assertThat(defaults.controlEnabled()).isFalse();
         assertThat(defaults.coreLink().enabled()).isFalse();
     }
@@ -215,6 +225,10 @@ class SharedBalanceTest {
         volatile String status = "ACTIVE";
         volatile boolean reachable = true;
         volatile int failNext;
+
+        @Override
+        public void advanceClock(String tenantId, java.time.Duration by) {
+        }
 
         @Override
         public FundsCheck checkFunds(String tenantId, String accountId, Money amount) {

@@ -3,6 +3,7 @@ package com.horus.bap.coreacl.config;
 import com.horus.bap.commons.web.Idempotency;
 import com.horus.bap.coreacl.adapter.out.persistence.JdbcAnswerStore;
 import com.horus.bap.coreacl.adapter.out.persistence.JdbcMessageLog;
+import com.horus.bap.coreacl.adapter.out.simulated.AdvanceableClock;
 import com.horus.bap.coreacl.adapter.out.simulated.SimulatedCore;
 import com.horus.bap.coreacl.adapter.out.simulated.SimulatedCoreProperties;
 import com.horus.bap.coreacl.application.port.out.CoreBackend;
@@ -25,7 +26,7 @@ class CoreAclConfig {
     @Bean
     @ConditionalOnMissingBean
     Clock clock() {
-        return Clock.systemUTC();
+        return new AdvanceableClock(); // the system clock until the simulator's control API moves it (#353)
     }
 
     /** The backend chosen by the bank profile ({@code acl.core.backend}); the MVP has only {@code simulated}. */
