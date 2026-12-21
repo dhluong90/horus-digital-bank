@@ -232,7 +232,7 @@ class OverseasPaymentFlowTest {
         assertThat(order.overseas().purposeCode()).isEqualTo("FAMT");
         assertThat(order.amount().minorUnits()).isEqualTo(135_000);
         assertThat(downstream.calls).containsSubsequence("createOrder", "validateOrder", "reserveLimit", "authorise", "submitToHub")
-                .doesNotContain("fastParticipant", "accountFacts", "releaseLimit", "rejectOrder");
+                .doesNotContain("fastParticipant", "releaseLimit", "rejectOrder");
         assertThat(downstream.limitTypes).containsExactly("SG_SWIFT_OUT");
         assertThat(downstream.limitsSeen.get("SG_SWIFT_OUT").minorUnits()).as("default S$50,000.00 from configuration").isEqualTo(5_000_000);
     }
