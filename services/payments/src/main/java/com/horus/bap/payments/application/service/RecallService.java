@@ -104,16 +104,14 @@ public class RecallService implements RecallUseCase {
         }
         checkAllowed(order, now);
         checkCap(r.tenantId(), r.partyId(), now, false);
-        CustomerStepUp.Consumed proof = null;
-        if (stepUpRule.required(r.tenantId(), r.partyId(), order.paymentType(), order.amount(), r.deviceId())) {
-            proof = spend(r, order);
-        }
-        CustomerStepUp.Consumed used = proof;
+        boolean needsStepUp = stepUpRule.required(r.tenantId(), r.partyId(), order.paymentType(), order.amount(), r.deviceId());
         Recall row = new Recall(r.tenantId(), recallId, r.paymentId(), r.partyId(), r.reason(), iso, evidence, Status.REQUESTED,
                 r.partyId(), null, null, null, "RCL-" + recallId.substring(4, 16).toUpperCase(), null, now, null, null, null);
         return tx.inTransaction(() -> {
             // The lock and the count come before the insert, in this transaction: two requests of one customer run one after the other.
             checkCap(r.tenantId(), r.partyId(), now, true);
+            // The token is spent only once the cap check has passed, so losing the cap race does not burn it.
+            CustomerStepUp.Consumed used = needsStepUp ? spend(r, order) : null;
             if (used != null && !store.useStepUp(r.tenantId(), used.authorisationRef(), r.paymentId(), now)) {
                 LOG.warn("recall of {} refused: step-up {} was already used", r.paymentId(), used.authorisationRef());
                 throw stepUpInvalid();
