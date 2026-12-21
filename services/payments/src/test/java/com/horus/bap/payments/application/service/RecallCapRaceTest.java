@@ -42,6 +42,10 @@ class RecallCapRaceTest {
         StepUpRule rule = mock(StepUpRule.class);
         PaymentOrderV2 order = mock(PaymentOrderV2.class);
         when(order.partyId()).thenReturn("C-1001");
+        when(order.paymentType()).thenReturn("SG_FAST_ACCOUNT");
+        when(order.creditorKind()).thenReturn("ACCOUNT");
+        when(order.status()).thenReturn(com.horus.bap.payments.domain.model.v2.OrderStateV2.SETTLED);
+        when(order.settledAt()).thenReturn(NOW.minusSeconds(3600));
         when(order.amount()).thenReturn(Money.ofMinor("SGD", 500_000));
         when(orders.find(T, "pmt_1")).thenReturn(Optional.of(order));
         when(store.find(anyString(), anyString())).thenReturn(Optional.empty());
