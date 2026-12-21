@@ -56,10 +56,13 @@ public class RecallService implements RecallUseCase {
     private final StepUpRule stepUpRule;
     private final CustomerStepUp stepUp;
     private final ZoneId zone;
+    /** Counts a step-up token spent by a request that then lost the cap race: counter {@code recall.stepup.burned_on_cap_race}. */
+    private final Runnable burnedOnCapRace;
 
     public RecallService(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
                          M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule stepUpRule,
-                         CustomerStepUp stepUp, ZoneId zone) {
+                         CustomerStepUp stepUp, ZoneId zone, Runnable burnedOnCapRace) {
+        this.burnedOnCapRace = burnedOnCapRace;
         this.alerts = alerts;
         this.stepUpRule = stepUpRule;
         this.stepUp = stepUp;
@@ -104,14 +107,28 @@ public class RecallService implements RecallUseCase {
         }
         checkAllowed(order, now);
         checkCap(r.tenantId(), r.partyId(), now, false);
-        boolean needsStepUp = stepUpRule.required(r.tenantId(), r.partyId(), order.paymentType(), order.amount(), r.deviceId());
+        CustomerStepUp.Consumed proof = null;
+        if (stepUpRule.required(r.tenantId(), r.partyId(), order.paymentType(), order.amount(), r.deviceId())) {
+            // Spent before the transaction on purpose: no HTTP inside a DB transaction. Losing the cap race burns the token; the customer re-does step-up.
+            proof = spend(r, order);
+        }
+        CustomerStepUp.Consumed used = proof;
         Recall row = new Recall(r.tenantId(), recallId, r.paymentId(), r.partyId(), r.reason(), iso, evidence, Status.REQUESTED,
                 r.partyId(), null, null, null, "RCL-" + recallId.substring(4, 16).toUpperCase(), null, now, null, null, null);
         return tx.inTransaction(() -> {
             // The lock and the count come before the insert, in this transaction: two requests of one customer run one after the other.
-            checkCap(r.tenantId(), r.partyId(), now, true);
-            // The token is spent only once the cap check has passed, so losing the cap race does not burn it.
-            CustomerStepUp.Consumed used = needsStepUp ? spend(r, order) : null;
+            try {
+                checkCap(r.tenantId(), r.partyId(), now, true);
+            } catch (ProblemException e) {
+                if (used == null) {
+                    throw e;
+                }
+                burnedOnCapRace.run();
+                LOG.info("recall of {} refused at the locked cap check after step-up {} was spent", r.paymentId(), used.authorisationRef());
+                throw ProblemException.unprocessable("RECALL_DAILY_LIMIT_REACHED", "Daily limit reached",
+                        props.blockedWording().getOrDefault("RECALL_DAILY_LIMIT_REACHED", "Try again tomorrow.")
+                                + " Your confirmation was used by this attempt; confirm again before you retry.");
+            }
             if (used != null && !store.useStepUp(r.tenantId(), used.authorisationRef(), r.paymentId(), now)) {
                 LOG.warn("recall of {} refused: step-up {} was already used", r.paymentId(), used.authorisationRef());
                 throw stepUpInvalid();

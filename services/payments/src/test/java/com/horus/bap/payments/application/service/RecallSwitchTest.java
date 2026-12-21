@@ -55,7 +55,7 @@ class RecallSwitchTest {
         M4Properties.RecallSend retry = new M4Properties.RecallSend(true, Duration.ofSeconds(30), Duration.ofSeconds(30), 50,
                 Duration.ofSeconds(15), Duration.ofHours(24), Duration.ofMinutes(1), Duration.ofMinutes(30));
         return new RecallService(store, orders, hub, events, tx, Clock.fixed(NOW, ZoneOffset.UTC), props, retry,
-                mock(AlertService.class), mock(StepUpRule.class), mock(CustomerStepUp.class), ZoneOffset.UTC);
+                mock(AlertService.class), mock(StepUpRule.class), mock(CustomerStepUp.class), ZoneOffset.UTC, () -> { });
     }
 
     static Recall recall(Recall.Status status) {

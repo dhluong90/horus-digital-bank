@@ -109,8 +109,10 @@ class M4Config {
     @Bean
     RecallUseCase recallUseCase(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
                                 M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule rule,
-                                CustomerStepUp stepUp, PaymentsProperties payments) {
-        return new RecallService(store, orders, hub, events, tx, clock, props, retry, alerts, rule, stepUp, ZoneId.of(payments.businessZone()));
+                                CustomerStepUp stepUp, PaymentsProperties payments, io.micrometer.core.instrument.MeterRegistry meters) {
+        io.micrometer.core.instrument.Counter burned = meters.counter("recall.stepup.burned_on_cap_race");
+        return new RecallService(store, orders, hub, events, tx, clock, props, retry, alerts, rule, stepUp, ZoneId.of(payments.businessZone()),
+                burned::increment);
     }
 
     @Bean
