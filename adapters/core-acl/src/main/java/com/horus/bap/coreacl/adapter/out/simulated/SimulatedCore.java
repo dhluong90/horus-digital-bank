@@ -435,6 +435,14 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
     }
 
     @Override
+    public java.time.Instant advanceClock(java.time.Duration by) {
+        if (clock instanceof AdvanceableClock movable) {
+            return movable.advance(by);
+        }
+        throw new IllegalStateException("this core's clock cannot be moved");
+    }
+
+    @Override
     public String describe(String tenantId) {
         TenantCore c = core(tenantId);
         synchronized (c) {

@@ -118,6 +118,20 @@ class CoreSimulatorController {
         return ResponseEntity.noContent().build();
     }
 
+    record ClockDto(Long durationSeconds) {
+    }
+
+    /** Moves the core's clock, and so its business date, forward (#353). */
+    @PostMapping("/core/v1/simulator/clock:advance")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
+    Map<String, String> advanceClock(@RequestBody ClockDto body) {
+        if (body == null || body.durationSeconds() == null || body.durationSeconds() < 1 || body.durationSeconds() > 2_678_400) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "durationSeconds must be between 1 and 2678400.");
+        }
+        java.time.Instant now = control.advanceClock(java.time.Duration.ofSeconds(body.durationSeconds()));
+        return Map.of("now", now.toString(), "businessDate", java.time.LocalDate.ofInstant(now, java.time.ZoneOffset.UTC).toString());
+    }
+
     @GetMapping("/core/v1/simulator")
     @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
     Map<String, String> describe() {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: core-acl simulator control API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Control API of the `simulated` core backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.core.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the caller's
@@ -211,6 +211,53 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '422':
           description: A bad field (VALIDATION_FAILED) another currency than the account's (CORE_CURRENCY_MISMATCH), or a debit from locked funds (CORE_FUNDS_LOCKED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /core/v1/simulator/clock:advance:
+    post:
+      operationId: advanceCoreClock
+      tags: [simulator]
+      summary: Move the core's clock, and so its business date, forward
+      description: |
+        Moves the simulated core's clock forward by `durationSeconds` (1 second to 31 days). Real time keeps running on top,
+        so the clock never goes back. Bookings, hold expiry and entry dates then read the moved clock, so the core's business
+        date follows the hub's (`/hub/v1/simulator/clock:advance` calls this when the core link is on). The clock is the
+        service's, not the tenant's.
+      security:
+        - oidc: [svc:core-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durationSeconds]
+              properties:
+                durationSeconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 2678400
+      responses:
+        '200':
+          description: The clock after the move.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [now, businessDate]
+                properties:
+                  now:
+                    type: string
+                    format: date-time
+                  businessDate:
+                    type: string
+                    format: date
+                    description: The core's business date at `now`, in UTC.
+        '400':
+          description: Missing, zero, negative or too large a duration.
           content:
             application/problem+json:
               schema:
