@@ -105,10 +105,12 @@ class OpsApiTest {
     void clean() {
         jdbc.sql("ALTER TABLE pay_repair_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit DISABLE TRIGGER ALL").update();
+        jdbc.sql("ALTER TABLE pay_recon_audit DISABLE TRIGGER ALL").update();
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_repair_case, pay_repair_hub_check, pay_repair_audit, "
-                + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case").update();
+                + "pay_rule_decision, pay_ops_audit, pay_match_run, pay_match_item, pay_money_case, pay_recon_audit, pay_alert").update();
         jdbc.sql("ALTER TABLE pay_repair_audit ENABLE TRIGGER ALL").update();
         jdbc.sql("ALTER TABLE pay_ops_audit ENABLE TRIGGER ALL").update();
+        jdbc.sql("ALTER TABLE pay_recon_audit ENABLE TRIGGER ALL").update();
         reset(hub, reports, holds, core, entries);
         when(core.facts(eq(TENANT), anyString())).thenReturn(Optional.of(new AccountFacts("100-200001-1", "C-1001", "SAVINGS", "SGD",
                 "ACTIVE", List.of())));
@@ -253,6 +255,11 @@ class OpsApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.settled.v2'").query(Integer.class).single()).isEqualTo(1);
         // Nothing was ever sent to the hub again.
         verify(hub, never()).submit(anyString(), any());
+        // The customer is told, through the alert and its outbox event, in the same transaction as the approval.
+        assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'REPAIR_RESOLVED' AND party_id = 'C-1001' AND payment_id = ?").param(P1)
+                .query(String.class).single()).startsWith("SGD 250.00.").contains("went through");
+        assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
+                .contains("REPAIR_RESOLVED").contains("C-1001");
         // The same key again returns the first result.
         // (a replay of approve is answered from the stored result)
     }
@@ -341,7 +348,7 @@ class OpsApiTest {
         List<HubReport.Line> lines = List.of(
                 new HubReport.Line(E2E, null, "HUB-77", HubStatus.ACSC, null, null, "SGD", 25000, "INSTANT", true, null, Instant.now()),
                 new HubReport.Line("E2E-ONLY-AT-THE-HUB", null, "HUB-99", HubStatus.ACSC, null, null, "SGD", 8000, "INSTANT", false, null, Instant.now()));
-        return new HubReport(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")), "snap-1", "OPEN", null, lastChange, Instant.now(), lines.size(),
+        return new HubReport(LocalDate.now(ZoneId.of("Asia/Singapore")), "snap-1", "OPEN", null, lastChange, Instant.now(), lines.size(),
                 MatchEngine.totalsOfLines(lines), lines, List.of(), 0);
     }
 
@@ -350,11 +357,13 @@ class OpsApiTest {
         unknownOrder();
         Instant change = Instant.parse("2026-12-15T09:00:00Z");
         when(reports.read(eq(TENANT), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(report(change));
-        String day = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).toString();
+        String day = LocalDate.now(ZoneId.of("Asia/Singapore")).toString();
         String run = mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m1")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"businessDate\":\"" + day + "\"}"))
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.mismatched").value(1))
-                .andExpect(jsonPath("$.hubOnly").value(1)).andExpect(jsonPath("$.totalsAgree").value(true)).andReturn().getResponse().getContentAsString();
+                .andExpect(jsonPath("$.hubOnly").value(1)).andExpect(jsonPath("$.totalsAgree").value(false))
+                .andExpect(jsonPath("$.differenceExplained").value(true)).andExpect(jsonPath("$.settledAgrees").value(false))
+                .andExpect(jsonPath("$.totalsDifference[?(@.statusClass=='UNKNOWN')].count").value(1)).andReturn().getResponse().getContentAsString();
         String runId = new tools.jackson.databind.ObjectMapper().readTree(run).get("runId").asString();
         // The same hub report is the same run: nothing is stored twice.
         mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "m2").contentType(MediaType.APPLICATION_JSON)
@@ -389,7 +398,14 @@ class OpsApiTest {
                 .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.moneyCase.owner").value("Payments Operations"))
                 .andExpect(jsonPath("$.moneyCase.securityRaised").value(true));
         mvc.perform(get("/api/v1/money-cases").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.data.length()").value(1));
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].ageing.breached").value(false));
+        // Opening it again returns the first case: one event, one audit row for the case, and one for the run.
+        mvc.perform(post("/api/v1/ops/match-items/" + hubOnly + ":open-money-case").with(aisha()).header("Idempotency-Key", "o4")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"again\"}")).andExpect(status().isOk());
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.money-case.raised.v1'").query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_recon_audit WHERE action = 'MONEY_CASE_RAISED' AND actor = 'aisha' AND actor_role = 'MAKER'")
+                .query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_recon_audit WHERE action = 'RUN_STARTED' AND actor = 'aisha'").query(Integer.class).single()).isEqualTo(1);
         // A later change at the hub is a new revision.
         when(reports.read(eq(TENANT), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(report(change.plusSeconds(3600)));
@@ -407,6 +423,122 @@ class OpsApiTest {
                 .andExpect(jsonPath("$.code").value("HUB_REPORT_INCOMPLETE"));
         assertThat(jdbc.sql("SELECT count(*) FROM pay_match_run").query(Integer.class).single()).isZero();
     }
+
+    @Test
+    void aRepairAppliedAfterTheFirstRunGivesANewRevisionOfTheSameHubReport() throws Exception {
+        unknownOrder();
+        Instant change = Instant.parse("2026-12-15T09:00:00Z");
+        when(reports.read(eq(TENANT), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(report(change));
+        String day = LocalDate.now(ZoneId.of("Asia/Singapore")).toString();
+        String body = "{\"businessDate\":\"" + day + "\"}";
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "r1").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.revision").value(1)).andExpect(jsonPath("$.matched").value(0));
+        // Our order is resolved as settled (as a repair would): the hub's report has not changed, our side has.
+        jdbc.sql("UPDATE pay_order SET status = 'SETTLED' WHERE payment_id = ?").param(P1).update();
+        mvc.perform(post("/api/v1/ops/match-runs").with(aisha()).header("Idempotency-Key", "r2").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.revision").value(2))
+                .andExpect(jsonPath("$.matched").value(1)).andExpect(jsonPath("$.settledAgrees").value(false));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_match_run").query(Integer.class).single()).isEqualTo(2);
+    }
+
+    // ---- findings of the review of #523 ------------------------------------------------------------------------------
+
+    static RequestPostProcessor dual() {
+        return jwt().jwt(j -> j.claim("tenant_id", TENANT).subject("dara").claim("azp", "payments-operator").claim("preferred_username", "dara")
+                .claim("realm_access", Map.of("roles", List.of("payments-operator", "payments-ops-maker", "payments-ops-checker"))))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.ops.read"), new SimpleGrantedAuthority("SCOPE_svc:payments.ops.make"),
+                        new SimpleGrantedAuthority("SCOPE_svc:payments.ops.check"));
+    }
+
+    @Test
+    void aPersonWhoPreparedARepairCannotApproveItEvenHoldingBothRoles() throws Exception {
+        unknownOrder();
+        hubSays(HubStatus.ACSC, "HUB-77");
+        String id = caseId();
+        mvc.perform(post("/api/v1/repair-cases/" + id + ":claim").with(dual()).header("Idempotency-Key", "d-1")).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/repair-cases/" + id + ":check-hub").with(dual()).header("Idempotency-Key", "d-2")).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/repair-cases/" + id + ":prepare").with(dual()).header("Idempotency-Key", "d-3").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"action\":\"RESOLVE_SETTLED\",\"hubCheckId\":\"" + latestCheck() + "\"}")).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/repair-cases/" + id + ":approve").with(dual()).header("Idempotency-Key", "d-4").contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        assertThat(orderStatus()).isEqualTo("UNKNOWN");
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_alert").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void aLiveLeaseHeldByOneMakerRefusesAnotherAndAViewerCannotMakeOrCheck() throws Exception {
+        unknownOrder();
+        repair("aisha", "claim", null).andExpect(status().isOk());
+        repair("ben", "claim", null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPAIR_CASE_HELD"));
+        repair("ben", "check-hub", null).andExpect(status().isConflict());
+        String id = caseId();
+        for (String verb : List.of("claim", "check-hub", "prepare", "approve", "reject")) {
+            var req = post("/api/v1/repair-cases/" + id + ":" + verb).with(mei()).header("Idempotency-Key", "viewer-" + verb);
+            if (!verb.equals("claim") && !verb.equals("check-hub")) {
+                req = req.contentType(MediaType.APPLICATION_JSON).content("{\"action\":\"RELEASE\",\"reason\":\"no\"}");
+            }
+            mvc.perform(req).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/v1/ops/match-runs").with(mei()).header("Idempotency-Key", "v1").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"businessDate\":\"2026-12-15\"}")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void anUnmaskedExportNeedsTheCheckScopeAndAChecker_andItsBodyIsNotKept() throws Exception {
+        unknownOrder();
+        String body = "{\"reason\":\"customer dispute 4471\",\"unmasked\":true}";
+        String url = "/api/v1/ops/payments/" + P1 + ":export-evidence";
+        // A maker is refused: the role is missing.
+        mvc.perform(post(url).with(aisha()).header("Idempotency-Key", "u1").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("UNMASKED_EXPORT_FORBIDDEN"));
+        // A checker role without the check scope is refused too.
+        mvc.perform(post(url).with(person(TENANT, "daniel", "payments-ops-checker", "SCOPE_svc:payments.ops.read")).header("Idempotency-Key", "u2")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("UNMASKED_EXPORT_FORBIDDEN"));
+        // A checker with the scope gets the names, audited; a repeat of the key builds it again and is audited again.
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).with(daniel()).header("Idempotency-Key", "u3").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.unmasked").value(true))
+                    .andExpect(jsonPath("$.trace.steps[0].detail.debtorName").value("Tan Wei Ming"));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_ops_audit WHERE action = 'EXPORTED_EVIDENCE' AND unmasked").query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_idempotency WHERE response_body LIKE '%Tan Wei Ming%'").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void theQueueShowsAgeAndABreachAfterTheTargetOfItsKind() throws Exception {
+        unknownOrder();
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].ageing.breached").value(false));
+        // An UNKNOWN order unresolved for five hours is late: the target is four.
+        jdbc.sql("UPDATE pay_repair_case SET opened_at = now() - interval '5 hours'").update();
+        mvc.perform(get("/api/v1/repair-cases?status=OPEN").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].ageing.breached").value(true)).andExpect(jsonPath("$.data[0].ageing.ageSeconds").value(
+                        org.hamcrest.Matchers.greaterThanOrEqualTo(5 * 3600 - 60)));
+    }
+
+    @Test
+    void aRaisedMoneyCaseSendsOneEventAndOneAuditRowAndShowsWhenItIsOverdue() throws Exception {
+        unknownOrder();
+        hubSays(HubStatus.ACCP, "HUB-77");
+        String id = caseId();
+        repair("aisha", "claim", null).andExpect(status().isOk());
+        repair("aisha", "check-hub", null).andExpect(status().isOk());
+        repair("aisha", "prepare", "{\"action\":\"RAISE_MONEY_CASE\",\"note\":\"hub holds it as accepted; Finance to follow\"}")
+                .andExpect(status().isOk());
+        repair("daniel", "approve", "{}").andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("MONEY_CASE_RAISED"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.money-case.raised.v1'").query(Integer.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_recon_audit WHERE action = 'MONEY_CASE_RAISED' AND subject_id LIKE 'mny_%'").query(Integer.class).single())
+                .isEqualTo(1);
+        // No customer alert: nothing was decided about the payment itself.
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_alert").query(Integer.class).single()).isZero();
+        jdbc.sql("UPDATE pay_money_case SET due_at = now() - interval '1 hour'").update();
+        mvc.perform(get("/api/v1/money-cases").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].ageing.breached").value(true));
+        assertThat(id).isNotBlank();
+    }
+
     // ---- the demo path ----------------------------------------------------------------------------------------------
 
     @Test
@@ -420,7 +552,11 @@ class OpsApiTest {
         mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder));
         mvc.perform(get("/api/v1/ops/match-runs").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.data[0].mismatched").value(1)).andExpect(jsonPath("$.data[0].hubOnly").value(1));
+                .andExpect(jsonPath("$.data[0].mismatched").value(1)).andExpect(jsonPath("$.data[0].hubOnly").value(1))
+                .andExpect(jsonPath("$.data[0].oursOnlyExceptions").value(1)).andExpect(jsonPath("$.data[0].totalsAgree").value(false));
+        // Yesterday was closed provisionally and the hub returned an order afterwards: revision 2 marks it.
+        mvc.perform(get("/api/v1/ops/match-runs/mrn_01JD0000000000000000SEED03/items?needsWorkOnly=true").with(mei())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[0].classification").value("RETURNED_AFTER_CLOSE"));
         mvc.perform(get("/api/v1/ops/payments/" + seededOrder + "/trace").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.steps[?(@.kind=='RULE')].detail.ruleSetVersion").value(org.hamcrest.Matchers.hasItems(7, 4)));
         when(hub.status(TENANT, "E2E01JD0000000000000000SEED")).thenReturn(new StatusAnswer(update(HubStatus.ACSC, "HUB-DEMO-1"), true, true));
