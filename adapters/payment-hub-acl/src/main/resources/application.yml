@@ -85,3 +85,5 @@ acl:
         - { type: VPA, value: "demo.payee@exampleupi", masked-name: "A**** S*****", bank-code: HDFCINBB }
         - { type: FOREIGN_MOBILE, value: "+60123456789", masked-name: "N**** B** A***", bank-code: MBBEMYKL }
         - { type: FOREIGN_MOBILE, value: "+66812345678", masked-name: "S***** P*****", bank-code: BKKBTHBK }
+        # An Indian mobile number for the M6 demo (Satish pays a number in India); synthetic, not a real subscriber.
+        - { type: FOREIGN_MOBILE, value: "+919876543210", masked-name: "R**** K*****", bank-code: HDFCINBB }

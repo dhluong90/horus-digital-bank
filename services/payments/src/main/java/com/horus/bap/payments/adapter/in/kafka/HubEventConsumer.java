@@ -3,6 +3,8 @@ package com.horus.bap.payments.adapter.in.kafka;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.payments.application.port.in.HubAdvices;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
+import com.horus.bap.payments.application.port.in.OverseasTrackingUseCase;
+import com.horus.bap.payments.domain.model.v2.TrackingStep;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import java.time.Instant;
@@ -22,12 +24,14 @@ public class HubEventConsumer {
     private static final Logger LOG = LoggerFactory.getLogger(HubEventConsumer.class);
     private static final String PREFIX = "payment-hub.payment.";
 
+    private static final String TRACKED = "payment-hub.payment.tracked.v1";
     private static final String CREDIT = "payment-hub.credit.received.v1";
     private static final String RECALL_ANSWER = "payment-hub.recall.answered.v1";
 
     private final OrderV2UseCase orders;
     private final HubAdvices advices;
     private final ObjectMapper json;
+    private final OverseasTrackingUseCase tracking;
 
     public HubEventConsumer(OrderV2UseCase orders, ObjectMapper json) {
         this(orders, null, json);
@@ -35,8 +39,14 @@ public class HubEventConsumer {
 
     /** With the advices of M4: inbound credits (#321) and recall answers (#319). */
     public HubEventConsumer(OrderV2UseCase orders, HubAdvices advices, ObjectMapper json) {
+        this(orders, advices, null, json);
+    }
+
+    /** With the tracking of overseas payments (M6, #336). */
+    public HubEventConsumer(OrderV2UseCase orders, HubAdvices advices, OverseasTrackingUseCase tracking, ObjectMapper json) {
         this.orders = orders;
         this.advices = advices;
+        this.tracking = tracking;
         this.json = json;
     }
 
@@ -59,6 +69,9 @@ public class HubEventConsumer {
         String type = event.path("type").asString("");
         if (advices != null && (CREDIT.equals(type) || RECALL_ANSWER.equals(type))) {
             return advice(type, event);
+        }
+        if (TRACKED.equals(type)) {
+            return tracked(event);
         }
         if (!type.startsWith(PREFIX)) {
             return false;
@@ -85,6 +98,31 @@ public class HubEventConsumer {
                 text(d, "recallId"));
         String correlationId = event.path("correlationid").asString(id);
         return orders.applyHubEvent(tenant, id, type, paymentId, u, correlationId);
+    }
+
+    /** A tracking step changes no status; it is recorded once and shown to the customer. An unknown word is kept as the neutral step. */
+    private boolean tracked(JsonNode event) {
+        if (tracking == null) {
+            return false;
+        }
+        JsonNode d = event.path("data");
+        String tenant = event.path("tenantid").asString("");
+        String id = event.path("id").asString("");
+        String paymentId = d.path("paymentId").asString("");
+        if (tenant.isBlank() || id.isBlank() || paymentId.isBlank() || !d.hasNonNull("step") || !d.hasNonNull("sequence")) {
+            LOG.warn("dropping a tracking event {} without tenant, id, paymentId, step or sequence", id);
+            return false;
+        }
+        Instant at;
+        try {
+            at = d.hasNonNull("trackedAt") ? Instant.parse(d.get("trackedAt").asString()) : null;
+        } catch (RuntimeException e) {
+            LOG.warn("dropping tracking event {} with a trackedAt that is not a time", id);
+            return false;
+        }
+        JsonNode agent = d.path("agent");
+        return tracking.onStep(tenant, id, paymentId, new TrackingStep(d.get("step").asString(), d.get("sequence").asInt(),
+                text(agent, "bic"), text(agent, "name"), at, text(d, "hubMessageId")), event.path("correlationid").asString(id));
     }
 
     private boolean advice(String type, JsonNode event) {

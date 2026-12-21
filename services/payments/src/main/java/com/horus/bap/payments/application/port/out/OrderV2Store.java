@@ -63,6 +63,14 @@ public interface OrderV2Store {
 
     boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt);
 
+    /**
+     * Orders of every tenant of the service level that were sent to the hub before {@code cutoff} and are still ROUTED or SENT, oldest first.
+     * Read only: the caller moves each one in its own transaction (M6, #336).
+     */
+    default List<PaymentOrderV2> inflightSentBefore(String serviceLevel, Instant cutoff, int limit) {
+        return List.of();
+    }
+
     /** Records a hub event id; false when it was seen before (the inbox). */
     boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId);
 }

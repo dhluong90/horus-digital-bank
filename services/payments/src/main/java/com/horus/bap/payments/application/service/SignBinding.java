@@ -54,12 +54,22 @@ final class SignBinding {
         if (!(o.creditor().get("beneficiary") instanceof Map<?, ?> beneficiary)) {
             return null;
         }
-        Object account = beneficiary.get("iban") != null ? beneficiary.get("iban") : beneficiary.get("accountNumber");
+        // A sealed beneficiary is bound by its keyed index: the signature covers the real number, and the order keeps no clear copy of it.
+        Object account = firstOf(beneficiary, "ibanKey", "accountNumberKey", "iban", "accountNumber");
         if (account != null) {
             return account.toString();
         }
         if (beneficiary.get("proxy") instanceof Map<?, ?> proxy && proxy.get("method") != null && proxy.get("value") != null) {
             return proxy.get("method") + ":" + proxy.get("value");
+        }
+        return null;
+    }
+
+    private static Object firstOf(Map<?, ?> m, String... keys) {
+        for (String k : keys) {
+            if (m.get(k) != null) {
+                return m.get(k);
+            }
         }
         return null;
     }

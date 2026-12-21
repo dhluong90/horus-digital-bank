@@ -186,6 +186,21 @@ public class OrderV2Service implements OrderV2UseCase {
         this.repairHooks = hooks;
     }
 
+    private volatile OverseasOrders overseas;
+
+    /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
+    public void useOverseas(OverseasOrders overseasOrders) {
+        this.overseas = overseasOrders;
+    }
+
+    private OverseasOrders overseas() {
+        OverseasOrders o = overseas;
+        if (o == null) {
+            throw ProblemException.unprocessable("CREDITOR_KIND_NOT_ALLOWED", "Creditor not allowed", "This bank does not pay overseas.");
+        }
+        return o;
+    }
+
     /** Wires the return handling of #320: an early return is held, and an applied one alerts the customer. Not set in unit tests. */
     public void useReturnHooks(OrderReturnHooks hooks) {
         this.returnHooks = hooks;
@@ -238,8 +253,9 @@ public class OrderV2Service implements OrderV2UseCase {
         if (kind == null || !CREDITOR_KINDS.contains(kind.toString())) {
             throw ProblemException.validation("creditor.kind", "must be one of " + CREDITOR_KINDS);
         }
-        if (policy.nameCheckRequired(c.paymentType()) && !"PROXY".equals(kind)) {
-            throw new NameCheckRequired(); // a type that needs a name check pays only a PROXY creditor backed by a lookup
+        if (policy.nameCheckRequired(c.paymentType()) && !"PROXY".equals(kind)
+                && !("OVERSEAS".equals(kind) && overseas != null && overseas.handles(c.paymentType()))) {
+            throw new NameCheckRequired(); // a type that needs a name check pays only a PROXY creditor (or its overseas type) backed by a lookup
         }
         if ("ACCOUNT".equals(kind) && blank(c.creditor().get("accountNumber"))) {
             throw ProblemException.validation("creditor.accountNumber", "is required for an ACCOUNT creditor");
@@ -250,6 +266,7 @@ public class OrderV2Service implements OrderV2UseCase {
         Map<String, Object> creditor = switch (kind.toString()) {
             case "PROXY" -> proxyCreditor(c);
             case "BILLER" -> billerCreditor(resolve(c));
+            case "OVERSEAS" -> overseas().creditor(c, clock.instant());
             default -> c.creditor();
         };
         Instant now = clock.instant();
@@ -265,6 +282,9 @@ public class OrderV2Service implements OrderV2UseCase {
         // The order, its link to the plan, the plan itself and the event commit together: a refused occurrence leaves nothing behind.
         Schedule link = tx.inTransaction(() -> {
             store.insert(order, c.debtorName());
+            if ("OVERSEAS".equals(kind.toString())) {
+                overseas().bind(order, now); // the quote is taken in the transaction that stores the order, once
+            }
             Schedule made = null;
             if (existing != null) {
                 int occurrence = c.schedule().occurrence();
@@ -817,9 +837,17 @@ public class OrderV2Service implements OrderV2UseCase {
             Instant now = clock.instant();
             PaymentOrderV2 next;
             try {
-                next = order.submitting(key, level, now.plus(policy.validUntilFor(level)), now);
+                next = order.submitting(key, level, validUntil(order, level, now), now);
             } catch (IllegalTransition e) {
                 throw conflict(e.getMessage());
+            }
+            Optional<String> lapsed = "OVERSEAS".equals(order.creditorKind()) ? overseas().refusalBeforeSubmit(order, now) : Optional.empty();
+            if (lapsed.isPresent()) {
+                // The rate lapsed while the customer confirmed: nothing is sent, the order ends and gives back its limit and hold.
+                String code = lapsed.get();
+                return new Claim(commit(next.refusedByHub(code, "FX_QUOTE_EXPIRED".equals(code)
+                        ? "The rate expired before the payment was sent. Nothing was sent. Ask for a new rate."
+                        : "The payment has no firm rate. Nothing was sent.", null, null, now), correlationId), null);
             }
             Route route = route(order); // after the state check, so a state error is not hidden behind a missing lookup
             try {
@@ -832,6 +860,9 @@ public class OrderV2Service implements OrderV2UseCase {
         });
         if (claim == null) {
             return get(tenantId, paymentId);
+        }
+        if (claim.route() == null) {
+            return get(tenantId, paymentId); // refused before the hub: the order is already FAILED
         }
         SubmitOutcome outcome = hub.submit(tenantId, instruction(claim.order(), claim.route()));
         View result = tx.inTransaction(() -> {
@@ -870,7 +901,7 @@ public class OrderV2Service implements OrderV2UseCase {
      */
     private void recheckProxyPayee(String tenantId, String paymentId) {
         PaymentOrderV2 order = load(tenantId, paymentId);
-        if (!"PROXY".equals(order.creditorKind()) || !policy.nameCheckRequired(order.paymentType())
+        if (!proxied(order) || !policy.nameCheckRequired(order.paymentType())
                 || order.status() != OrderStateV2.AUTHORISED || order.submission() != null) {
             return;
         }
@@ -1017,6 +1048,23 @@ public class OrderV2Service implements OrderV2UseCase {
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
 
+    /**
+     * The receipt deadline of the submission: the profile's, and for an overseas order never later than its quote, so a late
+     * receipt never executes at a stale rate (hub contract 1.3.0).
+     */
+    private Instant validUntil(PaymentOrderV2 order, String level, Instant now) {
+        Instant byProfile = now.plus(policy.validUntilFor(level));
+        if (!"OVERSEAS".equals(order.creditorKind())) {
+            return byProfile;
+        }
+        return overseas().quoteExpiry(order).filter(byProfile::isAfter).orElse(byProfile);
+    }
+
+    /** A PROXY creditor, or an overseas one that was named by a confirmed lookup: the destination is the lookup's, not the request's. */
+    private static boolean proxied(PaymentOrderV2 o) {
+        return "PROXY".equals(o.creditorKind()) || "OVERSEAS".equals(o.creditorKind()) && o.creditorField("proxyLookupId") != null;
+    }
+
     /** Where the hub sends the money: the order's own creditor, or for PROXY the destination its lookup keeps (#292). */
     private record Route(String kind, String accountNumber, String bankCode, String name, String proxyLookupId) {
     }
@@ -1036,7 +1084,13 @@ public class OrderV2Service implements OrderV2UseCase {
             return new Route("ACCOUNT", o.creditorField("settlementAccountId"), onUs ? null : o.creditorField("settlementBankCode"),
                     o.creditorField("name"), null);
         }
-        if (!"PROXY".equals(o.creditorKind())) {
+        if ("OVERSEAS".equals(o.creditorKind()) && !proxied(o)) {
+            // A SWIFT beneficiary: the hub is told the IBAN or the account and the bank's code; the extras carry the rest (instruction()).
+            // The sealed copy is opened here, for the instruction only. A local clearing code (ABA, IFSC) routes ahead of the BIC.
+            OverseasOrders.Beneficiary b = overseas().open(o);
+            return new Route("ACCOUNT", b.accountNumber(), b.clearingCode() != null ? b.clearingCode() : b.bic(), b.name(), null);
+        }
+        if (!proxied(o)) {
             return new Route(o.creditorKind(), o.creditorField("accountNumber"), o.creditorField("bankCode"), o.creditorField("name"),
                     o.creditorField("proxyLookupId"));
         }
@@ -1056,9 +1110,12 @@ public class OrderV2Service implements OrderV2UseCase {
 
     private Instruction instruction(PaymentOrderV2 o, Route r) {
         String debtorName = store.debtorName(o.tenantId(), o.paymentId()).orElse(null);
-        return new Instruction(o.paymentId(), o.endToEndId(), o.uetr(), o.submission().serviceLevel(), o.amount(),
+        boolean xb = "OVERSEAS".equals(o.creditorKind());
+        // The hub's amount of an overseas order is what the beneficiary receives; it debits the quote's total for the charge bearer.
+        return new Instruction(o.paymentId(), o.endToEndId(), o.uetr(), o.submission().serviceLevel(), xb ? overseas().creditAmount(o) : o.amount(),
                 o.requestedExecutionDate(), o.submission().validUntil(), o.debtorAccountId(), debtorName, r.kind(),
-                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), remittanceFor(o), o.holdReference());
+                r.accountNumber(), r.bankCode(), r.name(), r.proxyLookupId(), remittanceFor(o), o.holdReference(),
+                xb ? overseas().hubExtras(o) : null);
     }
 
     /**
