@@ -147,4 +147,68 @@ class ScreeningServiceTest {
         assertThat(screen(SAVINGS, "Lim Mei Ling").status()).isEqualTo("CLEAR");
         assertThat(screened).hasValue(1);
     }
+
+    // M6 overseas: each bank identifier is its own subject; a subject that could not be screened is never hidden by a hit on another.
+
+    private final List<String> asked = new ArrayList<>();
+
+    private ScreeningService.Answer overseas(java.util.function.Function<String, ScreeningPort.ScreeningStatus> answerFor, java.util.Map<String, String> bank) {
+        ScreeningPort p = (tenant, key, request) -> {
+            asked.add(key + "=" + request.counterpartyName());
+            var st = answerFor.apply(request.counterpartyName());
+            if (st == null) {
+                throw new IllegalStateException("screening down");
+            }
+            return new ScreeningDecision(st, "ref-" + request.counterpartyName().replace(' ', '-'), null, 0, null, null, null);
+        };
+        return new ScreeningService(p, owner, customers(), audit, Set.of(), Set.of())
+                .screenOverseas("bank-a", "pmt_9", "C-1001", "Mei Lin Tan", bank, "SG", Money.ofMinor("SGD", 100));
+    }
+
+    @Test
+    void everyBankIdentifierIsScreenedOnItsOwn() {
+        var a = overseas(n -> ScreeningPort.ScreeningStatus.CLEAR,
+                new java.util.LinkedHashMap<>(java.util.Map.of("name", "Friendly Trading Bank", "bic", "DBSSSGSG", "aba", "021000021")));
+        assertThat(a.status()).isEqualTo("CLEAR");
+        assertThat(asked).containsExactlyInAnyOrder("screen:pmt_9=Mei Lin Tan", "screen:pmt_9:bank:name=Friendly Trading Bank",
+                "screen:pmt_9:bank:bic=DBSSSGSG", "screen:pmt_9:bank:aba=021000021");
+    }
+
+    @Test
+    void aSanctionedBicBehindAFriendlyBankNameIsStillAHit() {
+        var a = overseas(n -> n.equals("KPBKKPPY") ? ScreeningPort.ScreeningStatus.TRUE_HIT : ScreeningPort.ScreeningStatus.CLEAR,
+                java.util.Map.of("name", "Friendly Trading Bank", "bic", "KPBKKPPY"));
+        assertThat(a.status()).isEqualTo("TRUE_HIT");
+        assertThat(a.screeningRef()).isEqualTo("ref-KPBKKPPY");
+    }
+
+    @Test
+    void aClearingCodeThatHitsIsAPossibleHit() {
+        var a = overseas(n -> n.equals("021000021") ? ScreeningPort.ScreeningStatus.POSSIBLE_HIT : ScreeningPort.ScreeningStatus.CLEAR,
+                java.util.Map.of("name", "Friendly Trading Bank", "aba", "021000021"));
+        assertThat(a.status()).isEqualTo("POSSIBLE_HIT");
+    }
+
+    @Test
+    void aBeneficiaryThatCouldNotBeScreenedIsNotHiddenByABankPossibleHit() {
+        var a = overseas(n -> n.equals("Mei Lin Tan") ? null : n.equals("DBSSSGSG") ? ScreeningPort.ScreeningStatus.POSSIBLE_HIT
+                : ScreeningPort.ScreeningStatus.CLEAR, java.util.Map.of("name", "Friendly Trading Bank", "bic", "DBSSSGSG"));
+        assertThat(a.status()).isEqualTo("NOT_SCREENED");
+        assertThat(a.screeningRef()).isEmpty();
+        assertThat(a.allRefs()).contains("ref-DBSSSGSG"); // the reference of the other check is kept for audit
+    }
+
+    @Test
+    void aFailedCheckIsAskedAgainBeforeItCountsAsNotScreened() {
+        var calls = new AtomicInteger();
+        var a = overseas(n -> n.equals("Mei Lin Tan") && calls.incrementAndGet() == 1 ? null : ScreeningPort.ScreeningStatus.CLEAR,
+                java.util.Map.of("name", "Friendly Trading Bank"));
+        assertThat(a.status()).isEqualTo("CLEAR");
+    }
+
+    @Test
+    void aTrueHitStillBlocksWhenAnotherSubjectCouldNotBeScreened() {
+        var a = overseas(n -> n.equals("Mei Lin Tan") ? ScreeningPort.ScreeningStatus.TRUE_HIT : null, java.util.Map.of("bic", "DBSSSGSG"));
+        assertThat(a.status()).isEqualTo("TRUE_HIT");
+    }
 }

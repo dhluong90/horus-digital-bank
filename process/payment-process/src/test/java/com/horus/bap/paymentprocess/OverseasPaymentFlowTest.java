@@ -242,9 +242,9 @@ class OverseasPaymentFlowTest {
         String id = paymentId(start("k-swift-screen", swift(135_000, "Jane Smith", "US")));
         confirm(id);
         awaitFinished(id);
-        assertThat(downstream.screened).as("name and bank are each screened").hasSize(2);
+        assertThat(downstream.screened).as("name, BIC and bank name are each screened").hasSize(3);
         assertThat(downstream.screened.get(0)).contains("Jane Smith");
-        assertThat(downstream.screened.get(1)).contains("Chase");
+        assertThat(String.join(" ", downstream.screened)).contains("CHASUS33").contains("JPMorgan Chase");
     }
 
     @Test

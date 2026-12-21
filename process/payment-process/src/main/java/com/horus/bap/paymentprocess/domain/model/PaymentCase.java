@@ -26,6 +26,8 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     public static final String OVERSEAS_COUNTRY = "overseasCountry";
     public static final String OVERSEAS_ROUTE = "overseasRoute";
     public static final String OVERSEAS_BANK = "overseasBank";
+    /** Prefix of one attribute per bank identifier (name, BIC, clearing code), each of which screening asks about. */
+    public static final String OVERSEAS_BANK_ID_PREFIX = "overseasBankId.";
     public static final String OVERSEAS_ACCOUNT_MASKED = "overseasAccountMasked";
     public static final String OVERSEAS_QUOTE_ID = "overseasQuoteId";
     /** The whole overseas creditor as JSON: personal data, so the case store seals it and deletes it when the case ends. */
@@ -154,6 +156,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         attrs.put(OVERSEAS_COUNTRY, to.country());
         attrs.put(OVERSEAS_ROUTE, route);
         attrs.put(OVERSEAS_BANK, to.bankLabel());
+        to.bankIdentifiers().forEach((k, v) -> attrs.put(OVERSEAS_BANK_ID_PREFIX + k, v));
         attrs.put(OVERSEAS_ACCOUNT_MASKED, to.maskedAccount());
         attrs.put(OVERSEAS_QUOTE_ID, to.quoteId());
         attrs.put(OVERSEAS_PAYLOAD, payload);
@@ -170,6 +173,17 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
 
     public String overseasCountry() {
         return attrs.get(OVERSEAS_COUNTRY);
+    }
+
+    /** Every identifier of the overseas bank the customer gave, by field name; empty when none. */
+    public Map<String, String> overseasBankIds() {
+        Map<String, String> out = new LinkedHashMap<>();
+        attrs.forEach((k, v) -> {
+            if (k.startsWith(OVERSEAS_BANK_ID_PREFIX) && v != null && !v.isBlank()) {
+                out.put(k.substring(OVERSEAS_BANK_ID_PREFIX.length()), v);
+            }
+        });
+        return out;
     }
 
     public String overseasBank() {

@@ -110,6 +110,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("creditorRoute", types.find(c.paymentType()).map(t -> t.route() == null ? "" : t.route()).orElse(""));
         vars.put("creditorCountry", c.overseasCountry() == null ? "" : c.overseasCountry());
         vars.put("creditorBank", c.overseasBank() == null ? "" : c.overseasBank());
+        vars.put("creditorBankIds", c.overseasBankIds());
         vars.put("payeeId", c.payeeId() == null ? "" : c.payeeId());
         vars.put("lookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
         vars.put("proxyLookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());

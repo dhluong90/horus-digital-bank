@@ -274,6 +274,7 @@
         <horus:input name="creditorKind" value="${instance.creditorKind}"/>
         <horus:input name="creditorCountry" value="${instance.creditorCountry}"/>
         <horus:input name="creditorBank" value="${instance.creditorBank}"/>
+        <horus:input name="creditorBankIds" value="${instance.creditorBankIds}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
       </bpmn:extensionElements>

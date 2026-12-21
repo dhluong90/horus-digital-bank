@@ -89,6 +89,20 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
         return "";
     }
 
+    /**
+     * Every identifier of the bank that is present, by field name: its name, BIC, local clearing code (ABA, IFSC, sort code) and any other
+     * text the customer gave. Screening asks about each one on its own, so a clean name cannot cover a sanctioned BIC.
+     */
+    public Map<String, String> bankIdentifiers() {
+        Map<String, String> out = new LinkedHashMap<>();
+        bank.forEach((k, v) -> {
+            if (v instanceof String t && !t.isBlank()) {
+                out.put(k, t.trim());
+            }
+        });
+        return out;
+    }
+
     /** The account the money goes to, as the customer typed it (IBAN, account number or proxy value); never printed or shown unmasked. */
     String accountRef() {
         String iban = text(beneficiary, "iban");

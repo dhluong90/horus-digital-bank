@@ -24,6 +24,18 @@ class OverseasCreditorTest {
     }
 
     @Test
+    void OVS_334_everyBankIdentifierIsOfferedToScreeningNotOneLabel() {
+        OverseasCreditor c = OverseasCreditor.of("US", Map.of("name", "Jane Smith", "accountNumber", "123456789012"),
+                Map.of("name", "Friendly Trading Bank", "bic", "CHASUS33", "localClearingCode", "021000021"), "fxq_1",
+                Money.ofMinor("USD", 100_000), "SHA", "FAMT", null);
+        assertThat(c.bankIdentifiers()).containsOnly(Map.entry("name", "Friendly Trading Bank"), Map.entry("bic", "CHASUS33"),
+                Map.entry("localClearingCode", "021000021"));
+        PaymentCase pc = PaymentCase.openOverseas("bank-a", "pmt_1", "C-1", "SG_SWIFT_OUT", "100-1", "SWIFT", c, "{}", Money.ofMinor("SGD", 100),
+                null, "e2e", "uetr", java.time.Instant.now());
+        assertThat(pc.overseasBankIds()).isEqualTo(c.bankIdentifiers());
+    }
+
+    @Test
     void OVS_334_aMapRoundTripKeepsEveryField() {
         OverseasCreditor c = jane("US", "Jane Smith", "fxq_1", "FAMT");
         assertThat(OverseasCreditor.fromMap(c.toMap())).isEqualTo(c);
