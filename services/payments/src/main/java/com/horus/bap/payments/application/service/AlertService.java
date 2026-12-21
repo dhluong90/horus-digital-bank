@@ -32,24 +32,40 @@ public class AlertService implements AlertUseCase {
     }
 
     /** Money arrived on an account. Call inside a transaction. @return false when this credit was already alerted */
-    public boolean creditReceived(String tenantId, String partyId, String accountId, Money amount, String hubReference, String payerMasked,
-                                  Instant at, String correlationId) {
+    public boolean creditReceived(String tenantId, String partyId, String accountId, Money amount, String hubReference, String entryReference,
+                                  String payerMasked, Instant at, String correlationId) {
         String payer = payerMasked == null || payerMasked.isBlank() ? null : HolderNameMask.mask(payerMasked);
         String body = amount.currency().getCurrencyCode() + " " + format(amount) + (payer == null ? " arrived." : " arrived from " + payer + ".");
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.CREDIT_RECEIVED, hubReference), partyId, Kind.CREDIT_RECEIVED,
-                hubReference, null, accountId, amount, payer, null, props.creditTitle(), body, at, null), correlationId);
+                hubReference, null, accountId, amount, payer, null, entryReference(entryReference), props.creditTitle(), body, at, null), correlationId);
     }
 
     /** A settled payment came back. Call inside a transaction. @return false when this return was already alerted */
     public boolean paymentReturned(String tenantId, String partyId, String paymentId, String accountId, Money amount, String payeeMasked,
-                                   String reasonCode, boolean recalled, Instant at, String correlationId) {
+                                   String reasonCode, boolean recalled, String returnReference, Instant at, String correlationId) {
         String why = recalled ? props.recalledText() : props.returnWording().getOrDefault(reasonCode == null ? "" : reasonCode,
                 props.defaultReturnText());
         String body = amount.currency().getCurrencyCode() + " " + format(amount) + " is back in your account. " + why;
         String code = recalled ? "RECALLED" : reasonCode;
         return raise(new PaymentAlert(tenantId, id(tenantId, Kind.PAYMENT_RETURNED, paymentId), partyId, Kind.PAYMENT_RETURNED, paymentId,
-                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), code, props.returnTitle(),
-                body, at, null), correlationId);
+                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), code, entryReference(returnReference),
+                props.returnTitle(), body, at, null), correlationId);
+    }
+
+    /**
+     * A customer asked for a payment back (D-139). Raised in the transaction of the request, once per case; it cannot be switched off.
+     * Call inside a transaction.
+     */
+    public boolean recallRequested(String tenantId, String partyId, String recallId, String paymentId, String accountId, Money amount,
+                                   String payeeMasked, String entryReference, Instant at, String correlationId) {
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + props.recallRequestedText();
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.RECALL_REQUESTED, recallId), partyId, Kind.RECALL_REQUESTED, recallId,
+                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), "RECALL_REQUESTED",
+                entryReference(entryReference), props.recallRequestedTitle(), body, at, null), correlationId);
+    }
+
+    private static String entryReference(String reference) {
+        return reference == null || reference.isBlank() ? null : reference;
     }
 
     private boolean raise(PaymentAlert a, String correlationId) {

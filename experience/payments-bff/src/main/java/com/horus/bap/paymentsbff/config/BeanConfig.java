@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, MethodsProperties.class, WordingProperties.class})
+@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, DeviceProperties.class, MethodsProperties.class, WordingProperties.class})
 class BeanConfig {
 
     @Bean

@@ -12,7 +12,17 @@ import com.horus.bap.commons.web.Ulid;
 import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -104,11 +114,13 @@ class ScheduledPaymentsApiTest {
     @Autowired StandingInstructionUseCase instructions;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
+    @MockitoBean CustomerStepUp stepUp;
 
     @BeforeEach
     void setUp() {
         NOW.set(day("2026-12-16"));
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_standing_instruction CASCADE").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_standing_instruction, pay_step_up_use CASCADE").update();
+        reset(stepUp);
     }
 
     /** 10:00 in Singapore on the date. */
@@ -396,5 +408,118 @@ class ScheduledPaymentsApiTest {
         jdbc.sql("UPDATE pay_order SET status = 'ROUTED' WHERE payment_id = ?").param(routed).update();
         send("/api/v2/payment-orders/" + routed + ":cancel", "late", "{\"partyId\":\"C-1001\"}").andExpect(status().isConflict());
         assertThat(statusOf(routed)).isEqualTo("ROUTED");
+    }
+
+    // ---- D-122: change the amount of a plan ---------------------------------------------------------------------------
+
+    private String planOf(String first) throws Exception {
+        String body = create(first, "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString();
+        return com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+    }
+
+    private ResultActions change(String sti, String party, String key, String currency, long minor, String token) throws Exception {
+        String body = "{\"partyId\":\"" + party + "\",\"amount\":{\"currency\":\"" + currency + "\",\"amountMinor\":" + minor + "}"
+                + (token == null ? "" : ",\"stepUpToken\":\"" + token + "\"") + "}";
+        return send("/api/v1/standing-instructions/" + sti + ":change-amount", key, body);
+    }
+
+    private long amountOf(String sti) {
+        return jdbc.sql("SELECT amount_minor FROM pay_standing_instruction WHERE instruction_id = ?").param(sti).query(Long.class).single();
+    }
+
+    private int audits(String sti, String action) {
+        return jdbc.sql("SELECT count(*) FROM pay_standing_instruction_audit WHERE instruction_id = ? AND action = ?").param(sti).param(action)
+                .query(Integer.class).single();
+    }
+
+    @Test
+    void aLowerAmountNeedsNoStepUpAndIsAuditedAndTheCustomerIsToldWithTheOldAmount() throws Exception {
+        String sti = planOf(pmt());
+        change(sti, "C-1001", "c1", "SGD", 40_000, null).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.amount.amountMinor").value(40_000));
+        verify(stepUp, never()).consume(anyString(), anyString(), anyString(), anyString(), anyString(), anyMap());
+        assertThat(amountOf(sti)).isEqualTo(40_000);
+        assertThat(audits(sti, "AMOUNT_LOWERED")).isEqualTo(1);
+        String payload = jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.standing-instruction.amount-changed.v1'")
+                .query(String.class).single();
+        assertThat(payload).contains("\"previousAmountMinor\": 50000").contains("\"customerAlert\": \"MANDATORY\"").doesNotContain("100-300001-1");
+        // the same key again answers the first result and changes nothing more
+        change(sti, "C-1001", "c1", "SGD", 40_000, null).andExpect(status().isOk());
+        assertThat(audits(sti, "AMOUNT_LOWERED")).isEqualTo(1);
+        // the same amount under a new key is no change, no event
+        change(sti, "C-1001", "c2", "SGD", 40_000, null).andExpect(status().isOk());
+        assertThat(events("payments.standing-instruction.amount-changed.v1")).isEqualTo(1);
+    }
+
+    @Test
+    void aRaiseNeedsTheCustomersStepUpBoundToThePlanAndTheNewAmountAndTheTokenWorksOnce() throws Exception {
+        String sti = planOf(pmt());
+        change(sti, "C-1001", "r1", "SGD", 70_000, null).andExpect(status().isUnprocessableContent()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("STEP_UP_REQUIRED"));
+        assertThat(amountOf(sti)).isEqualTo(50_000);
+
+        when(stepUp.consume(eq("bank-a"), eq("C-1001"), anyString(), eq("tok-1"), eq("STANDING_INSTRUCTION_AMOUNT_RAISE"), anyMap()))
+                .thenReturn(new CustomerStepUp.Consumed("chl-1", "OTP", Instant.now()));
+        change(sti, "C-1001", "r2", "SGD", 70_000, "tok-1").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.amount.amountMinor").value(70_000));
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, String>> binding = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(stepUp).consume(eq("bank-a"), eq("C-1001"), anyString(), eq("tok-1"), eq("STANDING_INSTRUCTION_AMOUNT_RAISE"), binding.capture());
+        assertThat(binding.getValue()).containsEntry("instructionId", sti).containsEntry("currency", "SGD").containsEntry("amountMinor", "70000");
+        assertThat(audits(sti, "AMOUNT_RAISED")).isEqualTo(1);
+
+        // iam answers the same proof again (a replayed token): payments has seen it and refuses; the amount stays.
+        change(sti, "C-1001", "r3", "SGD", 80_000, "tok-1").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
+        assertThat(amountOf(sti)).isEqualTo(70_000);
+
+        when(stepUp.consume(anyString(), anyString(), anyString(), eq("tok-bad"), anyString(), anyMap())).thenReturn(new CustomerStepUp.Refused("USED"));
+        change(sti, "C-1001", "r4", "SGD", 80_000, "tok-bad").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
+        when(stepUp.consume(anyString(), anyString(), anyString(), eq("tok-down"), anyString(), anyMap()))
+                .thenThrow(new CustomerStepUp.Unavailable("iam down", null));
+        change(sti, "C-1001", "r5", "SGD", 80_000, "tok-down").andExpect(status().isServiceUnavailable());
+        assertThat(amountOf(sti)).isEqualTo(70_000);
+    }
+
+    @Test
+    void aChangeOfCurrencyAnotherCustomersPlanAndAStoppedPlanAreRefused() throws Exception {
+        String sti = planOf(pmt());
+        change(sti, "C-1001", "x1", "USD", 40_000, null).andExpect(status().isUnprocessableContent());
+        change(sti, "C-2002", "x2", "SGD", 40_000, null).andExpect(status().isNotFound());
+        send("/api/v1/standing-instructions/" + sti + ":stop", "x3", "{\"partyId\":\"C-1001\"}").andExpect(status().isOk());
+        change(sti, "C-1001", "x4", "SGD", 40_000, null).andExpect(status().isConflict());
+        assertThat(amountOf(sti)).isEqualTo(50_000);
+        assertThat(events("payments.standing-instruction.amount-changed.v1")).isZero();
+    }
+
+    // ---- #311: the customer's one-off scheduled payments ----------------------------------------------------------------
+
+    @Test
+    void theScheduledListHoldsTheCustomersOwnOneOffsSoonestFirstWithTheShiftedDayAndLeavesOutPlansAndOtherCustomers() throws Exception {
+        String saturday = pmt();
+        create(saturday, "SG_INTERNAL_OWN", "2026-12-19", null).andExpect(status().isCreated());
+        create(pmt(), "SG_INTERNAL_OWN", "2027-01-05", null).andExpect(status().isCreated());
+        create(pmt(), "SG_INTERNAL_OWN", "2026-12-28", null).andExpect(status().isCreated());
+        create(pmt(), "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()); // occurrence 1 of a plan: listed as a plan
+        create(pmt(), "SG_INTERNAL_OWN", null, null).andExpect(status().isCreated()); // made now, not scheduled
+
+        String first = mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").param("limit", "2").with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].paymentId").value(saturday)).andExpect(jsonPath("$.data[0].runsOn").value("2026-12-21"))
+                .andExpect(jsonPath("$.data[0].amount.amountMinor").value(50_000)).andExpect(jsonPath("$.data[1].runsOn").value("2026-12-28"))
+                .andExpect(jsonPath("$.hasNext").value(true)).andReturn().getResponse().getContentAsString();
+        String cursor = com.jayway.jsonpath.JsonPath.read(first, "$.nextCursor");
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").param("limit", "2").param("cursor", cursor).with(service()))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].runsOn").value("2027-01-05")).andExpect(jsonPath("$.hasNext").value(false));
+
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-2002").with(service())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").param("limit", "0").with(service()))
+                .andExpect(status().isUnprocessableContent());
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").param("cursor", "not-a-cursor").with(service()))
+                .andExpect(status().isUnprocessableContent());
     }
 }

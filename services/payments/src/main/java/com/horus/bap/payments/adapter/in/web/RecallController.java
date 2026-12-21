@@ -56,7 +56,7 @@ class RecallController {
         this.props = props;
     }
 
-    record CreateRequest(String paymentId, String reason, String evidence) {
+    record CreateRequest(String paymentId, String reason, String evidence, String stepUpToken) {
     }
 
     record DecisionRequest(String note, String reason) {
@@ -94,17 +94,37 @@ class RecallController {
 
     @PostMapping
     @PreAuthorize(CUSTOMER_WRITE)
-    ResponseEntity<CaseDto> create(@RequestHeader("Idempotency-Key") String key, @RequestBody CreateRequest b) {
+    ResponseEntity<CaseDto> create(@RequestHeader("Idempotency-Key") String key,
+                                   @RequestHeader(value = "X-Device-Id", required = false) String deviceId, @RequestBody CreateRequest b) {
         if (b == null || isBlank(b.paymentId()) || isBlank(b.reason())) {
             throw ProblemException.validation("body", "paymentId and reason are required");
         }
+        if (b.stepUpToken() != null && b.stepUpToken().length() > 100) {
+            throw ProblemException.validation("stepUpToken", "must be at most 100 characters");
+        }
         Caller caller = Caller.current();
         String customer = caller.requireCustomer();
+        // The step-up token is spent, never stored: it is not part of the fingerprint, so a replay returns the first case.
         String fingerprint = String.join("|", "createRecall", customer, b.paymentId(), b.reason(), String.valueOf(b.evidence()));
         Result<CaseDto> res = idempotent.execute(caller.tenantId(), "createRecall", key, fingerprint, 201, CaseDto.class,
                 () -> CaseDto.of(recalls.request(new RecallUseCase.Request(caller.tenantId(), customer, b.paymentId().trim(),
-                        b.reason().trim(), b.evidence(), key, Correlation.current()))));
+                        b.reason().trim(), b.evidence(), key, Correlation.current(), b.stepUpToken(), deviceId))));
         return answer(res);
+    }
+
+    record ReasonDto(String code, String label) {
+    }
+
+    record ReasonList(List<ReasonDto> data, int maxEvidenceLength, int windowDays) {
+    }
+
+    /** The reasons the customer may choose, in listing order, with the limits of the form; the app lists no code of its own. */
+    @GetMapping("/reasons")
+    @PreAuthorize(CUSTOMER_READ)
+    ReasonList reasons() {
+        RecallUseCase.ReasonList l = recalls.reasons();
+        return new ReasonList(l.reasons().stream().map(r -> new ReasonDto(r.code(), r.label())).toList(), l.maxEvidenceLength(),
+                l.windowDays());
     }
 
     @GetMapping("/{recallId}")

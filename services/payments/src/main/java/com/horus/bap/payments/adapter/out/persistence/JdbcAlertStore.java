@@ -24,29 +24,37 @@ public class JdbcAlertStore implements AlertStore {
     public boolean insert(PaymentAlert a) {
         return jdbc.sql("""
                 INSERT INTO pay_alert (tenant_id, alert_id, party_id, kind, source_key, payment_id, account_id, currency, amount_minor,
-                    counterparty, reason_code, title, body, created_at)
-                VALUES (:t, :id, :p, :k, :src, :pay, :acc, :ccy, :amt, :cp, :rc, :title, :body, :at) ON CONFLICT DO NOTHING""")
+                    counterparty, reason_code, entry_reference, title, body, created_at)
+                VALUES (:t, :id, :p, :k, :src, :pay, :acc, :ccy, :amt, :cp, :rc, :entry, :title, :body, :at) ON CONFLICT DO NOTHING""")
                 .param("t", a.tenantId()).param("id", a.alertId()).param("p", a.partyId()).param("k", a.kind().name())
                 .param("src", a.sourceKey()).param("pay", a.paymentId()).param("acc", a.accountId())
                 .param("ccy", a.amount() == null ? null : a.amount().currency().getCurrencyCode())
                 .param("amt", a.amount() == null ? null : a.amount().minorUnits()).param("cp", a.counterparty())
-                .param("rc", a.reasonCode()).param("title", a.title()).param("body", a.body()).param("at", ts(a.createdAt())).update() == 1;
+                .param("rc", a.reasonCode()).param("entry", a.entryReference()).param("title", a.title()).param("body", a.body()).param("at", ts(a.createdAt())).update() == 1;
     }
+
+    /**
+     * The recall-requested alert is pushed through {@code payments.alert.raised.v1} and kept here, but the customer's alert list of
+     * contract 0.20.0 holds money alerts only: a new value of that response enum is a breaking change for oasdiff (CT-02). The list takes
+     * the new kind with a contract decision of the architect.
+     */
+    private static final String HIDDEN_FROM_LIST = PaymentAlert.Kind.RECALL_REQUESTED.name();
 
     @Override
     public List<PaymentAlert> page(String tenantId, String partyId, String afterCursor, int limit) {
         if (afterCursor == null) {
             return jdbc.sql("""
-                    SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
-                    .param("t", tenantId).param("p", partyId).param("n", limit + 1).query(JdbcAlertStore::map).list();
+                    SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind <> :hidden
+                    ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
+                    .param("t", tenantId).param("p", partyId).param("hidden", HIDDEN_FROM_LIST).param("n", limit + 1).query(JdbcAlertStore::map).list();
         }
         int bar = afterCursor.indexOf('|');
         Instant at = Instant.parse(afterCursor.substring(0, bar));
         String id = afterCursor.substring(bar + 1);
         return jdbc.sql("""
-                SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND (created_at, alert_id) < (:at, :id)
+                SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind <> :hidden AND (created_at, alert_id) < (:at, :id)
                 ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
-                .param("t", tenantId).param("p", partyId).param("at", ts(at)).param("id", id).param("n", limit + 1)
+                .param("t", tenantId).param("p", partyId).param("hidden", HIDDEN_FROM_LIST).param("at", ts(at)).param("id", id).param("n", limit + 1)
                 .query(JdbcAlertStore::map).list();
     }
 
@@ -55,7 +63,7 @@ public class JdbcAlertStore implements AlertStore {
         return new PaymentAlert(rs.getString("tenant_id"), rs.getString("alert_id"), rs.getString("party_id"),
                 PaymentAlert.Kind.valueOf(rs.getString("kind")), rs.getString("source_key"), rs.getString("payment_id"),
                 rs.getString("account_id"), ccy == null ? null : Money.ofMinor(ccy.trim(), rs.getLong("amount_minor")),
-                rs.getString("counterparty"), rs.getString("reason_code"), rs.getString("title"), rs.getString("body"),
+                rs.getString("counterparty"), rs.getString("reason_code"), rs.getString("entry_reference"), rs.getString("title"), rs.getString("body"),
                 instant(rs, "created_at"), instant(rs, "read_at"));
     }
 }

@@ -1,7 +1,11 @@
 package com.horus.bap.paymentsbff.application.port.out;
 
 import com.horus.bap.paymentsbff.domain.model.StandingInstruction;
+import com.horus.bap.commons.money.Money;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
+import tools.jackson.databind.JsonNode;
 
 /** What the customer can do to a payment that waits for a day or repeats, in {@code payments} (#311, #312). A refusal is a {@link PaymentProcess.Refused}. */
 public interface ScheduledPaymentsGateway {
@@ -16,4 +20,17 @@ public interface ScheduledPaymentsGateway {
 
     /** Ends the plan; payments already made stay. */
     StandingInstruction stop(String tenantId, String customerId, String idempotencyKey, String instructionId);
+
+    /** One page of the customer's one-off scheduled payments, as payments answers it (#311). */
+    JsonNode scheduledOneOffs(String tenantId, String customerId, String cursor, Integer limit);
+
+    /**
+     * Changes the amount of the plan's later payments (D-122). A raise needs {@code stepUpToken}; payments refuses with
+     * STEP_UP_REQUIRED when it is missing or STEP_UP_INVALID when iam does not accept it.
+     */
+    StandingInstruction changeAmount(String tenantId, String customerId, String idempotencyKey, String instructionId, Money amount,
+                                     String stepUpToken);
+
+    /** The working day a scheduled payment runs, after the calendar moved it; empty when the payment is not the customer's own or has none. */
+    Optional<LocalDate> runsOn(String tenantId, String customerId, String paymentId);
 }

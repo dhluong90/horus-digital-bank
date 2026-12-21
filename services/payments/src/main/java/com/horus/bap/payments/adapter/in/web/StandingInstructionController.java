@@ -40,6 +40,10 @@ class StandingInstructionController {
     record ActorV1(String partyId) {
     }
 
+    /** @param stepUpToken one-time token, spent and never stored; sent only when the server asked for step-up (422 STEP_UP_REQUIRED) */
+    record ChangeAmountV1(String partyId, MoneyV2 amount, String stepUpToken) {
+    }
+
     record MissedV1(String partyId, String reason) {
     }
 
@@ -110,6 +114,33 @@ class StandingInstructionController {
         return answer(idempotent.execute(caller.tenantId(), "stopStandingInstruction", key, "stop|" + instructionId + "|" + party, 200,
                 StandingInstructionDto.class,
                 () -> StandingInstructionDto.of(instructions.stop(caller.tenantId(), id(instructionId), party, Correlation.current()))));
+    }
+
+    /** Changes the amount of the payments still to come (D-122). Lowering needs no step-up; raising follows the payment's step-up rule. */
+    @PostMapping("/{instructionId}:change-amount")
+    @PreAuthorize(WRITE)
+    ResponseEntity<StandingInstructionDto> changeAmount(@PathVariable String instructionId, @RequestHeader("Idempotency-Key") String key,
+                                                        @RequestBody ChangeAmountV1 b) {
+        if (b == null || b.partyId() == null || b.partyId().isBlank() || b.amount() == null || b.amount().currency() == null
+                || b.amount().amountMinor() == null || b.amount().amountMinor() <= 0) {
+            throw ProblemException.validation("amount", "partyId and a positive amount are required");
+        }
+        if (b.stepUpToken() != null && b.stepUpToken().length() > 100) {
+            throw ProblemException.validation("stepUpToken", "must be at most 100 characters");
+        }
+        com.horus.bap.commons.money.Money amount;
+        try {
+            amount = com.horus.bap.commons.money.Money.ofMinor(b.amount().currency(), b.amount().amountMinor());
+        } catch (RuntimeException e) {
+            throw ProblemException.validation("amount.currency", "is not a currency");
+        }
+        Caller caller = Caller.current();
+        // The token is spent, never stored: it is not in the fingerprint, so a replay returns the first answer.
+        return answer(idempotent.execute(caller.tenantId(), "changeStandingInstructionAmount", key,
+                "change-amount|" + instructionId + "|" + b.partyId() + "|" + b.amount().currency() + "|" + b.amount().amountMinor(), 200,
+                StandingInstructionDto.class,
+                () -> StandingInstructionDto.of(instructions.changeAmount(caller.tenantId(), id(instructionId), b.partyId(), amount,
+                        b.stepUpToken(), key, Correlation.current()))));
     }
 
     /** A service that could not start an announced occurrence says so; the customer is told with {@code occurrence-missed.v1}. */

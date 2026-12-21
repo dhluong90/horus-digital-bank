@@ -1067,6 +1067,7 @@
         "svc:customer.read",
         "svc:customer.payee.first-payment",
         "svc:iam.step-up.consume",
+        "svc:iam.read",
         "svc:on-behalf"
       ]
     },

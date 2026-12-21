@@ -45,6 +45,7 @@ public class OutboxM4Events implements M4Events {
         }
         put(d, "counterpartyNameMasked", a.counterparty());
         put(d, "reasonCode", a.reasonCode());
+        put(d, "entryReference", a.entryReference());
         d.put("title", a.title());
         d.put("body", a.body());
         d.put("createdAt", a.createdAt().toString());

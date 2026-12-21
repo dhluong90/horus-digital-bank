@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -64,8 +65,12 @@ class ActivityController {
     record RecallSummary(String recallId, String status, String caseReference, Instant requestedAt, Instant answeredAt) {
     }
 
+    /** Whether the customer may ask for this payment back now; the server decides, the app only shows it (D-113, D-139). */
+    record RecallOptions(boolean allowed, String reasonCode, String message, boolean stepUpRequired) {
+    }
+
     record ReceiptDto(PaymentDto payment, String fromAccountId, String hubReference, String uetr, String coreEntryId,
-                      LocalDate bookingDate, RecallSummary recall) {
+                      LocalDate bookingDate, RecallSummary recall, RecallOptions recallOptions) {
     }
 
     @GetMapping("/api/v1/accounts/{accountId}/activity")
@@ -92,14 +97,16 @@ class ActivityController {
 
     @GetMapping("/api/v1/payment-orders/{paymentId}/receipt")
     @PreAuthorize(READ)
-    ResponseEntity<ReceiptDto> receipt(@PathVariable String paymentId) {
+    ResponseEntity<ReceiptDto> receipt(@PathVariable String paymentId,
+                                       @RequestHeader(value = "X-Device-Id", required = false) String deviceId) {
         Caller caller = Caller.current();
-        ActivityUseCase.Receipt r = read(() -> activity.receipt(caller.tenantId(), caller.requireCustomer(), paymentId));
+        ActivityUseCase.Receipt r = read(() -> activity.receipt(caller.tenantId(), caller.requireCustomer(), paymentId, deviceId));
         Brief b = r.payment();
         RecallSummary recall = r.recall() == null ? null : new RecallSummary(r.recall().recallId(), r.recall().status().name(),
                 r.recall().caseReference(), r.recall().requestedAt(), r.recall().answeredAt());
         return noStore(new ReceiptDto(PaymentDto.of(b), b.debtorAccountId(), b.hubReference(), b.uetr(), r.coreEntryId(), r.bookingDate(),
-                recall));
+                recall, new RecallOptions(r.recallOptions().allowed(), r.recallOptions().reasonCode(), r.recallOptions().message(),
+                        r.recallOptions().stepUpRequired())));
     }
 
     private static <T> T read(java.util.function.Supplier<T> call) {

@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
@@ -54,7 +55,10 @@ public class RestHubRecalls implements HubRecalls {
             }
             return new Unavailable("payment-hub-acl answered " + status);
         } catch (ResourceAccessException e) {
-            return new Unavailable("payment-hub-acl did not answer");
+            return new NoAnswer("payment-hub-acl did not answer");
+        } catch (RestClientException e) {
+            // Whatever the hub sent that cannot be read stays out of the log and out of the audit.
+            return new Unavailable("payment-hub-acl answered something unreadable");
         }
     }
 }

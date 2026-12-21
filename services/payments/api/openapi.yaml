@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.19.0
+  version: 0.20.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -1030,6 +1030,58 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/scheduled-payments:
+    get:
+      operationId: listScheduledPayments
+      tags:
+      - standing-instructions
+      summary: List a customer's one-off scheduled payments
+      description: >-
+        The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are
+        listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another
+        customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next
+        working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: One page of the customer's scheduled payments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledPaymentPage'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
   /api/v1/standing-instructions:
     get:
       operationId: listStandingInstructions
@@ -1141,6 +1193,59 @@ paths:
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
       - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}:change-amount:
+    post:
+      operationId: changeStandingInstructionAmount
+      tags:
+      - standing-instructions
+      summary: Change the amount of a repeating payment
+      description: >-
+        Changes the amount of the payments not yet started (D-122); a payment already made or already scheduled is not touched. Only the amount
+        changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else
+        `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`.
+        The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`,
+        spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction
+        and the new amount; it is not stored. Without a token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is
+        `503 STEP_UP_UNAVAILABLE` and nothing changes. Emits
+        `payments.standing-instruction.amount-changed.v1` (the customer is told) and writes an audit row in the same transaction.
+        A replay with the same key answers the first result.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionAmountChange'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
   /api/v1/standing-instructions/{instructionId}:stop:
@@ -3822,11 +3927,20 @@ paths:
         was settled within the recall window (30 days by default, D-113) and has no open case. The customer is the one the calling service acts for (`X-Customer-Id`);
         no body field names it. `reason` is one of the codes of the bank profile; `evidence` is the customer's own words, kept for the operator and sent to the hub cut to
         105 characters, never published. The case id is derived from the tenant and the key, so a replay returns the first case. Emits `payments.recall.requested.v1`.
+
+        The payment step-up rule runs on the recalled payment (D-139): when the payment is at or above the signature floor of its type, or the customer's device is in
+        the new-device cooling-off, the request needs the customer's one-time `stepUpToken`, spent at iam `consumeStepUp` with the action `RECALL_REQUEST` bound to the
+        payment, its amount and currency. The token is single use and not stored. Without one the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`;
+        iam not reachable is `503 STEP_UP_UNAVAILABLE`, and no case is opened. `X-Device-Id` is the customer's current device. A customer may open at most
+        `payments.recall.max-per-day` cases (3 by default) in a business-zone calendar day, counted when the case was asked for, so a case closed later still counts; the next is
+        `422 RECALL_DAILY_LIMIT_REACHED`. A payment has one open case: a second request for it answers that case. The `Idempotency-Key` header is required; without it the answer is `422 VALIDATION_FAILED`. The request writes an audit row, publishes the event and
+        raises an alert in the same transaction.
       security:
       - oidc:
         - payments:write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/DeviceId'
       - $ref: '#/components/parameters/CorrelationId'
       requestBody:
         required: true
@@ -3836,7 +3950,7 @@ paths:
               $ref: '#/components/schemas/RecallRequest'
       responses:
         '201':
-          description: The case is open and waits for an operator.
+          description: The case is open and waits for an operator. A second request for a payment that already has an open case answers that case.
           content:
             application/json:
               schema:
@@ -3871,6 +3985,10 @@ paths:
       - RECALL_NOT_ALLOWED
       - RECALL_WINDOW_PASSED
       - RECALL_ALREADY_OPEN
+      - RECALL_DAILY_LIMIT_REACHED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -3908,6 +4026,31 @@ paths:
       x-horus-error-codes:
       - RECALL_NOT_FOUND
       - CUSTOMER_MISSING
+  /api/v1/payment-recalls/reasons:
+    get:
+      operationId: listPaymentRecallReasons
+      tags:
+      - payment-recalls
+      summary: The reasons a customer may choose and the limits of the form
+      description: >-
+        The reason codes of the bank profile (`payments.recall.reason-labels`), in the order to list them, each with the label to show, and the limits the
+        form applies. The app lists no code of its own.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The reasons.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecallReasonList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
   /api/v1/payment-recalls/{recallId}:
     parameters:
     - name: recallId
@@ -4363,10 +4506,14 @@ paths:
       summary: Read the receipt of my payment
       description: >-
         The receipt of the calling customer's own payment: the order, the references, the core entry and booking date once settled, and the recall case if one exists.
+        `recallOptions` says whether the customer may ask for this payment back now, why not when not (a code and a sentence to show), and whether the
+        request will need a step-up (D-139); the server decides, the app only shows it. `X-Device-Id` is the customer's current device, used for the cooling-off.
         Another customer's payment is `404 PAYMENT_NOT_FOUND`.
       security:
       - oidc:
         - payments:read
+      parameters:
+      - $ref: '#/components/parameters/DeviceId'
       responses:
         '200':
           description: The receipt.
@@ -4499,6 +4646,14 @@ components:
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
   parameters:
+    DeviceId:
+      name: X-Device-Id
+      in: header
+      required: false
+      description: The customer's current device, from the session. Used to find the cooling-off of a newly bound device; without it no cooling-off applies.
+      schema:
+        type: string
+        maxLength: 128
     CustomerLimitType:
       name: limitType
       in: path
@@ -4754,6 +4909,10 @@ components:
         reason:
           type: string
           description: A reason code of the bank profile (MISTAKE, WRONG_AMOUNT, OTHER by default).
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The customer's one-time step-up token. Needed when the response to the receipt said `stepUpRequired`; spent, never stored.
         evidence:
           type: string
           maxLength: 500
@@ -4761,6 +4920,113 @@ components:
             The customer's own words; shown to the operator only, sent to the hub cut to 105 characters. At most `payments.recall.max-evidence`
             characters (105 by default) after line breaks and tabs become one space. Letters of any script, digits, spaces and
             `. , ; : ! ? ' " ( ) - / & @ # % + _` only; anything else is `422 VALIDATION_FAILED`.
+    RecallOptions:
+      type: object
+      description: Whether the customer may ask for this payment back now.
+      required:
+      - allowed
+      - stepUpRequired
+      properties:
+        allowed:
+          type: boolean
+        reasonCode:
+          type: string
+          description: Why not, when not allowed (RECALL_NOT_ALLOWED, RECALL_WINDOW_PASSED, RECALL_ALREADY_OPEN, RECALL_DAILY_LIMIT_REACHED).
+        message:
+          type: string
+          description: A sentence to show the customer, from the bank profile.
+        stepUpRequired:
+          type: boolean
+          description: The request needs the customer's step-up token.
+    RecallReasonList:
+      type: object
+      required:
+      - data
+      - maxEvidenceLength
+      - windowDays
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            - label
+            properties:
+              code:
+                type: string
+              label:
+                type: string
+        maxEvidenceLength:
+          type: integer
+          format: int32
+        windowDays:
+          type: integer
+          format: int32
+    StandingInstructionAmountChange:
+      type: object
+      required:
+      - partyId
+      - amount
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer acting. Only the customer who owns the instruction may change it.
+        amount:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The customer's one-time step-up token; needed for a raise, spent and never stored.
+    ScheduledPayment:
+      type: object
+      description: A one-off payment waiting for its day.
+      required:
+      - paymentId
+      - paymentType
+      - status
+      - amount
+      - runsOn
+      - createdAt
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        status:
+          type: string
+        fromAccountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        payeeName:
+          type: string
+          description: The payee's name, masked.
+        reference:
+          type: string
+        runsOn:
+          type: string
+          format: date
+          description: The working day the payment runs, after the calendar moved a weekend or holiday to the next working day.
+        createdAt:
+          type: string
+          format: date-time
+    ScheduledPaymentPage:
+      type: object
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScheduledPayment'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
     RecallDecision:
       type: object
       description: An operator's decision.
@@ -4925,6 +5191,9 @@ components:
           type: string
         reasonCode:
           type: string
+        entryReference:
+          type: string
+          description: The core entry the alert is about, so the app can open it from the alert. Absent on alerts raised before 0.20.0.
         createdAt:
           type: string
           format: date-time
@@ -5086,6 +5355,8 @@ components:
           format: date
         recall:
           $ref: '#/components/schemas/ReceiptRecall'
+        recallOptions:
+          $ref: '#/components/schemas/RecallOptions'
     PaymentType:
       type: string
       enum:

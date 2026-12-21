@@ -171,10 +171,10 @@ class ServiceOnlyScopeTest {
         client.path("defaultClientScopes").forEach(s -> defaults.add(s.asString()));
         List<String> optional = new ArrayList<>();
         client.path("optionalClientScopes").forEach(s -> optional.add(s.asString()));
-        assertThat(defaults).doesNotContain("svc:on-behalf", "svc:iam.step-up.consume", "svc:customer.read",
+        assertThat(defaults).doesNotContain("svc:on-behalf", "svc:iam.step-up.consume", "svc:iam.read", "svc:customer.read",
                 "svc:customer.payee.first-payment");
         assertThat(defaults).contains("svc:core-acl.read", "svc:core-acl.write", "svc:payment-hub-acl.read", "svc:payment-hub-acl.write");
-        assertThat(optional).containsExactlyInAnyOrder("svc:on-behalf", "svc:iam.step-up.consume", "svc:customer.read",
+        assertThat(optional).containsExactlyInAnyOrder("svc:on-behalf", "svc:iam.step-up.consume", "svc:iam.read", "svc:customer.read",
                 "svc:customer.payee.first-payment");
     }
 

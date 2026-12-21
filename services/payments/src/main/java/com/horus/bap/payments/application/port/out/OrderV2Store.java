@@ -29,6 +29,12 @@ public interface OrderV2Store {
     /** Newest first, after the cursor (an order's createdAt and paymentId), at most {@code limit} plus one. */
     List<PaymentOrderV2> page(String tenantId, String partyId, List<OrderStateV2> states, String afterCursor, int limit);
 
+    /**
+     * The party's SCHEDULED orders that belong to no repeating payment, soonest day first, after the cursor (the day and payment id the
+     * last page ended with), at most {@code limit} plus one.
+     */
+    List<PaymentOrderV2> pageScheduledOneOffs(String tenantId, String partyId, String afterCursor, int limit);
+
     /** Sum of the party's orders of the type and day that still count toward the daily limit. */
     Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency);
 

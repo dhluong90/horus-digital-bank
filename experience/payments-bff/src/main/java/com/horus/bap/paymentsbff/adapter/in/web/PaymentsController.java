@@ -35,9 +35,11 @@ class PaymentsController {
     private static final int MAX_NAME = 140;
 
     private final PaymentsUseCase payments;
+    private final com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled;
 
-    PaymentsController(PaymentsUseCase payments) {
+    PaymentsController(PaymentsUseCase payments, com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled) {
         this.payments = payments;
+        this.scheduled = scheduled;
     }
 
     @PostMapping
@@ -195,6 +197,11 @@ class PaymentsController {
         if (!s.terminal()) {
             out.header("Retry-After", String.valueOf(RETRY_AFTER_SECONDS));
         }
-        return out.body(Status.of(s));
+        Status body = Status.of(s);
+        if (s.scheduledFor() != null && !s.terminal()) {
+            // The day the payment runs is the order's, after the calendar moved it; payments' answer is kept only for the session's customer.
+            body = body.withRunsOn(scheduled.runsOn(caller.tenantId(), caller.requireCustomer(), paymentId).orElse(null));
+        }
+        return out.body(body);
     }
 }

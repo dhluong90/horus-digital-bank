@@ -152,7 +152,7 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      */
     public record ServiceAuth(@DefaultValue("") String tokenUri, @DefaultValue("payments-svc") String clientId,
                               @DefaultValue("") String clientSecret,
-                              @DefaultValue("svc:iam.step-up.consume svc:on-behalf") @jakarta.validation.constraints.NotBlank String iamScope,
+                              @DefaultValue("svc:iam.step-up.consume svc:iam.read svc:on-behalf") @jakarta.validation.constraints.NotBlank String iamScope,
                               @DefaultValue("svc:customer.read svc:customer.payee.first-payment svc:on-behalf")
                               @jakarta.validation.constraints.NotBlank String customerScope) {
     }

@@ -3,6 +3,7 @@ package com.horus.bap.paymentsbff.adapter.in.web;
 import com.horus.bap.commons.web.Caller;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.paymentsbff.application.port.out.ActivityGateway;
+import com.horus.bap.paymentsbff.config.DeviceProperties;
 import com.horus.bap.paymentsbff.config.WordingProperties;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
@@ -36,13 +37,33 @@ class ActivityController {
 
     private final ActivityGateway payments;
     private final WordingProperties wording;
+    private final DeviceProperties device;
 
-    ActivityController(ActivityGateway payments, WordingProperties wording) {
+    ActivityController(ActivityGateway payments, WordingProperties wording, DeviceProperties device) {
         this.payments = payments;
         this.wording = wording;
+        this.device = device;
     }
 
-    record RecallRequest(String reason, String evidence) {
+    /** @param stepUpToken one-time token, sent only when the answer to the receipt said {@code recallOptions.stepUpRequired} */
+    record RecallRequest(String reason, String evidence, String stepUpToken) {
+    }
+
+    /** The device the customer signed in on, from the verified token; null when the token carries none. */
+    private String deviceOfSession() {
+        if (org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication()
+                instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
+            String id = jwt.getToken().getClaimAsString(device.claim());
+            return id == null || id.isBlank() || id.length() > 128 ? null : id;
+        }
+        return null;
+    }
+
+    @GetMapping("/recall-reasons")
+    @PreAuthorize("hasAuthority('SCOPE_payments:read')")
+    ResponseEntity<JsonNode> recallReasons() {
+        Caller c = Caller.current();
+        return noStore(payments.recallReasons(c.tenantId(), c.requireCustomer()));
     }
 
     @GetMapping("/alerts")
@@ -66,9 +87,13 @@ class ActivityController {
         if (b.evidence() != null && b.evidence().length() > MAX_EVIDENCE) {
             throw ProblemException.validation("evidence", "is at most " + MAX_EVIDENCE + " characters");
         }
+        if (b.stepUpToken() != null && b.stepUpToken().length() > 100) {
+            throw ProblemException.validation("stepUpToken", "is at most 100 characters");
+        }
         Caller c = Caller.current();
         return ResponseEntity.status(201).header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(payments.requestRecall(c.tenantId(), c.requireCustomer(), key, paymentId, b.reason(), b.evidence()));
+                .body(payments.requestRecall(c.tenantId(), c.requireCustomer(), key, paymentId, b.reason(), b.evidence(), b.stepUpToken(),
+                        deviceOfSession()));
     }
 
     @GetMapping("/{paymentId}/recall")
@@ -116,7 +141,7 @@ class ActivityController {
     ResponseEntity<JsonNode> receipt(@PathVariable String paymentId) {
         paymentId(paymentId);
         Caller c = Caller.current();
-        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId);
+        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
         addProgress(receipt.path("payment"));
         return noStore(receipt);
     }
@@ -127,7 +152,7 @@ class ActivityController {
     ResponseEntity<String> receiptText(@PathVariable String paymentId) {
         paymentId(paymentId);
         Caller c = Caller.current();
-        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId);
+        JsonNode receipt = payments.receipt(c.tenantId(), c.requireCustomer(), paymentId, deviceOfSession());
         JsonNode p = receipt.path("payment");
         StringBuilder t = new StringBuilder("Payment receipt\n");
         line(t, "Reference", p.path("reference").asString(null));

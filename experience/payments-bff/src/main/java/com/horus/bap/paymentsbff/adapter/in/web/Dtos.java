@@ -140,7 +140,7 @@ final class Dtos {
     record Status(String paymentId, String status, String type, String fromAccountId, String toAccountId, MoneyDto amount,
                   String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
                   Instant completedAt, Authentication authentication, Instant opensAt, Hold hold, Duplicate duplicate,
-                  java.time.LocalDate scheduledFor) {
+                  java.time.LocalDate scheduledFor, java.time.LocalDate runsOn) {
         static Status of(PaymentStatus s) {
             return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
                     s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt(),
@@ -151,8 +151,13 @@ final class Dtos {
                     s.status() == PaymentStatus.State.PENDING && s.hold() != null ? Hold.of(s.hold()) : null,
                     // Only a pending payment waits for the answer; the earlier payment is the customer's own and masked as the server sent it.
                     s.status() == PaymentStatus.State.PENDING && s.duplicateOf() != null ? Duplicate.of(s.duplicateOf()) : null,
-                    s.scheduledFor());
+                    s.scheduledFor(), null);
+        }
 
+        /** The same status with the day it will run, after the calendar moved a weekend or holiday (D-111). */
+        Status withRunsOn(java.time.LocalDate day) {
+            return new Status(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit,
+                    createdAt, completedAt, authentication, opensAt, hold, duplicate, scheduledFor, day);
         }
     }
 

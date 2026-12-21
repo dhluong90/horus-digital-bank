@@ -2,6 +2,7 @@ package com.horus.bap.payments.application.service;
 
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.ActivityUseCase;
+import com.horus.bap.payments.application.port.in.RecallUseCase;
 import com.horus.bap.payments.application.port.out.CoreEntries;
 import com.horus.bap.payments.application.port.out.CoreEntries.Entry;
 import com.horus.bap.payments.application.port.out.OrderReferences;
@@ -32,12 +33,14 @@ public class ActivityService implements ActivityUseCase {
     private final OrderReferences references;
     private final OrderV2Store orders;
     private final RecallStore recalls;
+    private final RecallUseCase recallUseCase;
     private final Clock clock;
     private final ZoneId zone;
     private final M4Properties.Activity props;
 
-    public ActivityService(CoreEntries core, OrderReferences references, OrderV2Store orders, RecallStore recalls, Clock clock, ZoneId zone,
-                           M4Properties.Activity props) {
+    public ActivityService(CoreEntries core, OrderReferences references, OrderV2Store orders, RecallStore recalls, RecallUseCase recallUseCase,
+                           Clock clock, ZoneId zone, M4Properties.Activity props) {
+        this.recallUseCase = recallUseCase;
         this.core = core;
         this.references = references;
         this.orders = orders;
@@ -84,7 +87,7 @@ public class ActivityService implements ActivityUseCase {
     }
 
     @Override
-    public Receipt receipt(String tenantId, String partyId, String paymentId) {
+    public Receipt receipt(String tenantId, String partyId, String paymentId, String deviceId) {
         PaymentOrderV2 o = orders.find(tenantId, paymentId).filter(x -> x.partyId().equals(partyId))
                 .orElseThrow(() -> ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment order " + paymentId + " not found."));
         String hubRef = o.submission() == null ? null : o.submission().hubReference();
@@ -104,7 +107,8 @@ public class ActivityService implements ActivityUseCase {
                 // The receipt is ours; the core's entry is a detail. A core that cannot answer leaves it out.
             }
         }
-        return new Receipt(b, entryId, booked, recalls.latestForPayment(tenantId, paymentId).orElse(null));
+        return new Receipt(b, entryId, booked, recalls.latestForPayment(tenantId, paymentId).orElse(null),
+                recallUseCase.assess(tenantId, partyId, paymentId, deviceId));
     }
 
     private static Item item(Entry e, Brief b) {

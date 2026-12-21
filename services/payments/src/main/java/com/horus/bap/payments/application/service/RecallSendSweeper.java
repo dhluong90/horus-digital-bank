@@ -6,6 +6,7 @@ import com.horus.bap.payments.application.port.out.Transactions;
 import com.horus.bap.payments.config.M4Properties;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,20 +37,35 @@ public class RecallSendSweeper {
         this.props = props;
     }
 
-    /** @return the number of cases the hub took in this run */
+    /**
+     * @return the number of cases the hub took in this run. The first hub that does not answer in time ends the run (ADR-0013): the
+     * cases not yet called get their lease back, so the next run takes them at once instead of after the lease.
+     */
     public int sweep() {
         Instant now = clock.instant();
-        // The lease outlasts a slow hub call and then yields to the backoff the send itself sets on a failure.
+        // The lease outlasts a slow hub call (the hub timeouts are below it, checked at start-up) and then yields to the backoff the send sets.
         Instant lease = now.plus(props.backoffMax());
         var due = tx.inTransaction(() -> store.claimDueSends(now, now.minus(props.grace()), lease, props.batch()));
         int sent = 0;
-        for (RecallStore.Due d : due) {
+        for (int i = 0; i < due.size(); i++) {
+            RecallStore.Due d = due.get(i);
             try {
-                if (recalls.send(d.tenantId(), d.recallId(), CORRELATION).status() != com.horus.bap.payments.domain.model.Recall.Status.APPROVED) {
+                RecallUseCase.SendResult result = recalls.trySend(d.tenantId(), d.recallId(), CORRELATION);
+                if (result.recall().status() != com.horus.bap.payments.domain.model.Recall.Status.APPROVED) {
                     sent++;
                 }
+                if (result.hubNoAnswer()) {
+                    List<RecallStore.Due> untouched = due.subList(i + 1, due.size());
+                    tx.inTransaction(() -> {
+                        store.releaseLeases(untouched, clock.instant());
+                        return null;
+                    });
+                    LOG.warn("the hub did not answer; {} recall(s) left for the next sweep", untouched.size());
+                    break;
+                }
             } catch (RuntimeException e) {
-                LOG.warn("recall {} of tenant {} not sent in this sweep: {}", d.recallId(), d.tenantId(), e.getMessage());
+                // Only the kind of failure and the ids: the message of a client exception can carry what the hub sent back.
+                LOG.warn("recall {} of tenant {} not sent in this sweep ({})", d.recallId(), d.tenantId(), e.getClass().getSimpleName());
             }
         }
         return sent;

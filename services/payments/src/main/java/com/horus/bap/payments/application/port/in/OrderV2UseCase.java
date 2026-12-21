@@ -96,6 +96,12 @@ public interface OrderV2UseCase {
 
     Page page(String tenantId, String partyId, List<OrderStateV2> states, String cursor, int limit);
 
+    /**
+     * The customer's payments waiting for a later day that are not part of a repeating payment, soonest day first (#311). The day of each
+     * is the working day it will run on, after the calendar moved it (D-111). Another customer's orders are never in the page.
+     */
+    Page scheduledOneOffs(String tenantId, String partyId, String cursor, int limit);
+
     View transition(String tenantId, String paymentId, Transition transition, String correlationId);
 
     /**

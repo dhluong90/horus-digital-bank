@@ -4,6 +4,7 @@ import com.horus.bap.commons.events.Outbox;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.adapter.out.acl.RestCoreEntries;
 import com.horus.bap.payments.adapter.out.acl.RestHubRecalls;
+import com.horus.bap.payments.adapter.out.iam.RestDeviceBindings;
 import com.horus.bap.payments.adapter.out.outbox.OutboxM4Events;
 import com.horus.bap.payments.adapter.out.persistence.JdbcAlertStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderReferences;
@@ -16,6 +17,8 @@ import com.horus.bap.payments.application.port.in.OrderReturnHooks;
 import com.horus.bap.payments.application.port.in.RecallUseCase;
 import com.horus.bap.payments.application.port.out.AlertStore;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
+import com.horus.bap.payments.application.port.out.DeviceBindings;
 import com.horus.bap.payments.application.port.out.CoreEntries;
 import com.horus.bap.payments.application.port.out.HubRecalls;
 import com.horus.bap.payments.application.port.out.M4Events;
@@ -28,7 +31,9 @@ import com.horus.bap.payments.application.service.ActivityService;
 import com.horus.bap.payments.application.service.AlertService;
 import com.horus.bap.payments.application.service.HubAdviceService;
 import com.horus.bap.payments.application.service.RecallSendSweeper;
+import com.horus.bap.payments.application.service.OrderV2Policy;
 import com.horus.bap.payments.application.service.RecallService;
+import com.horus.bap.payments.application.service.StepUpRule;
 import com.horus.bap.payments.application.service.ReturnService;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -43,7 +48,8 @@ import org.springframework.web.client.RestClient;
 
 /** Returns, recalls, alerts and activity (#318 to #322): stores, the two ACL clients, the services and their settings. */
 @Configuration
-@EnableConfigurationProperties({M4Properties.Recall.class, M4Properties.RecallSend.class, M4Properties.Activity.class, M4Properties.Alerts.class})
+@EnableConfigurationProperties({M4Properties.Recall.class, M4Properties.RecallSend.class, M4Properties.Activity.class, M4Properties.Alerts.class,
+        M4Properties.StepUpRule.class})
 class M4Config {
 
     @Bean
@@ -89,14 +95,31 @@ class M4Config {
     }
 
     @Bean
+    @ConditionalOnMissingBean
+    DeviceBindings deviceBindings(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("iamTokenProvider")
+                                  ServiceTokenProvider iamTokenProvider) {
+        return new RestDeviceBindings(RestClient.builder(), p.iam().url(), p.iam().connectTimeout(), p.iam().readTimeout(), iamTokenProvider);
+    }
+
+    @Bean
+    StepUpRule stepUpRule(OrderV2Policy policy, DeviceBindings devices, Clock clock, M4Properties.StepUpRule props) {
+        return new StepUpRule(policy, devices, clock, props);
+    }
+
+    @Bean
     RecallUseCase recallUseCase(RecallStore store, OrderV2Store orders, HubRecalls hub, M4Events events, Transactions tx, Clock clock,
-                                M4Properties.Recall props, M4Properties.RecallSend retry) {
-        return new RecallService(store, orders, hub, events, tx, clock, props, retry);
+                                M4Properties.Recall props, M4Properties.RecallSend retry, AlertService alerts, StepUpRule rule,
+                                CustomerStepUp stepUp, PaymentsProperties payments, io.micrometer.core.instrument.MeterRegistry meters) {
+        io.micrometer.core.instrument.Counter burned = meters.counter("recall.stepup.burned_on_cap_race");
+        return new RecallService(store, orders, hub, events, tx, clock, props, retry, alerts, rule, stepUp, ZoneId.of(payments.businessZone()),
+                burned::increment);
     }
 
     @Bean
     RecallSendSweeper recallSendSweeper(RecallStore store, RecallUseCase recalls, Transactions tx, Clock clock,
-                                        M4Properties.RecallSend retry) {
+                                        M4Properties.RecallSend retry, PaymentsV2Properties p) {
+        // The lease a sweep puts on a case is backoff-max; the hub call must end well before it (ADR-0013).
+        retry.requireLeaseAboveHubCall(p.hub().connectTimeout(), p.hub().readTimeout());
         return new RecallSendSweeper(store, recalls, tx, clock, retry);
     }
 
@@ -121,8 +144,8 @@ class M4Config {
     }
 
     @Bean
-    ActivityUseCase activityUseCase(CoreEntries core, OrderReferences references, OrderV2Store orders, RecallStore recalls, Clock clock,
-                                    PaymentsProperties props, M4Properties.Activity activity) {
-        return new ActivityService(core, references, orders, recalls, clock, ZoneId.of(props.businessZone()), activity);
+    ActivityUseCase activityUseCase(CoreEntries core, OrderReferences references, OrderV2Store orders, RecallStore recalls, RecallUseCase recallUseCase,
+                                    Clock clock, PaymentsProperties props, M4Properties.Activity activity) {
+        return new ActivityService(core, references, orders, recalls, recallUseCase, clock, ZoneId.of(props.businessZone()), activity);
     }
 }

@@ -3,6 +3,8 @@ package com.horus.bap.payments.application.service;
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.StandingInstructionUseCase;
 import com.horus.bap.payments.application.port.out.BillReferenceProtector;
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.StandingInstructionStore;
 import com.horus.bap.payments.application.port.out.Transactions;
@@ -32,6 +34,8 @@ public class StandingInstructionService implements StandingInstructionUseCase {
     private final int catchUpDays;
     private final Duration referenceRetention;
     private final BillReferenceProtector references;
+    private final CustomerStepUp stepUp;
+    private final String raiseAction;
 
     /** What a customer must be told about, whatever their alert settings (D-122): carried on the event for the notification service. */
     static final String MANDATORY_ALERT = "MANDATORY";
@@ -44,7 +48,9 @@ public class StandingInstructionService implements StandingInstructionUseCase {
      */
     public StandingInstructionService(StandingInstructionStore store, EventPublisher events, Transactions tx, BusinessCalendar calendar,
                                       Clock clock, ZoneId businessZone, int catchUpDays, Duration referenceRetention,
-                                      BillReferenceProtector references) {
+                                      BillReferenceProtector references, CustomerStepUp stepUp, String raiseAction) {
+        this.stepUp = stepUp;
+        this.raiseAction = raiseAction;
         this.catchUpDays = catchUpDays;
         this.referenceRetention = referenceRetention;
         this.references = references;
@@ -104,6 +110,89 @@ public class StandingInstructionService implements StandingInstructionUseCase {
                     StandingInstructionEvents.data(stopped, Map.of("customerAlert", MANDATORY_ALERT)));
             return stopped;
         });
+    }
+
+    @Override
+    public StandingInstruction changeAmount(String tenantId, String instructionId, String partyId, Money amount, String stepUpToken,
+                                            String idempotencyKey, String correlationId) {
+        StandingInstruction seen = get(tenantId, instructionId, partyId);
+        if (!seen.amount().currency().equals(amount.currency())) {
+            throw ProblemException.validation("amount.currency", "must be " + seen.amount().currency().getCurrencyCode()
+                    + "; a plan in another currency is a new plan");
+        }
+        if (!seen.active()) {
+            throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + seen.status() + ", not ACTIVE.");
+        }
+        boolean raise = amount.minorUnits() > seen.amount().minorUnits();
+        CustomerStepUp.Consumed proof = null;
+        if (raise) { // a lower amount needs no step-up (it is audited); every raise does (D-122)
+            proof = spend(tenantId, partyId, instructionId, amount, stepUpToken, idempotencyKey);
+        }
+        CustomerStepUp.Consumed used = proof;
+        return tx.inTransaction(() -> {
+            StandingInstruction s = locked(tenantId, instructionId, partyId);
+            if (!s.active()) {
+                throw ProblemException.conflict("STANDING_INSTRUCTION_STATE_CONFLICT", "The repeating payment is " + s.status() + ", not ACTIVE.");
+            }
+            if (s.amount().minorUnits() == amount.minorUnits()) {
+                return s; // the same amount again changes nothing
+            }
+            Instant now = clock.instant();
+            if (used != null && !store.useStepUp(tenantId, used.authorisationRef(), instructionId, now)) {
+                throw stepUpInvalid();
+            }
+            boolean up = amount.minorUnits() > s.amount().minorUnits();
+            if (up && used == null) { // a parallel lowering made this a raise after the unlocked read (D-122)
+                throw ProblemException.unprocessable("STEP_UP_REQUIRED", "Step-up required", "Confirm it's you first, then repeat the request.");
+            }
+            StandingInstruction changed = s.withAmount(amount, now);
+            String detail = "from " + s.amount().minorUnits() + " to " + amount.minorUnits() + " " + amount.currency().getCurrencyCode()
+                    + " (minor units); " + (used == null ? "no step-up" : "step-up " + used.authorisationRef());
+            store.updateAmount(changed, up ? "AMOUNT_RAISED" : "AMOUNT_LOWERED", "customer:" + partyId, detail, now);
+            events.standingInstructionChanged("payments.standing-instruction.amount-changed.v1", tenantId, instructionId, correlationId,
+                    StandingInstructionEvents.data(changed, Map.of("previousAmountMinor", s.amount().minorUnits(), "customerAlert",
+                            MANDATORY_ALERT)));
+            return changed;
+        });
+    }
+
+    private CustomerStepUp.Consumed spend(String tenantId, String partyId, String instructionId, Money amount, String token, String key) {
+        if (token == null || token.isBlank()) {
+            throw ProblemException.unprocessable("STEP_UP_REQUIRED", "Step-up required", "Confirm it's you first, then repeat the request.");
+        }
+        Map<String, String> binding = new LinkedHashMap<>();
+        binding.put("instructionId", instructionId);
+        binding.put("currency", amount.currency().getCurrencyCode());
+        binding.put("amountMinor", Long.toString(amount.minorUnits()));
+        CustomerStepUp.Outcome outcome;
+        try {
+            outcome = stepUp.consume(tenantId, partyId, "pay-plan-" + digest(tenantId, partyId, instructionId, key), token, raiseAction, binding);
+        } catch (CustomerStepUp.Unavailable e) {
+            LOG.warn("plan {} amount not changed: iam step-up unavailable ({})", instructionId, e.getMessage());
+            throw ProblemException.unavailable("STEP_UP_UNAVAILABLE",
+                    "The step-up could not be checked; nothing changed. Repeat the call with the same key.");
+        }
+        return switch (outcome) {
+            case CustomerStepUp.Consumed c -> c;
+            case CustomerStepUp.Refused r -> {
+                LOG.info("plan {} amount not changed: iam refused the step-up ({})", instructionId, r.code());
+                throw stepUpInvalid();
+            }
+        };
+    }
+
+    private static ProblemException stepUpInvalid() {
+        return ProblemException.unprocessable("STEP_UP_INVALID", "Step-up not accepted",
+                "The customer's step-up does not approve this change. Ask the customer to confirm again.");
+    }
+
+    private static String digest(String... parts) {
+        try {
+            var md = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(md.digest(String.join("|", parts).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Override

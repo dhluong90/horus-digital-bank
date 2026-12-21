@@ -75,6 +75,20 @@ public class JdbcStandingInstructionStore implements StandingInstructionStore {
     }
 
     @Override
+    public void updateAmount(StandingInstruction s, String action, String actor, String detail, Instant at) {
+        jdbc.sql("UPDATE pay_standing_instruction SET amount_minor = ?, updated_at = ? WHERE tenant_id = ? AND instruction_id = ?")
+                .params(s.amount().minorUnits(), Timestamp.from(s.updatedAt()), s.tenantId(), s.instructionId()).update();
+        audit(s.tenantId(), s.instructionId(), action, actor, detail, at);
+    }
+
+    @Override
+    public boolean useStepUp(String tenantId, String authorisationRef, String instructionId, Instant at) {
+        return jdbc.sql("INSERT INTO pay_step_up_use (tenant_id, authorisation_ref, payment_id, used_at) VALUES (?, ?, ?, ?) "
+                        + "ON CONFLICT DO NOTHING")
+                .params(tenantId, authorisationRef, instructionId, Timestamp.from(at)).update() == 1;
+    }
+
+    @Override
     public List<StandingInstruction> claimDue(LocalDate today, int limit) {
         return jdbc.sql("SELECT * FROM pay_standing_instruction WHERE status = 'ACTIVE' AND next_run <= ? "
                         + "ORDER BY next_run, instruction_id LIMIT ? FOR UPDATE SKIP LOCKED")

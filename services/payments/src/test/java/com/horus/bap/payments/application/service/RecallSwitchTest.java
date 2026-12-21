@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.payments.application.port.in.RecallUseCase;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.HubRecalls;
 import com.horus.bap.payments.application.port.out.M4Events;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
@@ -50,10 +51,11 @@ class RecallSwitchTest {
     };
 
     RecallService service(boolean enabled) {
-        M4Properties.Recall props = new M4Properties.Recall(30, null, null, 105, enabled, "linked_customer_id", "NONE");
+        M4Properties.Recall props = new M4Properties.Recall(30, null, null, 105, enabled, "linked_customer_id", "NONE", 3, "RECALL_REQUEST", null, null);
         M4Properties.RecallSend retry = new M4Properties.RecallSend(true, Duration.ofSeconds(30), Duration.ofSeconds(30), 50,
-                Duration.ofSeconds(15), 6, Duration.ofMinutes(1), Duration.ofMinutes(30));
-        return new RecallService(store, orders, hub, events, tx, Clock.fixed(NOW, ZoneOffset.UTC), props, retry);
+                Duration.ofSeconds(15), Duration.ofHours(24), Duration.ofMinutes(1), Duration.ofMinutes(30));
+        return new RecallService(store, orders, hub, events, tx, Clock.fixed(NOW, ZoneOffset.UTC), props, retry,
+                mock(AlertService.class), mock(StepUpRule.class), mock(CustomerStepUp.class), ZoneOffset.UTC, () -> { });
     }
 
     static Recall recall(Recall.Status status) {
@@ -117,7 +119,7 @@ class RecallSwitchTest {
     @Test
     void theSendBackoffDoublesFromTheBaseAndStopsAtTheCap() {
         M4Properties.RecallSend retry = new M4Properties.RecallSend(true, Duration.ofSeconds(30), Duration.ofSeconds(30), 50,
-                Duration.ofSeconds(15), 6, Duration.ofMinutes(1), Duration.ofMinutes(30));
+                Duration.ofSeconds(15), Duration.ofHours(24), Duration.ofMinutes(1), Duration.ofMinutes(30));
         assertThat(retry.backoff(1)).isEqualTo(Duration.ofMinutes(1));
         assertThat(retry.backoff(2)).isEqualTo(Duration.ofMinutes(2));
         assertThat(retry.backoff(5)).isEqualTo(Duration.ofMinutes(16));

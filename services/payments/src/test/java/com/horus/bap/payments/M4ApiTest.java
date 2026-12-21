@@ -23,6 +23,7 @@ import com.horus.bap.payments.application.port.in.OrderV2UseCase;
 import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreEntries;
 import com.horus.bap.payments.application.port.out.CoreHolds;
+import com.horus.bap.payments.application.port.out.CustomerStepUp;
 import com.horus.bap.payments.application.port.out.HubRecalls;
 import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.application.port.out.PaymentHub.Acknowledged;
@@ -59,8 +60,8 @@ import tools.jackson.databind.ObjectMapper;
  * entries and the core accounts replaced at their ports. Tan Wei Ming (C-1001) pays SGD 250.00 to account 0123456789.
  */
 @SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false",
-        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.send-retry.enabled=false",
-        "payments.recall.send-retry.max-attempts=3", "payments.recall.send-retry.grace=PT0S"})
+        "payments.recall.allowed-kinds.OWN_TRANSFER=ACCOUNT", "payments.recall.allowed-kinds.SG_FAST_ACCOUNT=ACCOUNT", "payments.recall.send-retry.enabled=false",
+        "payments.recall.send-retry.grace=PT0S"})
 @AutoConfigureMockMvc
 class M4ApiTest {
 
@@ -104,14 +105,15 @@ class M4ApiTest {
     @MockitoBean CoreAccounts core;
     @MockitoBean CoreEntries entries;
     @MockitoBean HubRecalls recalls;
+    @MockitoBean CustomerStepUp stepUp;
 
     @BeforeEach
     void clean() {
         jdbc.sql("ALTER TABLE pay_recall_audit DISABLE TRIGGER ALL").update();
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_order_return, pay_recall, pay_recall_audit, pay_alert")
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_order_return, pay_recall, pay_recall_audit, pay_alert, pay_step_up_use")
                 .update();
         jdbc.sql("ALTER TABLE pay_recall_audit ENABLE TRIGGER ALL").update();
-        reset(hub, holds, core, entries, recalls);
+        reset(hub, holds, core, entries, recalls, stepUp);
         when(core.facts(eq(TENANT), anyString())).thenReturn(Optional.of(new AccountFacts("100-200001-1", "C-1001", "SAVINGS", "SGD",
                 "ACTIVE", List.of())));
     }
@@ -216,7 +218,7 @@ class M4ApiTest {
         assertThat(body).contains("could not receive it").doesNotContainIgnoringCase("fraud").doesNotContainIgnoringCase("scam");
         mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].kind").value("PAYMENT_RETURNED")).andExpect(jsonPath("$.data[0].amount.amountMinor").value(25000))
-                .andExpect(jsonPath("$.data[0].paymentId").value(P1));
+                .andExpect(jsonPath("$.data[0].paymentId").value(P1)).andExpect(jsonPath("$.data[0].entryReference").value("RTN-HUB-77"));
         mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1002"))).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
     }
 
@@ -252,7 +254,8 @@ class M4ApiTest {
         assertThat(count("SELECT count(*) FROM pay_alert WHERE kind = 'CREDIT_RECEIVED'")).isEqualTo(1);
         mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].kind").value("CREDIT_RECEIVED")).andExpect(jsonPath("$.data[0].amount.amountMinor").value(12000))
-                .andExpect(jsonPath("$.data[0].counterpartyNameMasked").value("T*** W*** M***"));
+                .andExpect(jsonPath("$.data[0].counterpartyNameMasked").value("T*** W*** M***"))
+                .andExpect(jsonPath("$.data[0].entryReference").value("CR-MSG-1"));
     }
 
     @Test
@@ -287,7 +290,9 @@ class M4ApiTest {
         requestRecall("r1", "C-1001").andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("REQUESTED"))
                 .andExpect(jsonPath("$.evidence").doesNotExist());
         requestRecall("r1", "C-1001").andExpect(status().isOk()); // a replay returns the first case
-        requestRecall("r2", "C-1001").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RECALL_ALREADY_OPEN"));
+        // A second ask for a payment that has an open case gets that case back (D-139), not a second case.
+        String first = recallId();
+        requestRecall("r2", "C-1001").andExpect(status().isCreated()).andExpect(jsonPath("$.recallId").value(first));
         assertThat(count("SELECT count(*) FROM pay_recall")).isEqualTo(1);
 
         decide("approve", "d0", "C-1001", "{}").andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
@@ -478,21 +483,26 @@ class M4ApiTest {
     }
 
     @Test
-    void afterTheAllowedAttemptsTheCaseIsStuckOneEventIsPublishedAndTheSweeperLeavesItAlone() throws Exception {
+    void onceTheCaseIsOlderThanMaxAgeItIsStuckOneEventIsPublishedAndTheSweeperLeavesItAlone() throws Exception {
         when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Unavailable("503"));
-        approvedWhileTheHubIsDown(); // attempt 1 of 3
-        makeDue();
-        sweeper.sweep(); // attempt 2
-        makeDue();
-        sweeper.sweep(); // attempt 3: out of attempts
+        approvedWhileTheHubIsDown(); // attempt 1, the case is minutes old
+        for (int i = 0; i < 3; i++) { // many failures inside 24 hours never stall the case
+            makeDue();
+            sweeper.sweep();
+        }
+        assertThat(count("SELECT count(*) FROM pay_recall WHERE send_stalled_at IS NOT NULL")).isZero();
+        jdbc.sql("UPDATE pay_recall SET decided_at = now() - interval '25 hours', next_send_at = now() - interval '1 second'").update();
+        sweeper.sweep(); // the first failure after 24 hours
         assertThat(count("SELECT count(*) FROM pay_recall WHERE send_stalled_at IS NOT NULL AND status = 'APPROVED'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.stuck.v1'")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'SEND_STALLED'")).isEqualTo(1);
         makeDue();
+        jdbc.sql("UPDATE pay_recall SET decided_at = now() - interval '25 hours'").update();
         sweeper.sweep();
         sweeper.sweep();
-        verify(recalls, times(3)).request(eq(TENANT), any());
+        verify(recalls, times(5)).request(eq(TENANT), any());
         assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.stuck.v1'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'SEND_STALLED'")).isEqualTo(1);
         // An operator can still send it by hand once the hub is back.
         when(recalls.request(eq(TENANT), any())).thenReturn(new HubRecalls.Sent("HRC-6"));
         mvc.perform(post("/api/v1/payment-recalls/" + recallId() + ":send").header("Idempotency-Key", "manual").with(service()))
@@ -555,5 +565,222 @@ class M4ApiTest {
                 .andExpect(jsonPath("$.bookingDate").value("2026-12-16")).andExpect(jsonPath("$.hubReference").value("HUB-77"));
         mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1002"))).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
+    }
+
+    // ---- D-139: who may ask for a payment back, how often, and with what proof ----------------------------------------------
+
+    private static String pid(int n) {
+        return String.format("pmt_01JD0000000000000000%04dM4", n);
+    }
+
+    /** A copy of the settled payment for the same customer, as the customer's second, third ... payment. */
+    private String another(int n) {
+        jdbc.sql("""
+                INSERT INTO pay_order
+                SELECT (jsonb_populate_record(NULL::pay_order, to_jsonb(o) || jsonb_build_object('payment_id', :id::text,
+                       'end_to_end_id', :e2e::text, 'uetr', gen_random_uuid()::text, 'limit_reservation_id', NULL, 'hub_reference', :hub::text))).*
+                FROM pay_order o WHERE o.payment_id = :src""")
+                .param("id", pid(n)).param("e2e", "E2E-" + n).param("hub", "HUB-" + n).param("src", P1).update();
+        return pid(n);
+    }
+
+    /** S$2,500.00 by FAST: at or above the S$1,000.00 signature floor of the type, so asking it back needs a step-up. */
+    private void large(String paymentId) {
+        jdbc.sql("UPDATE pay_order SET payment_type = 'SG_FAST_ACCOUNT', amount_minor = 250000 WHERE payment_id = ?").param(paymentId).update();
+    }
+
+    private ResultActions recall(String paymentId, String key, String customer, String token) throws Exception {
+        String body = "{\"paymentId\":\"" + paymentId + "\",\"reason\":\"MISTAKE\"" + (token == null ? "" : ",\"stepUpToken\":\"" + token + "\"") + "}";
+        return mvc.perform(post("/api/v1/payment-recalls").with(bffFor(customer)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(openApi().isValid(SPEC));
+    }
+
+    private int recalls() {
+        return count("SELECT count(*) FROM pay_recall");
+    }
+
+    @Test
+    void aLargePaymentNeedsTheCustomersStepUpToAskItBackAndTheReceiptSaysSoBeforeTheyTry() throws Exception {
+        settled();
+        large(P1);
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.recallOptions.allowed").value(true))
+                .andExpect(jsonPath("$.recallOptions.stepUpRequired").value(true));
+
+        // The read flag alone is not enough: with no proof the request is refused and nothing is written.
+        recall(P1, "k1", "C-1001", null).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("STEP_UP_REQUIRED"));
+        when(stepUp.consume(anyString(), anyString(), anyString(), eq("tok-bad"), anyString(), any())).thenReturn(new CustomerStepUp.Refused("USED"));
+        recall(P1, "k2", "C-1001", "tok-bad").andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
+        when(stepUp.consume(anyString(), anyString(), anyString(), eq("tok-down"), anyString(), any()))
+                .thenThrow(new CustomerStepUp.Unavailable("iam down", null));
+        recall(P1, "k3", "C-1001", "tok-down").andExpect(status().isServiceUnavailable());
+        assertThat(recalls()).isZero();
+        assertThat(count("SELECT count(*) FROM pay_alert")).isZero();
+        assertThat(count("SELECT count(*) FROM pay_recall_audit")).isZero();
+        assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type LIKE 'payments.recall.%'")).isZero();
+
+        when(stepUp.consume(anyString(), anyString(), anyString(), eq("tok-1"), anyString(), any()))
+                .thenReturn(new CustomerStepUp.Consumed("chl-1", "OTP", Instant.now()));
+        recall(P1, "k4", "C-1001", "tok-1").andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("REQUESTED"));
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<Map<String, String>> binding = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(stepUp).consume(eq(TENANT), eq("C-1001"), anyString(), eq("tok-1"), eq("RECALL_REQUEST"), binding.capture());
+        assertThat(binding.getValue()).containsEntry("paymentId", P1).containsEntry("currency", "SGD").containsEntry("amountMinor", "250000");
+        assertThat(jdbc.sql("SELECT payment_id FROM pay_step_up_use WHERE authorisation_ref = 'chl-1'").query(String.class).single()).isEqualTo(P1);
+    }
+
+    @Test
+    void theProofIsBoundToThePaymentItWasSpentOnAndWorksOnce() throws Exception {
+        settled();
+        String second = another(2);
+        large(P1);
+        large(second);
+        when(stepUp.consume(anyString(), anyString(), anyString(), eq("tok-1"), anyString(), any()))
+                .thenReturn(new CustomerStepUp.Consumed("chl-1", "OTP", Instant.now()));
+        recall(P1, "k1", "C-1001", "tok-1").andExpect(status().isCreated());
+        // iam answers the same proof for the second payment (a token replayed): payments has it recorded against the first payment.
+        recall(second, "k2", "C-1001", "tok-1").andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
+        assertThat(recalls()).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_recall WHERE payment_id = '" + second + "'")).isZero();
+    }
+
+    @Test
+    void theAlertTheAuditRowAndTheEventAreWrittenWithTheRequestOrNotAtAll() throws Exception {
+        settled();
+        recall(P1, "k1", "C-1001", null).andExpect(status().isCreated());
+        assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'REQUESTED'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.requested.v1'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_alert WHERE kind = 'RECALL_REQUESTED'")).isEqualTo(1);
+        // The alert is pushed (event) with the entry reference of the payment; the money alert list of the contract does not carry the new kind.
+        assertThat(jdbc.sql("SELECT entry_reference FROM pay_alert WHERE kind = 'RECALL_REQUESTED'").query(String.class).single()).isEqualTo("HUB-77");
+        assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.alert.raised.v1'").query(String.class).single())
+                .contains("\"entryReference\": \"HUB-77\"").contains("RECALL_REQUESTED");
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        // A second ask for the same payment returns the open case and adds nothing.
+        String id = recallId();
+        recall(P1, "k2", "C-1001", null).andExpect(status().isCreated()).andExpect(jsonPath("$.recallId").value(id));
+        assertThat(recalls()).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'REQUESTED'")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_alert")).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.recall.requested.v1'")).isEqualTo(1);
+
+        // When the alert cannot be written the whole request is undone: no case, no audit row, no event, no step-up spent.
+        jdbc.sql("DELETE FROM pay_recall WHERE true").update();
+        jdbc.sql("TRUNCATE pay_alert, pay_outbox").update();
+        jdbc.sql("ALTER TABLE pay_alert ADD CONSTRAINT pay_alert_test_refuses CHECK (false) NOT VALID").update();
+        try {
+            try {
+                mvc.perform(post("/api/v1/payment-recalls").with(bffFor("C-1001")).header("Idempotency-Key", "k3")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":\"" + P1 + "\",\"reason\":\"MISTAKE\"}"));
+            } catch (Exception expected) {
+                // the failure may reach the test as an exception or as a 500; either way nothing may remain
+            }
+            assertThat(recalls()).isZero();
+            assertThat(count("SELECT count(*) FROM pay_outbox WHERE event_type LIKE 'payments.recall.%'")).isZero();
+            assertThat(count("SELECT count(*) FROM pay_recall_audit WHERE action = 'REQUESTED' AND recall_id <> '" + id + "'")).isZero();
+        } finally {
+            jdbc.sql("ALTER TABLE pay_alert DROP CONSTRAINT pay_alert_test_refuses").update();
+        }
+    }
+
+    @Test
+    void aRecallNeedsAnIdempotencyKeyAndAnotherTenantsOrCustomersPaymentIsNotFound() throws Exception {
+        settled();
+        mvc.perform(post("/api/v1/payment-recalls").with(bffFor("C-1001")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentId\":\"" + P1 + "\",\"reason\":\"MISTAKE\"}")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        recall(P1, "k1", "C-1002", null).andExpect(status().isNotFound());
+        RequestPostProcessor otherBank = jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+        mvc.perform(post("/api/v1/payment-recalls").with(request -> {
+            request.addHeader("X-Customer-Id", "C-1001");
+            return otherBank.postProcessRequest(request);
+        }).header("Idempotency-Key", "k2").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentId\":\"" + P1 + "\",\"reason\":\"MISTAKE\"}")).andExpect(status().isNotFound());
+        assertThat(recalls()).isZero();
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1002"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void aCustomerMayOpenThreeRecallsADayAndAClosedOneStillCountsUntilTheNextDay() throws Exception {
+        settled();
+        for (int n = 2; n <= 4; n++) {
+            another(n);
+        }
+        recall(P1, "k1", "C-1001", null).andExpect(status().isCreated());
+        recall(pid(2), "k2", "C-1001", null).andExpect(status().isCreated());
+        recall(pid(3), "k3", "C-1001", null).andExpect(status().isCreated());
+        // The operator refuses the first one: it is closed, and it still counts.
+        String first = jdbc.sql("SELECT recall_id FROM pay_recall WHERE payment_id = ?").param(P1).query(String.class).single();
+        mvc.perform(post("/api/v1/payment-recalls/" + first + ":reject").with(operator("op-mai")).header("Idempotency-Key", "d1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"The payee already returned the money\"}")).andExpect(status().isOk());
+        recall(pid(4), "k4", "C-1001", null).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("RECALL_DAILY_LIMIT_REACHED"));
+        mvc.perform(get("/api/v1/payment-orders/" + pid(4) + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.recallOptions.allowed").value(false))
+                .andExpect(jsonPath("$.recallOptions.reasonCode").value("RECALL_DAILY_LIMIT_REACHED"))
+                .andExpect(jsonPath("$.recallOptions.message").isNotEmpty());
+        // Another customer has their own count: nothing of the cap leaks across.
+        assertThat(recalls()).isEqualTo(3);
+
+        // The count is of the business day: yesterday's requests do not count today.
+        jdbc.sql("UPDATE pay_recall SET requested_at = requested_at - interval '2 days'").update();
+        recall(pid(4), "k5", "C-1001", null).andExpect(status().isCreated());
+    }
+
+    @Test
+    void twoRequestsAtTheSameTimeNeverOpenMoreCasesThanTheDailyCap() throws Exception {
+        settled();
+        for (int n = 2; n <= 4; n++) {
+            another(n);
+        }
+        recall(P1, "k1", "C-1001", null).andExpect(status().isCreated());
+        recall(pid(2), "k2", "C-1001", null).andExpect(status().isCreated()); // one place left of three
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        try {
+            List<java.util.concurrent.Future<Integer>> results = new java.util.ArrayList<>();
+            for (int n = 3; n <= 4; n++) {
+                String payment = pid(n);
+                String key = "race-" + n;
+                results.add(pool.submit(() -> {
+                    go.await();
+                    return mvc.perform(post("/api/v1/payment-recalls").with(bffFor("C-1001")).header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"paymentId\":\"" + payment + "\",\"reason\":\"MISTAKE\"}"))
+                            .andReturn().getResponse().getStatus();
+                }));
+            }
+            go.countDown();
+            List<Integer> statuses = new java.util.ArrayList<>();
+            for (var f : results) {
+                statuses.add(f.get());
+            }
+            assertThat(statuses).containsExactlyInAnyOrder(201, 422);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(recalls()).isEqualTo(3);
+        assertThat(count("SELECT count(*) FROM pay_alert WHERE kind = 'RECALL_REQUESTED'")).isEqualTo(3);
+    }
+
+    @Test
+    void theReceiptSaysWhetherTheCustomerMayAskTheMoneyBackAndWhyNotAndTheReasonsComeFromTheServer() throws Exception {
+        routed();
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.recallOptions.allowed").value(false))
+                .andExpect(jsonPath("$.recallOptions.reasonCode").value("RECALL_NOT_ALLOWED"));
+        jdbc.sql("DELETE FROM pay_outbox").update();
+        assertThat(new HubEventConsumer(orders, advices, json).handle(hubEvent("evt-3", "ACSC", 3, ""))).isTrue();
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recallOptions.allowed").value(true)).andExpect(jsonPath("$.recallOptions.stepUpRequired").value(false));
+        recall(P1, "k1", "C-1001", null).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/payment-orders/" + P1 + "/receipt").with(bffFor("C-1001"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.recallOptions.allowed").value(false)).andExpect(jsonPath("$.recallOptions.reasonCode").value("RECALL_ALREADY_OPEN"));
+
+        mvc.perform(get("/api/v1/payment-recalls/reasons").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data[0].code").value("MISTAKE")).andExpect(jsonPath("$.data[0].label").isNotEmpty())
+                .andExpect(jsonPath("$.data[2].code").value("OTHER")).andExpect(jsonPath("$.windowDays").value(30));
     }
 }

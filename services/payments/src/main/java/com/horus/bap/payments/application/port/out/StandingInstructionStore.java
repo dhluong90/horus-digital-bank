@@ -23,6 +23,12 @@ public interface StandingInstructionStore {
     /** Writes the new state of the plan and an audit row naming {@code action}. */
     void update(StandingInstruction instruction, String action, String actor, String detail, Instant at);
 
+    /** Writes the new amount of the plan and an audit row naming {@code action}, in one statement. */
+    void updateAmount(StandingInstruction instruction, String action, String actor, String detail, Instant at);
+
+    /** Records that a step-up (the iam authorisation reference) was spent for this plan; false when it was used before. */
+    boolean useStepUp(String tenantId, String authorisationRef, String instructionId, Instant at);
+
     /**
      * Claims, oldest first, ACTIVE plans of every tenant whose next occurrence is due on or before {@code today}; another replica
      * holding a row skips it ({@code FOR UPDATE SKIP LOCKED}). Call inside a transaction.

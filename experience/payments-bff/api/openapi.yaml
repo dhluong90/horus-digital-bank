@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.14.0
+  version: 0.15.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -1537,6 +1537,80 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+  /v1/payments/recall-reasons:
+    get:
+      operationId: listPaymentRecallReasons
+      tags:
+      - activity
+      summary: The reasons I can choose to ask a payment back
+      description: 'The reason codes with the words to show, in the order to list them, and the limits of the form. The app holds no list of its own.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The reasons.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+  /v1/payments/scheduled:
+    get:
+      operationId: listScheduledPayments
+      tags:
+      - scheduled
+      summary: My payments waiting for their day
+      description: 'The signed-in customer own one-off payments that wait for a later day, soonest first, by cursor. `runsOn` is the working day each one runs, after a weekend or holiday moved it. Repeating payments are under `/v1/payments/standing-instructions`.'
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 256
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: A page of scheduled payments.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityResult'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /v1/payments/alerts:
     get:
       operationId: listPaymentAlerts
@@ -1684,7 +1758,7 @@ paths:
       tags:
       - activity
       summary: Receipt of a payment
-      description: 'The receipt of the customer own payment as JSON, or as plain text with Accept text/plain. A payment of someone else answers 404 PAYMENT_NOT_FOUND.'
+      description: 'The receipt of the customer own payment as JSON, or as plain text with Accept text/plain. The JSON carries `recallOptions`: whether the payment may be asked back now, a code and a sentence when not, and whether the request will need step-up. The device used for the cooling-off is the one in the signed-in token. A payment of someone else answers 404 PAYMENT_NOT_FOUND.'
       security:
       - oidc:
         - payments:read
@@ -1718,7 +1792,7 @@ paths:
       tags:
       - activity
       summary: Ask for a payment back
-      description: 'Asks the bank to recall the customer own settled payment within the recall window. An operator approves it, the hub is asked once, and the answer arrives as an alert. Repeat with the same Idempotency-Key to get the original case. 422 RECALL_NOT_ALLOWED, 422 RECALL_WINDOW_PASSED, 409 RECALL_ALREADY_OPEN.'
+      description: 'Asks the bank to recall the customer own settled payment within the recall window. An operator approves it, the hub is asked once, and the answer arrives as an alert. Repeat with the same Idempotency-Key to get the original case; a second request for a payment that already has an open case answers that case. When `recallOptions.stepUpRequired` is true the body carries the one-time `stepUpToken`, else 422 STEP_UP_REQUIRED; a token that is not accepted is 422 STEP_UP_INVALID. A customer can open a limited number of cases a day: 422 RECALL_DAILY_LIMIT_REACHED. Also 422 RECALL_NOT_ALLOWED and 422 RECALL_WINDOW_PASSED.'
       security:
       - oidc:
         - payments:write
@@ -1892,6 +1966,54 @@ paths:
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
       - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_IN_FLIGHT
+      - SERVICE_UNAVAILABLE
+  /v1/payments/standing-instructions/{instructionId}:change-amount:
+    post:
+      operationId: changeStandingInstructionAmount
+      tags:
+      - scheduled
+      summary: Change the amount of a repeat
+      description: 'Changes the amount of the payments not yet started; a change of payee, account, frequency or number of payments is a new plan. A lower amount needs no step-up. A raise needs the one-time `stepUpToken`: without it the answer is `422 STEP_UP_REQUIRED`, and one that is not accepted is `422 STEP_UP_INVALID`. Another customer''s plan and an unknown id answer `404 STANDING_INSTRUCTION_NOT_FOUND`; a plan that has ended answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.'
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionAmountChange'
+      responses:
+        '200':
+          description: The plan after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingInstruction'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
   /v1/payments/standing-instructions/{instructionId}:stop:
@@ -2766,6 +2888,10 @@ components:
           type: string
           format: date
           description: The day a payment for a later date was asked to run on. While it waits the status is `PENDING`; on the day every check runs again, so it can still be refused.
+        runsOn:
+          type: string
+          format: date
+          description: The working day the waiting payment runs, after a weekend or holiday moved it. Absent when the payment is not waiting.
     HeldPaymentList:
       type: object
       required:
@@ -3572,8 +3698,19 @@ components:
           example: 48
     ActivityResult:
       type: object
-      description: A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.19.0.
+      description: A payments answer passed through. Each payment in it carries progress with headline and detail. Fields are those of payments openapi 0.20.0.
       additionalProperties: true
+    StandingInstructionAmountChange:
+      type: object
+      required:
+      - amount
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The one-time step-up token; needed when the amount is higher.
     RecallRequest:
       type: object
       required:
@@ -3582,10 +3719,14 @@ components:
         reason:
           type: string
           pattern: ^[A-Z_]{1,32}$
-          description: A reason code from the payments recall reasons.
+          description: A reason code from `GET /v1/payments/recall-reasons`.
         evidence:
           type: string
           maxLength: 500
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The one-time step-up token, when the receipt said the request needs it.
     Problem:
       type: object
       required:
