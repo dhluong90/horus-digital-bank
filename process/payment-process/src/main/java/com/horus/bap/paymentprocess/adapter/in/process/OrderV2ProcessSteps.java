@@ -88,6 +88,12 @@ public final class OrderV2ProcessSteps {
 
     public static ServiceAdapter create(OrderV2Steps steps, QrPayloadVault qrVault,
                                         com.horus.bap.paymentprocess.application.port.out.BillReferences references) {
+        return create(steps, qrVault, references, com.horus.bap.paymentprocess.application.port.out.OverseasCreditors.none());
+    }
+
+    public static ServiceAdapter create(OrderV2Steps steps, QrPayloadVault qrVault,
+                                        com.horus.bap.paymentprocess.application.port.out.BillReferences references,
+                                        com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
         return new Remote("payments.createOrderV2", call -> {
             Map<String, Object> in = call.inputs();
             String paymentId = text(in, "paymentId");
@@ -102,13 +108,23 @@ public final class OrderV2ProcessSteps {
                     return new AdapterResult.Failed("QR_PAYLOAD_EXPIRED", "the scanned QR is no longer held; scan it again", false);
                 }
             }
+            // An overseas beneficiary is read from the sealed case here, sent once, and never held in a process variable. A case of an
+            // overseas payment type whose beneficiary cannot be read is not sent: it fails and the engine does not retry it.
+            com.horus.bap.paymentprocess.domain.model.OverseasCreditor beneficiary = null;
+            if ("OVERSEAS".equals(text(in, "creditorKind"))) {
+                beneficiary = overseas.find(tenant, paymentId).orElse(null);
+                if (beneficiary == null) {
+                    return new AdapterResult.Failed("OVERSEAS_CREDITOR_MISSING", "the overseas beneficiary of the case cannot be read", false);
+                }
+            }
             Order o;
             try {
                 o = steps.create(tenant, key(call, "create", paymentId), new NewOrder(paymentId, text(in, "paymentType"),
                         text(in, "customerId"), text(in, "debtorAccountId"), null, text(in, "creditorAccountId"),
                         text(in, "creditorBankCode"), text(in, "creditorName"), Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), text(in, "remittance"), text(in, "endToEndId"),
                         text(in, "uetr"), text(in, "payeeId"), text(in, "proxyLookupId"), qrPayload,
-                        text(in, "billerCode"), billReference(references, tenant, paymentId, text(in, "billerCode")), scheduleOf(in)));
+                        text(in, "billerCode"), billReference(references, tenant, paymentId, text(in, "billerCode")), scheduleOf(in),
+                        text(in, "creditorRoute"), beneficiary));
             } catch (DownstreamUnavailableException e) {
                 throw e;
             } catch (RuntimeException e) {

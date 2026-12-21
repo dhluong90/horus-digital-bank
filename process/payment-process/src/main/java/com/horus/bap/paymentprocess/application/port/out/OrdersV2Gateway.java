@@ -18,7 +18,17 @@ public interface OrdersV2Gateway {
     record NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
                     String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
                     String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload, String billerCode, String billReference,
-                    com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule) {
+                    com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule, String route,
+                    com.horus.bap.paymentprocess.domain.model.OverseasCreditor overseas) {
+
+        /** An order for a creditor that is not overseas. */
+        public NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
+                        String creditorAccountNumber, String creditorBankCode, String creditorName, Money amount, String remittance,
+                        String endToEndId, String uetr, String payeeId, String proxyLookupId, String qrPayload, String billerCode, String billReference,
+                        com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule) {
+            this(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode, creditorName,
+                    amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule, null, null);
+        }
 
         /** An order with no schedule: made and run now. */
         public NewOrder(String paymentId, String paymentType, String partyId, String debtorAccountId, String debtorName,
@@ -45,12 +55,12 @@ public interface OrdersV2Gateway {
 
         public NewOrder withDebtorName(String name) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, name, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule);
+                    creditorName, amount, remittance, endToEndId, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule, route, overseas);
         }
 
         public NewOrder withEndToEndId(String id) {
             return new NewOrder(paymentId, paymentType, partyId, debtorAccountId, debtorName, creditorAccountNumber, creditorBankCode,
-                    creditorName, amount, remittance, id, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule);
+                    creditorName, amount, remittance, id, uetr, payeeId, proxyLookupId, qrPayload, billerCode, billReference, schedule, route, overseas);
         }
 
         /** Names and account numbers appear masked only, so an order never prints them in a log. */
@@ -60,7 +70,7 @@ public interface OrdersV2Gateway {
                     + ", creditorAccountNumber=" + (creditorAccountNumber == null ? null : ExternalCreditor.maskAccountNumber(creditorAccountNumber)) + ", creditorBankCode="
                     + creditorBankCode + ", amount=" + amount + ", uetr=" + uetr + ", proxyLookupId=" + proxyLookupId + ", qrPayload="
                     + (qrPayload == null ? null : "****") + ", billerCode=" + billerCode + ", billReference="
-                    + (billReference == null ? null : "****") + "]";
+                    + (billReference == null ? null : "****") + ", route=" + route + ", overseas=" + overseas + "]";
         }
     }
 

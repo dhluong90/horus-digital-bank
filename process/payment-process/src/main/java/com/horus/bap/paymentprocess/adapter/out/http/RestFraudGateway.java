@@ -22,7 +22,8 @@ public class RestFraudGateway implements FraudGateway {
     private record PayeeDto(String scheme, String value, String bankCode) {
     }
 
-    private record Body(String partyId, PayeeDto payee, MoneyDto amount) {
+    private record Body(String partyId, PayeeDto payee, MoneyDto amount, @com.fasterxml.jackson.annotation.JsonInclude(
+            com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String countryCode) {
     }
 
     private record Reply(Integer score, Boolean muleListed, List<String> signals) {
@@ -33,8 +34,25 @@ public class RestFraudGateway implements FraudGateway {
         Reply reply = HttpSupport.call("fraud payee risk", () -> http.post().uri("/fraud/v1/payee-risk-assessments")
                 .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, idempotencyKey))
                 .body(new Body(partyId, new PayeeDto("ACCOUNT", accountId, bankCode == null || bankCode.isBlank() ? null : bankCode),
-                        MoneyDto.of(amount)))
+                        MoneyDto.of(amount), null))
                 .retrieve().body(Reply.class));
+        return risk(reply);
+    }
+
+    /** The payee value is at most 64 characters, so a longer name is cut; the bank code is sent only when it is a BIC-sized code. */
+    @Override
+    public Risk assessOverseas(String tenantId, String idempotencyKey, String partyId, String beneficiaryName, String bankCode,
+                               String countryCode, Money amount) {
+        String value = beneficiaryName.length() > 64 ? beneficiaryName.substring(0, 64) : beneficiaryName;
+        String bank = bankCode == null || bankCode.isBlank() || bankCode.length() > 11 ? null : bankCode;
+        Reply reply = HttpSupport.call("fraud payee risk", () -> http.post().uri("/fraud/v1/payee-risk-assessments")
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, idempotencyKey))
+                .body(new Body(partyId, new PayeeDto("OVERSEAS", value, bank), MoneyDto.of(amount), countryCode))
+                .retrieve().body(Reply.class));
+        return risk(reply);
+    }
+
+    private static Risk risk(Reply reply) {
         if (reply == null || reply.score() == null) {
             throw new DownstreamUnavailableException("fraud payee risk answered without a score", null);
         }

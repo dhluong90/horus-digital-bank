@@ -97,6 +97,10 @@ payment-process:
     SG_P2P: { method-kind: PAYNOW_MOBILE, creditor: PROXY }
     # Bills (#310), including the bank's own card and loan: the biller and the customer's reference, no account.
     SG_BILL: { method-kind: BILLER, creditor: BILLER }
+    # Overseas (M6, #334, #335): a beneficiary abroad on a firm FX quote. No account of this bank is looked up; payments checks the corridor, the
+    # quote and the beneficiary's fields. route is the hub route payments checks the order against (payments profile: routes).
+    SG_XB_PAYNOW: { method-kind: OVERSEAS, creditor: OVERSEAS, route: PAYNOW_XB }
+    SG_SWIFT_OUT: { method-kind: OVERSEAS, creditor: OVERSEAS, route: SWIFT }
   start-token:
     # POST /process/v1/payments takes only a token the BFF exchanged for the customer's (ADR-0011): customer and tenant from its
     # claims, a jti used once, a lifetime no longer than max-lifetime. A header naming another customer or tenant is refused.
@@ -107,6 +111,14 @@ payment-process:
     eligibility-enabled: ${STAGE_ELIGIBILITY_ENABLED:true}
     validation-enabled: ${STAGE_VALIDATION_ENABLED:true}
     notify-enabled: ${STAGE_NOTIFY_ENABLED:true}
+  limits:
+    overseas:
+      # The customer's daily totals for the two overseas types, read by the pay-limits rule set. The defaults are the demo values that were
+      # literals in the rule set (SGD 1,000.00 and SGD 50,000.00) until the bank sets its own. A tenant overrides either one under
+      # payment-process.limits.overseas.tenants.<tenantId>.{currency,paynow-cross-border-daily-minor,swift-out-daily-minor}.
+      currency: ${OVERSEAS_LIMIT_CURRENCY:SGD}
+      paynow-cross-border-daily-minor: ${OVERSEAS_LIMIT_PAYNOW_DAILY_MINOR:100000}
+      swift-out-daily-minor: ${OVERSEAS_LIMIT_SWIFT_DAILY_MINOR:5000000}
   limit:
     # A day ends at the next midnight in this zone; the over-limit message says when the limit resets.
     zone: ${LIMIT_ZONE:Asia/Singapore}

@@ -24,4 +24,13 @@ public interface ScreeningSteps {
      * and the rule set rejects the order (the stage fails closed).
      */
     Answer screen(String tenantId, String paymentId, String paymentType, String debtorAccountId, String creditorAccountId, String creditorBankCode, String customerId, String creditorName, Money amount);
+
+    /**
+     * Screens an overseas payment's beneficiary (M6, #334, #335). The beneficiary's name and country are screened, and so is the
+     * beneficiary's bank in its country, whatever {@code creditorAccountId} holds: an overseas creditor has none, and that never skips the
+     * screening. A missing name or country is {@code ERROR}, so the stage rejects the order (it fails closed). The worst answer of the
+     * checks stands: {@code TRUE_HIT}, then {@code POSSIBLE_HIT}, then {@code ERROR}, then {@code CLEAR}.
+     */
+    Answer screenOverseas(String tenantId, String paymentId, String customerId, String creditorName, String creditorBank,
+                          String creditorCountry, Money amount);
 }

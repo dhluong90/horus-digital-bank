@@ -6,6 +6,7 @@ import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import com.horus.bap.paymentprocess.domain.model.OverseasRefusals;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -65,7 +66,25 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         body.put("debtorAccount", debtor);
         body.put("amount", MoneyDto.of(o.amount()));
         Map<String, Object> creditor = new LinkedHashMap<>();
-        if (o.proxyLookupId() != null) {
+        if (o.overseas() != null) {
+            // An overseas beneficiary on a firm quote (M6, #334, #335): the route is the payment type's own, never the customer's; the
+            // rest goes as typed, and payments checks the corridor, the quote and what the beneficiary must carry.
+            creditor.put("kind", "OVERSEAS");
+            creditor.put("route", o.route());
+            creditor.put("country", o.overseas().country());
+            creditor.put("beneficiary", o.overseas().beneficiary());
+            if (!o.overseas().bank().isEmpty()) {
+                creditor.put("bank", o.overseas().bank());
+            }
+            creditor.put("fxQuoteRef", o.overseas().quoteId());
+            creditor.put("creditAmount", MoneyDto.of(o.overseas().creditAmount()));
+            if (o.overseas().chargeBearer() != null) {
+                creditor.put("chargeBearer", o.overseas().chargeBearer());
+            }
+            if (o.overseas().purposeCode() != null) {
+                creditor.put("purposeCode", o.overseas().purposeCode());
+            }
+        } else if (o.proxyLookupId() != null) {
             // A PayNow proxy or SGQR (#437): payments routes by the confirmed lookup; the method comes from the lookup, so none is sent.
             creditor.put("kind", "PROXY");
             creditor.put("proxyLookupId", o.proxyLookupId());
@@ -106,6 +125,11 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
             if (e.getStatusCode().value() == 422 && p != null && p.code() != null && PROXY_REFUSALS.contains(p.code())) {
                 // A refusal of the order itself (the QR, its name check, or a kill switch, freeze or block, #305); nothing exists in payments, so the process ends the case REJECTED.
                 return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), p.code(), null, null);
+            }
+            if (e.getStatusCode().value() == 422 && p != null && OverseasRefusals.refuses(p.code())) {
+                // The same for an overseas order (M6): the rate, the corridor or the beneficiary was refused. The customer reads fixed words.
+                return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), OverseasRefusals.wording(p.code()).orElse(p.code()),
+                        null, null);
             }
             throw e;
         }

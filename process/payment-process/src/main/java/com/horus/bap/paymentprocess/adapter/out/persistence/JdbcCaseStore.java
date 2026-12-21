@@ -75,35 +75,47 @@ public class JdbcCaseStore implements CaseStore {
                         writeJson(c.limit()), writeJson(c.reserve()), writeJson(c.screen()),
                         c.opensAt() == null ? null : Timestamp.from(c.opensAt()), c.tenantId(), c.paymentId())
                 .update();
-        if (c.isFinished() && c.billReference() != null) {
-            // The case ended: the reference is no longer needed anywhere (#310), so the sealed copy goes with it.
+        if (c.isFinished() && SEALED_KEYS.stream().anyMatch(c.attrs()::containsKey)) {
+            // The case ended: the reference and the overseas creditor are no longer needed anywhere (#310, #334), so the sealed copies go with it.
             Map<String, String> kept = new LinkedHashMap<>(c.attrs());
-            kept.remove(PaymentCase.BILL_REFERENCE);
+            SEALED_KEYS.forEach(kept::remove);
             jdbc.sql("UPDATE prc_payment_case SET attrs = ? WHERE tenant_id = ? AND payment_id = ?")
                     .params(writeJson(kept), c.tenantId(), c.paymentId()).update();
         }
     }
 
+    /** The attributes that are personal data: sealed while the case is open, deleted when it ends. */
+    private static final java.util.List<String> SEALED_KEYS = java.util.List.of(PaymentCase.BILL_REFERENCE, PaymentCase.OVERSEAS_PAYLOAD);
+
     private Map<String, String> sealedAttrs(PaymentCase c) {
-        String reference = c.attrs().get(PaymentCase.BILL_REFERENCE);
-        if (reference == null || c.isFinished()) {
-            Map<String, String> kept = new LinkedHashMap<>(c.attrs());
-            kept.remove(PaymentCase.BILL_REFERENCE);
-            return kept;
+        Map<String, String> out = new LinkedHashMap<>(c.attrs());
+        for (String key : SEALED_KEYS) {
+            String value = c.attrs().get(key);
+            if (value == null) {
+                continue;
+            }
+            if (c.isFinished()) {
+                out.remove(key);
+            } else {
+                out.put(key, cipher.isSealed(value) ? value : cipher.seal(c.tenantId(), c.paymentId(), value));
+            }
         }
-        Map<String, String> sealed = new LinkedHashMap<>(c.attrs());
-        sealed.put(PaymentCase.BILL_REFERENCE, cipher.isSealed(reference) ? reference : cipher.seal(c.tenantId(), c.paymentId(), reference));
-        return sealed;
+        return out;
     }
 
     private Map<String, String> openedAttrs(String tenantId, String paymentId, Map<String, String> stored) {
-        String sealed = stored.get(PaymentCase.BILL_REFERENCE);
-        if (sealed == null || !cipher.isSealed(sealed)) {
-            return stored;
+        Map<String, String> opened = null;
+        for (String key : SEALED_KEYS) {
+            String sealed = stored.get(key);
+            if (sealed == null || !cipher.isSealed(sealed)) {
+                continue;
+            }
+            if (opened == null) {
+                opened = new LinkedHashMap<>(stored);
+            }
+            opened.put(key, cipher.open(tenantId, paymentId, sealed));
         }
-        Map<String, String> opened = new LinkedHashMap<>(stored);
-        opened.put(PaymentCase.BILL_REFERENCE, cipher.open(tenantId, paymentId, sealed));
-        return opened;
+        return opened == null ? stored : opened;
     }
 
     @Override

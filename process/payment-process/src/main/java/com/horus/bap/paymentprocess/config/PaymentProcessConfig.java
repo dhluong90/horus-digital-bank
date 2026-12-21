@@ -80,6 +80,7 @@ import tools.jackson.databind.ObjectMapper;
     OrderEventsProperties.class,
     PaymentTypeProperties.class,
     StageToggleProperties.class,
+    com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties.class,
     StartTokenProperties.class,
     NewDeviceProperties.class,
     ScreeningExemptionProperties.class
@@ -201,8 +202,9 @@ class PaymentProcessConfig {
 
     @Bean
     ProcessLauncher processLauncher(@Lazy ProcessEngine engine, StageToggleProperties stages, PaymentTypeProperties types,
-                                    CustomerGateway customers) {
-        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers));
+                                    CustomerGateway customers,
+                                    com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties overseasLimits) {
+        return new EngineProcessLauncher(engine, stages, types.catalog(), EngineProcessLauncher.payeeNewness(customers), overseasLimits);
     }
 
     @Bean
@@ -262,13 +264,19 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseasCreditors(CaseStore cases, ObjectMapper json) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JsonOverseasCreditors(cases, json);
+    }
+
+    @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                                   Clock clock, LimitProperties limit, PaymentTypeProperties types,
                                   com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
                                   @org.springframework.beans.factory.annotation.Value("${horus.payment-process.qr-payload-ttl:PT1H}")
-                                  java.time.Duration qrPayloadTtl) {
+                                  java.time.Duration qrPayloadTtl,
+                                  com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
         return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
-                types.catalog(), qrVault, qrPayloadTtl);
+                types.catalog(), qrVault, qrPayloadTtl, overseas);
     }
 
     @Bean
@@ -352,8 +360,9 @@ class PaymentProcessConfig {
 
     @Bean
     ServiceAdapter createOrderV2Step(OrderV2Steps steps, com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
-                                     com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences) {
-        return OrderV2ProcessSteps.create(steps, qrVault, billReferences);
+                                     com.horus.bap.paymentprocess.application.port.out.BillReferences billReferences,
+                                     com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
+        return OrderV2ProcessSteps.create(steps, qrVault, billReferences, overseas);
     }
 
     @Bean
@@ -522,6 +531,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler validationProxyResultStep(AccountValidationSteps steps) {
         return SubprocessProcessSteps.validationProxyResult(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler validationOverseasResultStep(AccountValidationSteps steps) {
+        return SubprocessProcessSteps.validationOverseasResult(steps);
     }
 
     @Bean

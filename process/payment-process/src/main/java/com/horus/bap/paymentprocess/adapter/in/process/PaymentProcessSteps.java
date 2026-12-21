@@ -84,8 +84,14 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
         return new Local("case.screen", call -> {
             Map<String, Object> in = call.inputs();
-            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
-                    text(in, "creditorName"), Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+            Money amount = Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue());
+            // An overseas payment is screened by name, bank and country whatever creditorAccountId holds; a payment of an overseas type with no
+            // country (or no name) is not skipped but answered ERROR, which the rule set rejects (M6, #334).
+            var a = text(in, "creditorCountry") != null || "OVERSEAS".equals(text(in, "creditorKind"))
+                    ? steps.screenOverseas(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
+                            text(in, "creditorBank"), text(in, "creditorCountry"), amount)
+                    : steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
+                    text(in, "creditorName"), amount);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("screeningStatus", a.status());
             // The reference names the compliance review case; with none given, the payment id does.

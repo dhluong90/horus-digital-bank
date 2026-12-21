@@ -51,6 +51,8 @@
         <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
         <horus:input name="creditorBankCode" value="${instance.bankCode}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
+        <horus:input name="creditorKind" value="${instance.creditorKind}"/>
+        <horus:input name="creditorRoute" value="${instance.creditorRoute}"/>
         <horus:input name="payeeId" value="${instance.payeeId}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
         <horus:input name="qrRef" value="${instance.qrRef}"/>
@@ -133,6 +135,7 @@
         <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
         <horus:input name="bankCode" value="${instance.bankCode}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
+        <horus:input name="creditorCountry" value="${instance.creditorCountry}"/>
         <horus:input name="lookupId" value="${instance.lookupId}"/>
         <horus:input name="billerCode" value="${instance.billerCode}"/>
         <horus:input name="billRef" value="${instance.billRef}"/>
@@ -268,6 +271,9 @@
         <horus:input name="bankCode" value="${instance.bankCode}"/>
         <horus:input name="customerId" value="${instance.customerId}"/>
         <horus:input name="creditorName" value="${instance.creditorName}"/>
+        <horus:input name="creditorKind" value="${instance.creditorKind}"/>
+        <horus:input name="creditorCountry" value="${instance.creditorCountry}"/>
+        <horus:input name="creditorBank" value="${instance.creditorBank}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
       </bpmn:extensionElements>
@@ -308,6 +314,8 @@
         <horus:input name="channel" value="${instance.channel}"/>
         <horus:input name="segment" value="${instance.eligibility.facts.segment}"/>
         <horus:input name="projectedDailyTotal" value="${instance.order.projectedDailyTotal}"/>
+        <horus:input name="xbPaynowDailyLimit" value="${instance.xbPaynowDailyLimit}"/>
+        <horus:input name="swiftOutDailyLimit" value="${instance.swiftOutDailyLimit}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
     <bpmn:serviceTask id="record-limit" name="Record the limit decision" horus:handler="case.recordLimit">
@@ -345,6 +353,10 @@
         <horus:input name="payeeNew" value="${instance.payeeNew}"/>
         <horus:input name="creditorAccountId" value="${instance.creditorAccountId}"/>
         <horus:input name="bankCode" value="${instance.bankCode}"/>
+        <horus:input name="creditorName" value="${instance.creditorName}"/>
+        <horus:input name="creditorKind" value="${instance.creditorKind}"/>
+        <horus:input name="creditorCountry" value="${instance.creditorCountry}"/>
+        <horus:input name="creditorBank" value="${instance.creditorBank}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
       </bpmn:extensionElements>

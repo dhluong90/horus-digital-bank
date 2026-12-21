@@ -66,6 +66,46 @@ public class ScreeningService implements ScreeningSteps {
      * D-110 condition 8: the exemption stands only once payments has written its immutable audit record. The call is idempotent per
      * payment, so a step retry is safe. If it fails, the payment is screened (fail closed).
      */
+    @Override
+    public Answer screenOverseas(String tenantId, String paymentId, String customerId, String creditorName, String creditorBank,
+                                 String creditorCountry, Money amount) {
+        if (blank(creditorName) || blank(creditorCountry)) {
+            return new Answer(ScreeningStatus.ERROR.name(), ""); // nothing to screen is not a clear answer: fail closed
+        }
+        // One check for the beneficiary and, when the customer named one, one for the bank, each in the beneficiary's country. Each has
+        // its own key, so a retry of the step asks the same questions and gets the same references.
+        Answer worst = ask(tenantId, "screen:" + paymentId, customerId, creditorName, creditorCountry, amount);
+        if (!blank(creditorBank)) {
+            Answer bank = ask(tenantId, "screen:" + paymentId + ":bank", customerId, creditorBank, creditorCountry, amount);
+            if (severity(bank.status()) > severity(worst.status())) {
+                worst = bank;
+            }
+        }
+        return worst;
+    }
+
+    private Answer ask(String tenantId, String key, String customerId, String name, String country, Money amount) {
+        ScreeningDecision d;
+        try {
+            d = screening.screen(tenantId, key, new ScreeningRequest(customerId, ScreeningDirection.OUTBOUND, name, country, null, amount));
+        } catch (RuntimeException e) {
+            return new Answer(ScreeningStatus.ERROR.name(), "");
+        }
+        if (d == null || d.status() == null) {
+            return new Answer(ScreeningStatus.ERROR.name(), "");
+        }
+        return new Answer(d.status().name(), d.screeningRef() == null ? "" : d.screeningRef());
+    }
+
+    private static int severity(String status) {
+        return switch (status) {
+            case "TRUE_HIT" -> 3;
+            case "POSSIBLE_HIT" -> 2;
+            case "CLEAR" -> 0;
+            default -> 1;
+        };
+    }
+
     private boolean recorded(String tenantId, String paymentId, String customerId, String debtorAccountId, String creditorAccountId) {
         try {
             audit.record(tenantId, "screening-exempt:" + paymentId, paymentId, customerId, debtorAccountId, creditorAccountId,

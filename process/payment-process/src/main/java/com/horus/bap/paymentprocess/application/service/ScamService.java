@@ -52,6 +52,12 @@ public class ScamService implements ScamSteps {
     @Override
     public Facts facts(String tenantId, String paymentId, String customerId, String deviceId, String paymentType, boolean newPayee,
                        String creditorAccountId, String bankCode, Money amount) {
+        return facts(tenantId, paymentId, customerId, deviceId, paymentType, newPayee, creditorAccountId, bankCode, null, null, amount);
+    }
+
+    @Override
+    public Facts facts(String tenantId, String paymentId, String customerId, String deviceId, String paymentType, boolean newPayee,
+                       String creditorAccountId, String bankCode, String creditorName, String creditorCountry, Money amount) {
         boolean own = types.ownAccountTypes().contains(paymentType);
         if (!settings.enabled() || own) {
             return new Facts(settings.enabled(), own, false, OLD_ENOUGH_HOURS, 0, 0, false, settings.warnScore(), settings.holdScore(),
@@ -62,7 +68,9 @@ public class ScamService implements ScamSteps {
         int velocity = cases.countSince(tenantId, customerId, now.minus(Duration.ofHours(settings.velocityWindowHours())),
                 types.ownAccountTypes(), paymentId);
         // A fraud adapter that is down throws here: the step fails, is retried and the payment never goes on without a score.
-        Risk risk = fraud.assess(tenantId, paymentId + ":scam:assess:1", customerId, creditorAccountId, bankCode, amount);
+        Risk risk = creditorCountry == null || creditorCountry.isBlank()
+                ? fraud.assess(tenantId, paymentId + ":scam:assess:1", customerId, creditorAccountId, bankCode, amount)
+                : fraud.assessOverseas(tenantId, paymentId + ":scam:assess:1", customerId, creditorName, bankCode, creditorCountry, amount);
         return new Facts(true, false, newPayee, ageHours, velocity, risk.score(), risk.muleListed(), settings.warnScore(),
                 settings.holdScore(), risk.signals(), now);
     }

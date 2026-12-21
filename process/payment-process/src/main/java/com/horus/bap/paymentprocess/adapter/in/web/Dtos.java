@@ -23,14 +23,46 @@ final class Dtos {
     record Remittance(String unstructured) {
     }
 
-    /** An account at another bank as the customer typed it. The name is not checked with that bank yet (#362). */
-    record CreditorAccount(String accountNumber, String bankCode, String name) {
+    /**
+     * The creditor the customer typed. {@code kind} is {@code ACCOUNT} (the default) for an account at another bank, whose name is not
+     * checked with that bank yet (#362), or {@code OVERSEAS} (M6) for a beneficiary abroad: then {@code beneficiary}, {@code bank},
+     * {@code country}, {@code quoteId}, {@code creditAmount}, {@code chargeBearer}, {@code purposeCode} and the optional
+     * {@code proxyLookupId} are read and the account fields are not.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record CreditorAccount(String kind, String accountNumber, String bankCode, String name, String country,
+                           java.util.Map<String, Object> beneficiary, java.util.Map<String, Object> bank, String quoteId,
+                           MoneyDto creditAmount, String chargeBearer, String purposeCode, String proxyLookupId) {
+        /** An account at another bank. */
+        CreditorAccount(String accountNumber, String bankCode, String name) {
+            this(null, accountNumber, bankCode, name, null, null, null, null, null, null, null, null);
+        }
+
+        boolean overseas() {
+            return "OVERSEAS".equals(kind);
+        }
+    }
+
+    /**
+     * An overseas beneficiary on a case read (M6): the country, the bank as typed, the name and the account masked. The account number,
+     * IBAN and proxy value are returned masked only, the same as an account at another bank.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record OverseasCreditorView(String country, String bank, String nameMasked, String accountMasked, String quoteId) {
+        static OverseasCreditorView of(PaymentCase c) {
+            if (!c.isOverseas()) {
+                return null;
+            }
+            String bank = c.overseasBank();
+            return new OverseasCreditorView(c.overseasCountry(), bank == null || bank.isBlank() ? null : bank,
+                    ExternalCreditor.maskName(c.creditorName()), c.overseasAccountMasked(), c.overseasQuoteId());
+        }
     }
 
     /** The account at another bank on a case read: the account number and the typed name are returned masked only. */
     record CreditorAccountView(String accountNumberMasked, String bankCode, String nameMasked) {
         static CreditorAccountView of(PaymentCase c) {
-            return c.creditorBankCode() == null ? null : new CreditorAccountView(ExternalCreditor.maskAccountNumber(c.creditorAccountId()),
+            return c.creditorBankCode() == null || c.isOverseas() ? null : new CreditorAccountView(ExternalCreditor.maskAccountNumber(c.creditorAccountId()),
                     c.creditorBankCode(), ExternalCreditor.maskName(c.creditorName()));
         }
     }
@@ -111,11 +143,11 @@ final class Dtos {
     /** One of the customer's payments held for a call-back (#304, D-105). The two times and the payment; nothing says why. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record HeldPaymentDto(String paymentId, String paymentType, MoneyDto instructedAmount, CreditorAccountView creditorAccount, String creditorAccountId,
-                          Instant createdAt, HoldDto hold) {
+                          Instant createdAt, HoldDto hold, OverseasCreditorView overseasCreditor) {
         static HeldPaymentDto of(PaymentCase c, HoldDto hold) {
             CreditorAccountView other = CreditorAccountView.of(c);
             return new HeldPaymentDto(c.paymentId(), c.paymentType(), MoneyDto.of(c.amount()), other, other == null ? c.creditorAccountId() : null,
-                    c.createdAt(), hold);
+                    c.createdAt(), hold, OverseasCreditorView.of(c));
         }
     }
 
@@ -167,7 +199,7 @@ final class Dtos {
                    CreditorAccountView creditorAccount, MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage,
                    LimitDecisionDto limitDecision, LimitDetailDto limit, String uetr, Instant createdAt, Instant completedAt, Boolean scannedQr,
                    AuthenticationDto authentication, Instant opensAt, DuplicateDto duplicate, HoldDto hold,
-                   java.time.LocalDate scheduledFor, String standingInstructionId) {
+                   java.time.LocalDate scheduledFor, String standingInstructionId, OverseasCreditorView overseasCreditor) {
         static CaseDto of(PaymentCase c) {
             return of(c, false, null);
         }
@@ -192,7 +224,7 @@ final class Dtos {
                     status.equals("PENDING_AUTH") ? authentication : null, "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
                     c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? duplicate : null,
                     c.status() == com.horus.bap.paymentprocess.domain.model.CaseStatus.PENDING ? hold : null,
-                    c.schedule().executionDate(), c.schedule().standingInstructionId());
+                    c.schedule().executionDate(), c.schedule().standingInstructionId(), OverseasCreditorView.of(c));
         }
     }
 }
