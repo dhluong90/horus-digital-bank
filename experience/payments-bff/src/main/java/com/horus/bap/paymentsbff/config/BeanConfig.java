@@ -152,6 +152,12 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.out.OverseasGateway overseasGateway(ProcessProperties props, ObjectMapper json,
+                                                                                    ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestOverseasGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
     com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduledPaymentsUseCase(
             com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway gateway) {
         return new com.horus.bap.paymentsbff.application.service.ScheduledPaymentsService(gateway);

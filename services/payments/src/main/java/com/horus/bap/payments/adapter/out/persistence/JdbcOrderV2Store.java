@@ -49,7 +49,7 @@ public class JdbcOrderV2Store implements OrderV2Store {
                         o.requestedExecutionDate() == null ? null : Date.valueOf(o.requestedExecutionDate()))
                 .update();
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            if (e.getMessage() != null && e.getMessage().contains("pay_order_proxy_lookup_once")) {
+            if (e.getMessage() != null && (e.getMessage().contains("pay_order_proxy_lookup_once") || e.getMessage().contains("pay_order_xb_lookup_once"))) {
                 // two orders raced for one proxy lookup; the unique index let one through (#388): 422, not 500
                 throw new com.horus.bap.payments.application.service.ProxyLookupMismatch();
             }
@@ -65,8 +65,15 @@ public class JdbcOrderV2Store implements OrderV2Store {
 
     @Override
     public boolean proxyLookupUsed(String tenantId, String proxyLookupId) {
-        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pay_order WHERE tenant_id = ? AND creditor->>'kind' = 'PROXY' "
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM pay_order WHERE tenant_id = ? AND creditor->>'kind' IN ('PROXY', 'OVERSEAS') "
                         + "AND creditor->>'proxyLookupId' = ?)").params(tenantId, proxyLookupId).query(Boolean.class).single();
+    }
+
+    @Override
+    public List<PaymentOrderV2> inflightSentBefore(String serviceLevel, Instant cutoff, int limit) {
+        return jdbc.sql("SELECT * FROM pay_order WHERE service_level = ? AND status IN ('ROUTED', 'SENT') AND api_version = 2 "
+                        + "AND submitted_at < ? ORDER BY submitted_at LIMIT ?")
+                .params(serviceLevel, Timestamp.from(cutoff), limit).query(this::map).list();
     }
 
     @Override
@@ -97,6 +104,11 @@ public class JdbcOrderV2Store implements OrderV2Store {
             // The sealed bill reference is needed only until the order ends (#310); the masked form and the blind index stay.
             jdbc.sql("UPDATE pay_order SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? AND payment_id = ? "
                     + "AND jsonb_exists(creditor, 'billReferenceEnc')").params(o.tenantId(), o.paymentId()).update();
+            // So is the sealed beneficiary of an overseas order; the masked copy and the keyed index stay.
+            jdbc.sql("UPDATE pay_order SET creditor = creditor #- '{beneficiary,nameEnc}' #- '{beneficiary,addressEnc}' "
+                    + "#- '{beneficiary,accountNumberEnc}' #- '{beneficiary,ibanEnc}' WHERE tenant_id = ? AND payment_id = ? "
+                    + "AND creditor ->> 'kind' = 'OVERSEAS' AND jsonb_exists_any(creditor -> 'beneficiary', ARRAY['nameEnc', 'addressEnc', 'accountNumberEnc', 'ibanEnc'])")
+                    .params(o.tenantId(), o.paymentId()).update();
         }
     }
 

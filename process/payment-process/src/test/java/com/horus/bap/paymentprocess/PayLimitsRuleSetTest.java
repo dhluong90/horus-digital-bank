@@ -37,6 +37,8 @@ class PayLimitsRuleSetTest {
                 "LIM-FAST-RETAIL",
                 "LIM-BILL-PWA",
                 "LIM-BILL-API",
+                "LIM-XB-PAYNOW",
+                "LIM-SWIFT-OUT",
                 "LIM-INT-DAILY",
                 "LIM-INT-ALLOW",
                 "LIM-DEFAULT");
@@ -200,5 +202,17 @@ class PayLimitsRuleSetTest {
     void anEmptySegmentFallsToTheRetailRow(RuleSetUnderTest rules) {
         assertThat(rules.evaluate(inputs("SG_P2P", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
         assertThat(rules.evaluate(inputs("SG_FAST", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-FAST-RETAIL");
+    }
+
+    /** M6: Satish sends USD 1,000 by SWIFT (about SGD 1,341) and SGD 300 to a number in India; each type has its own counter. */
+    @Test
+    void overseasPaymentsHaveTheirOwnLimits(RuleSetUnderTest rules) {
+        DecisionResult swift = rules.evaluate(inputs("SG_SWIFT_OUT", "PWA", "RETAIL", 134_100));
+        assertThat(swift.matchedRuleIds()).containsExactly("LIM-SWIFT-OUT");
+        assertThat(swift.output("limitType", String.class)).isEqualTo("SG_SWIFT_OUT");
+        DecisionResult paynow = rules.evaluate(inputs("SG_XB_PAYNOW", "PWA", "RETAIL", 30_000));
+        assertThat(paynow.matchedRuleIds()).containsExactly("LIM-XB-PAYNOW");
+        assertThat(paynow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 100_000));
+        assertThat(paynow.output("limitType", String.class)).isEqualTo("SG_XB_PAYNOW");
     }
 }

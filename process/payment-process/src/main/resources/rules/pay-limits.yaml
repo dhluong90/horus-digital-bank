@@ -5,7 +5,7 @@ description: Daily and per-transaction payment limits by payment type, channel, 
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT, BILL_PAYMENT, SG_XB_PAYNOW or SG_SWIFT_OUT" }
   - { name: channel, type: string, description: "PWA, API or BRANCH" }
   - { name: segment, type: string, description: "RETAIL, MINOR, PRESTIGE, STAFF or BASIC_ONLY" }
   - { name: projectedDailyTotal, type: money, description: "Live orders of the day for the party and type, this payment included" }
@@ -118,6 +118,26 @@ rules:
       limitType: "'BILL_PAYMENT'"
       reasonCode: "'OK'"
       reasonMessage: "'Within bill payment API limit.'"
+  # M6 overseas. The corridor cap per payment is payments' own check on the quote (payments.overseas); these are the daily totals of the
+  # customer. DEMO VALUES until the bank sets its own: the PayNow link daily total is the simulator's SGD 1,000.00 (profile limits.daily).
+  - id: LIM-XB-PAYNOW
+    when: { paymentType: "== 'SG_XB_PAYNOW'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "1000 SGD"
+      perTxnLimit: "1000 SGD"
+      limitType: "'SG_XB_PAYNOW'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the PayNow cross-border limit.'"
+  - id: LIM-SWIFT-OUT
+    when: { paymentType: "== 'SG_SWIFT_OUT'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "50000 SGD"
+      perTxnLimit: "50000 SGD"
+      limitType: "'SG_SWIFT_OUT'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the overseas transfer limit.'"
   - id: LIM-INT-DAILY
     when: { projectedDailyTotal: "> 3000 SGD" }
     then:
