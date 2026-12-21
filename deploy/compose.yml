@@ -249,6 +249,7 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: services/payments }
     environment:
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       DB_URL: jdbc:postgresql://postgres:5432/payments
       DB_USER: payments
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
