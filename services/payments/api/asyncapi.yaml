@@ -1978,6 +1978,7 @@ components:
           - CREDIT_RECEIVED
           - PAYMENT_RETURNED
           - RECALL_REQUESTED
+          - REPAIR_RESOLVED
         paymentId:
           type: string
         accountId:
