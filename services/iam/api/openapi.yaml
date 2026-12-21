@@ -1,8 +1,25 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.3.0
-  description: 'System domain service: device binding facts for cooling-off checks and party step-up authentication.'
+  version: 0.4.0
+  description: >-
+    System domain service: device binding facts for cooling-off checks and party step-up authentication, and the catalogue of
+    payments operations roles and scopes (D-124, D-128).
+  x-horus-operator-roles:
+    description: >-
+      The roles of a back-office person on payments operations, one sign-in and one audit trail (D-093). A role is a Keycloak realm
+      role and each scope is a client scope of the operator client; the API checks both the scope and the role. The maker prepares,
+      the checker approves what someone else prepared, the viewer reads. Repair, trace and match (#328 to #330) enforce them.
+    roles:
+    - name: payments-ops-maker
+      scopes: [svc:payments.ops.read, svc:payments.ops.make]
+      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match.
+    - name: payments-ops-checker
+      scopes: [svc:payments.ops.read, svc:payments.ops.check]
+      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Cannot claim.
+    - name: payments-ops-viewer
+      scopes: [svc:payments.ops.read]
+      can: Search, read a trace, read the match, export evidence with masked names and a reason.
 tags:
 - name: devices
   description: Registered party devices and activation timestamps.
@@ -244,6 +261,9 @@ components:
             svc:iam.read: Read device binding facts
             svc:iam.write: Start and verify customer step-ups (channel BFFs)
             svc:iam.step-up.consume: Use a verified customer step-up once (acting services only)
+            svc:payments.ops.read: Payments operations, read (viewer, maker and checker roles). Granted to the operator sign-in client only
+            svc:payments.ops.make: Payments operations, prepare (maker role). Claim a repair case, prepare a repair, open a money case
+            svc:payments.ops.check: Payments operations, approve (checker role). Approve or reject another person's repair, export unmasked evidence
   parameters:
     ChallengeId:
       name: challengeId

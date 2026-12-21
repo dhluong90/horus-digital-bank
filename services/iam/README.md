@@ -37,6 +37,10 @@ sequenceDiagram
   end
 ```
 
+## Payments operations roles (D-124, D-128)
+
+The contract (`info.x-horus-operator-roles`, 0.4.0) catalogues the three back-office roles and their scopes: maker `payments-ops-maker` (`svc:payments.ops.read`, `svc:payments.ops.make`), checker `payments-ops-checker` (`read`, `svc:payments.ops.check`) and viewer `payments-ops-viewer` (`read`). The demo realm defines them as realm roles and maps each scope to exactly those roles; `OperatorRolesRealmTest` fails if the realm and the contract disagree. `payments` enforces them (scope and role).
+
 ## Step-up methods
 
 The method sits behind the `StepUpProofVerifier` port (ADR-0010): `prepare` inside the transaction (no network I/O), `deliver` after the commit (send the SMS with the amount and payee), `verify` with no lock held. A bank declares its own bean, for example an SMS gateway or a Keycloak passkey (WebAuthn) adapter; a passkey nonce goes back to the app in `methodData`. Without such a bean iam refuses to start.
