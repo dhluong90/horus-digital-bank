@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.2.0
+  version: 0.3.0
   description: 'System domain service: device binding facts for cooling-off checks and party step-up authentication.'
 tags:
 - name: devices
@@ -62,13 +62,13 @@ paths:
         them from its own record of the action (for a payment order, the stored order), not from what the app typed. iam keeps
         only a keyed HMAC-SHA256 of the challenge id and the canonical binding: the action, then each entry in key order as
         `key=<length>:<value>`, one per line. Recommended keys: `PAYMENT_ORDER_SIGN` paymentId, debtorAccountId, creditorRef, currency, amountMinor;
-        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `MONEY_LOCK_UNLOCK` lockId, accountId, currency, amountMinor; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
+        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `MONEY_LOCK_UNLOCK` lockId, accountId, currency, amountMinor; `RECALL_REQUEST` paymentId, currency, amountMinor; `STANDING_INSTRUCTION_AMOUNT_RAISE` instructionId, currency, amountMinor; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
         `display` (amount and masked payee) is handed to the step-up method so an out-of-band code or prompt can show what is
         approved (dynamic linking); it is not stored. A replay with the same key and body returns the same challenge and starts
         nothing new. Within a window a customer may start a configured number of challenges (`429 STEP_UP_RATE_LIMITED`);
         after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`),
         and the customer's other pending challenges expire at once. For an action listed in `horus.iam.step-up.amount-bound-actions`
-        (`PAYMENT_ORDER_SIGN`) the amount and currency shown come from `binding` (`currency`, `amountMinor`); a `display` amount that
+        (default `PAYMENT_ORDER_SIGN`, `RECALL_REQUEST`, `STANDING_INSTRUCTION_AMOUNT_RAISE`) the amount and currency shown come from `binding` (`currency`, `amountMinor`); a `display` amount that
         differs is refused (`422 STEP_UP_DISPLAY_MISMATCH`). A refused start while locked out is audited once per rate window and
         counted after that. A missing body answers `400 MALFORMED_REQUEST`.
       security:
