@@ -77,6 +77,12 @@ public interface OrderV2UseCase {
     record Resolve(boolean settled, String evidenceRef, String repairItemId, String makerId, String checkerId, String reasonCode) {
     }
 
+    /**
+     * Repair gives up an order the hub never took: FAILED with {@code reasonCode}, releasing the limit reservation and any channel hold.
+     * Called inside the transaction of the approved repair; it never contacts the hub (D-082).
+     */
+    View releaseByRepair(String tenantId, String paymentId, String reasonCode, String correlationId);
+
     View create(Create command);
 
     View get(String tenantId, String paymentId);
