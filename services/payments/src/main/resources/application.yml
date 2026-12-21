@@ -137,18 +137,23 @@ payments:
       SGQR: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN }
     # This bank's codes at the hub: a proxy resolved to one of them is on-us.
     on-us-bank-codes: ${PAYMENTS_ON_US_BANK_CODES:HORUSSGSG}
-  # Overseas payments (M6, #333 to #336). Mirrors profiles/bank-a/profile.yaml (corridors, serviceLevels.*.resolutionDeadline).
-  # The caps and purposes below are DEMO VALUES: the bank sets its own (a corridor cap is per payment, on the amount converted to
-  # the debit currency, and a refusal, never a split). Fees and rates are the hub's (its profile), not this service's.
+  # Overseas payments (M6, #333 to #336). Mirrors profiles/bank-a/profile.yaml (corridors, serviceLevels.*.resolutionDeadline and
+  # resolutionWorkingDays); The profile is where the bank edits; keep the two in step.
+  # A corridor, a purpose list, a quote hold and a fee table are tenant data and are never in code.
+  # The corridors below are the bank-a DEMO profile: the caps, purposes and fees are demo values the bank replaces with its own
+  # (a corridor cap is per payment, on the amount converted to the debit currency, and a refusal, never a split).
+  # With no corridor configured the service offers no overseas route, and a route without a quote-validity keeps the hub's expiry.
   overseas:
     routes:
       PAYNOW_XB: XB_PAYNOW
       SWIFT: SWIFT
     max-open-quotes: ${PAYMENTS_OVERSEAS_MAX_OPEN_QUOTES:20}
     quote-retention: PT1H
+    quote-validity-ceiling: PT3M   # D-133: no route holds a quote longer than this
     resolution-deadline:
       XB_PAYNOW: PT60M
-      SWIFT: P5D
+    resolution-working-days:       # counted on payments.scheduling (the bank calendar), not on the wall clock
+      SWIFT: 5
     sweep:
       enabled: ${PAYMENTS_OVERSEAS_SWEEP_ENABLED:true}
       interval: ${PAYMENTS_OVERSEAS_SWEEP_INTERVAL:PT1M}
@@ -159,29 +164,45 @@ payments:
         name: India
         currency: INR
         routes:
-          PAYNOW_XB: { cap: "1000.00 SGD", identifier-methods: [XB_PROXY, XB_VPA] }
+          PAYNOW_XB:
+            cap: "1000.00 SGD"
+            identifier-methods: [XB_PROXY, XB_VPA]
+            quote-validity: PT60S
+            fees: [{ charge-bearer: SHA, fee: "0.50 SGD", effective-from: "2026-01-01", demo: true }]
           SWIFT:
             purpose-required: true
-            beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC]
-            purposes: { SUPP: Supplier payment, EDUC: Education, MDCS: Medical services, GDDS: Purchase of goods, RENT: Rent, SALA: Salary, CHAR: Charity }
+            beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_IFSC]
+            quote-validity: PT120S
+            purposes: { EDUC: Education fees, MDCS: Medical treatment, ALMY: Family support, CHAR: Charity or donation, GDDS: Purchase of goods, OTHR: Other }
+            fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
       MY:
         name: Malaysia
         currency: MYR
         routes:
-          PAYNOW_XB: { cap: "1000.00 SGD", identifier-methods: [XB_PROXY] }
+          PAYNOW_XB:
+            cap: "1000.00 SGD"
+            identifier-methods: [XB_PROXY]
+            quote-validity: PT60S
+            fees: [{ charge-bearer: SHA, fee: "0.50 SGD", effective-from: "2026-01-01", demo: true }]
       TH:
         name: Thailand
         currency: THB
         routes:
-          PAYNOW_XB: { cap: "1000.00 SGD", identifier-methods: [XB_PROXY] }
+          PAYNOW_XB:
+            cap: "1000.00 SGD"
+            identifier-methods: [XB_PROXY]
+            quote-validity: PT60S
+            fees: [{ charge-bearer: SHA, fee: "0.50 SGD", effective-from: "2026-01-01", demo: true }]
       US:
         name: United States
         currency: USD
         routes:
           SWIFT:
             purpose-required: true
-            beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC]
-            purposes: { SUPP: Supplier payment, EDUC: Education, MDCS: Medical services, GDDS: Purchase of goods, RENT: Rent, SALA: Salary, CHAR: Charity }
+            beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_ABA]
+            quote-validity: PT120S
+            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SALA: Salary, EDUC: Education fees, OTHR: Other }
+            fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
       GB:
         name: United Kingdom
         currency: GBP
@@ -189,7 +210,9 @@ payments:
           SWIFT:
             purpose-required: true
             beneficiary-fields: [NAME, ADDRESS, IBAN, BANK_BIC]
-            purposes: { SUPP: Supplier payment, EDUC: Education, MDCS: Medical services, GDDS: Purchase of goods, RENT: Rent, SALA: Salary, CHAR: Charity }
+            quote-validity: PT120S
+            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, OTHR: Other }
+            fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
     # What a customer reads for each step (D-137). LATE shows past the resolution deadline; it never names repair.
     wording:
       SENT: { title: Sent, line: "Your bank has sent the payment." }

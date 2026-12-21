@@ -31,13 +31,53 @@ class OverseasOrdersTest {
     }
 
     private static OverseasProperties.Route route(String cap) {
-        return new OverseasProperties.Route(cap, false, Map.of(), java.util.List.of(), java.util.List.of());
+        return new OverseasProperties.Route(cap, false, Map.of(), java.util.List.of(), java.util.List.of(), null, java.util.List.of());
     }
 
     private static OverseasProperties props(String country, String routeName, String cap, Map<String, OverseasProperties.Wording> wording) {
         var corridor = new OverseasProperties.Corridor("India", "INR", Map.of(routeName, route(cap)));
-        return new OverseasProperties(Map.of("PAYNOW_XB", "XB_PAYNOW"), Map.of(country, corridor), 20, Duration.ofHours(1), Map.of(), wording,
+        return new OverseasProperties(Map.of("PAYNOW_XB", "XB_PAYNOW"), Map.of(country, corridor), 20, Duration.ofHours(1), Map.of(), Map.of(),
+                Duration.ofMinutes(3), wording,
                 new OverseasProperties.Sweep(true, Duration.ofMinutes(1), Duration.ofSeconds(30), 50));
+    }
+
+    @Test
+    void anAbaRoutingNumberNeedsNineDigitsAndTheChecksum() {
+        assertThat(OverseasOrders.validAba("021000021")).as("JPMorgan Chase, New York").isTrue();
+        assertThat(OverseasOrders.validAba("021000022")).as("one digit changed").isFalse();
+        assertThat(OverseasOrders.validAba("02100002")).isFalse();
+        assertThat(OverseasOrders.validAba("0210000AB")).isFalse();
+    }
+
+    @Test
+    void aNameIsShownByTheFirstLetterOfEachWord() {
+        assertThat(OverseasOrders.maskName("Jane Roe")).isEqualTo("J*** R**");
+        assertThat(OverseasOrders.maskName("  Nguyen   Van An ")).isEqualTo("N***** V** A*");
+    }
+
+    @Test
+    void aSwiftPaymentIsDueFiveWorkingDaysAfterItWasSentNotFiveDaysOnTheWallClock() {
+        var zone = java.time.ZoneId.of("Asia/Singapore");
+        // Sg calendar: weekend Saturday and Sunday, Friday 25 December 2026 a holiday
+        var calendar = new com.horus.bap.payments.domain.model.v2.BusinessCalendar(
+                java.util.Set.of(java.time.DayOfWeek.SATURDAY, java.time.DayOfWeek.SUNDAY), java.util.Set.of(java.time.LocalDate.of(2026, 12, 25)));
+        var policy = new OverseasPolicy(Map.of("SWIFT", "SWIFT"), Map.of(), 20, Map.of("XB_PAYNOW", Duration.ofMinutes(60)), Map.of("SWIFT", 5), Map.of());
+        java.time.Instant fridayNine = java.time.ZonedDateTime.of(2026, 12, 18, 9, 0, 0, 0, zone).toInstant();
+        // Mon 21, Tue 22, Wed 23, Thu 24, then the holiday and the weekend: Monday 28 December, same time of day
+        assertThat(policy.dueAt("SWIFT", fridayNine, zone, calendar)).contains(java.time.ZonedDateTime.of(2026, 12, 28, 9, 0, 0, 0, zone).toInstant());
+        // a level with elapsed time only is wall-clock
+        assertThat(policy.dueAt("XB_PAYNOW", fridayNine, zone, calendar)).contains(fridayNine.plus(Duration.ofMinutes(60)));
+        assertThat(policy.dueAt("INSTANT", fridayNine, zone, calendar)).isEmpty();
+    }
+
+    @Test
+    void aQuoteHoldAboveTheCeilingStopsTheService() {
+        var route = new OverseasProperties.Route("1000.00 SGD", false, Map.of(), java.util.List.of(), java.util.List.of("XB_PROXY"),
+                Duration.ofSeconds(181), java.util.List.of());
+        var corridor = new OverseasProperties.Corridor("India", "INR", Map.of("PAYNOW_XB", route));
+        assertThatThrownBy(() -> new OverseasProperties(Map.of("PAYNOW_XB", "XB_PAYNOW"), Map.of("IN", corridor), 20, Duration.ofHours(1), Map.of(),
+                Map.of(), Duration.ofMinutes(3), Map.of("IN_PROGRESS", new OverseasProperties.Wording("In progress", "On its way.")),
+                new OverseasProperties.Sweep(true, Duration.ofMinutes(1), Duration.ofSeconds(30), 50))).hasMessageContaining("quote-validity");
     }
 
     @Test

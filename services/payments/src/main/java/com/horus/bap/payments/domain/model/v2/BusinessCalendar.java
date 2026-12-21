@@ -55,6 +55,23 @@ public record BusinessCalendar(Set<DayOfWeek> weekend, Set<LocalDate> holidays, 
         };
     }
 
+    /**
+     * The date {@code days} working days after {@code from}; {@code from} itself is not counted, so a Friday plus one is the next
+     * Monday (or the day after the holiday that follows). Zero days is the date itself.
+     */
+    public LocalDate addWorkingDays(LocalDate from, int days) {
+        LocalDate c = from;
+        int left = days;
+        int guard = days * 7 + HORIZON_DAYS;
+        while (left > 0 && guard-- > 0) {
+            c = c.plusDays(1);
+            if (isWorkingDay(c)) {
+                left--;
+            }
+        }
+        return c;
+    }
+
     private LocalDate step(LocalDate d, int direction) {
         LocalDate c = d;
         for (int i = 0; i < HORIZON_DAYS; i++) {
