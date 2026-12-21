@@ -39,6 +39,7 @@ class OverseasController {
         this.tracking = tracking;
     }
 
+    /** The customer is the token's; a {@code partyId} in the body is not read. */
     record QuoteRequestDto(String partyId, String paymentType, Map<String, Object> debtorAccount, String country, MoneyV2 creditAmount) {
     }
 
@@ -55,10 +56,7 @@ class OverseasController {
     @PostMapping("/api/v2/fx-quotes")
     @PreAuthorize(WRITE)
     FxQuoteDto quote(@RequestBody QuoteRequestDto b) {
-        if (b == null || blank(b.partyId())) {
-            throw ProblemException.validation("partyId", "is required");
-        }
-        if (blank(b.paymentType())) {
+        if (b == null || blank(b.paymentType())) {
             throw ProblemException.validation("paymentType", "is required");
         }
         if (b.debtorAccount() == null || !(b.debtorAccount().get("accountId") instanceof String acc) || acc.isBlank()) {
@@ -77,7 +75,8 @@ class OverseasController {
         } catch (RuntimeException e) {
             throw ProblemException.validation("creditAmount.currency", "is not a currency");
         }
-        FxQuote q = quotes.quote(new FxQuoteUseCase.Ask(Caller.current().tenantId(), b.partyId(), b.paymentType(), acc, b.country(), credit));
+        Caller caller = Caller.current();
+        FxQuote q = quotes.quote(new FxQuoteUseCase.Ask(caller.tenantId(), caller.requireCustomer(), b.paymentType(), acc, b.country(), credit));
         return new FxQuoteDto(q.quoteId(), b.paymentType(), q.country(), MoneyV2.of(q.creditAmount()), MoneyV2.of(q.convertedAmount()),
                 q.rate(), q.displayRate() == null ? null
                         : new DisplayRateDto(q.displayRate().baseCurrency(), q.displayRate().quoteCurrency(), q.displayRate().value()),
@@ -125,8 +124,9 @@ class OverseasController {
 
     @GetMapping("/api/v2/payment-orders/{paymentId}/tracking")
     @PreAuthorize(READ)
-    TrackingDto track(@PathVariable String paymentId, @RequestParam String partyId) {
-        var t = tracking.read(Caller.current().tenantId(), partyId, paymentId);
+    TrackingDto track(@PathVariable String paymentId, @RequestParam(required = false) String partyId) {
+        Caller caller = Caller.current(); // the customer is the token's; a partyId in the query is not read
+        var t = tracking.read(caller.tenantId(), caller.requireCustomer(), paymentId);
         return new TrackingDto(t.paymentId(), t.status(),
                 t.steps().stream().map(e -> new TrackingEntryDto(e.step(), e.sequence(), e.title(), e.line(), e.agentName(), e.trackedAt()))
                         .toList(),

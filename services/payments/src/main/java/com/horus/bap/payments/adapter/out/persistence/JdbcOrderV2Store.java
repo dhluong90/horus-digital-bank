@@ -104,6 +104,11 @@ public class JdbcOrderV2Store implements OrderV2Store {
             // The sealed bill reference is needed only until the order ends (#310); the masked form and the blind index stay.
             jdbc.sql("UPDATE pay_order SET creditor = creditor - 'billReferenceEnc' WHERE tenant_id = ? AND payment_id = ? "
                     + "AND jsonb_exists(creditor, 'billReferenceEnc')").params(o.tenantId(), o.paymentId()).update();
+            // So is the sealed beneficiary of an overseas order; the masked copy and the keyed index stay.
+            jdbc.sql("UPDATE pay_order SET creditor = creditor #- '{beneficiary,nameEnc}' #- '{beneficiary,addressEnc}' "
+                    + "#- '{beneficiary,accountNumberEnc}' #- '{beneficiary,ibanEnc}' WHERE tenant_id = ? AND payment_id = ? "
+                    + "AND creditor ->> 'kind' = 'OVERSEAS' AND jsonb_exists_any(creditor -> 'beneficiary', ARRAY['nameEnc', 'addressEnc', 'accountNumberEnc', 'ibanEnc'])")
+                    .params(o.tenantId(), o.paymentId()).update();
         }
     }
 

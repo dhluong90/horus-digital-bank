@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,7 +26,9 @@ import org.springframework.validation.annotation.Validated;
  * @param corridors          country of the beneficiary's account (ISO 3166 alpha-2) to its corridor
  * @param maxOpenQuotes      most quotes of one customer that no order has taken and that have not lapsed (429 above it)
  * @param quoteRetention     how long after expiry an untaken quote is kept before it is purged
- * @param resolutionDeadline service level to how long after submission an unfinished payment goes to repair; a level not listed has none
+ * @param resolutionDeadline service level to how long (elapsed) after submission an unfinished payment goes to repair; a level not listed has none
+ * @param resolutionWorkingDays service level to how many working days of the bank calendar after submission it goes to repair; wins over the elapsed time
+ * @param quoteValidityCeiling the longest a route may hold a quote (D-133: 180 seconds)
  * @param wording            what a customer reads for each tracking step (and {@code LATE}); the table of #336
  */
 @Validated
@@ -35,6 +38,8 @@ public record OverseasProperties(@NotNull @DefaultValue Map<String, String> rout
                                  @Min(1) @DefaultValue("20") int maxOpenQuotes,
                                  @NotNull @DefaultValue("PT1H") Duration quoteRetention,
                                  @NotNull @DefaultValue Map<String, Duration> resolutionDeadline,
+                                 @NotNull @DefaultValue Map<String, @Min(1) Integer> resolutionWorkingDays,
+                                 @NotNull @DefaultValue("PT3M") Duration quoteValidityCeiling,
                                  @NotNull @DefaultValue Map<String, @Valid Wording> wording,
                                  @Valid @NotNull @DefaultValue Sweep sweep) {
 
@@ -52,11 +57,25 @@ public record OverseasProperties(@NotNull @DefaultValue Map<String, String> rout
      * @param purposes          purpose code (ISO 20022 external code) to the label the customer reads
      * @param beneficiaryFields what the order must carry about the beneficiary (D-136)
      * @param identifierMethods the proxy methods that resolve the beneficiary on a PayNow route
+     * @param quoteValidity     how long a quote on this route may be held (D-133, 60 s PayNow, 120 s SWIFT); omitted keeps the hub's expiry
+     * @param fees              the bank's fee table for the route (D-134); omitted skips the check of the hub's fee
      */
     public record Route(@Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String cap, @DefaultValue("false") boolean purposeRequired,
                         @NotNull @DefaultValue Map<String, String> purposes,
                         @NotNull @DefaultValue List<OverseasPolicy.Field> beneficiaryFields,
-                        @NotNull @DefaultValue List<String> identifierMethods) {
+                        @NotNull @DefaultValue List<String> identifierMethods, Duration quoteValidity,
+                        @NotNull @DefaultValue List<@Valid Fee> fees) {
+    }
+
+    /**
+     * @param chargeBearer  OUR, SHA or BEN
+     * @param fee           {@code "<amount> <CCY>"}, in the debit currency
+     * @param effectiveFrom first day the row holds; the row with the latest start on or before the business date is in force
+     * @param demo          true marks a placeholder that is not a price list (D-134)
+     */
+    public record Fee(@NotBlank @Pattern(regexp = "^(OUR|SHA|BEN)$") String chargeBearer,
+                      @NotBlank @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String fee, @NotNull LocalDate effectiveFrom,
+                      @DefaultValue("false") boolean demo) {
     }
 
     public record Wording(@NotBlank String title, @NotBlank String line) {
@@ -73,12 +92,22 @@ public record OverseasProperties(@NotNull @DefaultValue Map<String, String> rout
             Map<String, OverseasPolicy.Route> rs = new LinkedHashMap<>();
             c.routes().forEach((route, r) -> rs.put(route, new OverseasPolicy.Route(cap(r.cap()), r.purposeRequired(), r.purposes(),
                     r.beneficiaryFields().isEmpty() ? EnumSet.noneOf(OverseasPolicy.Field.class) : EnumSet.copyOf(r.beneficiaryFields()),
-                    r.identifierMethods())));
+                    r.identifierMethods(), r.quoteValidity(),
+                    r.fees().stream().map(f -> new OverseasPolicy.Fee(f.chargeBearer(), money(f.fee()), f.effectiveFrom(), f.demo())).toList())));
             out.put(country, new OverseasPolicy.Corridor(country, c.name(), c.currency(), rs));
         });
         Map<String, OverseasPolicy.Wording> words = new LinkedHashMap<>();
         wording.forEach((step, w) -> words.put(step, new OverseasPolicy.Wording(w.title(), w.line())));
-        return new OverseasPolicy(routes, out, maxOpenQuotes, resolutionDeadline, words);
+        return new OverseasPolicy(routes, out, maxOpenQuotes, resolutionDeadline, resolutionWorkingDays, words);
+    }
+
+    private static Money money(String text) {
+        String[] parts = text.trim().split(" ");
+        Money m = Money.of(parts[1], parts[0]);
+        if (m.isNegative()) {
+            throw new IllegalArgumentException("a fee cannot be negative, was '" + text + "'");
+        }
+        return m;
     }
 
     private static Money cap(String text) {
@@ -104,6 +133,12 @@ public record OverseasProperties(@NotNull @DefaultValue Map<String, String> rout
                     throw new IllegalArgumentException("corridor " + country + " names route " + route + " which is not in payments.overseas.routes");
                 }
                 cap(r.cap());
+                r.fees().forEach(f -> money(f.fee()));
+                if (r.quoteValidity() != null && (r.quoteValidity().isZero() || r.quoteValidity().isNegative()
+                        || r.quoteValidity().compareTo(quoteValidityCeiling) > 0)) {
+                    throw new IllegalArgumentException("corridor " + country + " route " + route + " quote-validity must be above zero and at most "
+                            + quoteValidityCeiling);
+                }
             });
         });
         Set<String> steps = wording.keySet();

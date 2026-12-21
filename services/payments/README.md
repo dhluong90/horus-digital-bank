@@ -275,16 +275,26 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "X-Customer-Id: C-1001" localhost:8
 
 ## Overseas payments: firm FX quote, corridors and tracking (#333 to #336, D-131 to D-138)
 
-- `POST /api/v2/fx-quotes` asks the hub for a firm rate. The quote is bound to the tenant, customer, debit account, amount and service level, lives
-  about 60 seconds and is used by one order. It is kept in `pay_fx_quote` (V42) so the order is checked without calling the hub. A quote that has
-  run out before submit ends the order FAILED with `FX_QUOTE_EXPIRED` and releases the limit; nothing goes to the hub.
+- `POST /api/v2/fx-quotes` asks the hub for a firm rate. The quote is bound to the tenant, the customer in the token (a `partyId` in the body or query is
+  not read), the debit account, the amount and the service level, and is used by one order. It is kept in `pay_fx_quote` (V42) so the order is checked
+  without calling the hub. The hold is per route in the corridor profile (D-133): `quoteValidity` PT60S for PayNow and PT120S for SWIFT, never above
+  `payments.overseas.quote-validity-ceiling` (PT3M); a hub expiry beyond the route's hold is cut back to it. The open-quote ceiling is checked and stored
+  under a lock on the customer, so quotes asked at once cannot pass it. A quote that has run out before submit ends the order FAILED with
+  `FX_QUOTE_EXPIRED` and releases the limit; nothing goes to the hub.
 - `GET /api/v2/overseas/corridors` lists the countries, currencies, purposes and one-payment caps the tenant allows. The PayNow cap is read on the
-  converted amount in the debit currency.
-- `GET /api/v2/payment-orders/{paymentId}/tracking?partyId=` shows the steps Sent, In progress, At another bank, Credited (V43). Steps only move
-  forward. A hub word the service does not know shows as In progress and is never stored. An order past its resolution time shows Sent with the
-  notice "We are looking into it" while the order is sent to repair.
-- Fees come from the tenant fee table; the hub simulator's values and the corridors, caps and purposes in `payments.overseas` of `application.yml` are
-  DEMO VALUES. The real levels are the product owner's decision.
+  converted amount in the debit currency. Each corridor carries its own purpose list (D-131).
+- `GET /api/v2/payment-orders/{paymentId}/tracking` shows the steps Sent, In progress, At another bank, Credited (V43) for the signed-in customer. Steps
+  only move forward. A hub word the service does not know shows as In progress and is never stored. An order past its resolution time shows Sent with
+  the notice "We are looking into it" while the order is sent to repair. SWIFT is due five working days after it was sent, counted on the bank calendar
+  (`payments.scheduling`) in `payments.business-zone`, not five days on the clock; PayNow is due after `PT60M`.
+- A SWIFT beneficiary is sealed at rest with the same AES-256-GCM key as a bill reference (`PAYMENTS_BILL_REFERENCE_KEY`): name, address, account number
+  and IBAN are stored sealed and dropped when the order ends. Replies show the name by the first letter of each word and the account number by its last
+  four characters, and never the address. A US beneficiary needs an ABA routing number (nine digits, checksum) and an Indian one an IFSC, each in
+  `bank.localClearingCode`, as the corridor's `beneficiaryFields` say (`BANK_ABA`, `BANK_IFSC`). `creditor.creditAmount.amountMinor` must be a whole number.
+- Corridors, caps, purposes, quote holds and the fee table (with the date each row starts) are the tenant's profile (`profiles/bank-a/profile.yaml`
+  `corridors`), mirrored in `payments.overseas` of `application.yml`. The fees there and in the hub simulator (SWIFT OUR 35.00, SHA 15.00, BEN 0.00;
+  PayNow 0.50) are DEMO PLACEHOLDERS marked `demo: true`: not a price list, not real fees. The service does not show a hub quote whose fee is not the
+  row in force, so the bank's table and the hub's profile cannot drift apart unseen. The real levels are the product owner's decision (D-134).
 - Environment: `PAYMENTS_OVERSEAS_MAX_OPEN_QUOTES` (open quotes per customer), `PAYMENTS_OVERSEAS_SWEEP_ENABLED` (default true) and
-  `PAYMENTS_OVERSEAS_SWEEP_INTERVAL` (how often overdue orders are looked at).
+  `PAYMENTS_OVERSEAS_SWEEP_INTERVAL` (how often overdue orders are looked at). With no corridor set the service offers no overseas route.
 - Demo: `tools/demo-m6.sh` (rate for USD 1,000 by SWIFT, a PayNow rate to an Indian mobile number, a refusal over the cap).

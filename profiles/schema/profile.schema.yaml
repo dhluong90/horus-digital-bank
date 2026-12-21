@@ -73,7 +73,8 @@ properties:
     description: |
       Overseas corridors (M6, D-131 to D-136): the country of the beneficiary's account (ISO 3166 alpha-2) and, per route, what the bank asks and caps.
       A route not listed for a country is not offered there. The cap is per payment, on the amount converted to the debit currency, and is a refusal
-      (CORRIDOR_CAP_EXCEEDED), never a split. The purpose codes a customer may pick are service configuration (payments.overseas), not profile.
+      (CORRIDOR_CAP_EXCEEDED), never a split. Each route carries what is tenant data: the hold of a quote (D-133), the purpose codes a customer may pick
+      (D-131, a list per corridor), and the fee table with the date each row starts (D-134). The service mirrors these in payments.overseas.
     propertyNames: { pattern: '^[A-Z]{2}$' }
     additionalProperties:
       type: object
@@ -92,6 +93,26 @@ properties:
             properties:
               cap: { $ref: '#/$defs/money' }
               purposeRequired: { type: boolean, default: false }
+              quoteValidity:
+                type: string
+                description: How long a firm quote on this route may be held (ISO 8601 duration; D-133 is PT60S for PayNow, PT120S for SWIFT, never above PT180S). A hub expiry beyond it is cut back to it.
+              purposes:
+                type: object
+                description: Purpose code (ISO 20022 external code, four capital letters) to the label the customer reads. Each corridor has its own list (D-131).
+                propertyNames: { pattern: '^[A-Z]{4}$' }
+                additionalProperties: { type: string }
+              fees:
+                type: array
+                description: The bank's fee table for the route (D-134). A quote whose fee differs from the row in force is not used. Rows marked demo are placeholders, not a price list.
+                items:
+                  type: object
+                  required: [chargeBearer, fee, effectiveFrom]
+                  additionalProperties: false
+                  properties:
+                    chargeBearer: { enum: [OUR, SHA, BEN] }
+                    fee: { $ref: '#/$defs/money' }
+                    effectiveFrom: { type: string, format: date }
+                    demo: { type: boolean, default: false }
               identifierMethods:
                 type: array
                 uniqueItems: true
@@ -100,8 +121,8 @@ properties:
               beneficiaryFields:
                 type: array
                 uniqueItems: true
-                description: For SWIFT, what the order must carry about the beneficiary (D-136).
-                items: { enum: [NAME, ADDRESS, ACCOUNT_NUMBER, IBAN, BANK_BIC, BANK_CLEARING_CODE] }
+                description: For SWIFT, what the order must carry about the beneficiary (D-136). BANK_ABA is a US routing number (nine digits, checksum), BANK_IFSC an Indian bank branch code (eleven characters); both travel as the bank's local clearing code.
+                items: { enum: [NAME, ADDRESS, ACCOUNT_NUMBER, IBAN, BANK_BIC, BANK_CLEARING_CODE, BANK_ABA, BANK_IFSC] }
   duplicateCheck:
     type: object
     description: Repeat-payment warning (#303, D-103). Payments looks for the customer's own earlier order to the same payee, amount and type inside the window.
@@ -340,7 +361,7 @@ $defs:
         additionalProperties: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
       quoteValidity:
         type: string
-        description: For FX_QUOTE_PROVIDER, how long a firm quote is valid (ISO 8601 duration); validUntil never outlives it.
+        description: Superseded by corridors.*.routes.*.quoteValidity, which is per route (D-133); no bank profile sets it.
   serviceLevel:
     type: object
     required: [enabled]
@@ -353,7 +374,8 @@ $defs:
       nameCheck: { type: boolean }
       statusQuery: { type: boolean }
       hubStatusTimeout: { type: string }
-      resolutionDeadline: { type: string }
+      resolutionDeadline: { type: string, description: ISO 8601 duration of elapsed time after submission. }
+      resolutionWorkingDays: { type: integer, minimum: 1, description: Working days of the bank calendar after submission; wins over resolutionDeadline. }
   aclBinding:
     type: object
     required: [service, backend]

@@ -13,6 +13,7 @@ import com.horus.bap.payments.domain.model.v2.FxQuote;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -36,9 +37,10 @@ public class FxQuoteService implements FxQuoteUseCase {
     private final Transactions tx;
     private final Clock clock;
     private final Duration retention;
+    private final ZoneId zone;
 
     public FxQuoteService(OverseasPolicy policy, OrderV2Policy orders, PaymentHub hub, CoreAccounts accounts, FxQuoteStore quotes,
-                          Transactions tx, Clock clock, Duration retention) {
+                          Transactions tx, Clock clock, Duration retention, ZoneId zone) {
         this.policy = policy;
         this.orders = orders;
         this.hub = hub;
@@ -47,6 +49,7 @@ public class FxQuoteService implements FxQuoteUseCase {
         this.tx = tx;
         this.clock = clock;
         this.retention = retention;
+        this.zone = zone;
     }
 
     @Override
@@ -77,8 +80,7 @@ public class FxQuoteService implements FxQuoteUseCase {
         AccountFacts account = ownAccount(a);
         Instant now = clock.instant();
         if (quotes.countOpen(a.tenantId(), a.partyId(), now) >= policy.maxOpenQuotes()) {
-            throw new ProblemException(429, "FX_QUOTE_RATE_LIMITED", "Too many quotes",
-                    "Wait for a quote you hold to lapse, or use it.");
+            throw tooMany(); // an early answer before the hub is asked; the binding check is the locked one when the quote is stored
         }
         PaymentHub.QuoteOutcome outcome;
         try {
@@ -97,14 +99,44 @@ public class FxQuoteService implements FxQuoteUseCase {
         if (OverseasOrders.overCap(rules, q.convertedAmount())) {
             throw capExceeded(corridor, rules);
         }
+        requireBankTariff(q, rules, now);
+        // The route's hold (D-133) is never exceeded: a hub that keeps a quote longer is held to the bank's figure.
+        Instant expiresAt = rules.quoteValidity() == null ? q.expiresAt() : min(q.expiresAt(), q.quotedAt().plus(rules.quoteValidity()));
         FxQuote quote = new FxQuote(a.tenantId(), q.quoteId(), a.partyId(), a.debtorAccountId(), level, a.country(), q.amount(),
-                q.convertedAmount(), q.rate(), q.displayRate(), q.feeOptions(), q.quotedAt(), q.expiresAt(), null);
-        tx.inTransaction(() -> {
+                q.convertedAmount(), q.rate(), q.displayRate(), q.feeOptions(), q.quotedAt(), expiresAt, null);
+        boolean stored = tx.inTransaction(() -> {
             quotes.purgeLapsed(a.tenantId(), now.minus(retention));
-            quotes.insert(quote);
-            return null;
+            return quotes.insertBelowCeiling(quote, now, policy.maxOpenQuotes());
         });
+        if (!stored) {
+            throw tooMany();
+        }
         return quote;
+    }
+
+    private static ProblemException tooMany() {
+        return new ProblemException(429, "FX_QUOTE_RATE_LIMITED", "Too many quotes", "Wait for a quote you hold to lapse, or use it.");
+    }
+
+    private static Instant min(Instant a, Instant b) {
+        return a.isBefore(b) ? a : b;
+    }
+
+    /**
+     * The fee the bank's table holds for each way of bearing the charges, on the business date, is the fee the customer is shown. A hub
+     * that quotes another figure is not used: the customer is never shown a price the bank did not set (D-134). A route with no table
+     * (or no row in force for an option) takes the hub's figure.
+     */
+    private void requireBankTariff(PaymentHub.HubQuote q, OverseasPolicy.Route rules, Instant now) {
+        var date = now.atZone(zone).toLocalDate();
+        for (FxQuote.FeeOption o : q.feeOptions()) {
+            var row = rules.feeFor(o.chargeBearer(), date);
+            if (row.isPresent() && !row.get().fee().equals(o.fee())) {
+                LOG.warn("hub quote {} charges {} {} for {}; the bank's table says {}; not used", q.quoteId(), o.fee().currency(),
+                        o.fee().amount(), o.chargeBearer(), row.get().fee().amount());
+                throw ProblemException.unavailable("HUB_UNAVAILABLE", "The payment hub gave a quote that does not match the bank's fees. Ask again.");
+            }
+        }
     }
 
     /** The debit account is the party's own and can be read; anything else is "not found", so no account of another customer is confirmed. */

@@ -9,6 +9,12 @@ public interface FxQuoteStore {
 
     void insert(FxQuote quote);
 
+    /**
+     * Stores the quote only while the party holds fewer than {@code max} open quotes. The check and the insert are one step under a lock
+     * on the party, so two quotes asked at once cannot both pass the ceiling. Call inside a transaction; false when the ceiling is reached.
+     */
+    boolean insertBelowCeiling(FxQuote quote, Instant now, int max);
+
     Optional<FxQuote> find(String tenantId, String quoteId);
 
     /** Locks the quote so two orders cannot take it at once. */

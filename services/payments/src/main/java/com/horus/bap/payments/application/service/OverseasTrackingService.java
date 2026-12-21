@@ -7,16 +7,18 @@ import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.OrderV2Store;
 import com.horus.bap.payments.application.port.out.TrackingStore;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.domain.model.v2.BusinessCalendar;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import com.horus.bap.payments.domain.model.v2.TrackingStep;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,9 +41,12 @@ public class OverseasTrackingService implements OverseasTrackingUseCase {
     private final EventPublisher events;
     private final Transactions tx;
     private final Clock clock;
+    private final ZoneId zone;
+    private final BusinessCalendar calendar;
 
     public OverseasTrackingService(OverseasPolicy policy, OrderV2Store orders, TrackingStore tracking, OrderV2UseCase orderUseCase,
-                                   EventPublisher events, Transactions tx, Clock clock) {
+                                   EventPublisher events, Transactions tx, Clock clock, ZoneId zone,
+                                   BusinessCalendar calendar) {
         this.policy = policy;
         this.orders = orders;
         this.tracking = tracking;
@@ -49,6 +54,8 @@ public class OverseasTrackingService implements OverseasTrackingUseCase {
         this.events = events;
         this.tx = tx;
         this.clock = clock;
+        this.zone = zone;
+        this.calendar = calendar;
     }
 
     @Override
@@ -107,15 +114,26 @@ public class OverseasTrackingService implements OverseasTrackingUseCase {
                 || o.status() != OrderStateV2.ROUTED && o.status() != OrderStateV2.SENT) {
             return false;
         }
-        return policy.deadlineFor(o.submission().serviceLevel()).map(d -> o.submission().submittedAt().plus(d).isBefore(now)).orElse(false);
+        return dueAt(o).map(due -> due.isBefore(now)).orElse(false);
+    }
+
+    /** When the payment goes to repair: elapsed time, or working days of the bank's calendar, as the service level says. */
+    private Optional<Instant> dueAt(PaymentOrderV2 o) {
+        return policy.dueAt(o.submission().serviceLevel(), o.submission().submittedAt(), zone, calendar);
     }
 
     @Override
     public int sweepOverdue(int batch) {
         int moved = 0;
         Instant now = clock.instant();
-        for (Map.Entry<String, Duration> e : policy.resolutionDeadline().entrySet()) {
-            for (PaymentOrderV2 o : orders.inflightSentBefore(e.getKey(), now.minus(e.getValue()), batch)) {
+        Set<String> levels = new java.util.LinkedHashSet<>(policy.resolutionDeadline().keySet());
+        levels.addAll(policy.resolutionWorkingDays().keySet());
+        for (String level : levels) {
+            // Working days are never fewer calendar days, so the oldest are read first and the ones not yet due are left.
+            for (PaymentOrderV2 o : orders.inflightSentBefore(level, now.minus(policy.shortestWait(level)), batch)) {
+                if (dueAt(o).map(due -> due.isAfter(now)).orElse(true)) {
+                    continue;
+                }
                 try {
                     orderUseCase.markStatusUnknown(o.tenantId(), o.paymentId(), "tracking-sweep-" + o.paymentId());
                     moved++;

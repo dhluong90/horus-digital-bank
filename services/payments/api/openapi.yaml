@@ -655,7 +655,7 @@ paths:
         The steps an overseas payment has passed, as the customer may read them (M6, #336): at most four (sent, in progress, at another bank, credited),
         each with the words to show. Steps only move forward and never change the order's status. The agent is a bank, never a person. When the payment is
         past the bank's resolution deadline, or waits for an operator, `late` is true and `lateNotice` says "we are looking into it"; the reply never
-        names repair or a hub step. The order must be the named customer's own and an overseas one, otherwise `404`.
+        names repair or a hub step. The order must be the signed-in customer's own and an overseas one, otherwise `404`.
       security:
       - oidc:
         - payments:read
@@ -663,8 +663,9 @@ paths:
       - $ref: '#/components/parameters/PaymentId'
       - name: partyId
         in: query
-        required: true
-        description: The customer the order belongs to.
+        required: false
+        deprecated: true
+        description: Not read. The customer is the one in the token; the order must be theirs.
         schema:
           type: string
       - $ref: '#/components/parameters/CorrelationId'
@@ -7147,6 +7148,10 @@ components:
         An overseas beneficiary, executed by the hub over one of two routes (D-078): `PAYNOW_XB` (a PayNow cross-border link, proxy or account
         at the destination) or `SWIFT` (the bank's correspondent network). `fxQuoteRef` is the firm quote the customer confirmed; a change of
         route is a new quote and a new confirmation, never a silent fallback. Originator data comes from KYC, never from this request.
+
+        A SWIFT beneficiary is kept sealed (AES-256-GCM) while the order is in flight and the sealed copy is dropped when the order ends. In every
+        reply the name shows each word by its first letter (`J*** R**`), the account number and IBAN by their last four characters, and the address
+        is not returned. `creditAmount.amountMinor` is a whole number of minor units; a fraction is `422`.
       required:
       - kind
       - route
@@ -7231,7 +7236,6 @@ components:
     FxQuoteRequest:
       type: object
       required:
-      - partyId
       - paymentType
       - debtorAccount
       - country
@@ -7239,7 +7243,8 @@ components:
       properties:
         partyId:
           type: string
-          minLength: 1
+          deprecated: true
+          description: Not read. The customer is the one in the token (`customer_id`, or `X-Customer-Id` from a service that holds `svc:on-behalf`).
         paymentType:
           type: string
           description: A bank-profile payment type of kind OVERSEAS, for example SG_XB_PAYNOW or SG_SWIFT_OUT.
@@ -7443,7 +7448,7 @@ components:
         localClearingCode:
           type: string
           maxLength: 35
-          description: For example an IFSC code in India.
+          description: The bank's local clearing code. A US ABA routing number (nine digits with a valid checksum) or an Indian IFSC (eleven characters, for example HDFC0001234), as the corridor asks.
         name:
           type: string
           maxLength: 140

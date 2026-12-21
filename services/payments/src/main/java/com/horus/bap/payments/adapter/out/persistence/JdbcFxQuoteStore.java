@@ -48,6 +48,18 @@ public class JdbcFxQuoteStore implements FxQuoteStore {
     }
 
     @Override
+    public boolean insertBelowCeiling(FxQuote q, Instant now, int max) {
+        // Held until the transaction ends; the same party's other quote waits here, then counts this one.
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param("pay_fx_quote|" + q.tenantId() + "|" + q.partyId())
+                .query().singleValue();
+        if (countOpen(q.tenantId(), q.partyId(), now) >= max) {
+            return false;
+        }
+        insert(q);
+        return true;
+    }
+
+    @Override
     public Optional<FxQuote> find(String tenantId, String quoteId) {
         return jdbc.sql("SELECT * FROM pay_fx_quote WHERE tenant_id = ? AND quote_id = ?").params(tenantId, quoteId)
                 .query(this::map).optional();
