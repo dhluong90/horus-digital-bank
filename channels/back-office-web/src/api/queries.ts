@@ -1,0 +1,254 @@
+import { useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, call, newKey, type Schemas } from './client';
+
+export type RepairCase = Schemas['RepairCase'];
+export type RepairCaseDetail = Schemas['RepairCaseDetail'];
+export type BankLimitChange = Schemas['BankLimitChange'];
+export type KillSwitchChange = Schemas['KillSwitchChange'];
+export type PaymentBlock = Schemas['PaymentBlock'];
+export type MatchRun = Schemas['MatchRun'];
+export type MatchItem = Schemas['MatchItem'];
+export type PrepareRepair = Schemas['PrepareRepair'];
+
+
+/** One Idempotency-Key per intent: the same key is used for a retry, a new one after success. */
+export function useIntentKey() {
+  const ref = useRef<string | null>(null);
+  return {
+    key: () => (ref.current ??= newKey()),
+    done: () => {
+      ref.current = null;
+    },
+  };
+}
+
+// ---------------------------------------------------------------- repair
+
+export function useRepairCases(status?: 'OPEN' | 'AWAITING_APPROVAL' | 'DONE', enabled = true) {
+  return useQuery({
+    queryKey: ['repair', 'list', status ?? 'all'],
+    enabled,
+    queryFn: () => call(api().GET('/api/v1/repair-cases', { params: { query: { ...(status ? { status } : {}), limit: 100 } } })),
+  });
+}
+
+export function useRepairCase(caseId: string | undefined) {
+  return useQuery({
+    queryKey: ['repair', 'case', caseId],
+    enabled: Boolean(caseId),
+    queryFn: () => call(api().GET('/api/v1/repair-cases/{caseId}', { params: { path: { caseId: caseId ?? '' } } })),
+  });
+}
+
+type RepairVerb = 'claim' | 'release' | 'checkHub' | 'prepare' | 'approve' | 'reject';
+interface RepairVars {
+  verb: RepairVerb;
+  caseId: string;
+  key: string;
+  prepare?: PrepareRepair;
+  note?: string;
+  reason?: string;
+}
+
+function runRepair(v: RepairVars): Promise<unknown> {
+  const path = { caseId: v.caseId };
+  const h = { 'Idempotency-Key': v.key };
+  switch (v.verb) {
+    case 'claim':
+      return call(api().POST('/api/v1/repair-cases/{caseId}:claim', { params: { path, header: h } }));
+    case 'release':
+      return call(api().POST('/api/v1/repair-cases/{caseId}:release-lease', { params: { path, header: h } }));
+    case 'checkHub':
+      return call(api().POST('/api/v1/repair-cases/{caseId}:check-hub', { params: { path, header: h } }));
+    case 'prepare':
+      return call(api().POST('/api/v1/repair-cases/{caseId}:prepare', { params: { path, header: h }, body: v.prepare as PrepareRepair }));
+    case 'approve':
+      return call(api().POST('/api/v1/repair-cases/{caseId}:approve', { params: { path, header: h }, body: v.note ? { note: v.note } : {} }));
+    case 'reject':
+      return call(api().POST('/api/v1/repair-cases/{caseId}:reject', { params: { path, header: h }, body: { reason: v.reason ?? '' } }));
+  }
+}
+
+export function useRepairAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: runRepair,
+    onSettled: () => {
+      // Not awaited: a screen that was showing the item may unmount on the refetch, and its own callbacks must still run.
+      void qc.invalidateQueries({ queryKey: ['repair'] });
+    },
+  });
+}
+
+// ---------------------------------------------------------------- M2 controls: caps, kill switches, blocks
+
+type ChangeStatus = Schemas['BankLimitChangeStatus'];
+export function useLimitChanges(status?: ChangeStatus, enabled = true) {
+  return useQuery({
+    queryKey: ['limits', 'changes', status ?? 'all'],
+    enabled,
+    queryFn: () => call(api().GET('/api/v1/bank-limit-changes', { params: { query: status ? { status } : {} } })),
+  });
+}
+export function useLimitCaps(enabled = true) {
+  return useQuery({ queryKey: ['limits', 'caps'], enabled, queryFn: () => call(api().GET('/api/v1/bank-limit-caps', {})) });
+}
+export function useKillSwitchChanges(status?: ChangeStatus, enabled = true) {
+  return useQuery({
+    queryKey: ['switches', 'changes', status ?? 'all'],
+    enabled,
+    queryFn: () => call(api().GET('/api/v1/kill-switch-changes', { params: { query: status ? { status } : {} } })),
+  });
+}
+export function useKillSwitches(enabled = true) {
+  return useQuery({ queryKey: ['switches', 'current'], enabled, queryFn: () => call(api().GET('/api/v1/kill-switches', {})) });
+}
+export function usePaymentBlocks(enabled = true) {
+  return useQuery({ queryKey: ['blocks'], enabled, queryFn: () => call(api().GET('/api/v1/payment-blocks', {})) });
+}
+
+export function useProposeLimit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { key: string; body: Schemas['ProposeBankLimitChangeRequest'] }) =>
+      call(api().POST('/api/v1/bank-limit-changes', { params: { header: { 'Idempotency-Key': v.key } }, body: v.body })),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['limits'] }),
+  });
+}
+
+export function useProposeKillSwitch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { key: string; body: Schemas['ProposeKillSwitchChangeRequest'] }) =>
+      call(api().POST('/api/v1/kill-switch-changes', { params: { header: { 'Idempotency-Key': v.key } }, body: v.body })),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['switches'] }),
+  });
+}
+
+export type ControlKind = 'limit' | 'killSwitch' | 'block';
+interface ControlDecision {
+  kind: ControlKind;
+  id: string;
+  version: number;
+  key: string;
+  decision: 'approve' | 'reject';
+  reason?: string;
+}
+
+function decideControl(v: ControlDecision): Promise<unknown> {
+  const ifMatch = `"${v.version}"`;
+  const header = { 'Idempotency-Key': v.key, 'If-Match': ifMatch };
+  const reason = v.reason ?? '';
+  if (v.kind === 'limit') {
+    const path = { changeId: v.id };
+    return v.decision === 'approve'
+      ? call(api().POST('/api/v1/bank-limit-changes/{changeId}:approve', { params: { path, header } }))
+      : call(api().POST('/api/v1/bank-limit-changes/{changeId}:reject', { params: { path, header }, body: { reason } }));
+  }
+  if (v.kind === 'killSwitch') {
+    const path = { changeId: v.id };
+    return v.decision === 'approve'
+      ? call(api().POST('/api/v1/kill-switch-changes/{changeId}:approve', { params: { path, header } }))
+      : call(api().POST('/api/v1/kill-switch-changes/{changeId}:reject', { params: { path, header }, body: { reason } }));
+  }
+  const path = { blockId: v.id };
+  // A block has no reject: the second person either approves it or lifts it with a reason.
+  return v.decision === 'approve'
+    ? call(api().POST('/api/v1/payment-blocks/{blockId}:approve', { params: { path, header } }))
+    : call(api().POST('/api/v1/payment-blocks/{blockId}:lift', { params: { path, header }, body: { reason } }));
+}
+
+export function useDecideControl() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: decideControl,
+    onSettled: () => {
+      for (const k of ['limits', 'switches', 'blocks']) void qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
+}
+
+// ---------------------------------------------------------------- search, trace, evidence
+
+export interface SearchParams {
+  reference?: string;
+  partyId?: string;
+  status?: string;
+}
+
+export function useSearch(p: SearchParams | null) {
+  return useQuery({
+    queryKey: ['search', p],
+    enabled: p !== null,
+    queryFn: () => call(api().GET('/api/v1/ops/payments', { params: { query: { ...p, limit: 50 } } })),
+  });
+}
+
+export function useTrace(paymentId: string | undefined) {
+  return useQuery({
+    queryKey: ['trace', paymentId],
+    enabled: Boolean(paymentId),
+    queryFn: () => call(api().GET('/api/v1/ops/payments/{paymentId}/trace', { params: { path: { paymentId: paymentId ?? '' } } })),
+  });
+}
+
+export function useExportEvidence() {
+  return useMutation({
+    mutationFn: (v: { paymentId: string; key: string; reason: string; unmasked: boolean }) =>
+      call(
+        api().POST('/api/v1/ops/payments/{paymentId}:export-evidence', {
+          params: { path: { paymentId: v.paymentId }, header: { 'Idempotency-Key': v.key } },
+          body: { reason: v.reason, unmasked: v.unmasked },
+        }),
+      ),
+  });
+}
+
+// ---------------------------------------------------------------- match
+
+export function useMatchRuns(enabled = true) {
+  return useQuery({ queryKey: ['match', 'runs'], enabled, queryFn: () => call(api().GET('/api/v1/ops/match-runs', { params: { query: { limit: 30 } } })) });
+}
+
+export function useMatchItems(runId: string | undefined, needsWorkOnly: boolean) {
+  return useQuery({
+    queryKey: ['match', 'items', runId, needsWorkOnly],
+    enabled: Boolean(runId),
+    queryFn: () => call(api().GET('/api/v1/ops/match-runs/{runId}/items', { params: { path: { runId: runId ?? '' }, query: { needsWorkOnly, limit: 100 } } })),
+  });
+}
+
+export function useOpenRepairFromMatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { itemId: string; key: string }) =>
+      call(api().POST('/api/v1/ops/match-items/{itemId}:open-repair', { params: { path: { itemId: v.itemId }, header: { 'Idempotency-Key': v.key } } })),
+    onSettled: () => {
+      for (const k of ['match', 'repair']) void qc.invalidateQueries({ queryKey: [k] });
+    },
+  });
+}
+
+export function useOpenMoneyCaseFromMatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { itemId: string; key: string; note?: string }) =>
+      call(
+        api().POST('/api/v1/ops/match-items/{itemId}:open-money-case', {
+          params: { path: { itemId: v.itemId }, header: { 'Idempotency-Key': v.key } },
+          body: v.note ? { note: v.note } : {},
+        }),
+      ),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['match'] }),
+  });
+}
+
+export function useRunMatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { businessDate: string; key: string }) =>
+      call(api().POST('/api/v1/ops/match-runs', { params: { header: { 'Idempotency-Key': v.key } }, body: { businessDate: v.businessDate } })),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['match'] }),
+  });
+}

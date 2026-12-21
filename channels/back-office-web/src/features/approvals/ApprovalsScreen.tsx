@@ -1,0 +1,277 @@
+import { useState } from 'react';
+import { useSession } from '../../auth/AuthContext';
+import { Link } from '../../components/Link';
+import { Panes } from '../../components/Shell';
+import { Diff, Empty, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
+import { Icon } from '../../components/Icon';
+import { t, type MessageKey } from '../../i18n';
+import { personName } from '../../labels';
+import { navigate } from '../../router';
+import { formatWhen } from '../../time';
+import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, useRepairAction, useRepairCase } from '../../api/queries';
+import { blockDiff, killSwitchDiff, limitDiff, repairDiff, type ApprovalItem, type ApprovalKind } from './model';
+import { useApprovalItems } from './useApprovalItems';
+import { formatMoney } from '../../money';
+
+const AFTER_APPROVE: Record<ApprovalKind, readonly MessageKey[]> = {
+  repair: ['after.repair.1', 'after.repair.2', 'after.repair.3'],
+  limit: ['after.limit.1', 'after.limit.2', 'after.limit.3'],
+  killSwitch: ['after.switch.1', 'after.switch.2'],
+  block: ['after.block.1', 'after.block.2'],
+};
+
+interface Decided {
+  key: string;
+  verb: 'approve' | 'reject';
+  title: string;
+}
+
+export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: string | undefined }) {
+  const me = useSession();
+  const { items, loading, error } = useApprovalItems();
+  const [decided, setDecided] = useState<Decided | null>(null);
+  const selected = items.find((i) => i.kind === kind && i.id === id) ?? (decided ? undefined : items[0]);
+  const mine = (i: ApprovalItem) => i.preparedBy !== '' && i.preparedBy === me.subject;
+  const forYou = items.filter((i) => !mine(i));
+  const yours = items.filter(mine);
+
+  const row = (i: ApprovalItem) => (
+    <Link key={i.key} to={`/approvals/${i.kind}/${encodeURIComponent(i.id)}`} className={`row${selected?.key === i.key ? ' on' : ''}`} data-testid="approval-row">
+      <b>{i.title}</b>
+      <span />
+      <span className="sub">
+        <small>
+          {i.typeLabel} · {personName(i.preparedBy, i.preparedByName, me)}
+        </small>
+        <small>{formatWhen(i.preparedAt)}</small>
+      </span>
+    </Link>
+  );
+
+  const list = (
+    <>
+      <div className="phead">
+        <h2>{t('approvals.title')}</h2>
+        <p>{t('approvals.count', { n: items.length })}</p>
+      </div>
+      {loading ? <Skeleton rows={3} /> : null}
+      {error ? <LoadError error={error} /> : null}
+      {forYou.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.forYou')}</div>
+          {forYou.map(row)}
+        </>
+      ) : null}
+      {yours.length > 0 ? (
+        <>
+          <div className="group-h caps">{t('approvals.yours')}</div>
+          {yours.map(row)}
+        </>
+      ) : null}
+    </>
+  );
+
+  if (decided && !selected) {
+    return (
+      <Panes area="approvals" detail={t('approvals.decidedCrumb')} list={list} side={<div />}>
+        <div className="mh">
+          <h1>{decided.title}</h1>
+          <p data-testid="decided">{t(decided.verb === 'approve' ? 'approvals.approved' : 'approvals.rejected')}</p>
+        </div>
+        <div className="card pad">
+          <FourEyes
+            preparedBy={{ name: '—', when: '' }}
+            second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
+          />
+          <p style={{ marginTop: 16 }}>
+            <button type="button" className="btn secondary" onClick={() => { setDecided(null); navigate('/approvals'); }}>
+              {t('approvals.back')}
+            </button>
+          </p>
+        </div>
+      </Panes>
+    );
+  }
+
+  if (!selected) {
+    return (
+      <Panes area="approvals" list={list} side={<div />}>
+        {loading ? <Skeleton /> : <Empty title={t('approvals.emptyTitle')} text={t('approvals.emptyText')} />}
+      </Panes>
+    );
+  }
+
+  return (
+    <Detail
+      key={selected.key}
+      item={selected}
+      own={mine(selected)}
+      list={list}
+      onDecided={(verb) => {
+        setDecided({ key: selected.key, verb, title: selected.title });
+      }}
+    />
+  );
+}
+
+function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boolean; list: React.ReactNode; onDecided: (verb: 'approve' | 'reject') => void }) {
+  const me = useSession();
+  const canDecide = me.scopes.has(item.decideScope);
+  const caps = useLimitCaps(item.kind === 'limit');
+  const switches = useKillSwitches(item.kind === 'killSwitch');
+  const repair = useRepairCase(item.kind === 'repair' ? item.id : undefined);
+  const control = useDecideControl();
+  const repairAction = useRepairAction();
+  const intent = useIntentKey();
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState('');
+
+  const hub = repair.data?.hubChecks.find((h) => h.checkId === item.repair?.preparedCheckId) ?? repair.data?.hubChecks[0];
+  const rows =
+    item.kind === 'repair' && item.repair
+      ? repairDiff(item.repair, hub)
+      : item.kind === 'limit' && item.limit
+        ? limitDiff(item.limit, caps.data?.data ?? [])
+        : item.kind === 'killSwitch' && item.killSwitch
+          ? killSwitchDiff(item.killSwitch, switches.data?.data ?? [])
+          : item.block
+            ? blockDiff(item.block)
+            : [];
+  const waiting = (item.kind === 'limit' && caps.isLoading) || (item.kind === 'killSwitch' && switches.isLoading) || (item.kind === 'repair' && repair.isLoading);
+  const reasonText = item.repair?.preparedNote ?? item.limit?.reason ?? item.killSwitch?.reason ?? item.block?.reason ?? '';
+  const preparer = personName(item.preparedBy, item.preparedByName, me);
+  const pending = control.isPending || repairAction.isPending;
+  const error = control.error ?? repairAction.error;
+
+  const decide = (verb: 'approve' | 'reject') => {
+    const done = () => {
+      intent.done();
+      onDecided(verb);
+    };
+    if (item.kind === 'repair') {
+      repairAction.mutate(
+        { verb, caseId: item.id, key: intent.key(), ...(verb === 'reject' ? { reason: reason.trim() } : {}) },
+        { onSuccess: done },
+      );
+    } else {
+      control.mutate({ kind: item.kind, id: item.id, version: item.version ?? 0, key: intent.key(), decision: verb, ...(verb === 'reject' ? { reason: reason.trim() } : {}) }, { onSuccess: done });
+    }
+  };
+
+  const side = (
+    <>
+      <div>
+        <h2 className="sh">{t(own ? 'approvals.yourRequest' : 'approvals.yourDecision')}</h2>
+        <p className="hint">{t(own ? 'approvals.yourRequestSub' : canDecide ? 'approvals.yourDecisionSub' : 'approvals.readOnlySub')}</p>
+      </div>
+      <FourEyes
+        preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }}
+        second={
+          own
+            ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waiting') }
+            : { state: 'wait', title: t(canDecide ? 'fe.youDecide' : 'fe.checkerApproves'), sub: canDecide ? t('fe.now') : t('fe.waiting') }
+        }
+      />
+      {item.kind === 'repair' && hub ? (
+        <div className="note" data-testid="hub-evidence">
+          <Icon name="check" size="sm" />
+          <span>{t('repair.hubStored', { ref: hub.hubReference ?? '—', status: t(`hub.status.${hub.hubStatus}` as MessageKey), time: formatWhen(hub.checkedAt) })}</span>
+        </div>
+      ) : null}
+      {own ? (
+        <div className="note stop" data-testid="own-note">
+          <Icon name="lock" size="sm" />
+          <span>{t('approvals.ownRequest')}</span>
+        </div>
+      ) : null}
+      {(canDecide || own) && !rejecting ? (
+        <div style={{ display: 'grid', gap: 12 }}>
+          {/* For your own request the button looks off but still asks: the server is the one that refuses, and its words are shown below. */}
+          <button type="button" className="btn primary block" aria-disabled={own || pending} disabled={!own && pending} onClick={() => decide('approve')} data-testid="approve">
+            {!own ? <Icon name="check" size="sm" /> : null}
+            {t('action.approve')}
+          </button>
+          {!own ? (
+            <button type="button" className="btn reject block" disabled={pending} onClick={() => setRejecting(true)} data-testid="reject">
+              <Icon name="x" size="sm" />
+              {t(item.kind === 'block' ? 'action.lift' : 'action.reject')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {canDecide && rejecting ? (
+        <form
+          style={{ display: 'grid', gap: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            decide('reject');
+          }}
+        >
+          <div className="field">
+            <label htmlFor="reject-reason">{t('approvals.rejectReason')}</label>
+            <textarea id="reject-reason" className="input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
+            <span className="hint">{t('approvals.rejectHint')}</span>
+          </div>
+          <button type="submit" className="btn reject block" disabled={pending || reason.trim().length === 0} data-testid="reject-send">
+            {t('action.sendBack')}
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setRejecting(false)}>
+            {t('action.cancel')}
+          </button>
+        </form>
+      ) : null}
+      <ProblemNote error={error} testId="decision-problem" />
+    </>
+  );
+
+  return (
+    <Panes area="approvals" detail={item.typeLabel} list={list} side={side}>
+      <div className="mh">
+        <h1>{item.title}</h1>
+        <p>{t('approvals.preparedBy', { type: item.typeLabel, name: preparer, when: formatWhen(item.preparedAt) })}</p>
+      </div>
+      <div className="card pad">
+        <div className="caps" style={{ marginBottom: 12 }}>
+          {t('approvals.whatChanges')}
+        </div>
+        {waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
+        <div style={{ marginTop: 16 }}>
+          <div className="kv">
+            <span className="k">{t('approvals.reason')}</span>
+            <span className="v">{reasonText || '—'}</span>
+          </div>
+          <div className="kv">
+            <span className="k">{t('approvals.preparedByLabel')}</span>
+            <span className="v">
+              {preparer}
+              <small>{formatWhen(item.preparedAt)}</small>
+            </span>
+          </div>
+          {item.repair ? (
+            <div className="kv">
+              <span className="k">{t('repair.amount')}</span>
+              <span className="v">{formatMoney(item.repair.amount)}</span>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {canDecide ? (
+        <div className="card pad">
+          <div className="caps" style={{ marginBottom: 8 }}>
+            {t('approvals.afterApprove')}
+          </div>
+          <ul className="check-list" style={{ listStyle: 'none', display: 'grid', gap: 8 }}>
+            {AFTER_APPROVE[item.kind].map((k) => (
+              <li key={k} style={{ display: 'flex', gap: 12 }}>
+                <Icon name="check" size="sm" />
+                {t(k)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <Status tone="idle">{t('approvals.readOnly')}</Status>
+      )}
+    </Panes>
+  );
+}
