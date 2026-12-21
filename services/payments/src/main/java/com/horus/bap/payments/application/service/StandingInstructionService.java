@@ -142,6 +142,9 @@ public class StandingInstructionService implements StandingInstructionUseCase {
                 throw stepUpInvalid();
             }
             boolean up = amount.minorUnits() > s.amount().minorUnits();
+            if (up && used == null) { // a parallel lowering made this a raise after the unlocked read (D-122)
+                throw ProblemException.unprocessable("STEP_UP_REQUIRED", "Step-up required", "Confirm it's you first, then repeat the request.");
+            }
             StandingInstruction changed = s.withAmount(amount, now);
             String detail = "from " + s.amount().minorUnits() + " to " + amount.minorUnits() + " " + amount.currency().getCurrencyCode()
                     + " (minor units); " + (used == null ? "no step-up" : "step-up " + used.authorisationRef());
