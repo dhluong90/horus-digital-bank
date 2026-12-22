@@ -37,7 +37,7 @@ rules:
       reasonCode: "'OK'"
       reasonMessage: "'No confirmation is needed.'"
   - id: SU-SIGN-FAST-P2P-BILL
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
     then:
       outcome: "'SIGNING_REQUIRED'"
       authMethod: "'PASSKEY'"
@@ -45,7 +45,7 @@ rules:
       reasonCode: "'CONFIRMATION_REQUIRED'"
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-SIGN-UNLISTED
-    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
+    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", amount: ">= 3000 SGD" }
     then:
       outcome: "'SIGNING_REQUIRED'"
       authMethod: "'PASSKEY'"
@@ -69,7 +69,7 @@ rules:
       reasonCode: "'CONFIRMATION_REQUIRED'"
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-NEW-PAYEE-FLAG
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", payeeNew: "== true" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", payeeNew: "== true" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authKind: "'STEP_UP'"
@@ -77,7 +77,7 @@ rules:
       reasonCode: "'CONFIRMATION_REQUIRED'"
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-NEW-PAYEE-AGE
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']", payeeAgeHours: "< 24" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authKind: "'STEP_UP'"
@@ -85,7 +85,7 @@ rules:
       reasonCode: "'CONFIRMATION_REQUIRED'"
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-P2P-FAST-THRESHOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: ">= 1000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: ">= 1000 SGD" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authKind: "'STEP_UP'"
@@ -109,7 +109,7 @@ rules:
       reasonCode: "'CONFIRMATION_REQUIRED'"
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-STEP-UP-UNLISTED
-    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
+    when: { paymentType: "not in ['INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authKind: "'STEP_UP'"

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.18.0
+  version: 0.19.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -2770,15 +2770,15 @@ components:
         read-back may show is fixed; the `creditor` view tells the app it is a payment abroad.'
     PayType:
       type: string
-      description: What the customer pays. The values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.
-      enum:
-      - OWN_TRANSFER
-      - SG_FAST_ACCOUNT
+      description: >-
+        What the customer pays: a channel type of `GET /v1/payments/methods`. The built-in values are `OWN_TRANSFER`, `SG_FAST_ACCOUNT`,
+        `PAYNOW_PROXY`, `SGQR`, `BILL` (pays a biller, including the bank's own card or loan, with `billerCode` and `billReference`),
+        `SG_SWIFT_OUT` and `SG_XB_PAYNOW`. A bank can add more PayNow types by configuration (`payments-bff.methods.proxy-types`); they are
+        paid like `PAYNOW_PROXY` (`lookupId`, no account, no QR) and appear in the method list. A type the bank has not configured answers
+        `422 PAYMENT_TYPE_UNSUPPORTED`. A bill read back shows `SG_FAST_ACCOUNT` and a configured PayNow type reads back as `PAYNOW_PROXY`,
+        because the list of values a read-back may show is fixed.
+      examples:
       - PAYNOW_PROXY
-      - SGQR
-      - BILL
-      - SG_SWIFT_OUT
-      - SG_XB_PAYNOW
     PaymentState:
       type: string
       enum:

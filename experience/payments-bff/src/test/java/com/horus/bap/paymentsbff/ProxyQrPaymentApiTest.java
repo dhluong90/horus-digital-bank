@@ -113,6 +113,43 @@ class ProxyQrPaymentApiTest {
         assertThat(sent.getValue().toAccountId()).isNull();
     }
 
+    /** #340: FAMILY_ALLOWANCE is a line of configuration (channel-types and proxy-types), not code; it is paid like a PayNow proxy. */
+    @Test
+    void satishPaysAFamilyAllowanceTypeThatIsOnlyConfiguredAndNoAccountOrQrIsAccepted() throws Exception {
+        when(process.start(any(), any(), eq("k-fa"), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        send("k-fa", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE")).andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+        ArgumentCaptor<PaymentProcess.Start> sent = ArgumentCaptor.forClass(PaymentProcess.Start.class);
+        verify(process).start(eq("bank-a"), eq("C-1001"), eq("k-fa"), sent.capture());
+        assertThat(sent.getValue().type()).isEqualTo("FAMILY_ALLOWANCE");
+        assertThat(sent.getValue().proxyLookupId()).isEqualTo(LOOKUP);
+        assertThat(sent.getValue().creditor()).isNull();
+        // a QR payload or an account is not part of this type; a missing lookup is refused before any call
+        send("k-fa-qr", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE").replace("\"reference\"", "\"qrPayload\":\"" + QR + "\",\"reference\""))
+                .andExpect(status().isUnprocessableEntity());
+        send("k-fa-nolookup", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE").replace("\"lookupId\":\"" + LOOKUP + "\",", ""))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    /** #340, Kien: a type the bank has not configured is refused at the edge with the contract's code, with or without toAccountId. */
+    @Test
+    void anUnknownTypeIsRefusedAtTheEdgeWithOrWithoutAnAccountAndNeverReachesTheProcess() throws Exception {
+        String bare = proxyBody().replace("PAYNOW_PROXY", "GOLD_ALLOWANCE");
+        send("k-unk1", bare).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNSUPPORTED"));
+        send("k-unk2", bare.replace("\"lookupId\":\"" + LOOKUP + "\",", "")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNSUPPORTED"));
+        send("k-unk3", bare.replace("\"lookupId\":\"" + LOOKUP + "\",", "\"toAccountId\":\"200-300002-2\","))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNSUPPORTED"));
+        org.mockito.Mockito.verifyNoInteractions(process);
+    }
+
+    /** #340, Kien: a type that is configured but switched off by the bank answers PAYMENT_TYPE_UNSUPPORTED (payment-process says INACTIVE). */
+    @Test
+    void aConfiguredTypeThatIsSwitchedOffIsRefusedAsUnsupported() throws Exception {
+        when(process.start(any(), any(), eq("k-off"), any())).thenThrow(new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported."));
+        send("k-off", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE")).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNSUPPORTED"));
+    }
+
     @Test
     void satishPaysAScannedQrAndBothTheLookupAndThePayloadReachTheProcess() throws Exception {
         when(process.start(any(), any(), eq("k-qr"), any())).thenReturn(new Started(PMT, State.PENDING, false));

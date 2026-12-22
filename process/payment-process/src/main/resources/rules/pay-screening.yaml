@@ -59,7 +59,7 @@ rules:
       reasonMessage: "'At least one party of the payment could not be screened; nothing can be released.'"
       failClosed: true
   - id: SCR-INSTANT-UNAVAILABLE-REJECT
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'INTERNAL_TRANSFER', 'BILL_PAYMENT', 'INBOUND_CREDIT']", screeningStatus: "in ['UNAVAILABLE', 'ERROR']" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'INTERNAL_TRANSFER', 'BILL_PAYMENT', 'INBOUND_CREDIT']", screeningStatus: "in ['UNAVAILABLE', 'ERROR']" }
     then:
       outcome: "'REJECT'"
       action: "'FAIL_CLOSED_REJECT'"

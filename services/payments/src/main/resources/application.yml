@@ -77,7 +77,7 @@ payments:
   # (24 hours, our choice, not a regulated figure). limit-types are the limitType values of the pay-limits rule set a customer can limit.
   customer-limits:
     enabled: ${PAYMENTS_CUSTOMER_LIMITS_ENABLED:false}
-    limit-types: ${PAYMENTS_CUSTOMER_LIMITS_TYPES:SG_P2P,SG_FAST,BILL_PAYMENT}
+    limit-types: ${PAYMENTS_CUSTOMER_LIMITS_TYPES:SG_P2P,SG_FAMILY_ALLOWANCE,SG_FAST,BILL_PAYMENT}
     currency: ${PAYMENTS_CUSTOMER_LIMITS_CURRENCY:SGD}
     raise-wait: ${PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT:PT24H}
     raise-action: ${PAYMENTS_CUSTOMER_LIMITS_RAISE_ACTION:CUSTOMER_LIMIT_RAISE}
@@ -241,6 +241,7 @@ payments:
       SG_INTERNAL_OWN: { service-level: INSTANT, schedule: RECURRING }
       SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
       SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
+      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }   # #340
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD", schedule: RECURRING }
       SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }

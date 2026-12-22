@@ -35,10 +35,15 @@ class PaymentsController {
     private static final int MAX_BANK_CODE = 11;
     private static final int MAX_NAME = 140;
 
+    private final java.util.Set<String> proxyTypes;
+    private final com.horus.bap.paymentsbff.config.MethodsProperties methods;
     private final PaymentsUseCase payments;
     private final com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled;
 
-    PaymentsController(PaymentsUseCase payments, com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled) {
+    PaymentsController(PaymentsUseCase payments, com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled,
+                       com.horus.bap.paymentsbff.config.MethodsProperties methods) {
+        this.proxyTypes = methods.proxyTypes();
+        this.methods = methods;
         this.payments = payments;
         this.scheduled = scheduled;
     }
@@ -48,6 +53,10 @@ class PaymentsController {
     ResponseEntity<PaymentAccepted> send(@RequestHeader("Idempotency-Key") String key, @RequestBody PaymentRequest b) {
         if (b == null || b.type() == null || b.fromAccountId() == null || b.amount() == null || b.amount().currency() == null) {
             throw ProblemException.validation("body", "type, fromAccountId and amount are required");
+        }
+        // A type the bank has not configured is refused first, whatever else the body carries, so the answer matches the contract (#340).
+        if (!methods.isKnownType(b.type())) {
+            throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported.");
         }
         if (b.amount().amountMinor() <= 0) {
             throw ProblemException.validation("amount.amountMinor", "must be greater than zero");
@@ -68,7 +77,7 @@ class PaymentsController {
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
         } else if (PaymentStatus.isOverseas(b.type())) {
             creditor = overseasCreditor(b);
-        } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type())) {
+        } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type()) || proxyTypes.contains(b.type())) {
             boolean qr = "SGQR".equals(b.type());
             if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
                 throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"
