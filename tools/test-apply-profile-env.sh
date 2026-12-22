@@ -56,4 +56,12 @@ if "$repo_root/tools/apply-profile.sh" --emit-audit "$tmp/badtype.yaml" >/dev/nu
   echo "FAIL: a payment type with an undefined method was accepted" >&2; exit 1
 fi
 grep -q "NO_SUCH_METHOD" "$tmp/err" || { echo "FAIL: the refusal does not name the method" >&2; exit 1; }
+# #340: the daily limit in the profile and the pay-limits row of the same type must agree; a profile that says S$2,500 against a S$2,000 row is refused.
+sed -e 's/amountMinor: 200000 } } }   # #340/amountMinor: 250000 } } }   # #340/' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/baddaily.yaml"
+grep -q 'amountMinor: 250000' "$tmp/baddaily.yaml" || { echo "FAIL: test setup did not change the daily limit" >&2; exit 1; }
+if "$repo_root/tools/apply-profile.sh" --check "$tmp/baddaily.yaml" >/dev/null 2>"$tmp/err"; then
+  echo "FAIL: a daily limit that disagrees with pay-limits was accepted" >&2; exit 1
+fi
+grep -q DAILY_LIMIT_DISAGREES "$tmp/err" || { echo "FAIL: no DAILY_LIMIT_DISAGREES" >&2; exit 1; }
+"$repo_root/tools/apply-profile.sh" --check "$repo_root/profiles/bank-a/profile.yaml" >/dev/null || { echo "FAIL: the real profile no longer agrees with pay-limits" >&2; exit 1; }
 echo "apply-profile env test passed: 24 h profile gives 24 h, SGD 350.50 gives 35050 minor, 6 h refused, compose resolves 24 h for payment-process"

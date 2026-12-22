@@ -65,6 +65,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+PAY_LIMITS_FILE="${PAY_LIMITS_FILE:-${repo_root}/process/payment-process/src/main/resources/rules/pay-limits.yaml}" \
 python3 - "$profile_path" "$mode" <<'PY'
 import re
 import sys
@@ -517,6 +518,34 @@ if scam or scam_hold:
         zoneinfo.ZoneInfo(zone)
     except Exception:
         config_violations.append(f"scamHold.timezone: TIMEZONE_UNKNOWN '{zone}' is not an IANA zone")
+
+# #340 (Kien): the daily limit of a payment type in the profile and the pay-limits row of the same type must be the same figure.
+# The profile line documents it, the row is what the process applies; a row whose daily limit is an input (the overseas types) is skipped.
+import os
+from decimal import Decimal
+limits_file = os.environ.get("PAY_LIMITS_FILE", "")
+if limits_file and os.path.isfile(limits_file):
+    rows, row = [], {}
+    with open(limits_file, "r", encoding="utf-8") as lf:
+        for raw in lf:
+            if re.match(r"\s*- id:", raw):
+                row = {}
+                rows.append(row)
+            m = re.match(r"\s*(limitType|dailyLimit):\s*\"(.*)\"\s*$", raw)
+            if m and rows:
+                rows[-1][m.group(1)] = m.group(2).strip("'")
+    for type_name, text in entries("paymentTypes").items():
+        m = re.search(r"daily:\s*\{[^}]*currency:\s*([A-Z]{3})[^}]*amountMinor:\s*([0-9]+)", text)
+        if not m:
+            continue
+        for r in rows:
+            literal = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?) ([A-Z]{3})", r.get("dailyLimit", ""))
+            if r.get("limitType") == type_name and literal:
+                minor = int(Decimal(literal.group(1)) * 100)
+                if literal.group(2) != m.group(1) or minor != int(m.group(2)):
+                    config_violations.append(
+                        f"paymentTypes.{type_name}.limits.daily: DAILY_LIMIT_DISAGREES profile says {m.group(2)} minor {m.group(1)}, "
+                        f"pay-limits says {r['dailyLimit']}; change both together")
 
 failed = False
 if config_violations:

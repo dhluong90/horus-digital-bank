@@ -1,6 +1,8 @@
 # How to add a PayNow payment type without code
 
-For a bank configurator. Result: a new way to pay (the example is a family allowance) shows in the method list, has its own limit and wording, and is paid by the same payment process as every other payment. No Java, BPMN or TypeScript changes. Background: ADR-0009.
+For a bank configurator. Result: a new way to pay (the example is a family allowance) shows in the method list, has its own limit and wording, and is paid by the same payment process as every other payment. No Java, BPMN or TypeScript change is needed for a type like this one, once the one-time extension point below is in place. Background: ADR-0009.
+
+**What this guide does not claim.** The first PayNow type added this way needed one Java change, the `payments-bff.methods.proxy-types` setting (a channel type that is paid like `PAYNOW_PROXY`, checked at start-up). That was a one-time extension point, made once and merged with this guide. A new creditor kind (an account at another bank, a biller, a beneficiary abroad) is not covered: it still needs code for its channel validation and its creditor check.
 
 The example adds `SG_FAMILY_ALLOWANCE`, shown to the app as `FAMILY_ALLOWANCE`: a PayNow payment to a mobile number the customer has name-checked, at most S$500 a payment and S$2,000 a day.
 
@@ -8,7 +10,7 @@ This guide covers a type that pays a PayNow proxy (creditor kind `PROXY`). Other
 
 ## What you change
 
-Six lines in five places. Each one is configuration that ships with the service it belongs to.
+Six lines in six places. Each one is configuration that ships with the service it belongs to.
 
 | # | File | Change |
 |---|---|---|
@@ -17,6 +19,8 @@ Six lines in five places. Each one is configuration that ships with the service 
 | 3 | `services/payments/src/main/resources/application.yml` | Add it under `payment-types` with its service level and, from S$3,000, `signature-required-from`. |
 | 4 | `experience/payments-bff/src/main/resources/application.yml` | Add the channel type under `methods.channel-types` and list it under `methods.proxy-types`. |
 | 5 | `process/payment-process/src/main/resources/rules/pay-limits.yaml` | Add a row with the limit and the wording of the type. |
+
+Every control rule set lists payment types by name: `pay-eligibility` (KYC overdue, basic-only, junior account), `pay-account-validation` (SGD account), `pay-cooling-off` (new-payee cap and step-up), `pay-step-up`, `pay-screening`, and the customer self-limit list `payments.customer-limits.limit-types`. Add the new type to every list that names `SG_P2P`, or the type skips that control. `PaymentTypeControlParityTest` (`process/payment-process`) fails the build when a proxy type of any profile in `profiles/` is missing from one of them, and when a profile has a type with no classification. The scam rule sets have no type condition and apply to every type.
 
 The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (a confirmation for a new payee, a signature from S$3,000). A type left out of that file always asks for a confirmation, which is the safe default.
 
@@ -71,7 +75,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
    tools/apply-profile.sh --emit-audit profiles/bank-a/profile.yaml
    ```
 
-   `--check` refuses a type with no `creditorKinds`, an undefined method or an undefined service level, and names the line. `--emit-audit` prints one `profile.applied.v1` event (profile, version, SHA-256 of the file, the payment types, who applied it, UTC time). The deployment pipeline stores it with the release record.
+   `--check` refuses a type with no `creditorKinds`, an undefined method or an undefined service level, and names the line. It also refuses a profile whose `limits.daily` for a type differs from the literal `dailyLimit` of the `pay-limits.yaml` row with the same `limitType` (`DAILY_LIMIT_DISAGREES`). `--emit-audit` prints one `profile.applied.v1` event (profile, version, SHA-256 of the file, the payment types, who applied it, UTC time). Nothing stores the event yet: the operator prints it and attaches it to the release record until an immutable audit store takes it (a follow-up). `appliedBy` is the local user name and is weak evidence; the approver of the change (maker-checker) is recorded in the pull request and the release record.
 
 7. Open a reviewed pull request with the five files. The CI `java` job pays the new type end to end (`OtherBankPaymentFlowTest`, `ProxyQrPaymentApiTest`, `CustomerRoutesApiTest`) and the `profile` job runs the apply check.
 
