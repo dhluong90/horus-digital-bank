@@ -278,6 +278,11 @@ services:
       PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT: PT24H
       # features.recalls of profiles/bank-a/profile.yaml (ADR-0013): off refuses new recall requests; open cases still drain.
       PAYMENTS_RECALL_ENABLED: "true"
+      # The overseas creditor-binding keys (ADR-0014): a mounted file, never a value here. DEV keys from tools/gen-dev-creditor-keys.sh
+      # (make demo runs it); a bank mounts its own from its secret store.
+      PAYMENTS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
+    volumes:
+      - ./compose/keys:/run/horus/keys:ro
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -336,6 +341,10 @@ services:
       SCAM_CALL_ZONE: ${SCAM_CALL_ZONE:-Asia/Singapore}
       SCAM_FRAUD_URL: http://fraud-mock:9093
       IAM_URL: http://iam:8087
+      # The same DEV creditor-binding keys as payments (ADR-0014); see tools/gen-dev-creditor-keys.sh.
+      PROCESS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
+    volumes:
+      - ./compose/keys:/run/horus/keys:ro
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
     depends_on:

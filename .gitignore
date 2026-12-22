@@ -35,3 +35,6 @@ coverage/
 # customer-web
 channels/customer-web/test-results/
 channels/customer-web/playwright-report/
+
+# Dev creditor-binding keys made by tools/gen-dev-creditor-keys.sh (ADR-0014)
+deploy/compose/keys/
