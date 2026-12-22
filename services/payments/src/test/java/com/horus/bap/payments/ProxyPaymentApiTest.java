@@ -179,6 +179,25 @@ class ProxyPaymentApiTest {
                 .andExpect(status().isNotFound());
     }
 
+    /** The name read is never cached, carries the binding facts screening checks, and a read scope is enough (#548, #549). */
+    @Test
+    void theRegisteredNameReadIsNotCacheableCarriesTheBindingFactsAndAcceptsTheReadScope() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        String id = lookupId(resolve("rn3", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"))))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.registeredName").value("Tan Wei Ming"))
+                .andExpect(jsonPath("$.tenantId").value("bank-a"))
+                .andExpect(jsonPath("$.partyId").value("C-1001"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.expiresAt").exists());
+    }
+
     /** A hub that returns no name leaves none: the read says null and the caller fails closed. */
     @Test
     void aHubThatGivesNoRegisteredNameLeavesNone() throws Exception {

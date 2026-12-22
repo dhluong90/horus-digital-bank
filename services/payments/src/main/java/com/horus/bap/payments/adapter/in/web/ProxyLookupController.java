@@ -15,6 +15,7 @@ import com.horus.bap.payments.application.service.ProxyLookupPolicy;
 import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Clock;
 import java.time.Instant;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -198,14 +199,19 @@ class ProxyLookupController {
      * scope only: a customer token is refused, so the full name never reaches a channel. The name is not logged.
      */
     @GetMapping("/{lookupId}/registered-name")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
-    RegisteredNameDto registeredName(@PathVariable String lookupId) {
+    @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
+    ResponseEntity<RegisteredNameDto> registeredName(@PathVariable String lookupId) {
         ProxyLookup l = lookups.get(Caller.current().tenantId(), lookupId);
-        return new RegisteredNameDto(l.lookupId(), l.payeeNameRegistered());
+        // Never cached by a client or an intermediary: the body is personal data.
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new RegisteredNameDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.expiresAt(), l.payeeNameRegistered()));
     }
 
-    /** {@code registeredName} is null when the hub gave none; the screening then fails closed. */
-    record RegisteredNameDto(String lookupId, String registeredName) {
+    /**
+     * {@code registeredName} is null when the hub gave none; the screening then fails closed. {@code tenantId}, {@code partyId},
+     * {@code status} and {@code expiresAt} let the screening check that the lookup is the order's own, confirmed and unexpired.
+     */
+    record RegisteredNameDto(String lookupId, String tenantId, String partyId, String status, Instant expiresAt, String registeredName) {
         @Override
         public String toString() {
             return "RegisteredNameDto[lookupId=" + lookupId + "]";

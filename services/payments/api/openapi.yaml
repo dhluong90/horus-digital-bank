@@ -3159,10 +3159,12 @@ paths:
       - proxy-lookups
       summary: Read the registered name of a resolved proxy lookup (service use)
       description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
-        full name. The customer is only ever shown the masked name; this operation needs a service scope, and a customer token is refused
+        full name. The customer is only ever shown the masked name; this operation needs a service scope (`payments:read` or `payments:write`), and a customer token is refused
         (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
-        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant.
+        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. The response is `Cache-Control: no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
       security:
+      - oidc:
+        - payments:read
       - oidc:
         - payments:write
       parameters:
@@ -3171,6 +3173,11 @@ paths:
       responses:
         '200':
           description: The registered name, or null when the hub gave none.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -3180,6 +3187,21 @@ paths:
                 properties:
                   lookupId:
                     type: string
+                  tenantId:
+                    type: string
+                  partyId:
+                    type:
+                    - string
+                    - 'null'
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - CONFIRMED
+                    - EXPIRED
+                  expiresAt:
+                    type: string
+                    format: date-time
                   registeredName:
                     type:
                     - string
