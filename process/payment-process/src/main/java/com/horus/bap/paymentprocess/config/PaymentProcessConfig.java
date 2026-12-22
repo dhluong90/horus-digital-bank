@@ -454,9 +454,10 @@ class PaymentProcessConfig {
     @Bean
     com.horus.bap.paymentprocess.application.port.in.ScreeningSteps screeningSteps(ScreeningPort screening, AccountFactsGateway accountFacts, CustomerGateway customers,
                                                                                 com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway exemptionAudit,
-                                                                                ScreeningExemptionProperties exemption, Clock clock) {
+                                                                                ScreeningExemptionProperties exemption, Clock clock,
+                                                                                com.horus.bap.paymentprocess.application.port.out.PaymentsGateway payments) {
         return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening, accountFacts, customers, exemptionAudit, exemption.ownAccountProducts(),
-                exemption.paymentTypes());
+                exemption.paymentTypes(), payments);
     }
 
     @Bean

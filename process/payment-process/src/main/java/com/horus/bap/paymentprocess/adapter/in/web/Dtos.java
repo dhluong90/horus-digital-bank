@@ -157,7 +157,8 @@ final class Dtos {
 
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasCreditorView overseasCreditor) {
+    record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasCreditorView overseasCreditor,
+                          String billerCode) {
         @Override
         public String toString() {
             return "CreditorRefDto[bankCode=" + bankCode + "]";

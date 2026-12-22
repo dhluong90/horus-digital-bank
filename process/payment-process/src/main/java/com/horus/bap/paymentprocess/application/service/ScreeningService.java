@@ -4,6 +4,7 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.ScreeningSteps;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningDecision;
@@ -40,8 +41,16 @@ public class ScreeningService implements ScreeningSteps {
     private final Set<String> exemptProducts;
     private final Set<String> exemptPaymentTypes;
 
+    private final PaymentsGateway billers;
+
     public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
                             Set<String> exemptProducts, Set<String> exemptPaymentTypes) {
+        this(screening, accounts, customers, audit, exemptProducts, exemptPaymentTypes, null);
+    }
+
+    public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
+                            Set<String> exemptProducts, Set<String> exemptPaymentTypes, PaymentsGateway billers) {
+        this.billers = billers;
         this.screening = screening;
         this.accounts = accounts;
         this.customers = customers;
@@ -70,6 +79,21 @@ public class ScreeningService implements ScreeningSteps {
             return new Answer(ScreeningStatus.ERROR.name(), "");
         }
         return new Answer(d.status().name(), d.screeningRef() == null ? "" : d.screeningRef());
+    }
+
+    @Override
+    public Answer screenBiller(String tenantId, String paymentId, String customerId, String billerCode, Money amount) {
+        String name;
+        try {
+            name = billers == null || blank(billerCode) ? null : billers.biller(tenantId, billerCode.trim())
+                    .filter(b -> "ACTIVE".equalsIgnoreCase(b.status())).map(PaymentsGateway.Biller::billerName).orElse(null);
+        } catch (RuntimeException e) {
+            name = null; // a lookup that fails is not a clear answer
+        }
+        if (blank(name)) {
+            return new Answer(ScreeningStatus.ERROR.name(), ""); // nothing to screen is not a clear answer: fail closed
+        }
+        return ask(tenantId, "screen:" + paymentId, customerId, name.trim(), null, amount);
     }
 
     /**

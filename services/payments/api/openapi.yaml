@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.23.0
+  version: 0.24.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -5430,10 +5430,10 @@ paths:
       - ops-trace
       summary: Record a rule decision
       description: >-
-        For the process (scope `svc:payments.write`): payments cannot call upward (D-022), so the process reports each decision with its rule set and version. One record per `decisionKey`, which is the natural idempotency key; the header is accepted for the standard, and a repeat is `200` with `recorded: false`. Shown in the trace.
+        For the process (scope `svc:payments.trace-write`, held by the payment process only; it grants nothing else): payments cannot call upward (D-022), so the process reports each decision with its rule set and version. One record per `decisionKey`, which is the natural idempotency key; the header is accepted for the standard, and a repeat is `200` with `recorded: false`. Shown in the trace.
       security:
       - oidc:
-        - svc:payments.write
+        - svc:payments.trace-write
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -5836,6 +5836,7 @@ components:
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
+            svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
     DeviceId:
       name: X-Device-Id

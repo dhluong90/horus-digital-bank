@@ -338,7 +338,7 @@ class PaymentController {
         // An overseas payment has no account to bind: the BFF gets the digest and the masked view in this one read, so the view the
         // customer confirms and the binding sent to iam come from the same snapshot. The digest is never on a case read.
         return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode(), c.proxyLookupId(), c.overseasCreditorRef(),
-                Dtos.OverseasCreditorView.of(c));
+                Dtos.OverseasCreditorView.of(c), c.billerCode());
     }
 
     /** A customer holds a handful of payments at most; this only stops a runaway list. */

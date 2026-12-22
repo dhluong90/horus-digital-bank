@@ -32,8 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/standing-instructions")
 class StandingInstructionController {
 
-    private static final String WRITE = "hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write')";
-    private static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read')";
+    private static final String WRITE = CustomerAccess.WRITE;
+    private static final String READ = CustomerAccess.READ;
     private static final Pattern ID = Pattern.compile("^sti_[0-9A-Z]{26}$");
     private static final Pattern REASON = Pattern.compile("^[A-Z][A-Z_]{1,63}$");
 
@@ -84,6 +84,7 @@ class StandingInstructionController {
         if (limit < 1 || limit > 100) {
             throw ProblemException.validation("limit", "must be between 1 and 100");
         }
+        CustomerAccess.requireOwnParty(partyId);
         return new StandingInstructionListDto(instructions.list(Caller.current().tenantId(), partyId, limit).stream()
                 .map(StandingInstructionDto::of).toList());
     }
@@ -91,6 +92,7 @@ class StandingInstructionController {
     @GetMapping("/{instructionId}")
     @PreAuthorize(READ)
     StandingInstructionDto get(@PathVariable String instructionId, @RequestParam String partyId) {
+        CustomerAccess.requireOwnParty(partyId);
         return StandingInstructionDto.of(instructions.get(Caller.current().tenantId(), id(instructionId), partyId));
     }
 
@@ -128,6 +130,7 @@ class StandingInstructionController {
         if (b.stepUpToken() != null && b.stepUpToken().length() > 100) {
             throw ProblemException.validation("stepUpToken", "must be at most 100 characters");
         }
+        CustomerAccess.requireOwnParty(b.partyId());
         com.horus.bap.commons.money.Money amount;
         try {
             amount = com.horus.bap.commons.money.Money.ofMinor(b.amount().currency(), b.amount().amountMinor());
@@ -145,7 +148,7 @@ class StandingInstructionController {
 
     /** A service that could not start an announced occurrence says so; the customer is told with {@code occurrence-missed.v1}. */
     @PostMapping("/{instructionId}/occurrences/{occurrence}:miss")
-    @PreAuthorize(WRITE)
+    @PreAuthorize("hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write')")
     ResponseEntity<StandingInstructionDto> miss(@PathVariable String instructionId, @PathVariable int occurrence,
                                                 @RequestHeader("Idempotency-Key") String key, @RequestBody MissedV1 b) {
         if (b == null || b.partyId() == null || b.partyId().isBlank() || b.reason() == null || !REASON.matcher(b.reason()).matches()) {
@@ -184,6 +187,7 @@ class StandingInstructionController {
         if (b == null || b.partyId() == null || b.partyId().isBlank()) {
             throw ProblemException.validation("partyId", "is required");
         }
+        CustomerAccess.requireOwnParty(b.partyId());
         return b.partyId();
     }
 
