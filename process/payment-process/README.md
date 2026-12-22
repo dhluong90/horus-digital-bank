@@ -184,3 +184,17 @@ The tenant of every step is the token's. Only `TenantGuard` reads the `tenantId`
 ### Overseas screening (M6)
 
 The beneficiary and every identifier of the bank that is present (name, BIC, clearing code such as ABA or IFSC) are separate screening subjects, each with its own key (`screen:<paymentId>`, `screen:<paymentId>:bank:<field>`). A subject that fails is asked once more. A `TRUE_HIT` on any subject blocks. If any subject still could not be screened, the answer is `NOT_SCREENED` (rule `SCR-NOT-SCREENED`, reject, reason `SCREENING_UNAVAILABLE`), even if another subject was a `POSSIBLE_HIT`, so a compliance review of the bank cannot release a payment whose beneficiary was never screened. The step output `screening.screeningRefs` keeps the reference of every check for audit.
+
+## Creditor-binding keys: mount and rotation (#338, ADR-0014)
+
+`payments` and `payment-process` read the same properties file (`PAYMENTS_CREDITOR_KEYS_FILE`, `PROCESS_CREDITOR_KEYS_FILE`). The BFF never does.
+
+- **Compose (dev and demo only).** `make demo` runs `tools/gen-dev-creditor-keys.sh`, which writes `deploy/compose/keys/creditor-keys.properties` (git-ignored, labelled as dev keys) and compose mounts the directory read-only at `/run/horus/keys` in both services. `tools/gen-dev-creditor-keys.sh --rotate` adds a key version. These keys are not for any bank environment.
+- **Kubernetes.** Create one Secret per environment from the bank's secret store, never from a file in this repository: `kubectl create secret generic creditor-binding-keys --from-file=creditor-keys.properties=<file>`. Mount it read-only at `/run/horus/keys` in both pods (volume `secret.secretName`, `defaultMode: 0440`, `fsGroup` of the service user), set the file variable to `/run/horus/keys/creditor-keys.properties`, and mount the directory, not a `subPath`: a `subPath` mount never sees an update. No key material goes in chart values; values name only the Secret. Only the `payments` and `payment-process` service accounts may read it. This repository holds no Helm chart for either service yet, so the chart change waits for the chart.
+- **Rotation.**
+  1. Add the new version to the secret store: a new `key.<tenant>.<kid>` line and `active.<tenant>=<newKid>`. Keep every earlier `key.` line.
+  2. Update the Secret. Both services read the file again on change, so no restart is needed. A Kubernetes Secret volume updates within about a minute.
+  3. Check that the file changed in both pods: `kubectl exec <pod> -- ls -l --time-style=full-iso /run/horus/keys/` shows a new modification time. The services reload on modification time only (security finding F1), so a rewrite that keeps the same time is missed; if in doubt, change the file twice at least one second apart or restart the pods.
+  4. Check that a new overseas order carries the new kid in its digest (`OVERSEAS1:<kid>:...`; read it in a test tenant, never log it).
+  5. Retire the old key only when no order in `PENDING_AUTH` holds its kid, and not before the longest `PENDING_AUTH` life plus the step-up token life has passed. Then remove its `key.` line the same way. A key removed early makes those orders answer 503 at sign.
+- **Deploy order.** `payments` 0.23.0 and `payment-process` 0.11.0 roll out together.

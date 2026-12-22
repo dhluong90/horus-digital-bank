@@ -27,6 +27,7 @@ jars: engines
 	mvn -B -ntp -q package -DskipTests
 
 demo: jars web     ## build, start every container, wait until all are healthy, run the smoke calls
+	tools/gen-dev-creditor-keys.sh
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
 	$(COMPOSE) ps
 	tools/smoke.sh
