@@ -13,7 +13,7 @@
     {
       "name": "svc:payments.ops.read",
       "protocol": "openid-connect",
-      "description": "Payments operations, read (#328 to #330, D-124, D-128). Search, trace, match and the repair queue; evidence export with masked names and a reason. Held by the payments-operator client only, never by a BFF, customer or service client. The API also needs the person to hold a payments-ops role.",
+      "description": "Payments operations, read (#328 to #330, D-124, D-128). Search, trace, match, repair queue and evidence export with masked names and a reason. Payments-operator client only, never a BFF, customer or service client. The API also needs a payments-ops role.",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
@@ -379,7 +379,7 @@
     {
       "name": "svc:payments.recall-approve",
       "protocol": "openid-connect",
-      "description": "Operator scope (#319, D-113). Reads the recall queue and approves or rejects recalls (four eyes). Held by the payments-operator client only, never by a BFF, customer or service client. Adds the linked_customer_id claim: the customer ids the operator is also (the marker NONE when there is none), so the service can refuse an operator who is the customer who asked.",
+      "description": "Operator scope (#319, D-113). Reads the recall queue, approves or rejects recalls (four eyes). Payments-operator client only. Adds linked_customer_id: the customer ids the operator is also (NONE when none), so the service can refuse an operator who asked.",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
