@@ -316,7 +316,7 @@
     {
       "name": "svc:payments.customer.read",
       "protocol": "openid-connect",
-      "description": "Service token scope (#400). The customer-facing reads of payments (limits, money locks, proxy lookups and registrations, participants, holder name); held by payments-bff-svc. It does not open orders, controls, bank limits or account facts.",
+      "description": "Service token scope (#400). The customer-facing reads of payments (limits, money locks, proxy lookups, participants, holder name, overseas corridors and tracking); held by payments-bff-svc. It does not open orders, controls, bank limits or account facts.",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"
@@ -337,7 +337,7 @@
     {
       "name": "svc:payments.customer.write",
       "protocol": "openid-connect",
-      "description": "Service token scope (#400). The customer-facing writes of payments (limits, money locks, proxy lookups and registrations); held by payments-bff-svc. It does not open orders, controls, bank limits or call-back holds.",
+      "description": "Service token scope (#400). The customer-facing writes of payments (limits, money locks, proxy lookups and registrations, overseas rate quotes); held by payments-bff-svc. It does not open orders, controls, bank limits or call-back holds.",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "false"

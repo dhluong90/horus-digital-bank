@@ -278,6 +278,23 @@ class OverseasApiTest {
                 .andExpect(jsonPath("$.code").value("CORRIDOR_NOT_AVAILABLE"));
     }
 
+    /** #338: the payments BFF calls with its customer-facing service scopes only (realm payments-bff-svc), never payments.write. */
+    @Test
+    void theBffsCustomerScopesOpenTheQuoteAndTheCorridorsButNotAnOrder() throws Exception {
+        RequestPostProcessor bff = jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", "C-1001")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:payments.customer.write"));
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        mvc.perform(post("/api/v2/fx-quotes").with(bff).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"paymentType":"SG_SWIFT_OUT","debtorAccount":{"accountId":"%s"},"country":"US",
+                         "creditAmount":{"currency":"USD","amountMinor":100000}}""".formatted(ACC)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.quoteId").value("fxq-1"));
+        mvc.perform(get("/api/v2/overseas/corridors").with(bff)).andExpect(status().isOk());
+        mvc.perform(post("/api/v2/payment-orders").with(bff).header("Idempotency-Key", "bff-scope-ov").contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isForbidden());
+    }
+
     @Test
     void theCorridorsListTellsTheAppWhatToAsk() throws Exception {
         mvc.perform(get("/api/v2/overseas/corridors").with(service())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
@@ -331,6 +348,15 @@ class OverseasApiTest {
                     .andExpect(jsonPath("$.creditor.chargeBearer").value(b[0]));
             n++;
         }
+    }
+
+    /** #338: the app picks the way the quote shows it (SHA); the order keeps the order's word (SHAR) and debits that option's total. */
+    @Test
+    void aChargeBearerSaidAsTheQuoteShowsItIsTakenAsTheOrderWord() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        createOrder(1, "SG_SWIFT_OUT", 135620, swiftCreditor(q, "SHA", ",\"purposeCode\":\"SUPP\"")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.creditor.chargeBearer").value("SHAR"));
     }
 
     @Test

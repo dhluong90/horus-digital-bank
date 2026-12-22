@@ -33,11 +33,17 @@ public interface PaymentProcess {
     java.util.List<com.horus.bap.paymentsbff.domain.model.HeldPayment> listHeld(String tenantId, String customerId);
 
     /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
-    record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId) {
-        public StoredCreditor(String accountNumber, String bankCode) {
-            this(accountNumber, bankCode, null);
+    record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId, String creditorRef,
+                          com.horus.bap.paymentsbff.domain.model.OverseasView overseas) {
+        public StoredCreditor(String accountNumber, String bankCode, String proxyLookupId) {
+            this(accountNumber, bankCode, proxyLookupId, null, null);
         }
 
+        public StoredCreditor(String accountNumber, String bankCode) {
+            this(accountNumber, bankCode, null, null, null);
+        }
+
+        /** The keyed digest of a beneficiary abroad (ADR-0014) is a binding secret: it is never printed, logged or returned. */
         @Override
         public String toString() {
             return "StoredCreditor[bankCode=" + bankCode + ", proxyLookupId=" + proxyLookupId + "]";
@@ -48,7 +54,28 @@ public interface PaymentProcess {
     Optional<StoredCreditor> findCreditor(String tenantId, String customerId, String paymentId);
 
     /** An account at another bank, as the customer typed it. Set for SG_FAST_ACCOUNT only; toAccountId is then null. A PayNow proxy or QR payment has neither: it carries proxyLookupId. */
-    record Creditor(String accountNumber, String bankCode, String name) {
+    record Creditor(String accountNumber, String bankCode, String name, Overseas overseas) {
+        public Creditor(String accountNumber, String bankCode, String name) {
+            this(accountNumber, bankCode, name, null);
+        }
+
+        /** The beneficiary abroad is personal data: never printed. */
+        @Override
+        public String toString() {
+            return "Creditor[" + (overseas == null ? "kind=ACCOUNT, bankCode=" + bankCode : "kind=OVERSEAS, country=" + overseas.country()) + "]";
+        }
+    }
+
+    /**
+     * A beneficiary abroad (M6), passed to payment-process as typed: the beneficiary and the bank are opaque maps the BFF neither reads nor
+     * reorders. The corridor, purposes, quote and screening are decided downstream.
+     */
+    record Overseas(String country, java.util.Map<String, Object> beneficiary, java.util.Map<String, Object> bank, String quoteId,
+                    Money creditAmount, String chargeBearer, String purposeCode, String proxyLookupId) {
+        @Override
+        public String toString() {
+            return "Overseas[country=" + country + ", quoteId=" + quoteId + "]";
+        }
     }
 
     /** How a payment repeats (#312): the frequency, every n-th period, and when it ends (a count, an end date, or neither). */

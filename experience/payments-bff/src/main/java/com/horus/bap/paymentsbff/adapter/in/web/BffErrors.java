@@ -8,12 +8,16 @@ import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Unavailable
 import com.horus.bap.paymentsbff.application.port.out.StepUpGateway;
 import com.horus.bap.paymentsbff.domain.model.RefusalWording;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 class BffErrors {
+
+    private static final Logger LOG = LoggerFactory.getLogger(BffErrors.class);
 
     private final ProblemAdvice problems;
 
@@ -38,6 +42,10 @@ class BffErrors {
 
     @ExceptionHandler(Unavailable.class)
     ResponseEntity<ProblemBody> unavailable(Unavailable e, HttpServletRequest r) {
+        // The cause class and the status-only message, never an upstream body: the 503 the customer sees must be explainable in the log.
+        Throwable cause = e.getCause();
+        LOG.warn("{} {} answered 503: {} (cause {})", r.getMethod(), r.getRequestURI(), e.getMessage(),
+                cause == null ? "none" : cause.getClass().getName());
         return problems.problem(ProblemException.unavailable("SERVICE_UNAVAILABLE",
                 "Payments are not available right now. Nothing was sent; try again shortly."), r);
     }

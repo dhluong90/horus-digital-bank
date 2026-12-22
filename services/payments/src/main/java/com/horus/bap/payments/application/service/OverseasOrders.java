@@ -285,7 +285,16 @@ public class OverseasOrders {
 
     private static String bearer(Map<String, Object> in) {
         String b = text(in, "chargeBearer");
-        return b == null ? DEFAULT_BEARER : b;
+        if (b == null) {
+            return DEFAULT_BEARER;
+        }
+        // The channel says it the way the quote shows it (OUR, SHA, BEN); the order and the hub say DEBT, SHAR, CRED. Both are taken.
+        return switch (b) {
+            case "OUR" -> "DEBT";
+            case "SHA" -> "SHAR";
+            case "BEN" -> "CRED";
+            default -> b;
+        };
     }
 
     private static String purpose(Map<String, Object> in, OverseasPolicy.Route rules) {

@@ -51,10 +51,18 @@ public final class RefusalWording {
             Map.entry("FX_QUOTE_MISMATCH", "The payment no longer matches the rate you saw. Nothing was sent. Get a new rate."),
             Map.entry("FX_QUOTE_UNKNOWN", "We do not have that rate any more. Nothing was sent. Get a new rate."),
             Map.entry("FX_QUOTE_REQUIRED", "Get a rate before you pay. Nothing was sent."),
-            Map.entry("PURPOSE_REQUIRED", "Choose the reason for this payment."),
+            Map.entry("PURPOSE_REQUIRED", "Choose the reason for this payment. Nothing was sent."),
+            Map.entry("PURPOSE_NOT_ALLOWED", "That reason is not offered for this payment. Nothing was sent. Choose again."),
+            Map.entry("CHARGE_BEARER_NOT_OFFERED", "That way of paying the charges is not offered for this rate. Nothing was sent. Choose again."),
+            Map.entry("CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary. Nothing was sent. Try another way to pay."),
+            Map.entry("FX_QUOTE_NOT_APPLICABLE", "A rate is not needed for this payment. Nothing was sent."),
             Map.entry("BENEFICIARY_INCOMPLETE", "Some details of the person you are paying are missing. Nothing was sent."));
 
-    /** Shown
+    /**
+     * Codes of a screening outcome. The customer is told only that the payment cannot be made and to contact the bank: never that a screen
+     * ran, which party or list, or what it found. They keep the code {@link #DECLINED}, so the word "screening" never reaches the app.
+     */
+    private static final Set<String> SCREENING = Set.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT");
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
@@ -70,6 +78,7 @@ public final class RefusalWording {
             Map.entry("ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again."),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again."),
             Map.entry("PAYMENT_NOT_FOUND", "There is no such payment for you."),
+            Map.entry("CASE_CHANGED", "This payment changed since you looked at it. Open it again to check the details."),
             Map.entry("PAYMENT_NOT_WAITING", "This payment is not waiting for your answer. It may already be answered or ended. Open it to see where it stands."),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again."),
             Map.entry("SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly."),
@@ -98,6 +107,9 @@ public final class RefusalWording {
 
     /** The customer message for a refusal code: fixed wording, else the generic text. Never the raw code or upstream text. */
     public static String forCustomer(String reasonCode) {
+        if (reasonCode != null && SCREENING.contains(reasonCode)) {
+            return WORDS.get("PAYMENT_BLOCKED");
+        }
         return of(reasonCode).orElse(GENERIC);
     }
 

@@ -55,7 +55,8 @@ public class PaymentEventListener {
                     data.path("reasonCode").asString(null), data.path("reasonMessage").asString(null), null, null, time);
             updates.publish(tenant, party, status);
         } catch (RuntimeException e) {
-            LOG.warn("ignoring an event that could not be read: {}", e.toString());
+            // The class name only: a parser message can quote a fragment of the payload.
+            LOG.warn("ignoring an event that could not be read: {}", e.getClass().getSimpleName());
         }
     }
 }

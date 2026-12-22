@@ -8,6 +8,7 @@ import com.horus.bap.paymentsbff.adapter.in.web.Dtos.PaymentAccepted;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.PaymentRequest;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.Status;
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Creditor;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
 import com.horus.bap.paymentsbff.domain.model.RefusalWording;
@@ -54,6 +55,9 @@ class PaymentsController {
         Creditor creditor = null;
         if ("SG_FAST_ACCOUNT".equals(b.type())) {
             CreditorAccountDto c = b.creditorAccount();
+            if (c != null && (c.overseasKind() || c.hasOverseasFields())) {
+                throw ProblemException.validation("creditorAccount.kind", "a beneficiary abroad applies to a payment abroad only");
+            }
             if (b.toAccountId() != null || c == null || blank(c.accountNumber()) || blank(c.bankCode()) || blank(c.name())) {
                 throw ProblemException.validation("creditorAccount", "send creditorAccount (accountNumber, bankCode, name) and no toAccountId");
             }
@@ -62,6 +66,8 @@ class PaymentsController {
                         + MAX_BANK_CODE + " and name up to " + MAX_NAME + " characters");
             }
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
+        } else if (PaymentStatus.isOverseas(b.type())) {
+            creditor = overseasCreditor(b);
         } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type())) {
             boolean qr = "SGQR".equals(b.type());
             if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
@@ -113,6 +119,64 @@ class PaymentsController {
             out.header("Idempotency-Replayed", "true");
         }
         return out.body(new PaymentAccepted(s.paymentId(), s.status().name()));
+    }
+
+    /**
+     * A payment abroad (M6): the creditor is a beneficiary abroad and nothing else names one. Only the shape is checked here; the corridor,
+     * the purposes, the quote and the screening are decided downstream, and the beneficiary is passed on as typed.
+     */
+    private static Creditor overseasCreditor(PaymentRequest b) {
+        CreditorAccountDto c = b.creditorAccount();
+        if (c == null || !c.overseasKind()) {
+            throw ProblemException.validation("creditorAccount.kind", "a payment abroad needs a creditorAccount of kind OVERSEAS");
+        }
+        if (b.toAccountId() != null || b.payeeId() != null || b.lookupId() != null || b.qrPayload() != null || b.billerCode() != null
+                || b.billReference() != null) {
+            throw ProblemException.validation("creditorAccount", "send the beneficiary in creditorAccount and nothing else that names one");
+        }
+        if (c.accountNumber() != null || c.bankCode() != null || c.name() != null) {
+            throw ProblemException.validation("creditorAccount", "a beneficiary abroad has no accountNumber, bankCode or name of its own; send them in beneficiary");
+        }
+        if (blank(c.country()) || c.beneficiary() == null || c.beneficiary().isEmpty() || blank(c.quoteId()) || c.creditAmount() == null
+                || blank(c.creditAmount().currency())) {
+            throw ProblemException.validation("creditorAccount", "send country, beneficiary, quoteId and creditAmount");
+        }
+        requireBounded("creditorAccount.beneficiary", c.beneficiary());
+        if (c.bank() != null) {
+            requireBounded("creditorAccount.bank", c.bank());
+        }
+        if (c.creditAmount().amountMinor() <= 0) {
+            throw ProblemException.validation("creditorAccount.creditAmount.amountMinor", "must be greater than zero");
+        }
+        return new Creditor(null, null, null, new PaymentProcess.Overseas(c.country(), c.beneficiary(), c.bank(), c.quoteId(),
+                Money.ofMinor(c.creditAmount().currency(), c.creditAmount().amountMinor()), c.chargeBearer(), c.purposeCode(), c.proxyLookupId()));
+    }
+
+    private static final int MAX_KEYS = 16;
+    private static final int MAX_DEPTH = 3;
+    private static final int MAX_NODES = 64;
+    private static final int MAX_TEXT = 256;
+
+    /** The beneficiary and the bank are passed on as typed, so their size is bounded here: keys, nesting, total nodes and text length. 400 if exceeded. */
+    private static void requireBounded(String field, java.util.Map<String, Object> map) {
+        if (map.size() > MAX_KEYS || !bounded(map, 1, new int[] {0})) {
+            throw new com.horus.bap.commons.web.ProblemException(400, "VALIDATION_FAILED", "Malformed request",
+                    field + " is too large or nested too deeply.", java.util.List.of(new com.horus.bap.commons.web.ProblemBody.Violation(field, "INVALID",
+                            "at most " + MAX_KEYS + " keys, " + MAX_DEPTH + " levels, " + MAX_NODES + " values and " + MAX_TEXT + " characters per text")));
+        }
+    }
+
+    private static boolean bounded(Object v, int depth, int[] nodes) {
+        if (depth > MAX_DEPTH || ++nodes[0] > MAX_NODES) {
+            return false;
+        }
+        if (v instanceof java.util.Map<?, ?> m) {
+            return m.size() <= MAX_KEYS && m.entrySet().stream().allMatch(e -> String.valueOf(e.getKey()).length() <= MAX_TEXT && bounded(e.getValue(), depth + 1, nodes));
+        }
+        if (v instanceof java.util.Collection<?> l) {
+            return l.stream().allMatch(x -> bounded(x, depth + 1, nodes));
+        }
+        return !(v instanceof CharSequence t) || t.length() <= MAX_TEXT;
     }
 
     /** The repeat of a request. The frequency and the bounds are checked here; whether the type may repeat, and the dates, are payments' to decide. */
