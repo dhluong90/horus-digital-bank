@@ -1,0 +1,67 @@
+# Bills, pay later and direct debit
+
+Satish pays a utility or the bank's own card or loan as a biller, dates a payment for later or repeats it, and approves or cancels a GIRO direct debit. API: [payments openapi](../../../services/payments/api/openapi.yaml), [payments-bff openapi](../../../experience/payments-bff/api/openapi.yaml).
+
+## What it does
+
+- **Bills.** `GET /api/v1/billers` lists the bank's billers and the processor's. A reference is checked for format, and by check digit where the biller says so, before anything is sent. A wrong reference is refused in plain words. The reference is stored sealed (AES-256-GCM) and deleted when the order ends. The hub sees the masked reference only for the bank's own card or loan.
+- **Scheduled payments.** A payment dated later is stored `SCHEDULED` (the app reads it as `PENDING` with `scheduledFor`). A date on a weekend or holiday moves to the next working day. On the day, every check runs again, so a payment is refused if a limit was lowered in between. The customer cancels it before its day.
+- **Repeating payments.** A plan creates a standing instruction and a first order. The customer skips the next one, lowers the amount, or stops the plan. Raising the amount needs step-up. Amending anything else means a new plan.
+- **GIRO with eDDA.** A biller's direct-debit request reaches the customer. The customer approves with step-up, lowers the limit freely, raises it with step-up, or cancels. A debit under a mandate shows under that direct debit and alerts the customer; after a cancel the next debit is refused.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> SCHEDULED: dated later
+  SCHEDULED --> INITIATED: day arrives, all checks run again
+  SCHEDULED --> CANCELLED: customer cancels
+  INITIATED --> REJECTED: a check fails, such as a lowered cap
+  INITIATED --> SENT: submitted once to the hub
+  SENT --> SETTLED
+```
+
+## Configure it
+
+| Setting | Default | Effect |
+|---|---|---|
+| `payments.v2.payment-types.<TYPE>.schedule` | `NONE` | `NONE`, `ONE_OFF` or `RECURRING` per type; otherwise `422 SCHEDULE_NOT_ALLOWED` |
+| `PAYMENTS_SCHEDULING_WEEKEND`, `PAYMENTS_SCHEDULING_HOLIDAYS` | Sat, Sun; sample dates | Working-day calendar (D-111) |
+| `PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD` | `366` | Later dates answer `422 EXECUTION_DATE_TOO_FAR` |
+| `PAYMENTS_SCHEDULING_CATCH_UP_DAYS` | `3` | After an outage, an occurrence this overdue still runs, flagged `late`; older ones are missed and the customer is told |
+| `PAYMENTS_SCHEDULING_ACTIVATION_INTERVAL` | `PT30S` | How often scheduled orders are activated |
+| `PAYMENTS_BILL_REFERENCE_KEY` | none, required | At least 32 characters, from the vault. Changing it makes sealed references of orders in flight unreadable |
+| `payments.billers.processor-directory` | `true` | `false` for a bank with no processor |
+| `PAYMENTS_MANDATES_APPROVE_ACTION`, `_RAISE_LIMIT_ACTION`, `_CANCEL_ACTION` | `MANDATE_APPROVE`, `MANDATE_LIMIT_RAISE`, `MANDATE_CANCEL` | The iam step-up actions |
+| `PAYMENTS_MANDATES_RECENT_DEBITS` | `3` | Latest debits shown under each direct debit (1 to 10) |
+| `ACL_SIMULATOR_MANDATES_BANK_MAX_LIFETIME` | `P7D` | How long a direct-debit request waits (`giro.eddaRequestMaxDays`, D-121) |
+
+## Run it
+
+`tools/demo-m3.sh` runs 31 checks in eleven groups: two bills, a wrong reference, a Saturday date, a refusal on the day, a cancel, a repeating plan, the lists, and the direct-debit steps.
+
+Output of the last lines on a clean stack, 31 of 31 checks:
+
+```
+== 0. Sign in
+PASS: 1 Satish is signed in through the edge
+== 1 and 2. Pay a biller (#310)
+PASS: 2 a SINGTEL bill with a valid reference is paid
+PASS: 3 the bank's own card is paid as a biller
+== 3. A wrong reference is refused before it is sent (#310)
+...
+PASS: 29 the debit alert reaches the notification adapter
+PASS: 30 the customer cancels the mandate
+PASS: 31 a later debit is refused
+== 31 checks: 31 PASS, 0 FAIL
+RESULT: PASS
+```
+
+## Limits
+
+- The holiday calendar is one list for the whole service. A list per tenant is not built.
+- The payments service runs on the system clock, not the hub simulator's clock. The demo moves an order's date to yesterday in the database to show "the day arrives". Never do this outside the demo.
+- A repeat after `PAYMENTS_SCHEDULING_CALENDAR_THROUGH` (2027-12-31) logs a warning; extend the holiday list first.
+- eDDA mandate ids from the hub are unique per tenant for the life of the hub and never reused, so a consumer may key its own records on them (stated in `payment-hub-acl.yaml`).
+- An account freeze suspends mandates through `POST /hub/v1/mandates:apply-account-state`. In the demo the simulator control API is the only caller. The operations caller is not built yet (#411).
+- A mandate approved on a frozen account starts suspended. More than 50 mandates in one call is refused whole.
+- Customer alerts for a direct debit taken, refused or ended are delivered by `payment-process` (see [Status and after payment](status-and-after-payment.md#alerts)).
