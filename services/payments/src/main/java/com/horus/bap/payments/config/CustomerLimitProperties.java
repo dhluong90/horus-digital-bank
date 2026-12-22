@@ -27,7 +27,7 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("payments.customer-limits")
 public record CustomerLimitProperties(@DefaultValue("false") boolean enabled,
-                                      @NotEmpty @DefaultValue({"SG_P2P", "SG_FAST", "BILL_PAYMENT"}) List<@NotBlank String> limitTypes,
+                                      @NotEmpty @DefaultValue({"SG_P2P", "SG_FAMILY_ALLOWANCE", "SG_FAST", "BILL_PAYMENT"}) List<@NotBlank String> limitTypes,
                                       @NotBlank @Pattern(regexp = "[A-Z]{3}") @DefaultValue("SGD") String currency,
                                       @NotNull @DefaultValue("PT24H") Duration raiseWait,
                                       @NotBlank @DefaultValue("CUSTOMER_LIMIT_RAISE") String raiseAction,

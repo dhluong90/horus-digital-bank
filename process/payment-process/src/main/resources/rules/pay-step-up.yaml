@@ -85,7 +85,7 @@ rules:
       reasonCode: "'CONFIRMATION_REQUIRED'"
       reasonMessage: "'Please confirm to continue.'"
   - id: SU-P2P-FAST-THRESHOLD
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: ">= 1000 SGD" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: ">= 1000 SGD" }
     then:
       outcome: "'STEP_UP_REQUIRED'"
       authKind: "'STEP_UP'"

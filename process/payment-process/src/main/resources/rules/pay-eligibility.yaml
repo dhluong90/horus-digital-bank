@@ -36,13 +36,13 @@ rules:
       reasonCode: "'KYC_REVIEW_REQUIRED'"
       reasonMessage: "'Please update your identity verification before making a payment.'"
   - id: E1-KYC-OVERDUE-THIRD-PARTY
-    when: { kycState: "== 'OVERDUE'", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'INTERNAL_TRANSFER']" }
+    when: { kycState: "== 'OVERDUE'", paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'INTERNAL_TRANSFER']" }
     then:
       outcome: "'REFUSED'"
       reasonCode: "'KYC_REVIEW_REQUIRED'"
       reasonMessage: "'Identity verification is overdue for third-party transfers.'"
   - id: E3-TYPE-NOT-ENTITLED
-    when: { segment: "== 'BASIC_ONLY'", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
+    when: { segment: "== 'BASIC_ONLY'", paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
     then:
       outcome: "'REFUSED'"
       reasonCode: "'PAYMENT_TYPE_NOT_ENTITLED'"
@@ -54,7 +54,7 @@ rules:
       reasonCode: "'CHANNEL_NOT_ENTITLED'"
       reasonMessage: "'Channel enrolment is not complete.'"
   - id: E4-SEGMENT-MINOR-THIRD-PARTY
-    when: { segment: "== 'MINOR'", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
+    when: { segment: "== 'MINOR'", paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
     then:
       outcome: "'REFUSED'"
       reasonCode: "'SEGMENT_NOT_ELIGIBLE'"
