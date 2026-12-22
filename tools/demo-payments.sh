@@ -5,11 +5,11 @@
 #   tools/demo-payments.sh reset              drop every volume and start again from the seed data (down -v, then up)
 #   tools/demo-payments.sh check              the readiness check alone: Satish signs in, op-maker and op-checker get tokens, the hub answers
 #   tools/demo-payments.sh hub-reset          the cheap reset: the hub forgets its orders, scripts, windows and mandates; the payments data stays
-#   tools/demo-payments.sh scene <name>       play one fault scene (names below); `scene list` prints them, `scene all` plays the six
+#   tools/demo-payments.sh scene <name>       play one scene (names below); `scene list` prints them, `scene all` plays all seven
 #   tools/demo-payments.sh suite [--fresh]    run demo-m3, demo-m4, demo-m5, demo-m6 (m6 last: it moves the hub clock for good); --fresh resets the stack first
-#   tools/demo-payments.sh full               reset, the six scenes, then the suite: the acceptance run from a clean state
+#   tools/demo-payments.sh full               reset, the seven scenes, then the suite: the acceptance run from a clean state
 #
-# Scenes. Each is driven by the hub's simulator control API (/hub/v1/simulator, client acl-demo) and the app's own calls; no data is edited.
+# Scenes. Six are fault scenes driven by the hub's simulator control API (/hub/v1/simulator, client acl-demo) and the app's own calls; no data is edited.
 #   no-answer       the hub never answers a submission (NOT_RECEIVED): the payment is not shown as sent and lands in the repair queue
 #   hub-reject      the hub rejects at submission (REJECT_AT_SUBMIT, AM04): the customer sees a rejection in words
 #   return-after-settle   the hub settles, then returns the money (RETURN_AFTER_SETTLEMENT, AC04): a RETURN entry, an alert, the receipt in words
@@ -17,6 +17,8 @@
 #   edda-request    a biller asks Satish for a direct debit (eDDA mandate request): it reaches him as PENDING_APPROVAL
 #   fx-expiry       a firm rate lapses while a SWIFT order waits for the signature: REJECTED with FX_QUOTE_EXPIRED (about 2 minutes of waiting; the
 #                   simulator has no control over the FX rate, so the rate's own life runs out)
+#   config-change   acceptance case AT-23 (#344): a payment type's limit is changed by configuration only (a bank cap, proposed by op-maker and
+#                   approved by op-checker, no code, no rebuild, no restart) and the very next payment follows it, in words; the cap is then put back
 # A hub script is keyed by the end-to-end id, which is only known once the payment exists. So a scene creates a payment that waits for the
 # customer's signature, reads its end-to-end id from the operator payment search, scripts the hub, then signs.
 #
@@ -27,9 +29,9 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo-lib.sh"
 
 compose=(docker compose -f "$demo_root/deploy/compose.yml" -f "$demo_root/deploy/compose.operator-port.yml")
-scenes="no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry"
+scenes="no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry config-change"
 
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # ---- the stack ----------------------------------------------------------------------------------------------------------
 stack_up() {
@@ -229,6 +231,53 @@ scene_fx_expiry() {
   expect_re "the customer reads it in fixed words" "$(jq -r '.reasonMessage // ""' <<<"$s")" '^The rate has run out' "$(jq -r .reasonMessage <<<"$s")"
 }
 
+scene_config_change() {
+  step "Scene config-change (AT-23): a payment type's limit is changed by configuration only"
+  begin_scene
+  hub_reset
+  local cap id1 id2 s1 s2 et caps_before before_n="" lowered="" msg1 msg2
+  propose() { # perPaymentMinor reason -> changeId; one SG_FAST cap for every channel (the type SG_FAST_ACCOUNT is limited as SG_FAST)
+    op "$maker" POST /api/v1/bank-limit-changes "{\"limitType\":\"SG_FAST\",\"dailyLimit\":$(money 100000000),\"perPaymentLimit\":$(money "$1"),\"reason\":\"$2\"}" | jq -r '.changeId // empty'
+  }
+  approve() { # changeId -> http of the second person's approval
+    local e; e="$(etag "$checker" "/api/v1/bank-limit-changes/$1")"
+    op "$checker" POST "/api/v1/bank-limit-changes/$1:approve" '' -H "If-Match: $e" >/dev/null; printf '%s' "$http"
+  }
+  restore_config() { # puts the cap back to a figure far above the rule set's own limit, so only the rule set limits again
+    tokens >/dev/null 2>&1; local c; c="$(propose 50000000 "AT-23 demo: restore")"; [[ -n "$c" ]] && approve "$c" >/dev/null
+  }
+  demo_cleanup_hooks="$demo_cleanup_hooks restore_config"
+  op "$maker" GET /api/v1/bank-limit-caps '' >/dev/null
+  caps_before="$(jq -c '[.data[]? // .caps[]? // .[]? | select(type == "object")] | length' <<<"$body" 2>/dev/null)"
+  say "      Bank caps in force before: ${caps_before:-unknown}. Nothing in the repository or the images is touched in this scene."
+
+  id1="$(pay_dbs "pp-$run-cc1" $((4000 + c1)))"; [[ -n "$id1" ]] || die "the first payment was not accepted (http $http $body)"
+  s1="$(finish "$id1")"
+  expect "before the change: S\$$(( (4000 + c1) / 100 )).$(( (4000 + c1) % 100 )) goes through" "$(brief "$s1")" COMPLETED "$id1"
+
+  cap="$(propose 3000 "AT-23 demo: lower the FAST limit")"
+  [[ -n "$cap" ]] && lowered="$(approve "$cap")"
+  expect "the per-payment limit of the type is lowered to S\$30.00 by op-maker and op-checker (configuration only)" "$lowered" 200 "change ${cap:-none}; no build, no restart"
+
+  id2="$(pay_dbs "pp-$run-cc2" $((4100 + c1)))"
+  if [[ -z "$id2" ]]; then
+    s2="{\"status\":\"REJECTED\",\"reasonCode\":\"$(jq -r '.code // empty' <<<"$body")\",\"reasonMessage\":\"$(jq -r '.detail // .title // empty' <<<"$body")\"}"
+  else
+    s2="$(finish "$id2")"
+  fi
+  expect "the next payment follows the new limit: refused LIMIT_EXCEEDED" "$(brief "$s2")" "REJECTED LIMIT_EXCEEDED" "${id2:-refused at placement} $(jq -c '{status,reasonCode,reasonMessage}' <<<"$s2")"
+  msg2="$(jq -r '.reasonMessage // ""' <<<"$s2")"
+  expect_re "the customer reads the refusal in words" "$msg2" '.' "$msg2"
+
+  restore_config; demo_cleanup_hooks="${demo_cleanup_hooks// restore_config/}"
+  id1="$(pay_dbs "pp-$run-cc3" $((4200 + c1)))"; [[ -n "$id1" ]] || die "the payment after the restore was not accepted (http $http $body)"
+  s1="$(finish "$id1")"
+  expect "after the cap is put back the same kind of payment goes through again" "$(brief "$s1")" COMPLETED "$id1"
+  if git -C "$demo_root" rev-parse --git-dir >/dev/null 2>&1; then
+    if git -C "$demo_root" diff --quiet; then ok "the git tree is unchanged by the scene" "git diff --quiet"; else bad "the git tree is unchanged by the scene" "git diff shows changes"; fi
+  fi
+}
+
 run_scene() {
   case "$1" in
     no-answer) scene_no_answer ;;
@@ -237,6 +286,7 @@ run_scene() {
     inbound-credit) scene_inbound_credit ;;
     edda-request) scene_edda_request ;;
     fx-expiry) scene_fx_expiry ;;
+    config-change) scene_config_change ;;
     *) die "unknown scene '$1'. Scenes: $scenes" ;;
   esac
 }
