@@ -19,6 +19,13 @@
         <horus:input name="aboveThreshold" value="${instance.aboveThreshold}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-eval-notify-rules" name="Record the notification decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="NOTIFICATION"/>
+        <horus:input name="decisionId" value="${instance.notifyRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:exclusiveGateway id="should-notify-gw" name="Send notification?" default="flow-suppressed"/>
 
@@ -63,7 +70,8 @@
     <bpmn:sequenceFlow id="f-skipped-end" sourceRef="mark-skipped" targetRef="end-skipped"/>
     <bpmn:sequenceFlow id="flow-enabled" sourceRef="stage-enabled-gw" targetRef="eval-notify-rules"/>
 
-    <bpmn:sequenceFlow id="f-rules-gw" sourceRef="eval-notify-rules" targetRef="should-notify-gw"/>
+    <bpmn:sequenceFlow id="f-rules-gw" sourceRef="eval-notify-rules" targetRef="report-eval-notify-rules"/>
+    <bpmn:sequenceFlow id="f-rules-gw-reported" sourceRef="report-eval-notify-rules" targetRef="should-notify-gw"/>
     <bpmn:sequenceFlow id="flow-send-alert" sourceRef="should-notify-gw" targetRef="send-alert">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">notifyRule.notify == true</bpmn:conditionExpression>
     </bpmn:sequenceFlow>

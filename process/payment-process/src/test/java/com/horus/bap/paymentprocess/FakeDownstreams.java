@@ -22,7 +22,8 @@ import java.util.Optional;
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway,
         com.horus.bap.paymentprocess.application.port.out.DuplicateLookup,
         com.horus.bap.paymentprocess.application.port.out.ScreeningPort,
-        com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway {
+        com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway,
+        com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink {
 
     /** What the simulated hub does with a submitted order. */
     enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
@@ -43,6 +44,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     static final String SAVINGS = "100-200002-9";
 
     final List<String> calls = new ArrayList<>();
+    /** The rule decisions payments holds for the trace, one per payment and decision key (#329). */
+    final Map<String, com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord> ruleDecisions = new java.util.LinkedHashMap<>();
+    volatile boolean ruleDecisionsDown;
+
     /** How many times each payment was submitted to the hub, keyed by payment id. */
     final Map<String, Integer> hubSubmissions = new HashMap<>();
     final Map<String, Object> byKey = new HashMap<>();
@@ -55,6 +60,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        ruleDecisions.clear();
+        ruleDecisionsDown = false;
         orders.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
@@ -454,5 +461,19 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized void releaseLimit(String tenantId, String key, String reservationKey) {
         calls.add("releaseLimit");
+    }
+
+    @Override
+    public synchronized void post(com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord d) {
+        if (ruleDecisionsDown) {
+            throw new DownstreamUnavailableException("payments is down", null);
+        }
+        ruleDecisions.putIfAbsent(d.paymentId() + "|" + d.decisionKey(), d);
+    }
+
+    /** The decisions held for one payment, in the order they were decided. */
+    synchronized List<com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord> ruleDecisionsOf(String paymentId) {
+        return ruleDecisions.values().stream().filter(d -> d.paymentId().equals(paymentId))
+                .sorted(java.util.Comparator.comparing(com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord::decidedAt)).toList();
     }
 }

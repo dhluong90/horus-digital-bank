@@ -184,6 +184,19 @@ payment-process:
     enabled: ${DUPLICATE_CHECK_ENABLED:true}
     answer-timeout: ${DUPLICATE_ANSWER_TIMEOUT:PT5M}
     prompt-retention: ${DUPLICATE_PROMPT_RETENTION:P90D}
+  rule-decisions:
+    # Every rule decision of a payment is queued in the step's own transaction (prc_rule_decision_outbox) and posted to the payments trace
+    # after commit (#329). A failed post is tried again with a wait that doubles from initial-backoff up to max-backoff; after max-attempts
+    # the row is dead-lettered (status DEAD) for an operator. lease, when set, must be at least batch-size x (connect + read timeout) + lease-margin;
+    # left empty it is that value.
+    relay-enabled: ${RULE_DECISIONS_RELAY_ENABLED:true}
+    sweep-interval: ${RULE_DECISIONS_SWEEP_INTERVAL:2s}
+    batch-size: ${RULE_DECISIONS_BATCH_SIZE:10}
+    lease: ${RULE_DECISIONS_LEASE:}
+    lease-margin: ${RULE_DECISIONS_LEASE_MARGIN:30s}
+    max-attempts: ${RULE_DECISIONS_MAX_ATTEMPTS:8}
+    initial-backoff: ${RULE_DECISIONS_INITIAL_BACKOFF:5s}
+    max-backoff: ${RULE_DECISIONS_MAX_BACKOFF:10m}
   events:
     consumer-enabled: ${ORDER_EVENTS_CONSUMER_ENABLED:false}
     topic: ${PAYMENTS_EVENTS_TOPIC:payments.events.v1}

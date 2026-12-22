@@ -1,0 +1,30 @@
+# payment-process -> payments (#329). The process reports Satish's S$250.00 screening decision with the rule set version that decided; payments records it for the trace.
+name: record_rule_decision_ok
+description: The screening decision of an order is recorded once, with its rule set version, under the decision key
+request:
+  method: POST
+  url: /api/v1/payment-orders/pmt_01JD0000000000000000000CS1/rule-decisions
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: "SCREENING:dec_contract_screening_1"
+  body:
+    decisionKey: "SCREENING:dec_contract_screening_1"
+    stage: SCREENING
+    ruleSet: pay-screening
+    ruleSetVersion: 3
+    ruleId: SCR-CLEAR
+    outcome: ALLOW
+    publishedAt: "2026-12-01T00:00:00Z"
+    decidedAt: "2026-12-11T09:00:00Z"
+response:
+  status: 201
+  headers:
+    Content-Type: application/json
+  body:
+    paymentId: pmt_01JD0000000000000000000CS1
+    decisionKey: "SCREENING:dec_contract_screening_1"
+    recorded: true
+  matchers:
+    headers:
+      - key: Content-Type
+        regex: "application/json.*"

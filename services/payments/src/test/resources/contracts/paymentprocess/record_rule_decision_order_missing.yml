@@ -1,0 +1,18 @@
+# payment-process -> payments (#329). A decision for an order payments does not know is a 404; the process treats it as "not yet" and retries.
+name: record_rule_decision_order_missing
+description: A decision for an unknown order is refused with 404 and recorded nowhere
+request:
+  method: POST
+  url: /api/v1/payment-orders/pmt_01JD00000000000000000000MISS/rule-decisions
+  headers:
+    Content-Type: application/json
+    Idempotency-Key: "LIMITS:dec_contract_missing_1"
+  body:
+    decisionKey: "LIMITS:dec_contract_missing_1"
+    stage: LIMITS
+    ruleSet: pay-limits
+    ruleSetVersion: 2
+    outcome: WITHIN_LIMIT
+    decidedAt: "2026-12-11T09:00:00Z"
+response:
+  status: 404
