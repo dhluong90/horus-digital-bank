@@ -16,6 +16,14 @@ export function cleanAmountText(text: string, currency: string): string {
   return `${whole.replace(/^0+(?=\d)/, '') || '0'}.${rest.join('').slice(0, exp)}`;
 }
 
+/** Whole minor units once the person leaves the field: "1234567.5" becomes "1234567.50". Text only, no floating point. */
+export function padAmountText(text: string, currency: string): string {
+  const exp = exponentOf(currency);
+  if (text === '' || exp === 0) return text;
+  const [whole = '0', frac = ''] = text.split('.');
+  return `${whole || '0'}.${frac.padEnd(exp, '0')}`;
+}
+
 export interface MoneyInputProps {
   id: string;
   label: string;
@@ -40,6 +48,7 @@ export function MoneyInput({ id, label, currency, value, onChange }: MoneyInputP
           value={groupAmountText(value)}
           aria-invalid={invalid}
           onChange={(e) => onChange(cleanAmountText(e.target.value, currency))}
+          onBlur={() => onChange(padAmountText(value, currency))}
         />
         <span aria-hidden="true" className="muted" style={{ position: 'absolute', left: 12, top: 9, fontWeight: 600 }}>
           {currency}

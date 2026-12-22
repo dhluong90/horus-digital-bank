@@ -8,25 +8,34 @@ import { Empty, Kv, LoadError, Skeleton, Status } from '../../components/parts';
 import { t } from '../../i18n';
 import { orderTone, word } from '../../labels';
 import { formatMoney, parseAmountInput } from '../../money';
-import { navigate, useLocation } from '../../router';
+import { navigate, useHistoryState } from '../../router';
 import { formatWhen } from '../../time';
 import { useSearch, type SearchParams } from '../../api/queries';
 
-/** Find a payment by any one detail. The address holds the search, so a result can be shared and the back button works. */
+interface Typed {
+  partyId?: string;
+  reference?: string;
+  amount?: string;
+}
+
+/** Find a payment by any one detail. What was typed lives in the history entry, never in the address: the back button works and no customer id reaches a log. */
 export function SearchScreen() {
-  const { search } = useLocation();
+  const typed = useHistoryState<Typed>() ?? {};
+  return <SearchBody key={JSON.stringify(typed)} typed={typed} />;
+}
+
+function SearchBody({ typed }: { typed: Typed }) {
   const currency = appConfig().currency;
-  const [partyId, setParty] = useState(search.get('partyId') ?? '');
-  const [reference, setReference] = useState(search.get('reference') ?? '');
-  const [amount, setAmount] = useState(search.get('amount') ?? '');
+  const [partyId, setParty] = useState(typed.partyId ?? '');
+  const [reference, setReference] = useState(typed.reference ?? '');
+  const [amount, setAmount] = useState(typed.amount ?? '');
   const [pick, setPick] = useState<string | null>(null);
 
   const active: SearchParams | null = (() => {
     const p: SearchParams & { amountMinor?: number } = {};
-    const q = { partyId: search.get('partyId'), reference: search.get('reference'), amount: search.get('amount') };
-    if (q.partyId) p.partyId = q.partyId;
-    if (q.reference) p.reference = q.reference;
-    const minor = q.amount ? parseAmountInput(q.amount, currency) : null;
+    if (typed.partyId) p.partyId = typed.partyId;
+    if (typed.reference) p.reference = typed.reference;
+    const minor = typed.amount ? parseAmountInput(typed.amount, currency) : null;
     if (minor !== null) p.amountMinor = minor;
     return Object.keys(p).length > 0 ? p : null;
   })();
@@ -36,12 +45,12 @@ export function SearchScreen() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    const q = new URLSearchParams();
-    if (partyId.trim()) q.set('partyId', partyId.trim());
-    if (reference.trim()) q.set('reference', reference.trim());
-    if (amount) q.set('amount', amount);
+    const next: Typed = {};
+    if (partyId.trim()) next.partyId = partyId.trim();
+    if (reference.trim()) next.reference = reference.trim();
+    if (amount) next.amount = amount;
     setPick(null);
-    navigate(`/search${q.size ? `?${q}` : ''}`);
+    navigate('/search', false, Object.keys(next).length > 0 ? next : {});
   };
 
   const list = (

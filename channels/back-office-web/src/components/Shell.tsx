@@ -102,7 +102,7 @@ function Bar({ area, detail }: { area: AreaId; detail?: string | undefined }) {
   const canSearch = hasAnyScope(session, appConfig().areas.find((a) => a.id === 'search')?.anyScope ?? []);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (q.trim()) navigate(`/search?reference=${encodeURIComponent(q.trim())}`);
+    if (q.trim()) navigate('/search', false, { reference: q.trim() });
   };
   return (
     <header className="bar">

@@ -3,7 +3,9 @@ import { Link } from '../../components/Link';
 import { Panes } from '../../components/Shell';
 import { Empty, Kv, LoadError, Skeleton, Status } from '../../components/parts';
 import { t, type MessageKey } from '../../i18n';
-import { orderTone, word } from '../../labels';
+import { useSession } from '../../auth/AuthContext';
+import { SCOPE } from '../../config';
+import { maskPerson, orderTone, word } from '../../labels';
 import { formatMoney } from '../../money';
 import { formatClock, formatDayLong } from '../../time';
 import { useTrace } from '../../api/queries';
@@ -12,6 +14,8 @@ import { countByKind, detailRows, KINDS, ruleVersion, type Step, type StepKind }
 /** One payment, every step in time order, with the rule set and version behind each rule decision. */
 export function TraceScreen({ paymentId }: { paymentId: string }) {
   const trace = useTrace(paymentId);
+  const me = useSession();
+  const shownName = (name: string) => (me.scopes.has(SCOPE.check) ? name : maskPerson(name));
   const [filter, setFilter] = useState<StepKind | 'ALL'>('ALL');
   const [pick, setPick] = useState<number | null>(null);
   const steps = trace.data?.steps ?? [];
@@ -46,7 +50,7 @@ export function TraceScreen({ paymentId }: { paymentId: string }) {
     </>
   );
 
-  const side = selected ? <StepDetail step={selected} paymentId={paymentId} /> : <div />;
+  const side = selected ? <StepDetail step={selected} paymentId={paymentId} shownName={shownName} /> : <div />;
   let lastDay = '';
   return (
     <Panes area="search" detail={trace.data?.hubReference ?? paymentId} list={list} side={side}>
@@ -72,7 +76,7 @@ export function TraceScreen({ paymentId }: { paymentId: string }) {
                     <span>
                       <span className="kind">{t(`trace.kind.${s.kind}` as MessageKey)}</span>
                       <b>{s.title}</b>
-                      <small>{[s.actor, detailRows(s).find((r) => r.label === 'Summary')?.value].filter(Boolean).join(' · ')}</small>
+                      <small>{[s.actor ? shownName(s.actor) : undefined, detailRows(s).find((r) => r.label === 'Summary')?.value].filter(Boolean).join(' · ')}</small>
                     </span>
                   </button>
                 </div>
@@ -85,7 +89,7 @@ export function TraceScreen({ paymentId }: { paymentId: string }) {
   );
 }
 
-function StepDetail({ step, paymentId }: { step: Step; paymentId: string }) {
+function StepDetail({ step, paymentId, shownName }: { step: Step; paymentId: string; shownName: (name: string) => string }) {
   const rule = ruleVersion(step);
   const rows = detailRows(step);
   return (
@@ -97,7 +101,7 @@ function StepDetail({ step, paymentId }: { step: Step; paymentId: string }) {
         </h2>
       </div>
       {rule ? (
-        <div className="card pad" style={{ background: 'var(--wash)', boxShadow: 'none' }} data-testid="rule-version">
+        <div className="decided" data-testid="rule-version">
           <div className="caps">{t('trace.decidedBy')}</div>
           <div style={{ fontWeight: 700, fontSize: 'var(--fs-h2)' }}>{rule.ruleSet}</div>
           <div style={{ fontSize: 'var(--fs-h1)', fontWeight: 600, letterSpacing: '-.015em', lineHeight: 1.2 }}>{t('trace.version', { n: rule.version })}</div>
@@ -110,7 +114,7 @@ function StepDetail({ step, paymentId }: { step: Step; paymentId: string }) {
             {r.value}
           </Kv>
         ))}
-        {step.actor ? <Kv k={t('trace.actor')}>{step.actor}</Kv> : null}
+        {step.actor ? <Kv k={t('trace.actor')}>{shownName(step.actor)}</Kv> : null}
       </div>
       <div style={{ marginTop: 'auto' }}>
         <Link to={`/evidence/${encodeURIComponent(paymentId)}`} className="btn primary block" data-testid="export-evidence">

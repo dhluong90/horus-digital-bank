@@ -14,11 +14,24 @@ export function word(prefix: string, code: string | undefined): string {
   return key in en ? t(key as MessageKey) : humanize(code);
 }
 
-/** The person's name when the API sent one; "You" for the caller; otherwise the id the API holds. */
-export function personName(id: string | undefined, name: string | undefined, me: { subject: string }): string {
+/** The person's name when the API sent one; "You" for the caller; otherwise a plain role word. An account id is never shown. */
+export function personName(id: string | undefined, name: string | undefined, me: { subject: string }, fallback: string = t('who.colleague')): string {
   if (name) return name;
   if (!id) return '—';
-  return id === me.subject ? t('who.you') : id;
+  return id === me.subject ? t('who.you') : fallback;
+}
+
+/** "Aisha Tan" becomes "A. T."; a one-word label such as "System" stays as it is. */
+export function maskPerson(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean);
+  return words.length < 2 ? name : words.map((w) => `${w[0]?.toUpperCase() ?? ''}.`).join(' ');
+}
+
+/** A customer is shown by the last characters of the party id, never the whole id: "Customer ••••siti". */
+export function customerLabel(partyId: string | undefined): string {
+  if (!partyId) return '—';
+  const tail = partyId.replace(/^party[_-]/i, '').slice(-4);
+  return t('who.customer', { tail });
 }
 
 export type Tone = 'ok' | 'wait' | 'bad' | 'idle';

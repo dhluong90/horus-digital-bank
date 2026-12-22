@@ -136,9 +136,15 @@ export function EvidenceScreen({ paymentId }: { paymentId: string }) {
           <Kv k={t('evidence.rules')}>{rules.length > 0 ? rules.map((r) => `${r.ruleSet} v${r.version}`).join(', ') : '—'}</Kv>
           <hr />
           <div className="caps">{t('evidence.fingerprint')}</div>
-          <div className="hash" data-testid="fingerprint">
-            {done ? done.fingerprint.replace(/(.{8})/g, '$1 ').trim() : t('evidence.fingerprintPending')}
-          </div>
+          {done ? (
+            <div className="hash" data-testid="fingerprint">
+              {done.fingerprint.replace(/(.{8})/g, '$1 ').trim()}
+            </div>
+          ) : (
+            <p className="muted" data-testid="fingerprint">
+              {t('evidence.fingerprintPending')}
+            </p>
+          )}
           <p className="hint">{t('evidence.fingerprintHint')}</p>
         </div>
       ) : null}

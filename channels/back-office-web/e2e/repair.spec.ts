@@ -16,14 +16,12 @@ test('repair with four eyes: the maker prepares, the checker sees the diff and a
   await page.getByTestId('send-approval').click();
   await expect(page.getByTestId('case-waiting')).toBeVisible();
 
-  // The maker opens Approvals: the request is hers, Approve looks off, and the server refuses when she presses it.
+  // The maker opens Approvals: the request is hers, she sees one plain line and no Approve button.
   await page.getByRole('link', { name: 'Go to approvals' }).click();
   await page.getByTestId('approval-row').filter({ hasText: 'pay_01JH0042' }).click();
-  await expect(page.getByTestId('own-note')).toHaveText('You cannot approve your own request.');
-  await expect(page.getByTestId('approve')).toHaveAttribute('aria-disabled', 'true');
-  // The button looks off (aria-disabled) but still asks, so the refusal on screen is the server's.
-  await page.getByTestId('approve').click({ force: true });
-  await expect(page.getByTestId('decision-problem')).toContainText('Not allowed');
+  await expect(page.getByTestId('own-note')).toHaveText('Waiting for a checker.');
+  await expect(page.getByTestId('approve')).toHaveCount(0);
+  await expect(page.getByText(/usr_|FORBIDDEN/)).toHaveCount(0);
   await signOut(page);
 
   await signInAs(page, 'daniel', '/approvals');
@@ -70,9 +68,8 @@ test('M2: a checker approves a limit change and sees the cap before and after; t
   await signInAs(page, 'aisha', '/approvals/limit/lc_1');
   await expect(page.getByTestId('diff')).toContainText('S$5,000.00');
   await expect(page.getByTestId('diff')).toContainText('S$3,000.00');
-  await page.getByTestId('approve').click({ force: true });
-  await expect(page.getByTestId('decision-problem')).toContainText('A second person is required');
-  await expect(page.getByTestId('decision-problem')).toContainText('FOUR_EYES_REQUIRED');
+  await expect(page.getByTestId('own-note')).toHaveText('Waiting for a checker.');
+  await expect(page.getByTestId('approve')).toHaveCount(0);
   await signOut(page);
 
   await signInAs(page, 'daniel', '/approvals/limit/lc_1');
@@ -94,4 +91,6 @@ test('M2: a maker raises a kill switch request with thousand separators in the l
   await page.getByTestId('form-limit').click();
   await page.locator('#limit-daily').fill('1234567.5');
   await expect(page.locator('#limit-daily')).toHaveValue('1,234,567.5');
+  await page.locator('#limit-per').focus();
+  await expect(page.locator('#limit-daily')).toHaveValue('1,234,567.50');
 });

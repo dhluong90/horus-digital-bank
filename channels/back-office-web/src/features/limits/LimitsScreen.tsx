@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { appConfig } from '../../config';
+import { useSession } from '../../auth/AuthContext';
+import { ApiError } from '../../api/client';
+import { appConfig, SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
 import { Link } from '../../components/Link';
 import { MoneyInput } from '../../components/MoneyInput';
@@ -15,11 +17,25 @@ type Form = 'limit' | 'switch';
 
 /** Current caps and switches, and the two requests a maker can raise. Nothing changes until a second person approves. */
 export function LimitsScreen() {
+  const me = useSession();
   const caps = useLimitCaps();
   const switches = useKillSwitches();
   const [form, setForm] = useState<Form>('limit');
+  const canRequest = me.scopes.has(SCOPE.make);
+  const refused = (e: unknown) => e instanceof ApiError && e.status === 403;
 
-  const side = (
+  // The API refused both lists: one plain Blocked page, no form beside it.
+  if (refused(caps.error) && refused(switches.error)) {
+    return (
+      <Panes area="limits">
+        <div className="card">
+          <LoadError error={caps.error} />
+        </div>
+      </Panes>
+    );
+  }
+
+  const side = !canRequest ? undefined : (
     <>
       <div>
         <h2 className="sh">{t('limits.requestTitle')}</h2>
@@ -44,7 +60,7 @@ export function LimitsScreen() {
     <Panes area="limits" side={side}>
       <div className="mh">
         <h1>{t('limits.title')}</h1>
-        <p>{t('limits.sub')}</p>
+        <p>{t(canRequest ? 'limits.sub' : 'limits.subRead')}</p>
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="ch">

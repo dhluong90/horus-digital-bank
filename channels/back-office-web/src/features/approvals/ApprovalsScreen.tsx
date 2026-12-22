@@ -24,6 +24,8 @@ interface Decided {
   key: string;
   verb: 'approve' | 'reject';
   title: string;
+  preparer: string;
+  preparedAt: string;
 }
 
 export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: string | undefined }) {
@@ -41,7 +43,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       <span />
       <span className="sub">
         <small>
-          {i.typeLabel} · {personName(i.preparedBy, i.preparedByName, me)}
+          {i.typeLabel} · {personName(i.preparedBy, i.preparedByName, me, i.preparerFallback)}
         </small>
         <small>{formatWhen(i.preparedAt)}</small>
       </span>
@@ -80,7 +82,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
         </div>
         <div className="card pad">
           <FourEyes
-            preparedBy={{ name: '—', when: '' }}
+            preparedBy={{ name: decided.preparer, when: formatWhen(decided.preparedAt) }}
             second={{ state: decided.verb === 'approve' ? 'done' : 'bad', title: t(decided.verb === 'approve' ? 'fe.approvedBy' : 'fe.rejectedBy', { name: me.name }), sub: formatWhen(new Date().toISOString()) }}
           />
           <p style={{ marginTop: 16 }}>
@@ -108,7 +110,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       own={mine(selected)}
       list={list}
       onDecided={(verb) => {
-        setDecided({ key: selected.key, verb, title: selected.title });
+        setDecided({ key: selected.key, verb, title: selected.title, preparer: personName(selected.preparedBy, selected.preparedByName, me, selected.preparerFallback), preparedAt: selected.preparedAt });
       }}
     />
   );
@@ -139,7 +141,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
             : [];
   const waiting = (item.kind === 'limit' && caps.isLoading) || (item.kind === 'killSwitch' && switches.isLoading) || (item.kind === 'repair' && repair.isLoading);
   const reasonText = item.repair?.preparedNote ?? item.limit?.reason ?? item.killSwitch?.reason ?? item.block?.reason ?? '';
-  const preparer = personName(item.preparedBy, item.preparedByName, me);
+  const preparer = personName(item.preparedBy, item.preparedByName, me, item.preparerFallback);
   const pending = control.isPending || repairAction.isPending;
   const error = control.error ?? repairAction.error;
 
@@ -162,13 +164,13 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
     <>
       <div>
         <h2 className="sh">{t(own ? 'approvals.yourRequest' : 'approvals.yourDecision')}</h2>
-        <p className="hint">{t(own ? 'approvals.yourRequestSub' : canDecide ? 'approvals.yourDecisionSub' : 'approvals.readOnlySub')}</p>
+        {own ? null : <p className="hint">{t(canDecide ? 'approvals.yourDecisionSub' : 'approvals.readOnlySub')}</p>}
       </div>
       <FourEyes
         preparedBy={{ name: preparer, when: formatWhen(item.preparedAt) }}
         second={
           own
-            ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waiting') }
+            ? { state: 'wait', title: t('fe.checkerApproves'), sub: t('fe.waitingChecker') }
             : { state: 'wait', title: t(canDecide ? 'fe.youDecide' : 'fe.checkerApproves'), sub: canDecide ? t('fe.now') : t('fe.waiting') }
         }
       />
@@ -179,27 +181,23 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
         </div>
       ) : null}
       {own ? (
-        <div className="note stop" data-testid="own-note">
-          <Icon name="lock" size="sm" />
-          <span>{t('approvals.ownRequest')}</span>
-        </div>
+        <p className="hint" data-testid="own-note">
+          {t('approvals.ownRequest')}
+        </p>
       ) : null}
-      {(canDecide || own) && !rejecting ? (
+      {canDecide && !own && !rejecting ? (
         <div style={{ display: 'grid', gap: 12 }}>
-          {/* For your own request the button looks off but still asks: the server is the one that refuses, and its words are shown below. */}
-          <button type="button" className="btn primary block" aria-disabled={own || pending} disabled={!own && pending} onClick={() => decide('approve')} data-testid="approve">
-            {!own ? <Icon name="check" size="sm" /> : null}
+          <button type="button" className="btn primary block" disabled={pending} onClick={() => decide('approve')} data-testid="approve">
+            <Icon name="check" size="sm" />
             {t('action.approve')}
           </button>
-          {!own ? (
-            <button type="button" className="btn reject block" disabled={pending} onClick={() => setRejecting(true)} data-testid="reject">
-              <Icon name="x" size="sm" />
-              {t(item.kind === 'block' ? 'action.lift' : 'action.reject')}
-            </button>
-          ) : null}
+          <button type="button" className="btn reject block" disabled={pending} onClick={() => setRejecting(true)} data-testid="reject">
+            <Icon name="x" size="sm" />
+            {t(item.kind === 'block' ? 'action.lift' : 'action.reject')}
+          </button>
         </div>
       ) : null}
-      {canDecide && rejecting ? (
+      {canDecide && !own && rejecting ? (
         <form
           style={{ display: 'grid', gap: 12 }}
           onSubmit={(e) => {
@@ -269,7 +267,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
             ))}
           </ul>
         </div>
-      ) : (
+      ) : own ? null : (
         <Status tone="idle">{t('approvals.readOnly')}</Status>
       )}
     </Panes>

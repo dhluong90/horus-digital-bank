@@ -46,7 +46,6 @@ export function ProblemNote({ error, testId }: { error: unknown; testId?: string
       <div>
         <b>{api?.problem.title ?? t('state.failed')}</b>
         <div>{api?.problem.detail ?? (forbidden ? t('state.forbiddenText') : api ? '' : error instanceof Error ? error.message : '')}</div>
-        {api?.code ? <small className="muted">{api.code}</small> : null}
       </div>
     </div>
   );
@@ -123,7 +122,7 @@ export interface DiffRowData {
   after: string;
 }
 
-/** Before and after. A changed row has the old value struck through and the new one on a tint, with an arrow, so colour is never the only cue. */
+/** Before and after. A changed row has the old value struck through and the new one in bold forest green, with an arrow, so colour is never the only cue. */
 export function Diff({ rows }: { rows: readonly DiffRowData[] }) {
   return (
     <div className="diff" role="table" aria-label={t('diff.title')} data-testid="diff">

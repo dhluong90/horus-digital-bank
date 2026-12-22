@@ -33,6 +33,9 @@ test('search, trace with the rule version, and a masked evidence export with a r
 });
 
 test('an empty search says so, and a viewer cannot export unmasked even with the box gone', async ({ page }) => {
-  await signInAs(page, 'mei', '/search?reference=nothing-like-this');
+  await signInAs(page, 'mei', '/search');
+  await page.getByLabel('Reference').fill('nothing-like-this');
+  await page.getByTestId('search-go').click();
+  await expect(page).toHaveURL(/\/search$/);
   await expect(page.getByText('No payment found')).toBeVisible();
 });

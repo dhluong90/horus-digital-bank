@@ -2,7 +2,7 @@ import type { BankLimitChange, KillSwitchChange, PaymentBlock, RepairCase } from
 import type { Schemas } from '../../api/client';
 import { formatMoney } from '../../money';
 import { t } from '../../i18n';
-import { word } from '../../labels';
+import { customerLabel, word } from '../../labels';
 import { SCOPE } from '../../config';
 import { formatWhen } from '../../time';
 import type { DiffRowData } from '../../components/parts';
@@ -18,6 +18,8 @@ export interface ApprovalItem {
   preparedBy: string;
   preparedByName: string | undefined;
   preparedAt: string;
+  /** What to call the preparer when the API sends an id and no name. */
+  preparerFallback: string;
   /** The scope the API wants from whoever decides. */
   decideScope: string;
   version: number | undefined;
@@ -37,6 +39,7 @@ export function repairItem(c: RepairCase): ApprovalItem {
     preparedBy: c.preparedBy ?? '',
     preparedByName: c.preparedByName,
     preparedAt: c.preparedAt ?? c.openedAt,
+    preparerFallback: t('who.colleague'),
     decideScope: SCOPE.check,
     version: undefined,
     repair: c,
@@ -53,6 +56,7 @@ export function limitItem(c: BankLimitChange): ApprovalItem {
     preparedBy: c.proposedBy,
     preparedByName: undefined,
     preparedAt: c.proposedAt,
+    preparerFallback: t('who.maker'),
     decideScope: SCOPE.operator,
     version: c.version,
     limit: c,
@@ -69,6 +73,7 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
     preparedBy: c.proposedBy,
     preparedByName: undefined,
     preparedAt: c.proposedAt,
+    preparerFallback: t('who.maker'),
     decideScope: SCOPE.operator,
     version: c.version,
     killSwitch: c,
@@ -76,7 +81,7 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
 }
 
 export function blockItem(b: PaymentBlock): ApprovalItem {
-  const who = b.partyId ?? word('paymentType', b.paymentType);
+  const who = b.partyId ? customerLabel(b.partyId) : word('paymentType', b.paymentType);
   return {
     key: `block:${b.blockId}`,
     kind: 'block',
@@ -86,6 +91,7 @@ export function blockItem(b: PaymentBlock): ApprovalItem {
     preparedBy: b.createdBy,
     preparedByName: undefined,
     preparedAt: b.createdAt,
+    preparerFallback: t('who.maker'),
     decideScope: SCOPE.write,
     version: b.version,
     block: b,
@@ -119,9 +125,10 @@ export function killSwitchDiff(change: KillSwitchChange, current: readonly Schem
 }
 
 export function blockDiff(block: PaymentBlock): DiffRowData[] {
+  const appliesTo = block.partyId ? customerLabel(block.partyId) : word('paymentType', block.paymentType);
   return [
     { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhen(block.expiresAt) }), after: t('diff.blockStays') },
-    { label: t('diff.appliesTo'), before: block.partyId ?? word('paymentType', block.paymentType), after: block.partyId ?? word('paymentType', block.paymentType) },
+    { label: t('diff.appliesTo'), before: appliesTo, after: appliesTo },
   ];
 }
 

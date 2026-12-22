@@ -20,11 +20,17 @@ export function useLocation(): { path: string; search: URLSearchParams } {
   return { path, search: new URLSearchParams(query) };
 }
 
-export function navigate(to: string, replace = false): void {
-  if (to === snapshot()) return;
-  if (replace) history.replaceState(null, '', to);
-  else history.pushState(null, '', to);
+/** `state` rides in the history entry, not the address: nothing a person typed ends up in a URL, a proxy log or a Referer. */
+export function navigate(to: string, replace = false, state: unknown = null): void {
+  if (to === snapshot() && state === null) return;
+  if (replace) history.replaceState(state, '', to);
+  else history.pushState(state, '', to);
   window.dispatchEvent(new Event(CHANGE));
+}
+
+/** The state of the current history entry, or null. Changes with every navigation, including back and forward. */
+export function useHistoryState<T>(): T | null {
+  return useSyncExternalStore(subscribe, () => history.state as T | null, () => null);
 }
 
 /** Splits "/approvals/limit/chg_1" into ["approvals", "limit", "chg_1"]. */

@@ -46,9 +46,8 @@ test('every screen', async ({ page }) => {
   await expect(page.getByTestId('held')).toBeVisible();
   await shoot(page, 'repair-held');
   await page.goto('/approvals/repair/rc_0042');
-  await page.getByTestId('approve').click({ force: true });
-  await expect(page.getByTestId('decision-problem')).toBeVisible();
-  await shoot(page, 'approve-own-refused');
+  await expect(page.getByTestId('own-note')).toBeVisible();
+  await shoot(page, 'approve-own-waiting');
   await page.goto('/limits');
   await page.getByTestId('form-switch').click();
   await page.getByLabel('Payment type').selectOption('SG_FAST');
@@ -108,7 +107,9 @@ test('every screen', async ({ page }) => {
   await page.getByTestId('download').click();
   await expect(page.getByTestId('logged')).toBeVisible();
   await shoot(page, 'evidence-exported');
-  await page.goto('/search?reference=nothing');
+  await page.goto('/search');
+  await page.getByLabel('Reference').fill('nothing');
+  await page.getByTestId('search-go').click();
   await expect(page.getByText('No payment found')).toBeVisible();
   await shoot(page, 'search-empty');
   await page.goto('/match');
@@ -118,6 +119,7 @@ test('every screen', async ({ page }) => {
   await expect(page.getByText('Everything matches')).toBeVisible();
   await shoot(page, 'match-clean');
   await page.goto('/limits');
-  await expect(page.getByTestId('blocked').first()).toBeVisible();
+  await expect(page.getByTestId('blocked')).toHaveCount(1);
+  await expect(page.getByTestId('send-limit')).toHaveCount(0);
   await shoot(page, 'blocked');
 });
