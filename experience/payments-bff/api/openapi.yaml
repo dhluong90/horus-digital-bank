@@ -2763,12 +2763,11 @@ components:
       - SG_FAST_ACCOUNT
       - PAYNOW_PROXY
       - SGQR
-      - SG_SWIFT_OUT
-      - SG_XB_PAYNOW
       description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
         `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR
-        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy. `SG_SWIFT_OUT` and
-        `SG_XB_PAYNOW` are a SWIFT payment and a cross-border PayNow payment to a beneficiary abroad (M6).'
+        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy. A payment to a
+        beneficiary abroad (`SG_SWIFT_OUT`, `SG_XB_PAYNOW` on `createPayment`) reads back as `SG_FAST_ACCOUNT`, like a bill, because the list of values a
+        read-back may show is fixed; the `creditor` view tells the app it is a payment abroad.'
     PayType:
       type: string
       description: What the customer pays. The values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.

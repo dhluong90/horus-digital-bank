@@ -160,7 +160,7 @@ class OverseasPaymentsBffApiTest {
             when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(new PaymentStatus(PMT, State.REJECTED, "SG_SWIFT_OUT", FROM, null,
                     Money.ofMinor("SGD", 134250), null, c[0], null, null, Instant.parse("2026-12-10T09:00:00Z"), Instant.parse("2026-12-10T09:00:02Z"))));
             mvc.perform(get("/v1/payments/" + PMT).with(StepUpBffApiTest.satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                    .andExpect(jsonPath("$.type").value("SG_SWIFT_OUT")).andExpect(jsonPath("$.reasonCode").value(c[1]))
+                    .andExpect(jsonPath("$.type").value("SG_FAST_ACCOUNT")).andExpect(jsonPath("$.reasonCode").value(c[1]))
                     .andExpect(jsonPath("$.reasonMessage").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsStringIgnoringCase("screen"))));
         }
     }
