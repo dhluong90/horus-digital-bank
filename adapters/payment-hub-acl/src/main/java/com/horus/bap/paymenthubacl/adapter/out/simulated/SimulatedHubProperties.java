@@ -240,6 +240,16 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
      */
     public record Proxy(@NotBlank String type, @NotBlank String value, @NotBlank String maskedName, @NotNull String bankCode,
                         String registeredName) {
+        @ConstructorBinding
+        public Proxy(@NotBlank String type, @NotBlank String value, @NotBlank String maskedName, @NotNull String bankCode,
+                     String registeredName) {
+            this.type = type;
+            this.value = value;
+            this.maskedName = maskedName;
+            this.bankCode = bankCode;
+            this.registeredName = registeredName;
+        }
+
         public Proxy(String type, String value, String maskedName, String bankCode) {
             this(type, value, maskedName, bankCode, null);
         }
