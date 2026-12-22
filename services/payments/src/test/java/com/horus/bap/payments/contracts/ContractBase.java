@@ -80,7 +80,7 @@ public abstract class ContractBase {
         var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).defaultRequest(post("/").with(service)).build();
         RestAssuredMockMvc.mockMvc(mvc);
 
-        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use, pay_rule_decision").update();
         reset(iam);
         when(iam.consume(anyString(), anyString(), anyString(), eq(TOKEN_OK), anyString(), anyMap()))
                 .thenReturn(new Consumed("sup_01JZ00000000000000000000C9", "PASSKEY", Instant.parse("2026-12-11T09:00:00Z")));

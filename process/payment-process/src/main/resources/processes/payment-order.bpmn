@@ -165,6 +165,13 @@
         <horus:input name="duplicateFound" value="${instance.dupFind.duplicate}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-duplicate" name="Record the duplicate check decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="DUPLICATE_CHECK"/>
+        <horus:input name="decisionId" value="${instance.dupRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="dup-gw" name="Repeat to confirm?" default="dup-default-repair"/>
     <bpmn:serviceTask id="open-duplicate-prompt" name="Show the customer the earlier payment" horus:handler="case.duplicatePrompt" horus:resultVariable="dupPrompt">
       <bpmn:extensionElements>
@@ -247,6 +254,13 @@
         <horus:input name="maxTotal" value="${instance.coolingFacts.maxTotal}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-cooling-off" name="Record the cooling off decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="COOLING_OFF"/>
+        <horus:input name="decisionId" value="${instance.coolingOff.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="cooling-gw" name="Cooling-off allows it?" default="cooling-default-repair"/>
     <bpmn:serviceTask id="record-cooling" name="Keep when payments open again" horus:handler="case.recordOpensAt">
       <bpmn:extensionElements>
@@ -286,6 +300,13 @@
         <horus:input name="screeningStatus" value="${instance.screening.screeningStatus}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-screening" name="Record the screening decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="SCREENING"/>
+        <horus:input name="decisionId" value="${instance.screeningRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="screening-gw" name="Screening allows it?" default="screening-default-repair"/>
     <bpmn:serviceTask id="hold-screening" name="Hold order for compliance review" horus:mode="remote" horus:handler="payments.holdOrderForReview" horus:resultVariable="held">
       <bpmn:extensionElements>
@@ -319,6 +340,13 @@
         <horus:input name="swiftOutDailyLimit" value="${instance.swiftOutDailyLimit}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-limit" name="Record the limits decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="LIMITS"/>
+        <horus:input name="decisionId" value="${instance.limit.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:serviceTask id="record-limit" name="Record the limit decision" horus:handler="case.recordLimit">
       <bpmn:extensionElements>
         <horus:input name="paymentId" value="${instance.paymentId}"/>
@@ -372,6 +400,13 @@
         <horus:input name="muleListed" value="${instance.scamFacts.muleListed}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-scam-signals" name="Record the scam signals decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="SCAM_SIGNALS"/>
+        <horus:input name="decisionId" value="${instance.scamSignals.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:businessRuleTask id="check-scam-outcome" name="Allow, warn or hold?" horus:ruleSet="pay-scam-outcome" horus:resultVariable="scamDecision">
       <bpmn:extensionElements>
         <horus:input name="points" value="${instance.scamSignals.points}"/>
@@ -379,6 +414,13 @@
         <horus:input name="holdScore" value="${instance.scamFacts.holdScore}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-scam-outcome" name="Record the scam outcome decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="SCAM_OUTCOME"/>
+        <horus:input name="decisionId" value="${instance.scamDecision.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="scam-gw" name="Scam outcome?" default="scam-default-repair"/>
     <bpmn:serviceTask id="open-hold" name="Hold the payment for a call-back" horus:mode="remote" horus:handler="scam.openHold" horus:resultVariable="holdState">
       <bpmn:extensionElements>
@@ -419,6 +461,13 @@
         <horus:input name="scamHint" value="${instance.scamDecision.scamHint}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-check-step-up" name="Record the step up decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="STEP_UP"/>
+        <horus:input name="decisionId" value="${instance.stepUpRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
     <bpmn:exclusiveGateway id="stepup-gw" name="Step-up needed?" default="stepup-default-repair"/>
 
     <bpmn:serviceTask id="request-auth" name="Ask the customer to confirm" horus:mode="remote" horus:handler="payments.requestAuthorisation" horus:resultVariable="stepUp">
@@ -665,10 +714,12 @@
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="val-default-repair" sourceRef="val-gw" targetRef="repair-stub"/>
 
-    <bpmn:sequenceFlow id="f-check-rec" sourceRef="check-limit" targetRef="record-limit"/>
+    <bpmn:sequenceFlow id="f-check-rec" sourceRef="check-limit" targetRef="report-check-limit"/>
+    <bpmn:sequenceFlow id="f-check-rec-reported" sourceRef="report-check-limit" targetRef="record-limit"/>
     <bpmn:sequenceFlow id="f-rec-limit-gw" sourceRef="record-limit" targetRef="limit-gw"/>
         <bpmn:sequenceFlow id="f-find-dup-rule" sourceRef="find-duplicate" targetRef="check-duplicate"/>
-    <bpmn:sequenceFlow id="f-dup-rule-gw" sourceRef="check-duplicate" targetRef="dup-gw"/>
+    <bpmn:sequenceFlow id="f-dup-rule-gw" sourceRef="check-duplicate" targetRef="report-check-duplicate"/>
+    <bpmn:sequenceFlow id="f-dup-rule-gw-reported" sourceRef="report-check-duplicate" targetRef="dup-gw"/>
     <bpmn:sequenceFlow id="dup-proceed" sourceRef="dup-gw" targetRef="check-limit">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">dupRule.outcome == 'PROCEED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -696,12 +747,14 @@
     <bpmn:sequenceFlow id="f-rej-dup-expired" sourceRef="reject-duplicate-expired" targetRef="call-notify-rejected"/>
     <bpmn:sequenceFlow id="f-validated-cooling" sourceRef="validate-order" targetRef="cooling-facts"/>
     <bpmn:sequenceFlow id="f-cooling-facts-rule" sourceRef="cooling-facts" targetRef="check-cooling-off"/>
-    <bpmn:sequenceFlow id="f-cooling-gw" sourceRef="check-cooling-off" targetRef="cooling-gw"/>
+    <bpmn:sequenceFlow id="f-cooling-gw" sourceRef="check-cooling-off" targetRef="report-check-cooling-off"/>
+    <bpmn:sequenceFlow id="f-cooling-gw-reported" sourceRef="report-check-cooling-off" targetRef="cooling-gw"/>
     <bpmn:sequenceFlow id="cooling-allow" sourceRef="cooling-gw" targetRef="screen-party">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">coolingOff.outcome in ['ALLOW', 'STEP_UP']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="f-screen-rule" sourceRef="screen-party" targetRef="check-screening"/>
-    <bpmn:sequenceFlow id="f-screen-gw" sourceRef="check-screening" targetRef="screening-gw"/>
+    <bpmn:sequenceFlow id="f-screen-gw" sourceRef="check-screening" targetRef="report-check-screening"/>
+    <bpmn:sequenceFlow id="f-screen-gw-reported" sourceRef="report-check-screening" targetRef="screening-gw"/>
     <bpmn:sequenceFlow id="screening-allow" sourceRef="screening-gw" targetRef="find-duplicate">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">screeningRule.outcome in ['CLEAR', 'SKIP']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -739,8 +792,10 @@
     <bpmn:sequenceFlow id="reserve-default-repair" sourceRef="reserve-gw" targetRef="repair-stub"/>
 
     <bpmn:sequenceFlow id="f-scam-facts-signals" sourceRef="scam-facts" targetRef="check-scam-signals"/>
-    <bpmn:sequenceFlow id="f-scam-signals-outcome" sourceRef="check-scam-signals" targetRef="check-scam-outcome"/>
-    <bpmn:sequenceFlow id="f-scam-gw" sourceRef="check-scam-outcome" targetRef="scam-gw"/>
+    <bpmn:sequenceFlow id="f-scam-signals-outcome" sourceRef="check-scam-signals" targetRef="report-check-scam-signals"/>
+    <bpmn:sequenceFlow id="f-scam-signals-outcome-reported" sourceRef="report-check-scam-signals" targetRef="check-scam-outcome"/>
+    <bpmn:sequenceFlow id="f-scam-gw" sourceRef="check-scam-outcome" targetRef="report-check-scam-outcome"/>
+    <bpmn:sequenceFlow id="f-scam-gw-reported" sourceRef="report-check-scam-outcome" targetRef="scam-gw"/>
     <bpmn:sequenceFlow id="scam-clear" sourceRef="scam-gw" targetRef="check-step-up">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">scamDecision.outcome in ['ALLOW', 'WARN']</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -763,7 +818,8 @@
     <bpmn:sequenceFlow id="hold-default-repair" sourceRef="hold-gw" targetRef="repair-stub"/>
     <bpmn:sequenceFlow id="f-rej-hold" sourceRef="reject-hold" targetRef="call-notify-rejected"/>
 
-    <bpmn:sequenceFlow id="f-stepup-gw" sourceRef="check-step-up" targetRef="stepup-gw"/>
+    <bpmn:sequenceFlow id="f-stepup-gw" sourceRef="check-step-up" targetRef="report-check-step-up"/>
+    <bpmn:sequenceFlow id="f-stepup-gw-reported" sourceRef="report-check-step-up" targetRef="stepup-gw"/>
     <bpmn:sequenceFlow id="stepup-not-needed" sourceRef="stepup-gw" targetRef="authorise-order">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">stepUpRule.outcome == 'NOT_REQUIRED'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>

@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
+import com.horus.bap.paymentprocess.application.port.in.RuleDecisionSteps;
 import io.github.dhluong90.bpm.process.spi.HandlerResult;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
@@ -30,6 +31,17 @@ public final class PaymentProcessSteps {
         return new Local("case.recordLimit", call -> {
             steps.recordLimit(serviceTenantId(call), text(call.inputs(), "paymentId"), text(call.inputs(), "decisionId"),
                     text(call.inputs(), "outcome"), money(call.inputs(), "dailyLimit"), money(call.inputs(), "projectedDailyTotal"));
+            return HandlerResult.completed(Map.of());
+        });
+    }
+
+    /**
+     * Queues one rule decision for the payments trace (#329). Runs in the engine's transaction beside the step that took the decision; the
+     * post to payments is made later by the relay. The tenant is the token's, never a variable.
+     */
+    public static ServiceTaskHandler reportRuleDecision(RuleDecisionSteps steps) {
+        return new Local("case.reportRuleDecision", call -> {
+            steps.report(serviceTenantId(call), text(call.inputs(), "paymentId"), text(call.inputs(), "stage"), text(call.inputs(), "decisionId"));
             return HandlerResult.completed(Map.of());
         });
     }

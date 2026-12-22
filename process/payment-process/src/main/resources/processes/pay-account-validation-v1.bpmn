@@ -67,6 +67,13 @@
         <horus:input name="accountCurrency" value="${instance.debitFacts.currency}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-eval-account-rules" name="Record the account validation decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="ACCOUNT_VALIDATION"/>
+        <horus:input name="decisionId" value="${instance.accountRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:exclusiveGateway id="account-rule-gw" name="Account rule valid?" default="flow-account-rule-rejected"/>
     <bpmn:serviceTask id="build-account-rule-rejected" name="Reject account product or mandate rule" horus:handler="validation.buildResult" horus:resultVariable="result">
@@ -119,6 +126,13 @@
         <horus:input name="nameConfirmed" value="${instance.nameConfirmed}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-eval-payee-confirm" name="Record the payee confirmation decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="PAYEE_CONFIRMATION"/>
+        <horus:input name="decisionId" value="${instance.payeeRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:exclusiveGateway id="payee-rule-gw" name="Payee confirmed?" default="flow-payee-rule-rejected"/>
     <bpmn:serviceTask id="build-payee-rule-rejected" name="Reject unconfirmed payee" horus:handler="validation.buildResult" horus:resultVariable="result">
@@ -280,7 +294,8 @@
     <bpmn:sequenceFlow id="flow-hard-failed" sourceRef="hard-check-gw" targetRef="build-hard-failed"/>
     <bpmn:sequenceFlow id="f-hard-failed-end" sourceRef="build-hard-failed" targetRef="end-hard-failed"/>
 
-    <bpmn:sequenceFlow id="f-acct-rule-gw" sourceRef="eval-account-rules" targetRef="account-rule-gw"/>
+    <bpmn:sequenceFlow id="f-acct-rule-gw" sourceRef="eval-account-rules" targetRef="report-eval-account-rules"/>
+    <bpmn:sequenceFlow id="f-acct-rule-gw-reported" sourceRef="report-eval-account-rules" targetRef="account-rule-gw"/>
     <bpmn:sequenceFlow id="flow-account-rule-valid" sourceRef="account-rule-gw" targetRef="scope-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">accountRule.outcome == 'VALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -300,7 +315,8 @@
     <bpmn:sequenceFlow id="f-recheck-onus-end" sourceRef="build-recheck-onus-result" targetRef="end-decided"/>
     <bpmn:sequenceFlow id="f-recheck-external-end" sourceRef="build-recheck-external-result" targetRef="end-decided"/>
 
-    <bpmn:sequenceFlow id="f-payee-gw" sourceRef="eval-payee-confirm" targetRef="payee-rule-gw"/>
+    <bpmn:sequenceFlow id="f-payee-gw" sourceRef="eval-payee-confirm" targetRef="report-eval-payee-confirm"/>
+    <bpmn:sequenceFlow id="f-payee-gw-reported" sourceRef="report-eval-payee-confirm" targetRef="payee-rule-gw"/>
     <bpmn:sequenceFlow id="flow-payee-rule-valid" sourceRef="payee-rule-gw" targetRef="creditor-method-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">payeeRule.outcome == 'VALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>

@@ -98,6 +98,22 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 - Releasing or cancelling a held order from compliance review is not built yet.
 - The kill switch, the account freeze and operator blocks are checked by `payments` when the order is created; a refusal ends the case `REJECTED` with the code `PAYMENT_TYPE_SUSPENDED`, `DIGITAL_PAYMENTS_FROZEN` or `PAYMENT_BLOCKED`.
 
+## Rule decisions for the trace (#329)
+
+Every rule decision of a payment (eligibility, account and payee checks, duplicate, cooling-off, screening, scam signals and outcome, limits, step-up,
+notification) is queued in `prc_rule_decision_outbox` in the transaction of the step that took it, with the rule set, its version, the rule that
+matched and the answer. A relay posts each one after commit to `POST /api/v1/payment-orders/{paymentId}/rule-decisions` of `payments` with the
+service token (`svc:payments.write`); the `Idempotency-Key` and the `decisionKey` are `<STAGE>:<decision id>`, so a replay changes nothing. No HTTP call
+runs inside a transaction. A failure waits longer each time (5 s doubling to 10 min) and is dead-lettered after 8 attempts (`status = 'DEAD'`; payments
+refusing a decision for good, any 4xx but 401, 403, 404, 408, 409, 425 and 429, dead-letters it at once; 401 and 403, a token or scope problem, wait and retry like an outage). A payment never waits for its trace.
+Settings are `payment-process.rule-decisions.*` (env `RULE_DECISIONS_RELAY_ENABLED`, `RULE_DECISIONS_SWEEP_INTERVAL`, `RULE_DECISIONS_BATCH_SIZE`,
+`RULE_DECISIONS_LEASE`, `RULE_DECISIONS_LEASE_MARGIN`, `RULE_DECISIONS_MAX_ATTEMPTS`, `RULE_DECISIONS_INITIAL_BACKOFF`, `RULE_DECISIONS_MAX_BACKOFF`). The lease is left unset by
+default and is then `batch-size` x (connect + read timeout) + `RULE_DECISIONS_LEASE_MARGIN` (30 s), so a slow payments never lets a second replica take a row
+still waiting its turn; a lease set shorter than that stops the service at startup. Dead rows raise the gauge `payment.rule_decisions.dead{tenant}`; alert
+when it is above zero. List them with `SELECT * FROM prc_rule_decision_outbox WHERE tenant_id = :tenant AND status = 'DEAD'`; after a fix run
+`UPDATE prc_rule_decision_outbox SET status = 'PENDING', attempts = 0, next_attempt_at = now() WHERE tenant_id = :tenant AND status = 'DEAD'`
+(`last_error` stays for diagnosis).
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
