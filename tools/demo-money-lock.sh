@@ -38,7 +38,7 @@ over=$((avail - 1000 + 100))   # more than is left after the S$10.00, less than 
 id="$(pay_dbs "ml-$run-over" "$over")"; [[ "$id" == pmt_* ]] || die "payment not accepted"
 s="$(finish "$id")"
 expect "refused as locked money" "$(brief "$s")" "REJECTED FUNDS_LOCKED" "$id"
-expect_re "the receipt says locked money, not a generic decline" "$(receipt_text "$id")" "locked" ""
+expect_re "the customer is told the money is locked, not a generic decline" "$(jq -r .reasonMessage <<<"$s")" "money you have locked" ""
 
 step "5. unlock needs a step-up and a wait"
 req -H "Idempotency-Key: ml-$run-nostep" -d '{}' "$edge/v1/payments/money-locks/$lock_id:request-unlock"
