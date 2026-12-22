@@ -96,6 +96,20 @@ public class ScreeningService implements ScreeningSteps {
         return ask(tenantId, "screen:" + paymentId, customerId, name.trim(), null, amount);
     }
 
+    @Override
+    public Answer screenProxy(String tenantId, String paymentId, String customerId, String proxyLookupId, Money amount) {
+        java.util.Optional<String> name;
+        try {
+            name = billers == null || blank(proxyLookupId) ? java.util.Optional.empty() : billers.proxyRegisteredName(tenantId, proxyLookupId.trim());
+        } catch (RuntimeException e) {
+            return new Answer(ScreeningStatus.ERROR.name(), ""); // a lookup that fails is not a clear answer
+        }
+        if (name.isEmpty() || blank(name.get())) {
+            return new Answer(NAME_UNAVAILABLE, ""); // nothing to screen: fail closed with a reason of its own
+        }
+        return ask(tenantId, "screen:" + paymentId, customerId, name.get().trim(), null, amount);
+    }
+
     /**
      * Overseas (M6): the beneficiary and every identifier of the bank that is present (name, BIC, clearing code) are separate subjects,
      * each in the beneficiary's country, each with its own key so a retry of the step asks the same questions and gets the same

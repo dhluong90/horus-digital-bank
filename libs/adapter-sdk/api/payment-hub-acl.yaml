@@ -1690,6 +1690,10 @@ components:
         bankCode:
           type: string
           description: The creditor's bank, when the scheme returns it.
+        registeredName:
+          type: string
+          description: The registered account name as the scheme or hub holds it. For the bank's server side only, to screen the payee;
+            the channel never shows it and it is never logged. Absent when the scheme returns none.
         expiresAt:
           type: string
           format: date-time

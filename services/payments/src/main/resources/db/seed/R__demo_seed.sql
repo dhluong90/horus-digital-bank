@@ -1,4 +1,5 @@
 -- Demo seed of payments operations (tenant bank-a, #328 to #330). Repeatable and idempotent. Demo only: wired through SPRING_FLYWAY_LOCATIONS.
+-- Business dates are the demo bank's Singapore calendar day (payments.business-zone), never the database session's UTC date (#543).
 --
 -- The story: Tan Wei Ming (C-1001) paid SGD 250.00. The hub did not answer in time, so the order is UNKNOWN and sits in the repair queue.
 -- The hub's report says it settled (HUB-DEMO-1). Aisha (maker) checks the hub and prepares "settled"; Daniel (checker) approves. The match run
@@ -11,7 +12,7 @@ INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_acc
                        end_to_end_id, uetr, status, business_date, created_at, api_version, debtor_name, creditor_display_name,
                        submission_state, service_level, submitted_at, status_at, updated_at, hub_pending)
 VALUES ('bank-a', 'pmt_01JD0000000000000000SEED01', 'SG_FAST_ACCOUNT', 'C-1001', '100-200001-1', '0123456789', 25000, 'SGD',
-        'E2E01JD0000000000000000SEED', '7c9e6679-7425-40de-944b-e07fc1f90a01', 'UNKNOWN', current_date, now() - interval '3 hours', 2,
+        'E2E01JD0000000000000000SEED', '7c9e6679-7425-40de-944b-e07fc1f90a01', 'UNKNOWN', (now() AT TIME ZONE 'Asia/Singapore')::date, now() - interval '3 hours', 2,
         'Tan Wei Ming', 'Lim Mei Ling', 'UNCONFIRMED', 'INSTANT', now() - interval '3 hours', now() - interval '2 hours',
         now() - interval '2 hours', false)
 ON CONFLICT (tenant_id, payment_id) DO NOTHING;
@@ -20,11 +21,11 @@ INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_acc
                        end_to_end_id, uetr, status, business_date, created_at, api_version, debtor_name, creditor_display_name,
                        submission_state, service_level, submitted_at, status_at, updated_at, hub_pending)
 VALUES ('bank-a', 'pmt_01JD0000000000000000SEED02', 'SG_FAST_ACCOUNT', 'C-1001', '100-200001-1', '0123456789', 12000, 'SGD',
-        'E2E01JD0000000000000000SEE2', '7c9e6679-7425-40de-944b-e07fc1f90a02', 'SENT', current_date, now() - interval '5 hours', 2,
+        'E2E01JD0000000000000000SEE2', '7c9e6679-7425-40de-944b-e07fc1f90a02', 'SENT', (now() AT TIME ZONE 'Asia/Singapore')::date, now() - interval '5 hours', 2,
         'Tan Wei Ming', 'Ong Hui Min', 'ACKNOWLEDGED', 'INSTANT', now() - interval '5 hours', now() - interval '5 hours',
         now() - interval '5 hours', true),
        ('bank-a', 'pmt_01JD0000000000000000SEED03', 'SG_FAST_ACCOUNT', 'C-1001', '100-200001-1', '0123456789', 15000, 'SGD',
-        'E2E01JD0000000000000000SEE3', '7c9e6679-7425-40de-944b-e07fc1f90a03', 'SETTLED', current_date - 1, now() - interval '30 hours', 2,
+        'E2E01JD0000000000000000SEE3', '7c9e6679-7425-40de-944b-e07fc1f90a03', 'SETTLED', (now() AT TIME ZONE 'Asia/Singapore')::date - 1, now() - interval '30 hours', 2,
         'Tan Wei Ming', 'Koh Boon Tiong', 'ACKNOWLEDGED', 'INSTANT', now() - interval '30 hours', now() - interval '30 hours',
         now() - interval '30 hours', false)
 ON CONFLICT (tenant_id, payment_id) DO NOTHING;
@@ -51,19 +52,19 @@ INSERT INTO pay_match_run (tenant_id, run_id, business_date, revision, day_statu
                            our_count, hub_count, matched, mismatched, hub_only, ours_only_exceptions, ours_only_pending, changed_after_close,
                            totals_agree, difference_explained, settled_agrees, hub_totals, our_totals, totals_difference, ours_fingerprint,
                            started_by, created_at)
-VALUES ('bank-a', 'mrn_01JD0000000000000000SEED01', current_date, 1, 'OPEN', NULL, now() - interval '1 hour', 'seed-snapshot', now() - interval '1 hour',
+VALUES ('bank-a', 'mrn_01JD0000000000000000SEED01', (now() AT TIME ZONE 'Asia/Singapore')::date, 1, 'OPEN', NULL, now() - interval '1 hour', 'seed-snapshot', now() - interval '1 hour',
         2, 2, 0, 1, 1, 1, 0, 0, false, true, false,
         '{"IN_FLIGHT":{"count":0,"minorByCurrency":{}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":2,"minorByCurrency":{"SGD":33000}}}',
         '{"IN_FLIGHT":{"count":1,"minorByCurrency":{"SGD":12000}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":0,"minorByCurrency":{}},"UNKNOWN":{"count":1,"minorByCurrency":{"SGD":25000}}}',
         '{"IN_FLIGHT":{"count":1,"minorByCurrency":{"SGD":12000}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":-2,"minorByCurrency":{"SGD":-33000}},"UNKNOWN":{"count":1,"minorByCurrency":{"SGD":25000}}}',
         'seed-today', 'aisha', now() - interval '1 hour'),
-       ('bank-a', 'mrn_01JD0000000000000000SEED02', current_date - 1, 1, 'CLOSED_PROVISIONAL', now() - interval '26 hours', now() - interval '26 hours', 'seed-snapshot-y1', now() - interval '25 hours',
+       ('bank-a', 'mrn_01JD0000000000000000SEED02', (now() AT TIME ZONE 'Asia/Singapore')::date - 1, 1, 'CLOSED_PROVISIONAL', now() - interval '26 hours', now() - interval '26 hours', 'seed-snapshot-y1', now() - interval '25 hours',
         1, 1, 1, 0, 0, 0, 0, 0, true, true, true,
         '{"IN_FLIGHT":{"count":0,"minorByCurrency":{}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":1,"minorByCurrency":{"SGD":15000}}}',
         '{"IN_FLIGHT":{"count":0,"minorByCurrency":{}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":1,"minorByCurrency":{"SGD":15000}},"UNKNOWN":{"count":0,"minorByCurrency":{}}}',
         '{"IN_FLIGHT":{"count":0,"minorByCurrency":{}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":0,"minorByCurrency":{}},"UNKNOWN":{"count":0,"minorByCurrency":{}}}',
         'seed-y1', 'aisha', now() - interval '25 hours'),
-       ('bank-a', 'mrn_01JD0000000000000000SEED03', current_date - 1, 2, 'CLOSED_PROVISIONAL', now() - interval '26 hours', now() - interval '10 hours', 'seed-snapshot-y2', now() - interval '9 hours',
+       ('bank-a', 'mrn_01JD0000000000000000SEED03', (now() AT TIME ZONE 'Asia/Singapore')::date - 1, 2, 'CLOSED_PROVISIONAL', now() - interval '26 hours', now() - interval '10 hours', 'seed-snapshot-y2', now() - interval '9 hours',
         1, 1, 0, 1, 0, 0, 0, 1, false, true, false,
         '{"IN_FLIGHT":{"count":0,"minorByCurrency":{}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":1,"minorByCurrency":{"SGD":15000}},"SETTLED":{"count":0,"minorByCurrency":{}}}',
         '{"IN_FLIGHT":{"count":0,"minorByCurrency":{}},"REJECTED":{"count":0,"minorByCurrency":{}},"RETURNED":{"count":0,"minorByCurrency":{}},"SETTLED":{"count":1,"minorByCurrency":{"SGD":15000}},"UNKNOWN":{"count":0,"minorByCurrency":{}}}',

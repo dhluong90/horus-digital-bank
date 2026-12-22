@@ -182,4 +182,35 @@ class ScreeningFlowTest {
         assertThat(c.get("reasonCode").asString()).isEqualTo("SCREENING_UNAVAILABLE");
         assertThat(downstream.calls).contains("rejectOrder").doesNotContain("submitToHub");
     }
+
+    private String startProxyPayment(String key) throws Exception {
+        String body = "{\"paymentType\":\"SG_P2P\",\"debtorAccountId\":\"" + FakeDownstreams.EVERYDAY
+                + "\",\"proxyLookupId\":\"pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB\",\"instructedAmount\":{\"currency\":\"SGD\",\"amountMinor\":2500}}";
+        MvcResult r = processes.track(mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn());
+        assertThat(r.getResponse().getStatus()).isEqualTo(202);
+        return json.readTree(r.getResponse().getContentAsString()).get("paymentId").asString();
+    }
+
+    /** A PayNow proxy carries no creditor name from the channel: the registered name payments holds is what is screened, and the customer sees only the masked one. */
+    @Test
+    void aProxyPaymentIsScreenedOnTheRegisteredNameAndTheCustomerSeesOnlyTheMaskedOne() throws Exception {
+        String id = startProxyPayment("k-scr-proxy");
+        JsonNode c = awaitFinished(id);
+        assertThat(c.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(downstream.screened).containsExactly("Tan Wei Ming");
+        assertThat(c.toString()).doesNotContain("Tan Wei Ming");
+    }
+
+    /** The hub gave no name: nothing is asked of the screening (it would answer 400), and the order is rejected with a reason of its own. */
+    @Test
+    void aProxyPaymentWithNoRegisteredNameIsRejectedFailClosedWithItsOwnReason() throws Exception {
+        downstream.proxyRegisteredName = null;
+        String id = startProxyPayment("k-scr-proxy-noname");
+        JsonNode c = awaitFinished(id);
+        assertThat(c.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(c.get("reasonCode").asString()).isEqualTo("SCREENING_NAME_UNAVAILABLE");
+        assertThat(downstream.screened).isEmpty();
+        assertThat(downstream.calls).doesNotContain("submitToHub");
+    }
 }

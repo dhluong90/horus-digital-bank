@@ -65,6 +65,7 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orders.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
+        proxyRegisteredName = "Tan Wei Ming";
         exemptionAuditDown = false;
         exemptionAudits.clear();
         segment = "PRESTIGE";
@@ -172,6 +173,15 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             return Optional.of(new Biller("SP-SERVICES", "SP Services Ltd", "ONUS", SAVINGS, "HORUSSGSG", "^[0-9]{10}$", "ACTIVE"));
         }
         return Optional.empty();
+    }
+
+    /** The registered name payments holds for any proxy or QR lookup; null means the hub gave none. */
+    volatile String proxyRegisteredName = "Tan Wei Ming";
+
+    @Override
+    public synchronized Optional<String> proxyRegisteredName(String tenantId, String lookupId) {
+        calls.add("proxyRegisteredName");
+        return Optional.ofNullable(proxyRegisteredName);
     }
 
     // ---- Payment Order v2 and the simulated hub --------------------------------------------------------------------

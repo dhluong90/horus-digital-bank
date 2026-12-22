@@ -39,6 +39,17 @@ public interface ScreeningSteps {
      */
     Answer screenBiller(String tenantId, String paymentId, String customerId, String billerCode, Money amount);
 
+    /** The answer when a proxy or QR payment has no registered name to screen: nothing is asked and the stage rejects the order (it fails closed). */
+    String NAME_UNAVAILABLE = "NAME_UNAVAILABLE";
+
+    /**
+     * Screens a PayNow proxy or SGQR payment (the QR resolves to a proxy, so both share this path). The channel only ever holds the masked
+     * name, so the subject is the registered account name the hub returned at lookup, read from payments by {@code lookupId} and never
+     * taken from the client. A lookup with no name is {@code NAME_UNAVAILABLE}; a lookup that cannot be read is {@code ERROR}. Nothing is
+     * asked with an empty name and nothing is cleared without a screening.
+     */
+    Answer screenProxy(String tenantId, String paymentId, String customerId, String proxyLookupId, Money amount);
+
     /**
      * Screens an overseas payment's beneficiary (M6, #334, #335). The beneficiary's name and country are screened, and so is the
      * beneficiary's bank in its country, whatever {@code creditorAccountId} holds: an overseas creditor has none, and that never skips the

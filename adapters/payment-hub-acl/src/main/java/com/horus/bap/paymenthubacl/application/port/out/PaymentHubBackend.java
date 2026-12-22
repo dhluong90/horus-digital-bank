@@ -195,7 +195,17 @@ public interface PaymentHubBackend {
     sealed interface ProxyOutcome {
     }
 
-    record ProxyResolved(String lookupId, String maskedName, String bankCode, Instant expiresAt) implements ProxyOutcome {
+    /** {@code registeredName} is the scheme's registered account name, for the bank's server side only; null when none. */
+    record ProxyResolved(String lookupId, String maskedName, String bankCode, Instant expiresAt, String registeredName)
+            implements ProxyOutcome {
+        public ProxyResolved(String lookupId, String maskedName, String bankCode, Instant expiresAt) {
+            this(lookupId, maskedName, bankCode, expiresAt, null);
+        }
+
+        @Override
+        public String toString() {
+            return "ProxyResolved[lookupId=" + lookupId + ", bankCode=" + bankCode + ", expiresAt=" + expiresAt + "]";
+        }
     }
 
     record ProxyNotFound() implements ProxyOutcome {

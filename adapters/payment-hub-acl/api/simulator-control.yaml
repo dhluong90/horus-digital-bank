@@ -572,6 +572,10 @@ components:
           type: string
           maxLength: 11
           description: The participant that holds the proxy; required for a new entry, unchanged when absent.
+        registeredName:
+          type: string
+          maxLength: 140
+          description: The full name lookups return to the bank's server side, for screening; unchanged when absent.
     Money:
       type: object
       required: [currency, amountMinor]

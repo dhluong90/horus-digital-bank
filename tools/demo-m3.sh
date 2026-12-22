@@ -97,7 +97,7 @@ demo_cleanup_hooks="restore_cap"
 cap="$(propose 3000)"
 if [[ -n "$cap" && "$(approve "$cap")" == 200 ]]; then ok "the SG_FAST cap is lowered to S\$30.00 by maker and checker" "$cap"; else bad "the SG_FAST cap is lowered to S\$30.00" "no approved change (http $http $body)"; fi
 # The date moves to "today": the order's execution date is put one day back (the payments clock is the system clock).
-pgq "update payments.pay_order set requested_execution_date = current_date - 1 where payment_id = '${idb:-x}' and status = 'SCHEDULED'" >/dev/null
+pgq "update payments.pay_order set requested_execution_date = (now() at time zone 'Asia/Singapore')::date - 1 where payment_id = '${idb:-x}' and status = 'SCHEDULED'" >/dev/null
 say "      (demo only: the S\$60.00 order's execution date was moved to yesterday in the payments database)"
 s="$(waitfor "${idb:-x}" 150 '.status == "REJECTED" or .status == "COMPLETED"')"
 expect "the S\$60.00 order ran on its day and was refused by the lower cap" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "${idb:-none}"

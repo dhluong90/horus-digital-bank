@@ -6,7 +6,7 @@ hitPolicy: first
 inputs:
   - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT, BILL_PAYMENT, INBOUND_CREDIT or GIRO_BATCH" }
   - { name: direction, type: string, description: "OUTBOUND or INBOUND" }
-  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR, NOT_SCREENED, NONE or EXEMPT_OWN_ACCOUNT" }
+  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR, NOT_SCREENED, NAME_UNAVAILABLE, NONE or EXEMPT_OWN_ACCOUNT" }
 
 outputs:
   - { name: outcome, type: string }
@@ -57,6 +57,15 @@ rules:
       action: "'FAIL_CLOSED_REJECT'"
       reasonCode: "'SCREENING_UNAVAILABLE'"
       reasonMessage: "'At least one party of the payment could not be screened; nothing can be released.'"
+      failClosed: true
+  # A proxy or QR payment whose lookup holds no registered name: there is nothing to screen. Fail closed, with a code that says so.
+  - id: SCR-NAME-UNAVAILABLE
+    when: { screeningStatus: "== 'NAME_UNAVAILABLE'" }
+    then:
+      outcome: "'REJECT'"
+      action: "'FAIL_CLOSED_REJECT'"
+      reasonCode: "'SCREENING_NAME_UNAVAILABLE'"
+      reasonMessage: "'The payee has no registered name to screen; nothing can be released.'"
       failClosed: true
   - id: SCR-INSTANT-UNAVAILABLE-REJECT
     when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'INTERNAL_TRANSFER', 'BILL_PAYMENT', 'INBOUND_CREDIT']", screeningStatus: "in ['UNAVAILABLE', 'ERROR']" }

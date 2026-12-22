@@ -63,7 +63,7 @@ public final class RefusalWording {
      * Codes of a screening outcome. The customer is told only that the payment cannot be made and to contact the bank: never that a screen
      * ran, which party or list, or what it found. They keep the code {@link #DECLINED}, so the word "screening" never reaches the app.
      */
-    private static final Set<String> SCREENING = Set.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT");
+    private static final Set<String> SCREENING = Set.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_NAME_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT");
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
