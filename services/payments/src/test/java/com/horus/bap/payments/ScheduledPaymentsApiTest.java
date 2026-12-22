@@ -532,7 +532,8 @@ class ScheduledPaymentsApiTest {
     @Test
     void theChannelBffWithOnlyTheCustomerScopesReachesItsOwnCustomersEndpointsAndNoOneElses() throws Exception {
         String id = pmt();
-        create(id, "SG_INTERNAL_OWN", "2026-12-23", MONTHLY_3).andExpect(status().isCreated());
+        create(id, "SG_INTERNAL_OWN", "2026-12-23", null).andExpect(status().isCreated());
+        create(pmt(), "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()); // a plan, for the standing-instruction list
         String own = "C-1001";
         String other = "C-2002";
 
