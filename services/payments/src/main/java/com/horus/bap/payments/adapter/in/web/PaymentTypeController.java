@@ -32,7 +32,7 @@ class PaymentTypeController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(CustomerAccess.READ)
     ResponseEntity<PaymentTypeListDto> list() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new PaymentTypeListDto(types.list(Caller.current().tenantId()).stream().map(PaymentTypeDto::of).toList()));

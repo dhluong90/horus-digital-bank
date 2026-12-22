@@ -11,6 +11,13 @@ import com.horus.bap.paymenthubacl.application.port.out.MessageLog;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Acknowledged;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Availability;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxNotSupported;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxPairNotSupported;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuote;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteOutcome;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteQuery;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteRefused;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoted;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.HubOrderStatus;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.HubTimeout;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.HubUnavailable;
@@ -59,6 +66,9 @@ import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.Submission;
 import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
+import com.horus.bap.paymenthubacl.domain.model.TrackingStep;
+import com.horus.bap.paymenthubacl.domain.model.TrackingUpdate;
+import com.horus.bap.paymenthubacl.domain.model.TrackingVisibility;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -89,6 +99,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     static final String REJECT_MANDATE = "rejectMandate";
     static final String CANCEL_MANDATE = "cancelMandate";
 
+    private final TrackingVisibility trackingVisibility;
     private final PaymentHubBackend backend;
     private final MessageLog log;
     private final HubEvents events;
@@ -102,6 +113,14 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
                              TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
                              Duration validUntilGrace) {
+        this(backend, log, events, answers, tx, clock, recallIds, poll, validUntilGrace, TrackingVisibility.defaults());
+    }
+
+    /** {@code trackingVisibility}: the allowlist that maps a hub tracking step to what a customer may see (D-137). */
+    public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
+                             TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
+                             Duration validUntilGrace, TrackingVisibility trackingVisibility) {
+        this.trackingVisibility = trackingVisibility;
         this.backend = backend;
         this.log = log;
         this.events = events;
@@ -120,6 +139,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         if (!key.equals(instruction.paymentId())) {
             throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "Idempotency-Key must equal paymentId.",
                     List.of(new ProblemBody.Violation("Idempotency-Key", "MISMATCH", "must equal paymentId")));
+        }
+        if (instruction.overseas() && instruction.fxQuoteId() == null) {
+            // An overseas order converts currency at a firm rate and passes the corridor cap, both fixed by a quote (D-132, #352).
+            throw ProblemException.unprocessable("FX_QUOTE_REQUIRED", "FX quote required", fxQuoteDetail("FX_QUOTE_REQUIRED"));
         }
         String hash = Idempotency.hash(instruction.toString());
         Optional<AnswerStore.Stored<SubmitAnswer>> stored = answers.claim(tenantId, SUBMIT, key, hash, SubmitAnswer.class);
@@ -185,6 +208,16 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 });
                 yield answer;
             }
+            case FxQuoteRefused f -> {
+                // The hub refused the firm quote the submission names (#352): a final 422 with a HORUS code and no ISO code.
+                SubmitAnswer answer = refused(new HubRefusal(f.code(), "FX quote refused", fxQuoteDetail(f.code()), null, null, null));
+                tx.executeWithoutResult(s -> {
+                    log.updateState(tenantId, in.paymentId(), SubmissionState.REJECTED, null, null);
+                    log.append(tenantId, in.paymentId(), in.uetr(), "REJECTED", f.code());
+                    answers.complete(tenantId, SUBMIT, key, 422, answer);
+                });
+                yield answer;
+            }
             case Unavailable u -> {
                 tx.executeWithoutResult(s -> {
                     log.updateState(tenantId, in.paymentId(), SubmissionState.NOT_SENT, null, null);
@@ -199,6 +232,17 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 });
                 throw timeout("The hub did not answer in time. The outcome is not known: query the status, never resubmit.");
             }
+        };
+    }
+
+    private static String fxQuoteDetail(String code) {
+        return switch (code) {
+            case "FX_QUOTE_EXPIRED" -> "The FX quote has expired. Ask for a new quote and confirm again.";
+            case "FX_QUOTE_MISMATCH" -> "The FX quote was taken for another customer, debit account, amount or service level.";
+            case "FX_QUOTE_USED" -> "The FX quote was already used by another order. A quote is single use; ask for a new one.";
+            case "FX_QUOTE_REQUIRED" -> "An overseas payment must name the firm FX quote the customer confirmed.";
+            case "CORRIDOR_CAP_EXCEEDED" -> "The amount is over the cap of this corridor; it is refused, not split.";
+            default -> "The hub does not know this FX quote. Ask for a new quote and confirm again.";
         };
     }
 
@@ -343,7 +387,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             HubOrderStatus st = found.get();
             return new OrderStatus(sub.paymentId(), endToEndId, sub.uetr(), st.hubReference(), st.status(), st.status().isFinal(), true,
                     ReasonCodes.canonical(st.isoReasonCode()), st.isoReasonCode(), sub.validUntil(), st.statusAt(), st.hubSequence(),
-                    holdConsumedByHub(tenantId, sub.holdReference()));
+                    holdConsumedByHub(tenantId, sub.holdReference()), shown(st.lastTracking()));
         }
         return notFound(sub, declaredNotReceived || notFoundIsFinal(sub, now), now);
     }
@@ -474,6 +518,67 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             events.publish(tenantId, "payment-hub.recall.answered.v1", sub.paymentId(), sub.correlationId(), sub.uetr(), data);
             return true;
         }));
+    }
+
+    /** The tracking step a customer may be told of: a listed step, or the neutral one (D-137). */
+    private TrackingStep shown(TrackingStep step) {
+        return step == null ? null : trackingVisibility.forCustomer(step);
+    }
+
+    @Override
+    public boolean receive(String tenantId, TrackingUpdate update) {
+        return Boolean.TRUE.equals(tx.execute(s -> {
+            if (!log.firstSeen(tenantId, update.hubMessageId())) {
+                return false;
+            }
+            Optional<Submission> seen = log.findByEndToEndId(tenantId, update.endToEndId());
+            if (seen.isEmpty()) {
+                return false; // a step for an order this ACL never submitted; kept in the inbox only
+            }
+            Submission sub = seen.get();
+            TrackingStep raw = update.step();
+            // The raw hub step, whatever it is, stays in the message log for operations and compliance. No event carries it.
+            log.append(tenantId, sub.paymentId(), sub.uetr(), "TRACKED", raw.sequence() + " " + raw.step() + " " + update.hubMessageId());
+            TrackingStep step = trackingVisibility.forCustomer(raw);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("paymentId", sub.paymentId());
+            data.put("endToEndId", sub.endToEndId());
+            data.put("uetr", sub.uetr());
+            putIfSet(data, "hubReference", update.hubReference());
+            data.put("step", step.step());
+            if (step.agentBic() != null || step.agentName() != null) {
+                Map<String, Object> agent = new LinkedHashMap<>();
+                putIfSet(agent, "bic", step.agentBic());
+                putIfSet(agent, "name", step.agentName());
+                data.put("agent", agent);
+            }
+            data.put("sequence", step.sequence());
+            data.put("trackedAt", step.trackedAt().toString());
+            data.put("hubMessageId", update.hubMessageId());
+            events.publish(tenantId, "payment-hub.payment.tracked.v1", sub.paymentId(), sub.correlationId(), sub.uetr(), data);
+            return true;
+        }));
+    }
+
+    @Override
+    public FxQuote requestFxQuote(String tenantId, FxQuoteQuery query) {
+        FxQuoteOutcome outcome;
+        try {
+            outcome = backend.requestFxQuote(tenantId, query);
+        } catch (HubUnavailable e) {
+            throw unavailable();
+        } catch (HubTimeout e) {
+            throw timeout("The hub did not answer the FX quote request in time.");
+        }
+        return switch (outcome) {
+            case FxQuoted q -> q.quote();
+            case FxPairNotSupported p -> throw ProblemException.unprocessable("FX_PAIR_NOT_SUPPORTED", "FX pair not supported",
+                    "The hub quotes no rate or fee for this currency pair and service level.");
+            case PaymentHubBackend.FxCorridorCapExceeded c -> throw ProblemException.unprocessable("CORRIDOR_CAP_EXCEEDED",
+                    "Corridor cap exceeded", "The amount is over the cap of this corridor; it is refused, not split.");
+            case FxNotSupported n -> throw ProblemException.unprocessable("CAPABILITY_NOT_SUPPORTED", "Capability not supported",
+                    "This hub gives no firm FX quote.");
+        };
     }
 
     private static void putIfSet(Map<String, Object> data, String name, Object value) {

@@ -27,8 +27,14 @@ public final class ScamProcessSteps {
         return new OrderV2ProcessSteps.Remote("scam.facts", call -> {
             Map<String, Object> in = call.inputs();
             boolean newPayee = text(in, "payeeId") == null || Boolean.TRUE.equals(in.get("payeeNew"));
+            String country = text(in, "creditorCountry");
+            if ("OVERSEAS".equals(text(in, "creditorKind")) && (country == null || text(in, "creditorName") == null)) {
+                // An overseas payment is assessed by the beneficiary's name and country; without them there is nothing to assess (fail closed).
+                return new AdapterResult.Failed("OVERSEAS_CREDITOR_MISSING", "the overseas beneficiary of the case cannot be read", false);
+            }
             ScamSteps.Facts f = steps.facts(ProcessStepSupport.tenantId(call), text(in, "paymentId"), text(in, "customerId"),
-                    text(in, "deviceId"), text(in, "paymentType"), newPayee, text(in, "creditorAccountId"), text(in, "bankCode"),
+                    text(in, "deviceId"), text(in, "paymentType"), newPayee, text(in, "creditorAccountId"),
+                    country == null ? text(in, "bankCode") : text(in, "creditorBank"), text(in, "creditorName"), country,
                     Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("enabled", f.enabled());

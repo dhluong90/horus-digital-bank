@@ -15,6 +15,8 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc,payments-operator` | token audience and the clients (`azp`) that may call |
+| `PAYMENTS_CREDITOR_KEYS_FILE` | none | path of a file the secret store mounts (a Kubernetes Secret volume), in properties form: `active.<tenant>=<kid>` and `key.<tenant>.<kid>=<base64, 32 bytes or more>`; the same keys as payment-process (`PROCESS_CREDITOR_KEYS_FILE`), readable only by those two service accounts. They bind an overseas order to the customer's step-up (ADR-0014). A retired key stays for at least the longest `PENDING_AUTH` life plus the step-up token life. Read again when the file changes. With no file, an overseas order is refused `503 CREDITOR_BINDING_UNAVAILABLE`. Never put a key in configuration, compose or an image |
+| `PAYMENTS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters; the customer's bill reference (it can be a card number) is sealed with AES-256-GCM under a key derived from it, never stored in clear. Set it from the vault; changing it makes sealed references of orders still in flight unreadable |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
 | `EVENTS_RELAY_ENABLED` | true | turn off only in tests |
@@ -29,6 +31,13 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_HOLD_PATTERN` | A | `holds.pattern` of the bank profile: A, the hub checks funds; B, a channel hold through core-acl at authorise |
 | `PAYMENTS_HOLD_RELEASE_LEASE` | PT1M | pattern B: how long one replica owns a hold it claimed for release before another replica may claim it |
 | `PAYMENTS_VALID_UNTIL_INSTANT`, `PAYMENTS_CLOCK_SKEW_GRACE` | PT15M, PT60S | `validUntil` of an instant submission and the grace before a "not found" is final |
+| `PAYMENTS_SCHEDULING_WEEKEND`, `PAYMENTS_SCHEDULING_HOLIDAYS` | SATURDAY,SUNDAY; the bank's holidays (sample dates) | the working-day calendar (D-111): a payment dated on a weekend or holiday runs on the next working day; a repeat keeps its own date. Holidays are ISO dates, comma-separated |
+| `PAYMENTS_SCHEDULING_CALENDAR_THROUGH` | 2027-12-31 | the last day the holiday list is known to cover; a repeat that falls after it logs a warning (the list must be extended before then) |
+| `PAYMENTS_SCHEDULING_CATCH_UP_DAYS` | 3 | catch-up after an outage: an occurrence overdue by up to this many days still runs, flagged `late`; an older one is not paid and `occurrence-missed.v1` tells the customer |
+| `PAYMENTS_SCHEDULING_REFERENCE_RETENTION` | P7D | how long the sealed bill reference of a finished repeating payment is kept after it ends before the job deletes it |
+| `PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD` | 366 | how far ahead a payment may be dated; later answers `422 EXECUTION_DATE_TOO_FAR` |
+| `PAYMENTS_SCHEDULING_ACTIVATION_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the job that moves a scheduled order to INITIATED on its day and publishes `payments.order.activated.v2` |
+| `PAYMENTS_SCHEDULING_OCCURRENCES_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the job that publishes `payments.standing-instruction.occurrence-due.v1` when a repeating payment's next day comes |
 | `PAYMENTS_PROXY_LOOKUP_VALIDITY` | PT15M | how long a proxy or QR lookup stays usable; refused at start-up above PT24H |
 | `PAYMENTS_PROXY_LOOKUP_TENANT_MAX` | 1000 | lookups all parties of one tenant may make together in one window; a client that rotates party ids meets it and gets the same `429` (#390) |
 | `PAYMENTS_PROXY_RECHECK_MAX` | 3 | how many times one order may re-check its proxy payee at the hub on `:submit-to-hub` (#384); the next submit answers `409 PROXY_LOOKUP_MISMATCH` without calling the hub. Counted per order in `pay_proxy_lookup_budget` under the reserved party id `~recheck:<paymentId>`, one row per order |
@@ -36,6 +45,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_OWN_BANK_NAME_PAYABLE_STATUSES`, `PAYMENTS_OWN_BANK_NAME_BLOCKING_RESTRICTIONS` | ACTIVE, CREDIT_BLOCKED | `GET /api/v1/accounts/{accountId}/holder-name` (#370) shows the holder's name only for an account in a payable status with no blocking restriction; any other account, and an unknown one, gets one identical `422 ACCOUNT_NAME_UNAVAILABLE`. It spends the same lookup budget as a proxy lookup. A hub that is slow answers `504 HUB_TIMEOUT` and one that is down `503 HUB_UNAVAILABLE` on `createProxyLookup` (#371); neither stores a lookup, creates a payment or holds money. |
 | `PAYMENTS_ON_US_BANK_CODES` | HORUSSGSG | this bank's codes at the hub, comma-separated; a proxy the hub resolves to one of them is on-us |
 | `PAYMENTS_MONEY_LOCK_ENABLED` | false | `features.moneyLock` of the bank profile (#306). Off answers `404 FEATURE_NOT_ENABLED` and runs no release job |
+| `PAYMENTS_RECALL_ENABLED` | true | `features.recalls` of the bank profile (ADR-0013). Off answers a new recall request `422 RECALL_NOT_ALLOWED`; open cases are still decided, sent and drained |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | PT48H | `moneyLock.unlockWaitHours` of the bank profile: the wait between a proved unlock request and the release (D-102; our choice, not a MAS rule) |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_ACTION` | `MONEY_LOCK_UNLOCK` | the iam step-up action an unlock consumes; iam must list it in its `actions` (binding lockId, accountId, currency, amountMinor) |
 | `PAYMENTS_MONEY_LOCK_INITIAL_DELAY`, `_RELEASE_INTERVAL`, `_RELEASE_BATCH`, `_RELEASE_LEASE` | PT30S, PT10S, 20, PT2M | how long after start-up the release job (and the PLACING sweep) first runs, how often it runs, how many locks one run claims, and how long a replica owns a claimed lock |
@@ -82,9 +92,12 @@ Not in this issue: the `payments-bff` routes for screens 29 to 36, the payment-p
 1. `payments` reads the order and requires `PENDING_AUTH`. Any other state answers `409 PAYMENT_STATE_CONFLICT`, and the token is not spent.
 2. It rebuilds the binding from the stored order: `paymentId`, `debtorAccountId`, `creditorRef`, `currency` and `amountMinor`.
    - `creditorRef` is the account number, with `bankCode:` in front for another bank.
-   - For a proxy it is the `proxyLookupId`, for a biller the `billerCode`, and for an overseas beneficiary the IBAN, the account number or `method:value` of the proxy.
+   - For a proxy it is the `proxyLookupId` and for a biller the `billerCode`.
+   - For an overseas beneficiary it is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<HMAC-SHA256 hex>`, ADR-0014), never the IBAN, the account number or the proxy value. It covers the tenant, the payment id, the type and the whole creditor; payments made it from the bytes it received and checked it against the one payment-process sent (`422 CREDITOR_BINDING_MISMATCH`, one message, no field named, counted in `payments.overseas.binding.mismatch`). A key id that is no longer held, or an order with no digest, answers `503 STEP_UP_UNAVAILABLE` before iam is called, and there is no fallback to a plain binding.
 3. It calls iam `consumeStepUp` outside any transaction, with the `payments-svc` token. The order's party goes in `X-Customer-Id`, and the Idempotency-Key is derived from the order and the sign key.
 4. In one transaction it locks the order and checks `PENDING_AUTH` again. It then records the single use of the `authorisationRef` in `pay_step_up_use` (primary key tenant + reference), signs the order with the reference, method and time from iam, and writes `payments.order.signed.v2` to the outbox.
+
+After the digest the order is fixed: the beneficiary, bank, quote, amount, debit account and type of an overseas order cannot change (no service path, and a trigger, migration V48), and a bound quote cannot change or be deleted. The rate, fee and total are locked at accept: the quote is not read again at sign, so an order whose quote lapsed while the customer confirmed still signs at the accepted rate (the quote expiry is enforced before the hub submission).
 
 Refusals:
 
@@ -111,6 +124,14 @@ curl -s -X POST localhost:8082/api/v2/payment-orders/pmt_01JD0000000000000000000
   -d '{"stepUpToken":"sut_..."}'
 ```
 
+## Scheduled and repeating payments (#311, #312, D-089, D-111)
+
+Which payment types may be dated or repeated is configuration: `payments.v2.payment-types.<TYPE>.schedule` is `NONE` (default), `ONE_OFF` or `RECURRING`; a type that does not allow it answers `422 SCHEDULE_NOT_ALLOWED`. An order with a later `requestedExecutionDate` is stored `SCHEDULED` and counts towards the daily total of its own day. On that day the activation job moves it to `INITIATED` and publishes `payments.order.activated.v2`; the Process layer then runs every check again, so nothing is trusted from the day it was asked for. `POST /api/v2/payment-orders/{paymentId}:cancel` (the customer's own order, by its id) ends a scheduled order before its day (`payments.order.cancelled.v2`).
+
+A request with `schedule.recurrence` also creates a standing instruction (`sti_<ULID>`) owned by this service: its first order is occurrence 1, the occurrence job announces each later one (`occurrence-due.v1`, no personal data in the event), and the Process layer makes that payment through the standard process. `GET /api/v1/standing-instructions`, `:skip` (the next one only) and `:stop` are for the owner; every change writes an append-only audit row. Amending a plan is not built: stop it and make a new one. A repeat of a bill is kept with its reference sealed (AES-256-GCM, key from `PAYMENTS_BILL_REFERENCE_KEY`), cleared when the plan stops or completes, and read back only by the Process layer on the day (`GET .../bill-reference`, audited).
+
+Catch-up policy after an outage: an occurrence overdue by at most `catch-up-days` is announced late (`late: true`) and paid; an older one is marked missed (audit row plus `occurrence-missed.v1` with `customerAlert: MANDATORY`) and the plan moves on. Skip, stop and a missed occurrence always alert the customer (D-122). A Process-layer start that cannot run an announced occurrence reports it with `POST .../occurrences/{n}:miss`. A repeated `:cancel` on an order returns the first answer (200). Follow-up: a per-tenant holiday calendar (today one list for the whole service) is not built; each tenant needs its own list.
+
 ## Repeat-payment lookup (#303)
 
 `GET /api/v2/payment-orders/{paymentId}/duplicate` tells the payment process whether the same customer already sent the same payee, amount and type from the same debtor account inside the bank's window. Dedicated scope `svc:payments.duplicate-check`, held by `payment-process-svc` only; a customer token or `payments-bff-svc` gets `403`. The tenant comes from the token and the customer from the stored order; another user's payment is never matched or shown. Only the customer's own earlier order summary is returned (masked payee, amount, createdAt). Orders in `INITIATED`, `VALIDATED` (so two identical payments sent at once cannot both pass), `AUTHORISED`, `ROUTED`, `SENT`, `SETTLED` and `UNKNOWN` count. A PayNow proxy payee is compared by its real value. The window is `payments.duplicate-check.window` (env `PAYMENTS_DUPLICATE_WINDOW`, default `PT10M`, between `PT1S` and `P1D`), mirroring the profile's `duplicateCheck.windowMinutes`; the caller cannot set it.
@@ -133,6 +154,20 @@ A payment the process scores for a call-back is held at `POST /api/v1/callback-h
 - **No echo.** Problem `detail` and violations of every lookup error are fixed texts. They never contain the proxy value, the QR payload, a merchant name or a payee name, and `QR_PROXY_TYPE_UNSUPPORTED` never lists the supported proxy types. `QR_PAYLOAD_INVALID` names only `FORMAT`, `CRC` or `LENGTH`, in the violation code.
 - **Closed QR decoder** (`SgqrDecoder`). Length bound (1024), CRC-16/CCITT-FALSE of tag 63 before any tag is read, every TLV length inside its value, two levels at most, no I/O.
 - **Party binding.** An order may use only a lookup of its own `partyId` (`422 PROXY_LOOKUP_MISMATCH`). A record-mode, unconfirmed or expired lookup never counts where the payment type has `nameCheck: REQUIRED` (`422 NAME_CHECK_REQUIRED`).
+
+## Billers, including the bank's own card and loan (#310)
+
+- `GET /api/v1/billers` lists the bank's registered billers and the processor's, read from core-acl (`CORE_ACL_URL`). A processor outage shows the bank's own list only.
+- `POST /api/v1/billers/{code}:check-reference` checks format and, where the biller says so (`referenceCheck: LUHN`), the check digit. One refusal for both.
+- `POST /api/v1/billers/{code}:read-figures` returns what the processor returned for the caller's own reference; `204` for anyone else's or when it has nothing. Reads per customer are limited.
+- An order with a `BILLER` creditor (kinds: D-087) stores the settlement destination from the directory at creation; the request never names it, and the response hides it and masks the reference. The reference is kept sealed while the order is in flight, with a masked form and a keyed blind index; the sealed copy is deleted when the order ends. The hub gets `REF <reference>` for a utility, and only the masked reference for the bank's own card or loan.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `payments.billers.processor-directory` | `true` | Read the processor's billers from core-acl; `false` for a bank with none |
+| `payments.billers.figures.max-reads` | `10` | Figure reads per customer in the window |
+| `payments.billers.figures.window` | `PT1M` | The window |
+| `payments.billers.processor-cache-ttl` | `PT30S` | How long the processor's biller list is reused. An order resolves its biller before its transaction opens and never calls the core inside it |
 
 ## Paying a PayNow proxy
 
@@ -193,3 +228,115 @@ A customer sets their own daily limit per payment type. It comes on top of the r
 - The customer comes from `X-Customer-Id` (service token with `svc:on-behalf`), never from a body. Every table and query carries the tenant.
 
 Known limits of this slice: where no bank cap exists for a type, payments does not know the rule-set limit, so a first value is accepted as a lowering (the lowest-of rule keeps it harmless). Blocking a raise during the new-device cooling-off (#302, D-104) is a follow-up and is not built here.
+
+## Recall controls and scheduled payments (M3/M4 API gaps, D-122, D-139)
+
+- **Recall step-up.** A recall request runs the payment step-up rule on the recalled payment: the type's `signature-required-from` floor, or the new-device cooling-off. When it applies and no valid token comes with the request the answer is `422 STEP_UP_REQUIRED`; a token iam refuses or one already used is `422 STEP_UP_INVALID`; iam down is `503 STEP_UP_UNAVAILABLE`. The token is spent at iam (binding paymentId, currency, amountMinor) and recorded once in `pay_step_up_use`. `GET /api/v1/payment-orders/{id}/receipt` returns `recallOptions` (allowed, reasonCode, message, stepUpRequired); send the session's device in `X-Device-Id` on the receipt and the create call.
+- **Daily cap and one open case.** At most `payments.recall.max-per-day` cases per customer per business day; the check and the insert run under a transaction-scoped advisory lock, so parallel requests cannot pass the cap together. A payment with an open case answers that case. The alert, the audit row and the event are written in the same transaction as the case. `GET /api/v1/payment-recalls/reasons` lists the reasons for the form.
+- **Step-up spent before the transaction (accepted trade-off).** The recall step-up token is spent at iam before `tx.inTransaction`, because no HTTP call may run inside a DB transaction or while the advisory cap lock is held. The unlocked cap pre-check runs first, so only two near-simultaneous requests of one customer can reach the locked check. The loser gets `422 RECALL_DAILY_LIMIT_REACHED` with wording that tells the customer to confirm again; no case is inserted and the token stays consumed once (the iam consume key is a digest of tenant, party, payment and idempotency key, so a same-key retry replays). Counter `recall.stepup.burned_on_cap_race` shows how often this happens; if it is common, move to a pending-step-up state with a second transaction. The iam client has a connect (2 s) and read (8 s) timeout.
+- **Alerts** carry `entryReference` (the hub reference of the credit, the return, or the recalled payment). The recall-requested alert is stored and published (`payments.alert.raised.v1`, kind `RECALL_REQUESTED`) but is not in `GET /api/v1/payment-alerts`: a new value of that response enum is a breaking change for the contract check, so the list takes it when the architect decides how.
+- **Scheduled one-offs.** `GET /api/v1/scheduled-payments?partyId=` lists the customer's own `SCHEDULED` orders that are not occurrences of a plan, soonest first, paged by `cursor`; `runsOn` is the day after the calendar shift (D-111).
+- **Change the amount of a plan.** `POST /api/v1/standing-instructions/{id}:change-amount`: a lower amount needs no step-up and is audited as `AMOUNT_LOWERED`; a raise needs a token spent with `payments.step-up-rule.plan-amount-raise-action`; a change of payee, account, frequency or count is a new plan. Event `payments.standing-instruction.amount-changed.v1` with `previousAmountMinor`.
+- Environment: no new variables. The payments client in the realm asks for the optional scope `svc:iam.read` (device facts) next to `svc:iam.step-up.consume` and `svc:on-behalf`.
+
+## Returns, recalls, alerts and activity (#318 to #322, D-113 to D-118)
+
+Flyway V40 adds `pay_order_return`, `pay_recall`, `pay_recall_audit` (append-only) and `pay_alert`. Contract: openapi 0.20.0, asyncapi 0.11.0 (V41 adds `pay_alert.entry_reference` and an index for the scheduled list).
+
+- **Return** (#320). A hub return applies to the order only after it settles; an early one waits in `pay_order_return` and is applied when the order settles. Applied once per hub reference.
+- **Recall** (#319). `POST /api/v1/payment-recalls` (customer, `Idempotency-Key`) for a settled payment inside `payments.recall.window-days` (30). An operator approves or rejects with the scope `svc:payments.recall-approve` (held by the `payments-operator` client only; `svc:payments.callback-ops` does not open recalls). Four eyes compares more than the token subject: the token must carry the claim named by `payments.recall.linked-customer-claim` (default `linked_customer_id`, the customer ids the same person holds, or `payments.recall.no-link-marker`, default `NONE`, for a person who is no customer). The decision is refused when the list holds the customer who asked (`422 FOUR_EYES_REQUIRED`) or when the token has no such claim (`403 FOUR_EYES_IDENTITY_UNKNOWN`). The realm adds the claim through the scope and seeds `NONE` for `op-maker` and `op-checker`; set the user attribute `linked_customer_id` for a staff member who also banks with us. Approval asks the hub once. Evidence is plain text of at most `payments.recall.max-evidence` characters (letters, digits, spaces and `. , ; : ! ? ' " ( ) - / & @ # % + _`); anything else is `422`. A hub answer that names a recall id applies to that case only. Events `payments.recall.*.v1`.
+
+  Retry of an approved recall the hub has not taken (`payments.recall.send-retry.*`): a job takes due cases with `FOR UPDATE SKIP LOCKED` (`interval` PT30S, `grace` PT15S, `batch` 50), asks again with the case id as key, waits `backoff-base` (PT1M) doubling to `backoff-max` (PT30M) after each failure, and once the case is `max-age` (PT24H) since approval marks it stuck, once, and publishes `payments.recall.stuck.v1`; an operator can still call `:send`. `payments.recall.send-retry.enabled=false` turns the job off. `payments.recall.enabled` (profile `features.recalls`, default true) off answers a new request `422 RECALL_NOT_ALLOWED`; open cases are still decided, sent and drained.
+  Recall is a service-owned case in `payments`, not a Process Engine instance in M4 ([ADR-0013](../../docs/adr/0013-recall-is-a-service-owned-case-in-payments.md), D-123). States: `REQUESTED`, `APPROVED`, `REJECTED`, `SENT`, `ACCEPTED`, `REFUSED`. The hub is called after the approval commit, with no transaction or row lock open, keyed by the recall id; a retry sweeper (`payments.recall.send-retry.*`: interval 30s, grace 15s, batch 50, max-age PT24H) re-sends `APPROVED` cases the hub has not accepted and raises `payments.recall.stuck.v1` past max-age (ADR-0013, TR-PAY-RCL-05). One hub that does not answer ends the sweep and the cases not yet called get their lease back; the hub connect plus read timeout must stay below `backoff-max` or the service does not start; the warn log carries the exception class only, never a hub response. The `recalls` feature switch (`features.recalls`, default on) refuses new requests with `422 RECALL_NOT_ALLOWED` and still drains open cases (TR-PAY-RCL-06). The move to the engine has stated conditions in ADR-0013 decision 8.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> REQUESTED: customer asks
+  REQUESTED --> APPROVED: operator approves
+  REQUESTED --> REJECTED: operator rejects
+  APPROVED --> SENT: hub accepted (inline or sweeper)
+  APPROVED --> REFUSED: hub refused at intake
+  SENT --> ACCEPTED: hub answer accepted
+  SENT --> REFUSED: hub answer refused
+```
+- **Alerts** (#321). `GET /api/v1/payment-alerts`: money received, and returns, once per hub reference. Event `payments.alert.raised.v1`.
+- **Activity and receipts** (#322, #318). `GET /api/v1/accounts/{accountId}/activity`, `.../activity/entry`, `GET /api/v1/payment-orders/{paymentId}/receipt`. History is read from core-acl on each call and never copied; a core that cannot answer is `503 CORE_UNAVAILABLE`. The payer note shows on the detail only.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `payments.recall.window-days` | 30 | days from settlement a recall may be asked for |
+| `payments.recall.max-per-day` | 3 | recall cases one customer may open in a business-zone calendar day; a closed case still counts (D-139) |
+| `payments.recall.step-up-action` | `RECALL_REQUEST` | iam action the recall step-up token is spent with; its binding is paymentId, currency, amountMinor |
+| `payments.recall.reason-labels`, `.blocked-wording` | three labels; four sentences | what the customer reads for each reason and for each reason a recall is not allowed |
+| `payments.recall.send-retry.max-age` | PT24H | time since approval after which an unsent case is stalled (replaces `max-attempts`) |
+| `payments.step-up-rule.cooling-off-enabled`, `.cooling-off-hours` | false, 12 | new-device cooling-off for the recall step-up rule; reads iam device facts (scope `svc:iam.read`) |
+| `payments.step-up-rule.plan-amount-raise-action` | `STANDING_INSTRUCTION_AMOUNT_RAISE` | iam action a raise of a repeating payment is spent with |
+| `payments.recall.allowed-kinds`, `.reasons`, `.max-evidence` | account and proxy; MISTAKE, WRONG_AMOUNT, OTHER; 105 | what may be recalled, reason codes sent to the hub, evidence length |
+| `payments.activity.page-size`, `.max-page-size`, `.lookback-months`, `.in-progress` | 20, 50, 12, 5 | activity paging and look-back |
+| `payments.alerts.*` | see `M4Properties` | alert titles and return wording; never mentions scam, fraud or risk |
+
+Sample (customer token with `svc:payments.customer.read` and `X-Customer-Id`):
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" -H "X-Customer-Id: C-1001" localhost:8082/api/v1/accounts/100-200001-1/activity
+```
+
+## Payments operations: repair, trace and reconciliation (#328 to #330, D-124 to D-130)
+
+Back-office APIs for signed-in operators; a customer or service token never opens them. A person needs an operator session (the `payments-operator` client, no `customer_id`) and a **realm role**; the token must also carry the matching **scope**, and the service checks both.
+
+| Role (realm) | Scopes | May |
+| --- | --- | --- |
+| `payments-ops-maker` | `svc:payments.ops.read`, `svc:payments.ops.make` | claim a case (a 15-minute lease), check the hub, prepare one action, open a money case, run a match |
+| `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject what another person prepared, clear a lapsed lease, export unmasked evidence with a reason; cannot claim |
+| `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence with a reason |
+
+The demo realm seeds `aisha` (maker), `daniel` (checker) and `mei` (viewer) beside `op-maker` and `op-checker`; passwords come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD` (demo defaults only in the realm file).
+
+- **Repair** (`/api/v1/repair-cases`). An order that becomes `UNKNOWN` opens a case by itself; the process may open other kinds (`POST`, scope `svc:payments.write`). Verbs: `:claim`, `:release-lease`, `:check-hub`, `:prepare`, `:approve`, `:reject`. The hub is the evidence of record (D-126): the maker cannot type "settled"; `RESOLVE_SETTLED` needs the stored hub answer `ACSC` with a reference, `RESOLVE_FAILED` the hub refusal, `RELEASE` the hub's "no such order". The approver must differ from the preparer (`422 FOUR_EYES_REQUIRED`, enforced in the service and by a table check). An answer older than `payments.ops.repair.evidence-max-age` is fetched again at approval. Nothing is ever resubmitted: the repair service holds a status-only port. The audit row (both people) and the outbox event are written in the same transaction as the change; hub calls run outside any transaction. When a repair resolves the order (settled, failed or released) the customer gets an alert (`REPAIR_RESOLVED`, pushed by `payments.alert.raised.v1`; kept off the customer's alert list of contract 0.21.0) in the same transaction. The queue is oldest first; each case carries `ageing` (age, due time, `breached`) from `payments.ops.sla`.
+- **Trace** (`/api/v1/ops/payments`, `/{id}/trace`, `/{id}:export-evidence`). Search by party, reference, amount, dates and status, newest first, with an opaque cursor. The trace joins process steps, rule decisions (rule set and version, reported by the process at `POST /api/v1/payment-orders/{id}/rule-decisions`, since payments cannot call upward, D-022), hub steps and the audit trails. Names are masked; an export needs a reason and is audited with the person, the role and a SHA-256 fingerprint; unmasked needs a checker and the check scope, and its body is never kept in the idempotency table (a repeat builds it again and is audited again) (D-128).
+- **Reconciliation** (`/api/v1/ops/match-runs`, `/api/v1/ops/match-items/{id}:open-repair|:open-money-case`, `/api/v1/money-cases`). A run reads the hub's whole order report (`payment-hub-acl` 1.3.0) outside any transaction, then compares by end-to-end id. It changes no order; a mismatch becomes work only when a maker takes it into repair, and an order only the hub holds becomes a money case owned by Payments Operations (D-127). A line both sides hold matches only when status class, currency and amount agree (`AMOUNT_DIFF` otherwise). The control totals tie our side to the hub's declared totals per status class and currency (`totalsDifference`, signed); `differenceExplained` says the lines that did not match account for the whole difference and the hub's own lines carry its totals; `settledAgrees` is the settled class alone. The tie to the hub's settlement statement is not in the order report and is not computed here. A partial report ends the run (`503 HUB_REPORT_INCOMPLETE`). One run per tenant, day, report `lastChangeAt` and our side of the day: a later change at the hub, or a repair applied on our side, is a new revision. On a day the hub closed provisionally (`CLOSED_PROVISIONAL`) a later revision marks the lines that are new (`LATE_ITEM`) or changed class (`RETURNED_AFTER_CLOSE`, `CHANGED_AFTER_CLOSE`); such a line is a mismatch until our order follows. Starting a run and raising a money case are audited (`pay_recon_audit`).
+- **Events** (topic `payments.events.v1`): `payments.repair.opened|prepared|approved|rejected.v1`, `payments.money-case.raised.v1`, `payments.match.completed.v1`.
+- **Configuration** (`payments.ops.*`, every value has a default and a validation): `roles.*` realm role names, `repair.lease` (15 minutes) and `repair.tenant-leases`, `repair.evidence-max-age` (1 hour), `repair.flag-after-rejections` (2), `repair.kinds`, `repair.failed-reasons`, `search.*` page sizes, `evidence.min-reason` and `max-reason`, `match.ours-only-grace` (5 minutes), `match.page-size`, `match.max-lines`, `sla.repair-by-kind` and `sla.repair-default` (late after 4 hours for an UNKNOWN order, 8 for the rest), `repair.lease-min` and `lease-max` (a lease outside them fails startup), `match.hub-only-raises-security` (the business day of a run is `payments.business-zone`, the tenant profile's zone, Asia/Singapore for the demo tenant), `money-case.owner`, `money-case.finance-involved`, `money-case.due`.
+- **Demo path.** The seed `db/seed/R__demo_seed.sql` (demo only; compose sets `SPRING_FLYWAY_LOCATIONS=classpath:db/migration,classpath:db/seed`) holds an `UNKNOWN` order of SGD 250.00 with its case, two rule decisions and a match run that shows the hub-settled, ours-unknown mismatch, a hub-only order and an order we sent that the hub does not list (the run does not tie, and the lines explain the difference), and yesterday's provisional close with a late return (revision 2, `RETURNED_AFTER_CLOSE`). Sign in as `aisha`, claim `rpr_01JD0000000000000000SEED01`, check the hub, prepare "settled"; sign in as `daniel` and approve. `OpsApiTest.theDemoSeedHolds...` runs this path.
+
+## Overseas payments: firm FX quote, corridors and tracking (#333 to #336, D-131 to D-138)
+
+- `POST /api/v2/fx-quotes` asks the hub for a firm rate. The quote is bound to the tenant, the customer in the token (a `partyId` in the body or query is
+  not read), the debit account, the amount and the service level, and is used by one order. It is kept in `pay_fx_quote` (V42) so the order is checked
+  without calling the hub. The hold is per route in the corridor profile (D-133): `quoteValidity` PT60S for PayNow and PT120S for SWIFT, never above
+  `payments.overseas.quote-validity-ceiling` (PT3M); a hub expiry beyond the route's hold is cut back to it. The open-quote ceiling is checked and stored
+  under a lock on the customer, so quotes asked at once cannot pass it. A quote that has run out before submit ends the order FAILED with
+  `FX_QUOTE_EXPIRED` and releases the limit; nothing goes to the hub.
+- `GET /api/v2/overseas/corridors` lists the countries, currencies, purposes and one-payment caps the tenant allows. The PayNow cap is read on the
+  converted amount in the debit currency. Each corridor carries its own purpose list (D-131).
+- `GET /api/v2/payment-orders/{paymentId}/tracking` shows the steps Sent, In progress, At another bank, Credited (V43) for the signed-in customer. Steps
+  only move forward. A hub word the service does not know shows as In progress and is never stored. An order past its resolution time shows Sent with
+  the notice "We are looking into it" while the order is sent to repair. SWIFT is due five working days after it was sent, counted on the bank calendar
+  (`payments.scheduling`) in `payments.business-zone`, not five days on the clock; PayNow is due after `PT60M`.
+- A SWIFT beneficiary is sealed at rest with the same AES-256-GCM key as a bill reference (`PAYMENTS_BILL_REFERENCE_KEY`): name, address, account number
+  and IBAN are stored sealed and dropped when the order ends. Replies show the name by the first letter of each word and the account number by its last
+  four characters, and never the address. A US beneficiary needs an ABA routing number (nine digits, checksum) and an Indian one an IFSC, each in
+  `bank.localClearingCode`, as the corridor's `beneficiaryFields` say (`BANK_ABA`, `BANK_IFSC`). `creditor.creditAmount.amountMinor` must be a whole number.
+- Corridors, caps, purposes, quote holds and the fee table (with the date each row starts) are the tenant's profile (`profiles/bank-a/profile.yaml`
+  `corridors`), mirrored in `payments.overseas` of `application.yml`. The fees there and in the hub simulator (SWIFT OUR 35.00, SHA 15.00, BEN 0.00;
+  PayNow 0.50) are DEMO PLACEHOLDERS marked `demo: true`: not a price list, not real fees. The service does not show a hub quote whose fee is not the
+  row in force, so the bank's table and the hub's profile cannot drift apart unseen. The real levels are the product owner's decision (D-134).
+- Environment: `PAYMENTS_OVERSEAS_MAX_OPEN_QUOTES` (open quotes per customer), `PAYMENTS_OVERSEAS_SWEEP_ENABLED` (default true) and
+  `PAYMENTS_OVERSEAS_SWEEP_INTERVAL` (how often overdue orders are looked at). With no corridor set the service offers no overseas route.
+- Demo: `tools/demo-m6.sh` (rate for USD 1,000 by SWIFT, a PayNow rate to an Indian mobile number, a refusal over the cap).
+
+## Creditor-binding keys: mount and rotation (#338, ADR-0014)
+
+`payments` and `payment-process` read the same properties file (`PAYMENTS_CREDITOR_KEYS_FILE`, `PROCESS_CREDITOR_KEYS_FILE`). The BFF never does.
+
+- **Compose (dev and demo only).** `make demo` runs `tools/gen-dev-creditor-keys.sh`, which writes `deploy/compose/keys/creditor-keys.properties` (git-ignored, labelled as dev keys) and compose mounts the directory read-only at `/run/horus/keys` in both services. `tools/gen-dev-creditor-keys.sh --rotate` adds a key version. These keys are not for any bank environment.
+- **Kubernetes.** Create one Secret per environment from the bank's secret store, never from a file in this repository: `kubectl create secret generic creditor-binding-keys --from-file=creditor-keys.properties=<file>`. Mount it read-only at `/run/horus/keys` in both pods (volume `secret.secretName`, `defaultMode: 0440`, `fsGroup` of the service user), set the file variable to `/run/horus/keys/creditor-keys.properties`, and mount the directory, not a `subPath`: a `subPath` mount never sees an update. No key material goes in chart values; values name only the Secret. Only the `payments` and `payment-process` service accounts may read it. This repository holds no Helm chart for either service yet, so the chart change waits for the chart.
+- **Rotation.**
+  1. Add the new version to the secret store: a new `key.<tenant>.<kid>` line and `active.<tenant>=<newKid>`. Keep every earlier `key.` line.
+  2. Update the Secret. Both services read the file again on change, so no restart is needed. A Kubernetes Secret volume updates within about a minute.
+  3. Check that the file changed in both pods: `kubectl exec <pod> -- ls -l --time-style=full-iso /run/horus/keys/` shows a new modification time. The services reload on modification time only (security finding F1), so a rewrite that keeps the same time is missed; if in doubt, change the file twice at least one second apart or restart the pods.
+  4. Check that a new overseas order carries the new kid in its digest (`OVERSEAS1:<kid>:...`; read it in a test tenant, never log it).
+  5. Retire the old key only when no order in `PENDING_AUTH` holds its kid, and not before the longest `PENDING_AUTH` life plus the step-up token life has passed. Then remove its `key.` line the same way. A key removed early makes those orders answer 503 at sign.
+- **Deploy order.** `payments` 0.24.0 and `payment-process` 0.12.0 roll out together (the realm gains `svc:payments.trace-write` for `payment-process-svc` first).

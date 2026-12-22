@@ -22,7 +22,8 @@ import java.util.Optional;
 class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDirectory, CustomerGateway, OrdersV2Gateway,
         com.horus.bap.paymentprocess.application.port.out.DuplicateLookup,
         com.horus.bap.paymentprocess.application.port.out.ScreeningPort,
-        com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway {
+        com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway,
+        com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink {
 
     /** What the simulated hub does with a submitted order. */
     enum Hub { SETTLE, REJECT_AC04, REJECT_BE01, LOST_STATUS, PENDING_THEN_ACCEPT, SILENT, UNAVAILABLE }
@@ -43,6 +44,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     static final String SAVINGS = "100-200002-9";
 
     final List<String> calls = new ArrayList<>();
+    /** The rule decisions payments holds for the trace, one per payment and decision key (#329). */
+    final Map<String, com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord> ruleDecisions = new java.util.LinkedHashMap<>();
+    volatile boolean ruleDecisionsDown;
+
     /** How many times each payment was submitted to the hub, keyed by payment id. */
     final Map<String, Integer> hubSubmissions = new HashMap<>();
     final Map<String, Object> byKey = new HashMap<>();
@@ -55,6 +60,9 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     synchronized void reset() {
         calls.clear();
+        ruleDecisions.clear();
+        ruleDecisionsDown = false;
+        orders.clear();
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
         exemptionAuditDown = false;
@@ -181,12 +189,15 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         return o;
     }
 
+    public final Map<String, OrdersV2Gateway.NewOrder> orders = new java.util.concurrent.ConcurrentHashMap<>();
+
     @Override
     public synchronized OrdersV2Gateway.Order create(String tenantId, String key, OrdersV2Gateway.NewOrder o) {
         if (v2.containsKey(o.paymentId())) {
             return view(o.paymentId(), v2.get(o.paymentId()));
         }
         calls.add("createOrder");
+        orders.put(o.paymentId(), o);
         Money total = o.amount();
         for (Money earlier : orderAmount.values()) {
             total = total.plus(earlier);
@@ -194,6 +205,10 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         orderAmount.put(o.paymentId(), o.amount());
         V2 created = new V2();
         created.total = total;
+        // payments holds an order for a later date SCHEDULED; the test says when its day came (#311)
+        if (o.schedule() != null && o.schedule().executionDate() != null) {
+            created.status = "SCHEDULED";
+        }
         v2.put(o.paymentId(), created);
         return view(o.paymentId(), created);
     }
@@ -216,6 +231,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
             }
         }
         return view(paymentId, o);
+    }
+
+    /** What payments does on the day of a scheduled order: SCHEDULED to INITIATED. The test then sends the event it would publish. */
+    synchronized void activate(String paymentId) {
+        order(paymentId).status = "INITIATED";
     }
 
     @Override
@@ -441,5 +461,19 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     @Override
     public synchronized void releaseLimit(String tenantId, String key, String reservationKey) {
         calls.add("releaseLimit");
+    }
+
+    @Override
+    public synchronized void post(com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord d) {
+        if (ruleDecisionsDown) {
+            throw new DownstreamUnavailableException("payments is down", null);
+        }
+        ruleDecisions.putIfAbsent(d.paymentId() + "|" + d.decisionKey(), d);
+    }
+
+    /** The decisions held for one payment, in the order they were decided. */
+    synchronized List<com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord> ruleDecisionsOf(String paymentId) {
+        return ruleDecisions.values().stream().filter(d -> d.paymentId().equals(paymentId))
+                .sorted(java.util.Comparator.comparing(com.horus.bap.paymentprocess.domain.model.RuleDecisionRecord::decidedAt)).toList();
     }
 }

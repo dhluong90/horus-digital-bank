@@ -1,0 +1,196 @@
+import { useState } from 'react';
+import type { ActEntry, ActPayment } from '../../api/activityApi';
+import { useAccountActivity } from '../../api/activityApi';
+import type { Account, HeldPayment } from '../../api/types';
+import { AppBar } from '../../components/Chrome';
+import { Icon, type IconName } from '../../components/Icon';
+import { formatMoney } from '../../money';
+import { t } from '../../i18n';
+import { HeldRow } from '../hold/Held';
+import { AccountSheet } from './AccountSheet';
+import { clock, entryInstant, groupByDay, methodLabel, signed } from './format';
+
+export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
+
+interface Props {
+  accounts: Account[];
+  held: HeldPayment[];
+  heldLoading: boolean;
+  onOpen: (target: Opened) => void;
+}
+
+/** Screens 25 to 29, 31 to 33: one account's activity, 20 entries a page, picked with the selector. */
+export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
+  const main = accounts[0];
+  const [accountId, setAccountId] = useState<string | undefined>(main?.accountId);
+  const [picking, setPicking] = useState(false);
+  const selected = accounts.find((a) => a.accountId === (accountId ?? main?.accountId)) ?? main;
+  return (
+    <>
+      <AppBar root title={t('activity.heading')} />
+      <div className="content">
+        {selected ? (
+          accounts.length > 1 ? (
+            <button type="button" className="accsel" aria-haspopup="dialog" aria-label={t('activity.account.label', { name: `${selected.name} ${selected.maskedNumber}` })} onClick={() => setPicking(true)}>
+              <span className="tx">
+                <b>
+                  {selected.name} ••• {selected.maskedNumber}
+                </b>
+                <span>{selected.accountId === main?.accountId ? t('activity.account.main') : formatMoney(selected.balance)}</span>
+              </span>
+              <Icon name="updown" />
+            </button>
+          ) : (
+            <p className="act-one">
+              {selected.name} ••• {selected.maskedNumber}
+            </p>
+          )
+        ) : null}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
+      </div>
+      {picking && selected ? (
+        <AccountSheet
+          accounts={accounts}
+          selectedId={selected.accountId}
+          onPick={(id) => {
+            setAccountId(id);
+            setPicking(false);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
+  const q = useAccountActivity(accountId);
+  if (q.isPending) {
+    return (
+      <div role="status" aria-label={t('common.loading')}>
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="skelrow" />
+        ))}
+      </div>
+    );
+  }
+  if (q.isError) {
+    return (
+      <div className="emptyst" role="alert">
+        <h2>{t('activity.error.title')}</h2>
+        <p>{t('activity.error.body')}</p>
+        <button type="button" className="btn outline small" onClick={() => void q.refetch()} style={{ marginTop: 16 }}>
+          {t('common.retry')}
+        </button>
+      </div>
+    );
+  }
+  const pages = q.data.pages;
+  const entries = pages.flatMap((p) => p.entries);
+  const inProgress = pages[0]?.inProgress ?? [];
+  const groups = groupByDay(entries);
+  const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0;
+  if (nothing) {
+    return heldLoading ? null : (
+      <div className="emptyst">
+        <h2>{t('activity.empty.title')}</h2>
+        <p>{t('activity.empty.body')}</p>
+      </div>
+    );
+  }
+  return (
+    <>
+      {inProgress.length > 0 || held.length > 0 ? (
+        <section aria-labelledby="act-progress">
+          <h2 id="act-progress" className="sec-h">
+            {t('activity.inProgress')}
+          </h2>
+          <ul className="rows">
+            {held.map((h) => (
+              <HeldRow key={h.paymentId} payment={h} />
+            ))}
+            {inProgress.map((p) => (
+              <ProgressRow key={p.paymentId} payment={p} onOpen={() => onOpen({ kind: 'payment', paymentId: p.paymentId })} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {groups.map((g) => (
+        <section key={g.label} aria-label={g.label}>
+          <h2 className="sec-h">{g.label}</h2>
+          <ul className="rows">
+            {g.entries.map((e) => (
+              <EntryRow key={e.entryId} entry={e} accountId={accountId} onOpen={onOpen} />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {q.hasNextPage ? (
+        <button type="button" className="link more" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+          {q.isFetchingNextPage ? t('activity.earlierWorking') : t('activity.earlier')}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** A payment still on its way: the server's words for where it stands, plain text under the name. */
+function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => void }) {
+  const out = payment.amount ? { currency: payment.amount.currency, amountMinor: -Math.abs(payment.amount.amountMinor) } : undefined;
+  return (
+    <li className="row act-li">
+      <button type="button" className="rowbtn" onClick={onOpen}>
+        <span className="ic-arch tone-wait">
+          <Icon name="clock" />
+        </span>
+        <span className="m">
+          <span className="t">{payment.payeeName ?? methodLabel(payment.paymentType)}</span>
+          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: clock(payment.createdAt) })}</span>
+        </span>
+        <span className="v">{out ? formatMoney(out) : ''}</span>
+      </button>
+    </li>
+  );
+}
+
+function iconOf(e: ActEntry): { icon: IconName; tone: string } {
+  if (e.payment && /BILL/.test(e.payment.paymentType ?? '')) return { icon: 'bill', tone: 'tone-bill' };
+  if (e.direction === 'CREDIT') return { icon: e.payment ? 'undo' : 'down', tone: 'tone-in' };
+  return e.payment ? { icon: 'send', tone: 'tone-out' } : { icon: 'bank', tone: 'tone-bank' };
+}
+
+function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: string; onOpen: Props['onOpen'] }) {
+  const { icon, tone } = iconOf(entry);
+  const p = entry.payment;
+  const name = p?.payeeName ?? entry.counterpartyNameMasked ?? entry.description ?? t('activity.bank');
+  const what = p ? methodLabel(p.paymentType) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
+  const open = () => {
+    if (p) onOpen({ kind: 'payment', paymentId: p.paymentId });
+    else if (entry.reference) onOpen({ kind: 'entry', accountId, reference: entry.reference });
+  };
+  const openable = Boolean(p || entry.reference);
+  const inner = (
+    <>
+      <span className={`ic-arch ${tone}`}>
+        <Icon name={icon} />
+      </span>
+      <span className="m">
+        <span className="t">{name}</span>
+        <span className="s">{t('activity.line', { what, time: clock(entryInstant(entry)) })}</span>
+      </span>
+      <span className={entry.direction === 'CREDIT' ? 'v in' : 'v'}>{signed(entry.amount, entry.direction)}</span>
+    </>
+  );
+  return (
+    <li className="row act-li">
+      {openable ? (
+        <button type="button" className="rowbtn" onClick={open}>
+          {inner}
+        </button>
+      ) : (
+        <div className="rowbtn">{inner}</div>
+      )}
+    </li>
+  );
+}
+

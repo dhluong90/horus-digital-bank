@@ -3,7 +3,10 @@ package com.horus.bap.paymenthubacl.adapter.in.web;
 import com.horus.bap.commons.web.Caller;
 import com.horus.bap.commons.web.Correlation;
 import com.horus.bap.commons.web.ProblemBody;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.FxQuoteDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.FxQuoteRequestDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.HubAvailabilityDto;
+import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.HubOrderReportPageDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.HubProblemDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.MandateCustomerDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.MandateDto;
@@ -20,6 +23,7 @@ import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.RecallDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.RecallRequestDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.ServiceLevelAvailabilityDto;
 import com.horus.bap.paymenthubacl.adapter.in.web.HubDtos.SubmitAckDto;
+import com.horus.bap.paymenthubacl.application.port.in.OrderReportUseCase;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.MandateAnswer;
 import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.RecallAnswerView;
@@ -29,7 +33,11 @@ import com.horus.bap.paymenthubacl.application.port.in.PaymentHubUseCase.SubmitA
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyQuery;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.RecallRequest;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
+import com.horus.bap.paymenthubacl.application.service.OrderReportService.SnapshotLimit;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,10 +61,12 @@ class HubController {
     private static final Set<String> RECALL_REASONS = Set.of("DUPL", "FRAD", "TECH", "CUST", "AC03", "AM09");
 
     private final PaymentHubUseCase hub;
+    private final OrderReportUseCase reports;
     private final Clock clock;
 
-    HubController(PaymentHubUseCase hub, Clock clock) {
+    HubController(PaymentHubUseCase hub, OrderReportUseCase reports, Clock clock) {
         this.hub = hub;
+        this.reports = reports;
         this.clock = clock;
     }
 
@@ -232,6 +242,62 @@ class HubController {
     private static ResponseEntity<MandateDto> mandateAnswer(MandateAnswer answer) {
         return ResponseEntity.ok().header("Idempotency-Replayed", String.valueOf(answer.replayed()))
                 .contentType(MediaType.APPLICATION_JSON).body(MandateDto.of(answer.mandate()));
+    }
+
+    /** A read sent as POST so the amount stays out of the URL; it takes no idempotency key and each call is a new quote (#352). */
+    @PostMapping("/hub/v1/fx-quotes")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
+    ResponseEntity<FxQuoteDto> fxQuote(@RequestBody FxQuoteRequestDto body) {
+        if (body == null) {
+            throw HubDtos.badRequest(List.of(new ProblemBody.Violation("body", "REQUIRED", "is required")));
+        }
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(FxQuoteDto.of(hub.requestFxQuote(Caller.current().tenantId(), body.toDomain())));
+    }
+
+    /** The hub's daily order report, one snapshot read in pages (#351). A financial, not a personal, data class: `no-store`. */
+    @GetMapping("/hub/v1/order-reports")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.read')")
+    ResponseEntity<HubOrderReportPageDto> orderReport(@RequestParam(required = false) String businessDate,
+                                                      @RequestParam(required = false) String serviceLevel,
+                                                      @RequestParam(required = false) String cursor,
+                                                      @RequestParam(required = false) String limit, HttpServletResponse response) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        LocalDate date = null;
+        try {
+            date = businessDate == null ? null : LocalDate.parse(businessDate);
+        } catch (DateTimeParseException e) {
+            // reported below
+        }
+        if (date == null) {
+            v.add(new ProblemBody.Violation("businessDate", "INVALID", "is required, as a date such as 2026-12-16"));
+        }
+        ServiceLevel level = serviceLevel == null ? null : HubDtos.parseLevel(v, serviceLevel);
+        int size = 100;
+        if (limit != null) {
+            try {
+                size = Integer.parseInt(limit);
+            } catch (NumberFormatException e) {
+                size = 0;
+            }
+            if (size < 1 || size > 500) {
+                v.add(new ProblemBody.Violation("limit", "INVALID", "must be 1 to 500"));
+            }
+        }
+        if (cursor != null && cursor.length() > 512) {
+            v.add(new ProblemBody.Violation("cursor", "INVALID", "is too long"));
+        }
+        if (!v.isEmpty()) {
+            throw HubDtos.badRequest(v);
+        }
+        Caller caller = Caller.current();
+        try {
+            return ResponseEntity.ok().header("Cache-Control", "no-store").body(HubOrderReportPageDto.of(
+                    reports.page(caller.tenantId(), String.valueOf(caller.subject()), date, level, cursor, size)));
+        } catch (SnapshotLimit e) {
+            response.setHeader("Retry-After", String.valueOf(e.retryAfterSeconds()));
+            throw e;
+        }
     }
 
     @GetMapping("/hub/v1/availability")

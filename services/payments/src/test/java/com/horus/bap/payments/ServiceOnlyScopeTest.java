@@ -20,7 +20,7 @@ class ServiceOnlyScopeTest {
     static final Path REALM = Path.of("../../deploy/keycloak/horus-bank-realm.json");
     static final List<String> SERVICE_SCOPES = List.of("svc:payments.read", "svc:payments.write", "svc:payments.proxy-record",
             "svc:payments.balances.read", "svc:payments.duplicate-check", "svc:payments.customer.read",
-            "svc:payments.customer.write");
+            "svc:payments.customer.write", "svc:payments.trace-write");
 
     @Test
     void onlyServiceClientsHoldThePaymentsServiceScopes() throws Exception {
@@ -61,6 +61,23 @@ class ServiceOnlyScopeTest {
         assertThat(holders).containsExactly("payment-process-svc");
     }
 
+    /** #332: reporting a rule decision to the trace has its own narrow scope, held by the payment process only. */
+    @Test
+    void onlyPaymentProcessHoldsTheTraceWriteScope() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.trace-write")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payment-process-svc");
+    }
+
     /** #304 (D-101): release and cancel of a call-back hold are for the operator client only; no BFF, customer or service client may hold the scope. */
     @Test
     void onlyTheOperatorClientHoldsTheCallBackOpsScope() throws Exception {
@@ -76,6 +93,47 @@ class ServiceOnlyScopeTest {
             }
         }
         assertThat(holders).containsExactly("payments-operator");
+    }
+
+    /** #319 (D-113, An M2): approving a recall has its own scope, held by the operator client only and mapped to the operator role. */
+    @Test
+    void onlyTheOperatorClientHoldsTheRecallApproveScopeAndItIsMappedToTheOperatorRole() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.recall-approve")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payments-operator");
+        List<String> roles = new ArrayList<>();
+        realm.path("scopeMappings").forEach(m -> {
+            if (m.path("clientScope").asString().equals("svc:payments.recall-approve")) {
+                m.path("roles").forEach(r -> roles.add(r.asString()));
+            }
+        });
+        assertThat(roles).containsExactly("payments-operator");
+        // The scope carries the linked-customer claim the four-eyes check reads, and every seeded operator has a value for it.
+        List<String> claims = new ArrayList<>();
+        realm.path("clientScopes").forEach(cs -> {
+            if (cs.path("name").asString().equals("svc:payments.recall-approve")) {
+                cs.path("protocolMappers").forEach(pm -> claims.add(pm.path("config").path("claim.name").asString()));
+            }
+        });
+        assertThat(claims).contains("linked_customer_id");
+        realm.path("users").forEach(u -> {
+            boolean operator = false;
+            for (JsonNode r : u.path("realmRoles")) {
+                operator |= r.asString().equals("payments-operator");
+            }
+            if (operator) {
+                assertThat(u.path("attributes").path("linked_customer_id").size()).as(u.path("username").asString()).isPositive();
+            }
+        });
     }
 
     /** #304 (D-101): the operator client signs a person in with auth code and PKCE, never a password, and the operator scopes are mapped to the operator role. */
@@ -130,10 +188,10 @@ class ServiceOnlyScopeTest {
         client.path("defaultClientScopes").forEach(s -> defaults.add(s.asString()));
         List<String> optional = new ArrayList<>();
         client.path("optionalClientScopes").forEach(s -> optional.add(s.asString()));
-        assertThat(defaults).doesNotContain("svc:on-behalf", "svc:iam.step-up.consume", "svc:customer.read",
+        assertThat(defaults).doesNotContain("svc:on-behalf", "svc:iam.step-up.consume", "svc:iam.read", "svc:customer.read",
                 "svc:customer.payee.first-payment");
         assertThat(defaults).contains("svc:core-acl.read", "svc:core-acl.write", "svc:payment-hub-acl.read", "svc:payment-hub-acl.write");
-        assertThat(optional).containsExactlyInAnyOrder("svc:on-behalf", "svc:iam.step-up.consume", "svc:customer.read",
+        assertThat(optional).containsExactlyInAnyOrder("svc:on-behalf", "svc:iam.step-up.consume", "svc:iam.read", "svc:customer.read",
                 "svc:customer.payee.first-payment");
     }
 

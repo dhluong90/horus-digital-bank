@@ -1,8 +1,25 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.2.0
-  description: 'System domain service: device binding facts for cooling-off checks and party step-up authentication.'
+  version: 0.4.0
+  description: >-
+    System domain service: device binding facts for cooling-off checks and party step-up authentication, and the catalogue of
+    payments operations roles and scopes (D-124, D-128).
+  x-horus-operator-roles:
+    description: >-
+      The roles of a back-office person on payments operations, one sign-in and one audit trail (D-093). A role is a Keycloak realm
+      role and each scope is a client scope of the operator client; the API checks both the scope and the role. The maker prepares,
+      the checker approves what someone else prepared, the viewer reads. Repair, trace and match (#328 to #330) enforce them.
+    roles:
+    - name: payments-ops-maker
+      scopes: [svc:payments.ops.read, svc:payments.ops.make]
+      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match.
+    - name: payments-ops-checker
+      scopes: [svc:payments.ops.read, svc:payments.ops.check]
+      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Cannot claim.
+    - name: payments-ops-viewer
+      scopes: [svc:payments.ops.read]
+      can: Search, read a trace, read the match, export evidence with masked names and a reason.
 tags:
 - name: devices
   description: Registered party devices and activation timestamps.
@@ -62,13 +79,13 @@ paths:
         them from its own record of the action (for a payment order, the stored order), not from what the app typed. iam keeps
         only a keyed HMAC-SHA256 of the challenge id and the canonical binding: the action, then each entry in key order as
         `key=<length>:<value>`, one per line. Recommended keys: `PAYMENT_ORDER_SIGN` paymentId, debtorAccountId, creditorRef, currency, amountMinor;
-        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `MONEY_LOCK_UNLOCK` lockId, accountId, currency, amountMinor; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
+        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `MONEY_LOCK_UNLOCK` lockId, accountId, currency, amountMinor; `RECALL_REQUEST` paymentId, currency, amountMinor; `STANDING_INSTRUCTION_AMOUNT_RAISE` instructionId, currency, amountMinor; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
         `display` (amount and masked payee) is handed to the step-up method so an out-of-band code or prompt can show what is
         approved (dynamic linking); it is not stored. A replay with the same key and body returns the same challenge and starts
         nothing new. Within a window a customer may start a configured number of challenges (`429 STEP_UP_RATE_LIMITED`);
         after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`),
         and the customer's other pending challenges expire at once. For an action listed in `horus.iam.step-up.amount-bound-actions`
-        (`PAYMENT_ORDER_SIGN`) the amount and currency shown come from `binding` (`currency`, `amountMinor`); a `display` amount that
+        (default `PAYMENT_ORDER_SIGN`, `RECALL_REQUEST`, `STANDING_INSTRUCTION_AMOUNT_RAISE`) the amount and currency shown come from `binding` (`currency`, `amountMinor`); a `display` amount that
         differs is refused (`422 STEP_UP_DISPLAY_MISMATCH`). A refused start while locked out is audited once per rate window and
         counted after that. A missing body answers `400 MALFORMED_REQUEST`.
       security:
@@ -244,6 +261,9 @@ components:
             svc:iam.read: Read device binding facts
             svc:iam.write: Start and verify customer step-ups (channel BFFs)
             svc:iam.step-up.consume: Use a verified customer step-up once (acting services only)
+            svc:payments.ops.read: Payments operations, read (viewer, maker and checker roles). Granted to the operator sign-in client only
+            svc:payments.ops.make: Payments operations, prepare (maker role). Claim a repair case, prepare a repair, open a money case
+            svc:payments.ops.check: Payments operations, approve (checker role). Approve or reject another person's repair, export unmasked evidence
   parameters:
     ChallengeId:
       name: challengeId

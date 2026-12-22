@@ -15,15 +15,15 @@ class PaymentTypeOwnAccountGuardTest {
     @Test
     void ownTypesMappedToOwnAccountBoot() {
         assertThatCode(() -> new PaymentTypeProperties(Map.of(
-                "OWN_TRANSFER", new PaymentType("OWN_ACCOUNT", CreditorKind.OWN_ACCOUNT),
-                "SG_INTERNAL_OWN", new PaymentType("OWN_ACCOUNT", CreditorKind.OWN_ACCOUNT),
-                "SG_FAST_ACCOUNT", new PaymentType("FAST_ACCOUNT", CreditorKind.OTHER_BANK_ACCOUNT)))).doesNotThrowAnyException();
+                "OWN_TRANSFER", new PaymentType("OWN_ACCOUNT", CreditorKind.OWN_ACCOUNT, null),
+                "SG_INTERNAL_OWN", new PaymentType("OWN_ACCOUNT", CreditorKind.OWN_ACCOUNT, null),
+                "SG_FAST_ACCOUNT", new PaymentType("FAST_ACCOUNT", CreditorKind.OTHER_BANK_ACCOUNT, null)))).doesNotThrowAnyException();
     }
 
     @Test
     void sgInternalOwnMappedToOtherBankAccountFailsAtBoot() {
         assertThatThrownBy(() -> new PaymentTypeProperties(Map.of(
-                "SG_INTERNAL_OWN", new PaymentType("FAST_ACCOUNT", CreditorKind.OTHER_BANK_ACCOUNT))))
+                "SG_INTERNAL_OWN", new PaymentType("FAST_ACCOUNT", CreditorKind.OTHER_BANK_ACCOUNT, null))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("SG_INTERNAL_OWN")
                 .hasMessageContaining("OWN_ACCOUNT");
@@ -32,7 +32,7 @@ class PaymentTypeOwnAccountGuardTest {
     @Test
     void ownTransferMappedToProxyFailsAtBoot() {
         assertThatThrownBy(() -> new PaymentTypeProperties(Map.of(
-                "OWN_TRANSFER", new PaymentType("PAYNOW_MOBILE", CreditorKind.PROXY))))
+                "OWN_TRANSFER", new PaymentType("PAYNOW_MOBILE", CreditorKind.PROXY, null))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("OWN_TRANSFER");
     }

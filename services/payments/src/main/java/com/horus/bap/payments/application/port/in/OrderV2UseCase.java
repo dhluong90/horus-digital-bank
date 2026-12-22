@@ -1,8 +1,10 @@
 package com.horus.bap.payments.application.port.in;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.domain.model.Biller;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import com.horus.bap.payments.domain.model.v2.OrderStateV2;
+import com.horus.bap.payments.domain.model.v2.Recurrence;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
 import java.time.LocalDate;
 import java.util.List;
@@ -13,11 +15,51 @@ public interface OrderV2UseCase {
 
     record Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
                   String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
-                  String uetr, String endToEndId, LocalDate requestedExecutionDate, String correlationId) {
+                  String uetr, String endToEndId, LocalDate requestedExecutionDate, Schedule schedule, String correlationId,
+                  Biller biller) {
+
+        public Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
+                      String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
+                      String uetr, String endToEndId, LocalDate requestedExecutionDate, Schedule schedule, String correlationId) {
+            this(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor, remittance,
+                    creditorReference, uetr, endToEndId, requestedExecutionDate, schedule, correlationId, null);
+        }
+
+        public Create(String tenantId, String paymentId, String paymentType, String partyId, String payeeId, String debtorAccountId,
+                      String debtorName, Money amount, Map<String, Object> creditor, String remittance, String creditorReference,
+                      String uetr, String endToEndId, LocalDate requestedExecutionDate, String correlationId) {
+            this(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor, remittance,
+                    creditorReference, uetr, endToEndId, requestedExecutionDate, null, correlationId, null);
+        }
+
+        /** The same command with the biller the directory returned (#310), found before the transaction. */
+        public Create withBiller(Biller resolved) {
+            return new Create(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, debtorName, amount, creditor,
+                    remittance, creditorReference, uetr, endToEndId, requestedExecutionDate, schedule, correlationId, resolved);
+        }
+    }
+
+    /**
+     * Resolves what a command needs from another system, so that it is done before {@link #create} runs inside the caller's
+     * transaction (a BILLER creditor's biller, #310). Returns the command unchanged when there is nothing to resolve.
+     */
+    default Create resolve(Create command) {
+        return command;
+    }
+
+    /**
+     * The order's place in a schedule. {@code recurrence} makes the order the first occurrence of a new standing instruction;
+     * {@code standingInstructionId} and {@code occurrence} say the order is one occurrence of an instruction that exists.
+     */
+    record Schedule(Recurrence recurrence, String standingInstructionId, Integer occurrence) {
     }
 
     /** The order and, while it counts toward the limit, the party's projected daily total with it. */
-    record View(PaymentOrderV2 order, Money projectedDailyTotal) {
+    record View(PaymentOrderV2 order, Money projectedDailyTotal, Schedule schedule) {
+
+        public View(PaymentOrderV2 order, Money projectedDailyTotal) {
+            this(order, projectedDailyTotal, null);
+        }
     }
 
     record Page(List<View> data, String nextCursor) {
@@ -35,11 +77,36 @@ public interface OrderV2UseCase {
     record Resolve(boolean settled, String evidenceRef, String repairItemId, String makerId, String checkerId, String reasonCode) {
     }
 
+    /**
+     * Repair gives up an order the hub never took: FAILED with {@code reasonCode}, releasing the limit reservation and any channel hold.
+     * Called inside the transaction of the approved repair; it never contacts the hub (D-082).
+     */
+    View releaseByRepair(String tenantId, String paymentId, String reasonCode, String correlationId);
+
     View create(Create command);
 
     View get(String tenantId, String paymentId);
 
+    /**
+     * The customer cancels an order that is still SCHEDULED (D-089). Only the customer named by {@code partyId} may; any other
+     * caller, and an order that does not exist, get the same 404. An order past SCHEDULED answers 409 PAYMENT_STATE_CONFLICT.
+     * Nothing was reserved or held yet, so nothing is released. Emits {@code payments.order.cancelled.v2}.
+     */
+    View cancel(String tenantId, String paymentId, String partyId, String correlationId);
+
+    /**
+     * Starts the SCHEDULED orders whose execution date is today or earlier in the bank's time zone: SCHEDULED to INITIATED, with
+     * {@code payments.order.activated.v2}, which wakes the Process layer to run every check again. Returns how many started.
+     */
+    int activateDue(int batch);
+
     Page page(String tenantId, String partyId, List<OrderStateV2> states, String cursor, int limit);
+
+    /**
+     * The customer's payments waiting for a later day that are not part of a repeating payment, soonest day first (#311). The day of each
+     * is the working day it will run on, after the calendar moved it (D-111). Another customer's orders are never in the page.
+     */
+    Page scheduledOneOffs(String tenantId, String partyId, String cursor, int limit);
 
     View transition(String tenantId, String paymentId, Transition transition, String correlationId);
 

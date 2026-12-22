@@ -1,0 +1,125 @@
+package com.horus.bap.payments.application.service;
+
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.AlertUseCase;
+import com.horus.bap.payments.application.port.out.AlertStore;
+import com.horus.bap.payments.application.port.out.M4Events;
+import com.horus.bap.payments.config.M4Properties;
+import com.horus.bap.payments.domain.model.HolderNameMask;
+import com.horus.bap.payments.domain.model.PaymentAlert;
+import com.horus.bap.payments.domain.model.PaymentAlert.Kind;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+
+/**
+ * The customer's alerts (#320, #321). An alert is raised once per kind and source, in the transaction of the event that caused it,
+ * with the outbox event that `payments-bff` turns into a push (D-051). Wording comes from {@link M4Properties.Alerts}; the payer is
+ * masked here again whatever the hub sent, and the payer's note never reaches an alert (D-115).
+ */
+public class AlertService implements AlertUseCase {
+
+    private final AlertStore store;
+    private final M4Events events;
+    private final M4Properties.Alerts props;
+
+    public AlertService(AlertStore store, M4Events events, M4Properties.Alerts props) {
+        this.store = store;
+        this.events = events;
+        this.props = props;
+    }
+
+    /** Money arrived on an account. Call inside a transaction. @return false when this credit was already alerted */
+    public boolean creditReceived(String tenantId, String partyId, String accountId, Money amount, String hubReference, String entryReference,
+                                  String payerMasked, Instant at, String correlationId) {
+        String payer = payerMasked == null || payerMasked.isBlank() ? null : HolderNameMask.mask(payerMasked);
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + (payer == null ? " arrived." : " arrived from " + payer + ".");
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.CREDIT_RECEIVED, hubReference), partyId, Kind.CREDIT_RECEIVED,
+                hubReference, null, accountId, amount, payer, null, entryReference(entryReference), props.creditTitle(), body, at, null), correlationId);
+    }
+
+    /** A settled payment came back. Call inside a transaction. @return false when this return was already alerted */
+    public boolean paymentReturned(String tenantId, String partyId, String paymentId, String accountId, Money amount, String payeeMasked,
+                                   String reasonCode, boolean recalled, String returnReference, Instant at, String correlationId) {
+        String why = recalled ? props.recalledText() : props.returnWording().getOrDefault(reasonCode == null ? "" : reasonCode,
+                props.defaultReturnText());
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + " is back in your account. " + why;
+        String code = recalled ? "RECALLED" : reasonCode;
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.PAYMENT_RETURNED, paymentId), partyId, Kind.PAYMENT_RETURNED, paymentId,
+                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), code, entryReference(returnReference),
+                props.returnTitle(), body, at, null), correlationId);
+    }
+
+    /**
+     * A customer asked for a payment back (D-139). Raised in the transaction of the request, once per case; it cannot be switched off.
+     * Call inside a transaction.
+     */
+    public boolean recallRequested(String tenantId, String partyId, String recallId, String paymentId, String accountId, Money amount,
+                                   String payeeMasked, String entryReference, Instant at, String correlationId) {
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + props.recallRequestedText();
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.RECALL_REQUESTED, recallId), partyId, Kind.RECALL_REQUESTED, recallId,
+                paymentId, accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), "RECALL_REQUESTED",
+                entryReference(entryReference), props.recallRequestedTitle(), body, at, null), correlationId);
+    }
+
+    /** What a four-eyes repair decided about a payment whose outcome was unknown (#328). Once per case; call inside the transaction of the approval. */
+    public boolean repairResolved(String tenantId, String partyId, String caseId, String paymentId, String accountId, Money amount,
+                                  String payeeMasked, RepairOutcome outcome, Instant at, String correlationId) {
+        String why = switch (outcome) {
+            case SETTLED -> props.repairSettledText();
+            case FAILED -> props.repairFailedText();
+            case RELEASED -> props.repairReleasedText();
+        };
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + why;
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.REPAIR_RESOLVED, caseId), partyId, Kind.REPAIR_RESOLVED, caseId, paymentId,
+                accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), outcome.name(), null, props.repairTitle(), body, at,
+                null), correlationId);
+    }
+
+    /** How a repair ended for the customer. */
+    public enum RepairOutcome { SETTLED, FAILED, RELEASED }
+
+    private static String entryReference(String reference) {
+        return reference == null || reference.isBlank() ? null : reference;
+    }
+
+    private boolean raise(PaymentAlert a, String correlationId) {
+        if (!store.insert(a)) {
+            return false;
+        }
+        events.alertRaised(a, correlationId);
+        return true;
+    }
+
+    @Override
+    public Page list(String tenantId, String partyId, String cursor, int limit) {
+        int n = Math.max(1, Math.min(limit, 100));
+        List<PaymentAlert> rows = store.page(tenantId, partyId, cursor, n);
+        boolean more = rows.size() > n;
+        List<PaymentAlert> data = more ? rows.subList(0, n) : rows;
+        PaymentAlert last = data.isEmpty() ? null : data.get(data.size() - 1);
+        return new Page(data, more && last != null ? last.createdAt() + "|" + last.alertId() : null);
+    }
+
+    private static String format(Money m) {
+        long minor = m.minorUnits();
+        int digits = m.currency().getDefaultFractionDigits();
+        if (digits <= 0) {
+            return String.format("%,d", minor);
+        }
+        long unit = (long) Math.pow(10, digits);
+        return String.format("%,d.%0" + digits + "d", minor / unit, Math.abs(minor % unit));
+    }
+
+    private static String id(String tenantId, Kind kind, String source) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            String h = HexFormat.of().formatHex(md.digest((tenantId + "|" + kind + "|" + source).getBytes(StandardCharsets.UTF_8)));
+            return "alt_" + h.substring(0, 32);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

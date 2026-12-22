@@ -20,6 +20,7 @@ class PayStepUpRuleSetTest {
         map.put("amount", Money.ofMinor("SGD", amountMinor));
         map.put("payeeNew", payeeNew);
         map.put("payeeAgeHours", payeeAgeHours);
+        map.put("scheduleOccurrence", "");
         map.put("scamHint", scamHint);
         return map;
     }
@@ -27,6 +28,7 @@ class PayStepUpRuleSetTest {
     @Test
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
         assertThat(rules.ruleIds()).containsExactly(
+                "SU-PLAN-OCCURRENCE-NO-PROMPT",
                 "SU-OWN-TRANSFER-SKIP",
                 "SU-SIGN-FAST-P2P-BILL",
                 "SU-SIGN-UNLISTED",
@@ -39,6 +41,19 @@ class PayStepUpRuleSetTest {
                 "SU-INTERNAL-HIGH-AMOUNT",
                 "SU-STEP-UP-UNLISTED",
                 "SU-DEFAULT-NOT-REQUIRED");
+    }
+
+    @Test
+    void aLaterOccurrenceOfAPlanIsNeverPromptedOnTheDayEvenForANewPayeeAboveTheThreshold(RuleSetUnderTest rules) {
+        // Satish's S$1,500 monthly FAST payment to Tan Mei Ling: step-up was asked when the plan was created, not on the 1st of each month.
+        var in = inputs("SG_FAST_ACCOUNT", 150_000, true, 1, "NONE");
+        in.put("scheduleOccurrence", "3");
+        DecisionResult r = rules.evaluate(in);
+        assertThat(r.matchedRuleIds()).containsExactly("SU-PLAN-OCCURRENCE-NO-PROMPT");
+        assertThat(r.output("outcome", String.class)).isEqualTo("NOT_REQUIRED");
+
+        in.put("scheduleOccurrence", "1");
+        assertThat(rules.evaluate(in).output("outcome", String.class)).isEqualTo("STEP_UP_REQUIRED");
     }
 
     @Test

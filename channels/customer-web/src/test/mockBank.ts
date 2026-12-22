@@ -58,6 +58,8 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
   const handlers = [
     http.get('*/v1/payments/methods', () => HttpResponse.json({ data: METHODS })),
     http.get('*/v1/payments/held', () => HttpResponse.json({ data: [] })),
+    http.get('*/v1/payments/accounts/:accountId/activity', () => HttpResponse.json({ data: [], hasNext: false })),
+    http.get('*/v1/payments/alerts', () => HttpResponse.json({ data: [], hasNext: false })),
     http.post('*/v1/sessions', async ({ request }) => {
       const body = (await request.json()) as { username: string; password: string };
       if (body.username === 'satish' && body.password === 'Satish-demo-1') {

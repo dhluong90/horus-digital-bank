@@ -63,6 +63,10 @@
     </dependency>
     <dependency>
       <groupId>com.horus.bap</groupId>
+      <artifactId>common-binding</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.horus.bap</groupId>
       <artifactId>common-web</artifactId>
     </dependency>
     <dependency>
@@ -144,11 +148,29 @@
           <testMode>MOCKMVC</testMode>
           <basePackageForTests>com.horus.bap.payments.contracts</basePackageForTests>
           <baseClassForTests>com.horus.bap.payments.contracts.ContractBase</baseClassForTests>
+          <baseClassMappings>
+            <baseClassMapping>
+              <contractPackageRegex>.*paymentprocess.*</contractPackageRegex>
+              <baseClassFQN>com.horus.bap.payments.contracts.PaymentprocessBase</baseClassFQN>
+            </baseClassMapping>
+          </baseClassMappings>
         </configuration>
       </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <systemPropertyVariables>
+            <!-- a throwaway key for the tests only; a real deployment sets PAYMENTS_BILL_REFERENCE_KEY from its vault -->
+            <payments.bill-reference.key>test-only-bill-reference-key-0123456789</payments.bill-reference.key>
+            <!-- TEST KEYS ONLY (see the file header); a real deployment mounts the file from its secret store and sets PAYMENTS_CREDITOR_KEYS_FILE -->
+            <payments.creditor-binding.keys-file>${project.basedir}/src/test/resources/binding/creditor-keys-test.properties</payments.creditor-binding.keys-file>
+          </systemPropertyVariables>
+        </configuration>
       </plugin>
     </plugins>
   </build>

@@ -11,4 +11,13 @@ public interface FraudGateway {
     }
 
     Risk assess(String tenantId, String idempotencyKey, String partyId, String accountId, String bankCode, Money amount);
+
+    /**
+     * Scores an overseas beneficiary (M6, #334): the payee is identified by the name the customer typed, in the beneficiary's country
+     * ({@code countryCode}), at the bank named by {@code bankCode} when it is a BIC or clearing code. There is no account of this bank to look up.
+     */
+    default Risk assessOverseas(String tenantId, String idempotencyKey, String partyId, String beneficiaryName, String bankCode,
+                                String countryCode, Money amount) {
+        throw new UnsupportedOperationException("this fraud gateway does not assess an overseas beneficiary");
+    }
 }

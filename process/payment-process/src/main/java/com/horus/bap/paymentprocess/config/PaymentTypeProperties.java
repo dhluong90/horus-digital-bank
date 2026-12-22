@@ -26,10 +26,12 @@ public record PaymentTypeProperties(@NotEmpty Map<String, @Valid PaymentType> pa
      * One payment type.
      *
      * @param methodKind the creditor validation method: {@code ON_US_ACCOUNT}, {@code OWN_ACCOUNT}, {@code FAST_ACCOUNT}, ...
-     * @param creditor   {@code OWN_ACCOUNT} (an account of the payer here) or {@code OTHER_BANK_ACCOUNT}
+     * @param creditor   {@code OWN_ACCOUNT} (an account of the payer here), {@code OTHER_BANK_ACCOUNT}, {@code PROXY}, {@code BILLER} or
+     *                   {@code OVERSEAS}
+     * @param route      the hub route of an {@code OVERSEAS} type (for example {@code PAYNOW_XB} or {@code SWIFT}); payments checks the
+     *                   order against the route of the payment type in the bank profile, so this must agree with it
      */
-    public record PaymentType(@NotBlank String methodKind, @NotNull CreditorKind creditor) {
-    }
+    public record PaymentType(@NotBlank String methodKind, @NotNull CreditorKind creditor, String route) { }
 
     /**
      * The types {@code pay-step-up} rule SU-OWN-TRANSFER-SKIP lets through without confirmation because they only move money
@@ -52,7 +54,7 @@ public record PaymentTypeProperties(@NotEmpty Map<String, @Valid PaymentType> pa
 
     public PaymentTypeCatalog catalog() {
         Map<String, PaymentTypeCatalog.Settings> settings = new LinkedHashMap<>();
-        paymentTypes.forEach((code, t) -> settings.put(code, new PaymentTypeCatalog.Settings(t.methodKind(), t.creditor())));
+        paymentTypes.forEach((code, t) -> settings.put(code, new PaymentTypeCatalog.Settings(t.methodKind(), t.creditor(), t.route())));
         return new PaymentTypeCatalog(settings);
     }
 }

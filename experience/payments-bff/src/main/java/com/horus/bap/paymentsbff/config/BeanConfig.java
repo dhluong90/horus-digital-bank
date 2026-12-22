@@ -34,7 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 @EnableScheduling
-@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, MethodsProperties.class})
+@EnableConfigurationProperties({TokenExchangeProperties.class, ProcessProperties.class, IamProperties.class, StepUpRateLimitProperties.class, ChannelProperties.class, DeviceProperties.class, MethodsProperties.class, WordingProperties.class})
 class BeanConfig {
 
     @Bean
@@ -67,9 +67,9 @@ class BeanConfig {
 
     @Bean
     PaymentProcess paymentProcess(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens,
-                                  com.horus.bap.paymentsbff.application.port.out.TokenExchange exchange, TokenExchangeProperties exchangeProps, ChannelProperties channels) {
+                                  com.horus.bap.paymentsbff.application.port.out.TokenExchange exchange, TokenExchangeProperties exchangeProps, ChannelProperties channels, MethodsProperties methods) {
         return new RestPaymentProcess(client(props.url(), props), json, tokens, exchange, exchangeProps.retryAfterSeconds(), channels.byClient(), exchangeProps.duplicateAnswerScope(),
-                exchangeProps.heldReadScope());
+                exchangeProps.heldReadScope(), methods.proxyPaymentTypes());
     }
 
     @Bean
@@ -85,6 +85,11 @@ class BeanConfig {
     @Bean
     PayeeDirectory payeeDirectory(ProcessProperties props, ObjectMapper json, ServiceTokenProvider tokens) {
         return new RestPayeeDirectory(client(props.customerUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.BillersUseCase billersUseCase(PaymentsGateway payments) {
+        return new com.horus.bap.paymentsbff.application.service.BillersService(payments);
     }
 
     @Bean
@@ -154,6 +159,24 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway scheduledPaymentsGateway(ProcessProperties props, ObjectMapper json,
+                                                                                                       ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestScheduledPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.out.OverseasGateway overseasGateway(ProcessProperties props, ObjectMapper json,
+                                                                                    ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestOverseasGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduledPaymentsUseCase(
+            com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway gateway) {
+        return new com.horus.bap.paymentsbff.application.service.ScheduledPaymentsService(gateway);
+    }
+
+    @Bean
     com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway moneyLocksGateway(ProcessProperties props, ObjectMapper json,
                                                                                          ServiceTokenProvider tokens) {
         return new com.horus.bap.paymentsbff.adapter.out.payments.RestMoneyLocksGateway(client(props.paymentsUrl(), props), json, tokens);
@@ -164,6 +187,12 @@ class BeanConfig {
             com.horus.bap.paymentsbff.application.port.out.MoneyLocksGateway gateway,
             com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
         return new com.horus.bap.paymentsbff.application.service.MoneyLocksService(gateway, limiter);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.out.ActivityGateway activityGateway(ProcessProperties props, ObjectMapper json,
+                                                                                    ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestActivityGateway(client(props.paymentsUrl(), props), json, tokens);
     }
 
     @Bean

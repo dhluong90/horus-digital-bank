@@ -107,4 +107,19 @@ class PayEligibilityRuleSetTest {
             assertThat(r.matchedRuleIds()).isEqualTo(rules.evaluate(fast).matchedRuleIds());
         }
     }
+
+    /** #340, An: a family allowance sent by a customer the bank refuses SG_P2P is refused for the same reason, never ELIGIBLE. */
+    @Test
+    void E_340_theFamilyAllowanceTypeMeetsTheSameKycEntitlementAndJuniorControlsAsP2p(RuleSetUnderTest rules) {
+        String[][] cases = {{"kycState", "OVERDUE", "E1-KYC-OVERDUE-THIRD-PARTY"},
+                {"segment", "BASIC_ONLY", "E3-TYPE-NOT-ENTITLED"}, {"segment", "MINOR", "E4-SEGMENT-MINOR-THIRD-PARTY"}};
+        for (String[] c : cases) {
+            var p2p = new java.util.LinkedHashMap<>(with(c[0], c[1]));
+            var family = new java.util.LinkedHashMap<>(p2p);
+            family.put("paymentType", "SG_FAMILY_ALLOWANCE");
+            assertThat(rules.evaluate(family).matchedRuleIds()).containsExactly(c[2]);
+            assertThat(rules.evaluate(family).output("outcome", String.class)).isEqualTo("REFUSED");
+            assertThat(rules.evaluate(p2p).matchedRuleIds()).isEqualTo(rules.evaluate(family).matchedRuleIds());
+        }
+    }
 }

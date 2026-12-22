@@ -86,3 +86,9 @@ acl:
         - { type: MOBILE, value: "+6598765432", masked-name: "P***** S***", bank-code: OCBCSGSG }
         - { type: UEN, value: "201912345K", masked-name: "H**** C**** P** L**", bank-code: UOVBSGSG }
         - { type: NRIC, value: "S1234567D", masked-name: "L** K** H**", bank-code: UOVBSGSG }
+        # Overseas seeds (#352): a UPI address in India, mobile numbers in Malaysia and Thailand. All synthetic.
+        - { type: VPA, value: "demo.payee@exampleupi", masked-name: "A**** S*****", bank-code: HDFCINBB }
+        - { type: FOREIGN_MOBILE, value: "+60123456789", masked-name: "N**** B** A***", bank-code: MBBEMYKL }
+        - { type: FOREIGN_MOBILE, value: "+66812345678", masked-name: "S***** P*****", bank-code: BKKBTHBK }
+        # An Indian mobile number for the M6 demo (Satish pays a number in India); synthetic, not a real subscriber.
+        - { type: FOREIGN_MOBILE, value: "+919876543210", masked-name: "R**** K*****", bank-code: HDFCINBB }

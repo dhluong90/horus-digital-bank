@@ -19,6 +19,7 @@
   <modules>
     <module>horus-commons-bom</module>
     <module>common-money</module>
+    <module>common-binding</module>
     <module>common-web</module>
     <module>common-events</module>
     <module>common-session</module>

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.7.0
+  version: 0.12.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -127,6 +127,7 @@ paths:
       - SAME_ACCOUNT
       - CURRENCY_MISMATCH
       - PAYMENT_TYPE_INACTIVE
+      - CREDITOR_KIND_NOT_ALLOWED
       - TOKEN_INVALID
       - TOKEN_NOT_ALLOWED
       - CALLER_MISMATCH
@@ -238,6 +239,12 @@ paths:
       description: 'For the channel BFF only: the account number and, for an account at another bank, the bank code, so the BFF can build the
         creditor reference of the step-up binding exactly as `payments` rebuilds it (`bankCode:accountNumber`). A case read shows the number
         masked; this read does not, so it is never passed on to the app. Another customer''s payment answers `404`.
+
+        For a payment to a beneficiary abroad (`SG_SWIFT_OUT`, `SG_XB_PAYNOW`) there is no account to bind. The read carries `creditorRef`,
+        the keyed digest the step-up is bound to (`OVERSEAS1:<kid>:<64 hex>`, ADR-0014), and the masked `overseasCreditor` view, both from
+        the same stored case, so what the customer confirms and what is bound are one snapshot. The digest is made once at accept and no call
+        changes it. It is never on a case read, and the BFF never passes it to the app. When it is missing for an overseas payment the
+        BFF answers 503 and does not fall back to an account binding.
 
         '
       security:
@@ -477,8 +484,15 @@ components:
   schemas:
     CreditorRef:
       type: object
-      description: The stored creditor. An account (`accountNumber`, with `bankCode` at another bank) or, for a PayNow proxy or QR, the `proxyLookupId` only.
+      description: The stored creditor. An account (`accountNumber`, with `bankCode` at another bank), for a PayNow proxy or QR the `proxyLookupId` only, or for a beneficiary abroad the `creditorRef` and the masked `overseasCreditor` view.
       properties:
+        creditorRef:
+          type: string
+          pattern: ^OVERSEAS1:[A-Za-z0-9_-]{1,16}:[0-9a-f]{64}$
+          description: 'Overseas payments only. HMAC-SHA256 under the tenant''s versioned key of the creditor, the payment id, the tenant and the payment type (ADR-0014). The BFF binds the step-up to it and never returns it to the app.'
+          example: OVERSEAS1:k1:e681809b5b67e9b1099bb34e8565210c9fab36a5fa3b04c252770139fbc1818b
+        overseasCreditor:
+          $ref: '#/components/schemas/OverseasCreditorView'
         accountNumber:
           type: string
         proxyLookupId:
@@ -487,6 +501,9 @@ components:
         bankCode:
           type: string
           description: Set for an account at another bank only.
+        billerCode:
+          type: string
+          description: Set for a bill payment only. The step-up binding of a bill is its biller code.
     StepUpCommand:
       type: object
       required:
@@ -543,11 +560,20 @@ components:
           description: The receiving account when it is at this bank.
         creditorAccount:
           $ref: '#/components/schemas/CreditorAccountView'
+        overseasCreditor:
+          $ref: '#/components/schemas/OverseasCreditorView'
         createdAt:
           type: string
           format: date-time
         hold:
           $ref: '#/components/schemas/CallBackHold'
+        scheduledFor:
+          type: string
+          format: date
+          description: The day a scheduled payment was asked to run on; present while the case waits for it and after.
+        standingInstructionId:
+          type: string
+          description: The repeating payment this case belongs to, when it is one of its payments.
     CallBackHold:
       type: object
       description: >-
@@ -600,9 +626,12 @@ components:
       - INTERNAL_TRANSFER
       - SG_FAST_ACCOUNT
       - SG_P2P
+      - SG_BILL
+      - SG_XB_PAYNOW
+      - SG_SWIFT_OUT
       description: 'Payment type code of the bank profile (ADR-0009). `INTERNAL_TRANSFER`: to another account of the customer here.
         `SG_FAST_ACCOUNT`: to an account at another bank in Singapore. The service accepts only the types it is configured for
-        (`payment-process.payment-types`). `SG_P2P`: to a PayNow proxy or a scanned SGQR (`proxyLookupId`); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
+        (`payment-process.payment-types`). `SG_P2P`: to a PayNow proxy or a scanned SGQR (`proxyLookupId`). `SG_BILL`: to a biller, including the bank''s own card or loan (`billerCode` and `billReference`). `SG_XB_PAYNOW` and `SG_SWIFT_OUT`: to a beneficiary abroad on a firm FX quote (`creditorAccount` with `kind` `OVERSEAS`, M6); any other answers `422 PAYMENT_TYPE_INACTIVE`. The set is open; clients treat an
         unknown value as other (AP-05).'
     PaymentState:
       type: string
@@ -615,12 +644,18 @@ components:
       - REJECTED
     CreditorAccount:
       type: object
-      description: An account at another bank, as the customer typed it.
-      required:
-      - accountNumber
-      - bankCode
-      - name
+      description: 'The creditor typed by the customer. `kind` `ACCOUNT` (the default when absent) is an account at another bank: `accountNumber`,
+        `bankCode` and `name` are then required. `kind` `OVERSEAS` (M6, `SG_XB_PAYNOW` and `SG_SWIFT_OUT`) is a beneficiary abroad: `country`,
+        `beneficiary`, `bank`, `quoteId`, `creditAmount`, `chargeBearer` and `purposeCode` are then required (a PayNow cross-border beneficiary
+        may be a proxy instead of an account); `accountNumber`, `bankCode` and `name` are not sent. A kind the payment type does not take answers
+        `422 CREDITOR_KIND_NOT_ALLOWED`. Personal data of the beneficiary is screened in the process and sealed in the case; a case read returns it masked only.'
       properties:
+        kind:
+          type: string
+          enum:
+          - ACCOUNT
+          - OVERSEAS
+          description: Absent means `ACCOUNT`.
         accountNumber:
           type: string
           minLength: 1
@@ -644,6 +679,46 @@ components:
             a tab, line break or other control character answers `422 VALIDATION_FAILED`. Leading and trailing spaces are removed.
             It is not checked with the other bank yet, and a case read returns it only masked.'
           example: Lim Mei Ling
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: '`OVERSEAS` only: the beneficiary country, ISO 3166 alpha-2. Screened with the beneficiary name and bank.'
+          example: US
+        beneficiary:
+          type: object
+          additionalProperties: true
+          maxProperties: 16
+          description: '`OVERSEAS` only: the beneficiary as the payments API takes it (`name`, `address`, `accountNumber`, `iban`, `proxy`, and the corridor fields it names). Passed through; payments refuses an incomplete one with `BENEFICIARY_INCOMPLETE`.'
+          example:
+            name: Anand Kumar
+            accountNumber: '123456789012'
+        bank:
+          type: object
+          additionalProperties: true
+          maxProperties: 16
+          description: '`OVERSEAS` only: the beneficiary bank (`bic`, `localClearingCode`, `name`).'
+          example:
+            bic: CHASUS33
+            name: JPMorgan Chase
+        quoteId:
+          type: string
+          maxLength: 64
+          description: '`OVERSEAS` only: the firm FX quote (`fxQuoteRef` of the payments API). Used once; the debit `instructedAmount` must equal the quote''s total.'
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+        chargeBearer:
+          type: string
+          pattern: ^[A-Z]{2,4}$
+          description: '`OVERSEAS` only: who pays the charges, for example `SHA` or `OUR`; only the values the corridor offers.'
+          example: SHA
+        purposeCode:
+          type: string
+          pattern: ^[A-Z]{4}$
+          description: '`OVERSEAS` only: the four-letter ISO purpose code the corridor lists, for example `FAMT` (family support).'
+          example: FAMT
+        proxyLookupId:
+          type: string
+          description: '`OVERSEAS` PayNow cross-border only: the id of the proxy lookup the BFF did; joined into `beneficiary.proxy`.'
     CreditorAccountView:
       type: object
       description: The account at another bank on a case read. The account number and the typed name are returned masked only.
@@ -663,9 +738,30 @@ components:
           type: string
           description: The first character of each word of the typed name, each followed by three stars.
           example: L*** M*** L***
+    OverseasCreditorView:
+      type: object
+      description: The beneficiary abroad on a case read (M6). Name and account number are returned masked only; the full beneficiary is never read back.
+      properties:
+        country:
+          type: string
+          example: US
+        bank:
+          type: string
+          description: The bank name or BIC.
+          example: CHASUS33
+        nameMasked:
+          type: string
+          example: S*** K***
+        accountMasked:
+          type: string
+          example: '***9012'
+        quoteId:
+          type: string
+        creditAmount:
+          $ref: '#/components/schemas/Money'
     PaymentCommand:
       type: object
-      description: 'Send `creditorAccountId` for `INTERNAL_TRANSFER` and `creditorAccount` for `SG_FAST_ACCOUNT`; any other combination
+      description: 'Send `creditorAccountId` for `INTERNAL_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT` and `creditorAccount` with `kind` `OVERSEAS` for `SG_XB_PAYNOW` and `SG_SWIFT_OUT`; any other combination
         answers `422 VALIDATION_FAILED`.'
       required:
       - paymentType
@@ -702,17 +798,71 @@ components:
           type: string
           maxLength: 64
           description: The confirmed name check of a PayNow proxy or QR (`SG_P2P` only, required there). No account is sent.
+        billerCode:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The biller to pay (`SG_BILL` only, required there; no account is sent). The bank's own card and loan are billers too.
+        billReference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, or the card number or loan reference (`SG_BILL` only, required there). Personal data; never logged and never returned.
         qrPayload:
           type: string
           minLength: 1
           maxLength: 1024
           description: The scanned SGQR payload (`SG_P2P` only). Personal data; never logged and never returned. It must be the payload the lookup was made from.
+        requestedExecutionDate:
+          type: string
+          format: date
+          description: The day to pay on (#311). Absent or today means now. A weekend or holiday moves to the next working day (D-111). The case stays `PENDING` until then; on the day every check runs again, so a limit or an account that changed in between can refuse it. The date must be allowed for the payment type (`422 SCHEDULE_NOT_ALLOWED`), not in the past and not too far ahead.
+        schedule:
+          $ref: '#/components/schemas/PaymentSchedule'
         channel:
           type: string
           enum:
           - MOBILE
           - WEB
           description: The channel the payment was made on, `MOBILE` or `WEB`. The payment BFF derives it from the client of the customer's token and always sends it; a customer never names it. The bank's channel cap and its ALL cap both apply, the stricter wins. Optional on the wire so services deploy independently; without it payments applies the strictest channel cap as well as the ALL cap (fail closed).
+    PaymentSchedule:
+      type: object
+      description: Makes the payment repeat (#312). The first payment runs on `requestedExecutionDate`; each later one is its own case, started on its day.
+      properties:
+        recurrence:
+          type: object
+          required:
+          - frequency
+          properties:
+            frequency:
+              type: string
+              x-extensible-enum:
+              - DAILY
+              - WEEKLY
+              - MONTHLY
+              - YEARLY
+            interval:
+              type: integer
+              format: int32
+              minimum: 1
+              maximum: 12
+              description: Every n-th period; 1 when absent.
+            count:
+              type: integer
+              format: int32
+              minimum: 1
+              maximum: 999
+              description: How many payments in all, the first included. Send `count` or `endDate`, or neither for no end.
+            endDate:
+              type: string
+              format: date
+            businessDayRule:
+              type: string
+              x-extensible-enum:
+              - FOLLOWING
+              - PRECEDING
+              - MODIFIED_FOLLOWING
+              description: Where a weekend or holiday date moves. The plan keeps its own date, so one moved payment does not move the next.
     PaymentCaseAccepted:
       type: object
       required:
@@ -794,6 +944,8 @@ components:
           description: Present when the customer paid another of their accounts here.
         creditorAccount:
           $ref: '#/components/schemas/CreditorAccountView'
+        overseasCreditor:
+          $ref: '#/components/schemas/OverseasCreditorView'
         instructedAmount:
           $ref: '#/components/schemas/Money'
         remittanceInformation:
@@ -803,7 +955,7 @@ components:
               type: string
         reasonCode:
           type: string
-          description: Why a REJECTED case ended. New values may appear; the repeat warning adds `DUPLICATE_DECLINED` and `DUPLICATE_NOT_CONFIRMED`, and the call-back hold adds `HOLD_CANCELLED` (#304).
+          description: 'Why a REJECTED case ended. New values may appear; the repeat warning adds `DUPLICATE_DECLINED` and `DUPLICATE_NOT_CONFIRMED`, and the call-back hold adds `HOLD_CANCELLED` (#304). An overseas payment (M6) adds the refusals of the payments API as reason codes: `FX_QUOTE_REQUIRED`, `FX_QUOTE_UNKNOWN`, `FX_QUOTE_USED`, `FX_QUOTE_EXPIRED`, `FX_QUOTE_MISMATCH`, `CORRIDOR_NOT_AVAILABLE`, `CORRIDOR_CAP_EXCEEDED`, `BENEFICIARY_INCOMPLETE`, `PURPOSE_REQUIRED`, `PURPOSE_NOT_ALLOWED`, `CHARGE_BEARER_NOT_OFFERED` and `NAME_CHECK_REQUIRED`; `reasonMessage` is a fixed customer text for each.'
         reasonMessage:
           type: string
         opensAt:

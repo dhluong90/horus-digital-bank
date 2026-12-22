@@ -128,6 +128,7 @@ Heavy builds are Kiến's simulator work, Hải's payments clean-up and Hải's 
 |---|---|---|---|---|---|
 | 3 (1.4 d) | #316, #324 | Vy | `feat/customer-web/316-324-bills-status` | #310 to #314, #318 to #322, #315, #323 | 0.75 |
 | 3 | #328, #329, #330 | Hải | `feat/payments/328-330-repair-trace-match` | M2 (#299 to #306), #351, M4 | 0.9 |
+| 3 | #329 producer (rule decisions to the trace endpoint) | Hải | `feat/payment-process/329-rule-decision-producer` | #522 merged; cut from `main` after it | 0.4 |
 | 3 | #333 to #336 | Hải (second agent) | `feat/payments/333-336-overseas` | #352, #353, M2 | 1.35 |
 | 4 (1.0 d) | #327, #331 | Vy | `feat/back-office/327-331-shell-screens` | #326, #328 to #330 | 0.9 |
 | 4 | #338 | Vy (second agent) | `feat/customer-web/338-overseas` | #337, #333 to #336 | 0.5 |
@@ -139,6 +140,10 @@ Heavy builds are Kiến's simulator work, Hải's payments clean-up and Hải's 
 | 6 | #342, #344 (stack after Phát) | Văn, Tín, then Luong | `test/payments/342-344-acceptance` | #341, all demos | 0.3 |
 
 Estimated finish: about 7 working days from the start of wave 1, with the roadmap's 21-day total unchanged in scope; the remaining days drop because M0 to M2 are done.
+
+**#329 producer scope.** payment-process posts each rule decision to the trace endpoint after commit, with retry and dead-letter, a deterministic `decisionKey`, an `Idempotency-Key`, the `svc:payments.write` token, and the rule set, version and `publishedAt`. It ships with a contract test and an end-to-end trace check. M5 acceptance (#332) depends on it.
+
+**Merge order for the back-office work:** #522 first, then #523 with a re-bump. The #329 producer is cut from `main` after #522 merges. The back office calls `payments` directly until `backoffice-bff` is built (D-141).
 
 ## 4. Risks to the plan
 

@@ -13,6 +13,7 @@ The types this process runs are configuration (`payment-process.payment-types` i
 | `INTERNAL_TRANSFER` | Another account of the customer here | `creditorAccountId` | Ledger account facts (`ON_US_ACCOUNT`) |
 | `SG_FAST_ACCOUNT` | An account at another bank in Singapore | `creditorAccount`: `accountNumber`, `bankCode` and the `name` the customer typed | FAST participant and account format (`FAST_ACCOUNT`) |
 | `SG_P2P` | A PayNow proxy or a scanned SGQR (#437) | `proxyLookupId` of the confirmed name check, and `qrPayload` for a QR; no account | The proxy lookup is confirmed in payments (`PAYNOW_*`) |
+| `SG_XB_PAYNOW`, `SG_SWIFT_OUT` | A beneficiary abroad on a firm FX quote (M6, #334, #335) | `creditorAccount` with `kind` `OVERSEAS`: `country`, `beneficiary`, `bank`, `quoteId`, `creditAmount`, `chargeBearer`, `purposeCode`; no `creditorAccountId` | None at this bank: payments checks the corridor, the quote and the beneficiary (`OVERSEAS`) |
 
 A proxy or QR order quotes the lookup to payments; if payments refuses it (`QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH`, `QR_EXPIRED`, `PROXY_LOOKUP_MISMATCH` and so on) no order exists there and the case ends `REJECTED` with that code. The `qrPayload` waits in `prc_qr_payload` (V8) under an opaque `qr_ref`; the case, the engine variables and the job inputs hold only that reference. It is deleted when payments has answered the order (accepted or refused); a row an interrupted instance leaves is removed after `horus.payment-process.qr-payload-ttl` (default `PT1H`). It is never logged or returned.
 
@@ -24,6 +25,18 @@ An `SG_FAST_ACCOUNT` order goes to the hub once, like every order; the hub choos
 - The typed account is checked before anything is stored: account number 1 to 34 letters or digits, bank code 1 to 11 letters or digits, and a name of 1 to 140 characters (letters, digits, spaces and . , ' / & ( ) -, Unicode form C). Anything else answers `422 VALIDATION_FAILED`.
 - The typed name is sent to the hub. A case read returns the name and the account number masked only (`L*** M*** L***`, `***6789`), and logs never print them. The name is not checked with the other bank yet (#362).
 - The rule sets treat it exactly as `SG_FAST`, with the same values: the FAST limits of `pay-limits` (retail S$50,000.00 a day and S$20,000.00 a payment), and the scam, screening fail-closed, step-up, cooling-off, eligibility and SGD-account rules.
+
+## Overseas payments (M6, #334, #335)
+
+`SG_XB_PAYNOW` (route `PAYNOW_XB`) and `SG_SWIFT_OUT` (route `SWIFT`) are `payment-types` entries with creditor `OVERSEAS` and a `route`. The route comes from the type, never from the caller; payments refuses an order whose route differs from its profile.
+
+- **Creditor.** `creditorAccount.kind=OVERSEAS` carries the fields of the payments order: `country`, `beneficiary` (name, address, account number, IBAN, proxy), `bank` (BIC, local clearing code such as a US ABA or an Indian IFSC, name), `quoteId` (the firm FX quote, sent to payments as `fxQuoteRef`), `creditAmount`, `chargeBearer` and `purposeCode`. Names, codes and country are checked for shape and size here; the corridor rules (cap, purposes, charge bearers, completeness) are payments'. The beneficiary is sealed in the case (AES-GCM, `PROCESS_BILL_REFERENCE_KEY`) and deleted when the case ends; the process variables hold only kind, route, country and the bank name.
+- **Idempotency.** The overseas fields are part of the request fingerprint (hashed, so no personal data sits in the key row): the same key with another beneficiary, country, quote, amount, bearer or purpose answers `422 IDEMPOTENCY_KEY_REUSE_MISMATCH`.
+- **Screening.** The beneficiary name with its country, and the bank with its country, are screened on every overseas payment. A missing name or country is a screening error, so a payment with no `creditorAccountId` can never skip the check. The scam step fails closed without name or country.
+- **Refusals.** Payments' `FX_QUOTE_*`, `CORRIDOR_*`, `BENEFICIARY_INCOMPLETE`, `PURPOSE_*`, `CHARGE_BEARER_NOT_OFFERED` and `CREDITOR_KIND_NOT_ALLOWED` end the case REJECTED with that code and a fixed customer message. An overseas creditor on another type answers `422 CREDITOR_KIND_NOT_ALLOWED`. A schedule is not allowed for an overseas type.
+- **Case reads** return `overseasCreditor` (country, bank, `J*** S***`, `***9012`, `quoteId`, `creditAmount`); never the full beneficiary and never the digest.
+- **Creditor digest (ADR-0014).** At accept every text of the creditor is made well-formed, NFC and trimmed of the spaces at both ends (interior spaces stay as typed); a control, format (zero-width, bidirectional), non-U+0020 space, surrogate or unassigned character, and any field the digest does not bind, answers `422 VALIDATION_FAILED`. The process then makes `creditorRef` = `OVERSEAS1:<kid>:<HMAC-SHA256 hex>` over the tenant, the payment id, the payment type and exactly that creditor, under the tenant's active key, stores it with the case and sends it to payments. `GET /process/v1/payments/{id}/creditor` (the BFF only) returns it with the masked view in one read; no case read, log or event carries it. With no key for the tenant an overseas payment answers `503 DOWNSTREAM_UNAVAILABLE` and nothing is started; other types are unaffected. No call changes the creditor, quote or digest of an open case.
+- **Daily totals** of the two types are configuration, read by `pay-limits` (see the environment table).
 
 ## Step-up wait (#409, ADR-0010)
 
@@ -85,6 +98,22 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 - Releasing or cancelling a held order from compliance review is not built yet.
 - The kill switch, the account freeze and operator blocks are checked by `payments` when the order is created; a refusal ends the case `REJECTED` with the code `PAYMENT_TYPE_SUSPENDED`, `DIGITAL_PAYMENTS_FROZEN` or `PAYMENT_BLOCKED`.
 
+## Rule decisions for the trace (#329)
+
+Every rule decision of a payment (eligibility, account and payee checks, duplicate, cooling-off, screening, scam signals and outcome, limits, step-up,
+notification) is queued in `prc_rule_decision_outbox` in the transaction of the step that took it, with the rule set, its version, the rule that
+matched and the answer. A relay posts each one after commit to `POST /api/v1/payment-orders/{paymentId}/rule-decisions` of `payments` with the
+service token (`svc:payments.write`); the `Idempotency-Key` and the `decisionKey` are `<STAGE>:<decision id>`, so a replay changes nothing. No HTTP call
+runs inside a transaction. A failure waits longer each time (5 s doubling to 10 min) and is dead-lettered after 8 attempts (`status = 'DEAD'`; payments
+refusing a decision for good, any 4xx but 401, 403, 404, 408, 409, 425 and 429, dead-letters it at once; 401 and 403, a token or scope problem, wait and retry like an outage). A payment never waits for its trace.
+Settings are `payment-process.rule-decisions.*` (env `RULE_DECISIONS_RELAY_ENABLED`, `RULE_DECISIONS_SWEEP_INTERVAL`, `RULE_DECISIONS_BATCH_SIZE`,
+`RULE_DECISIONS_LEASE`, `RULE_DECISIONS_LEASE_MARGIN`, `RULE_DECISIONS_MAX_ATTEMPTS`, `RULE_DECISIONS_INITIAL_BACKOFF`, `RULE_DECISIONS_MAX_BACKOFF`). The lease is left unset by
+default and is then `batch-size` x (connect + read timeout) + `RULE_DECISIONS_LEASE_MARGIN` (30 s), so a slow payments never lets a second replica take a row
+still waiting its turn; a lease set shorter than that stops the service at startup. Dead rows raise the gauge `payment.rule_decisions.dead{tenant}`; alert
+when it is above zero. List them with `SELECT * FROM prc_rule_decision_outbox WHERE tenant_id = :tenant AND status = 'DEAD'`; after a fix run
+`UPDATE prc_rule_decision_outbox SET status = 'PENDING', attempts = 0, next_attempt_at = now() WHERE tenant_id = :tenant AND status = 'DEAD'`
+(`last_error` stays for diagnosis).
+
 ## Run locally
 
 `make demo` from the repository root. Cockpit: http://localhost:8081/bpm/cockpit, users `ops` (read), `maker` (drafts a rule change) and `checker` (approves it), password from `HORUS_DEMO_PASSWORD` (dev profile only).
@@ -96,8 +125,12 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `PORT` | 8081 | HTTP port |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD` | local payment_process database | PostgreSQL connection |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank`; the service refuses to start without a JWKS address |
+| `PROCESS_CREDITOR_KEYS_FILE` | none | path of a file the secret store mounts (a Kubernetes Secret volume), in properties form: `active.<tenant>=<kid>` and `key.<tenant>.<kid>=<base64, 32 bytes or more>`. The keys bind an overseas creditor to the customer's step-up (ADR-0014). Per tenant and versioned: keep a retired key for at least the longest `PENDING_AUTH` life plus the step-up token life. The file is read again when it changes, so a rotation needs no restart. payments holds the same file (`PAYMENTS_CREDITOR_KEYS_FILE`); the BFF never does. With no file, overseas payments answer 503. Never put a key in configuration, compose or an image |
+| `PROCESS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters. The customer's bill reference (it can be a card number) is sealed with AES-256-GCM in `prc_payment_case.attrs` and deleted when the case ends; the process variables and logs never hold it. Changing the key makes the reference of a case still open unreadable |
 | `PAYMENTS_URL` | localhost:8082 | the payments service. The process makes no hold or posting call. Account facts and the own-account check are read from `payments` (`GET /api/v1/accounts/{id}/facts`), which reads the bank's core through `core-acl` (D-080) |
 | `KAFKA_BOOTSTRAP`, `ORDER_EVENTS_CONSUMER_ENABLED`, `PAYMENTS_EVENTS_TOPIC` | localhost:9092, false, `payments.events.v1` | the order events that end the hub wait |
+| `OCCURRENCE_EVENTS_GROUP_ID`, `OCCURRENCE_LIMIT_CHANNEL` | `payment-process-occurrences`, empty | scheduled and repeating payments (#311, #312): the consumer group that starts a repeating payment's occurrences, and the channel (`MOBILE` or `WEB`) whose bank cap applies to a payment no customer is making; empty applies the strictest cap. They need `ORDER_EVENTS_CONSUMER_ENABLED=true`. |
+| `OCCURRENCE_CLAIM_LEASE`, `OCCURRENCE_SWEEP_INTERVAL` | `2m`, `1m` | recovery of a repeat's occurrence whose start died after it was claimed: a claim with no payment older than the lease is taken over by the sweep (or the next delivery); the payment id of an occurrence is fixed, so a second start finds the first case |
 | `HUB_STATUS_TIMEOUT`, `HUB_MAX_QUERIES`, `HUB_PENDING_DEADLINE` | PT20S, 3, PT30M | the hub wait: when to start querying (at most PT10M), how many queries before UNKNOWN (at most 10), how long a PDNG order may wait (at most PT24H). A value out of bounds stops the service at startup |
 | `HUB_TICK`, `HUB_PENDING_TICK` | PT10S, PT1M | how often a waiting order is read (also the spacing of the status queries), and how often while the hub reports it pending. Each at most PT5M, and the tick at most the status timeout. A tick below 5 s, or a pending tick below 1 minute, is rounded up to the engine beat. Per bank: `payment-process.hub-wait.tenants.<tenantId>.<setting>` overrides any hub wait setting. Load: design section 9.1 |
 | `SERVICE_TOKEN_URI`, `SERVICES_CLIENT_ID`, `SERVICES_CLIENT_SECRET` | empty, `payment-process-svc`, empty | client-credentials sign-in for the engine steps; the client holds `svc:payments.*` and `svc:on-behalf` |
@@ -107,6 +140,7 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `START_TOKEN_ALLOWED_AZP`, `START_TOKEN_MAX_LIFETIME`, `START_TOKEN_RETENTION_SKEW` | `payments-bff-svc`, PT120S, PT120S (retention skew, at least 120 s) | `POST /process/v1/payments` takes only a token the payments BFF exchanged for the customer's (ADR-0011): customer and tenant from its claims, a single-use `jti`, lifetime (`exp - iat`) at most the ceiling. `X-Customer-Id` and `X-Tenant-Id` are not read and a disagreeing value is refused. Refusals are audited in `prc_start_token_refusal` |
 | `STEP_UP_MAX_REFUSED` | 3 | refused tokens one order accepts before it expires |
 | `STEP_UP_TIMEOUT`, `STEP_UP_TOKEN_PREFIX` | PT5M, `sut_` | how long the customer has to confirm with step-up before the order expires (at most PT30M; checked on the engine's 5 s beat, so rounded up to the next beat; per bank `payment-process.step-up.tenants.<tenantId>`), and the prefix of an iam step-up token |
+| `OVERSEAS_LIMIT_CURRENCY`, `OVERSEAS_LIMIT_PAYNOW_DAILY_MINOR`, `OVERSEAS_LIMIT_SWIFT_DAILY_MINOR` | `SGD`, 100000, 5000000 | the customer's daily totals for `SG_XB_PAYNOW` (S$1,000.00) and `SG_SWIFT_OUT` (S$50,000.00), minor units; demo values until the bank sets its own. They bind to `payment-process.limits.overseas.{currency,paynow-cross-border-daily-minor,swift-out-daily-minor}`, each `@Min(1)`, currency three capitals. A tenant overrides any of them under `payment-process.limits.overseas.tenants.<tenantId>.{currency,paynow-cross-border-daily-minor,swift-out-daily-minor}`; a figure the tenant leaves out keeps the bank's default. **Currency rule:** one currency applies to both totals of a tenant, and the totals are never converted. A tenant that sets only `currency` keeps the default minor amounts in the new currency (SGD 1,000.00 becomes USD 1,000.00), so set the amounts together with the currency. A payment in another currency than the total's is refused by the limit check, not converted. |
 | `LIMIT_ZONE` | `Asia/Singapore` | time zone in which a day ends; a declined payment reports the next midnight there as `limit.resetsAt` |
 | `SPRING_PROFILES_ACTIVE` | none | `dev` activates the cockpit operator, the development tenant `bank-a` and the seeding of `pay-limits` through maker-checker |
 | `HORUS_DEMO_PASSWORD` | empty | password of the demo cockpit operator (dev only) |
@@ -114,6 +148,10 @@ After the limit is reserved, the stage `scam.facts` reads the device age (iam), 
 | `COCKPIT_ENVIRONMENT` | demo | label shown in the cockpit |
 
 The daily limit (S$3,000.00 for an internal transfer) lives in `src/main/resources/rules/pay-limits.yaml`; change it through the rule engine, not in code.
+
+## Scheduled and repeating payments (#311, #312)
+
+`requestedExecutionDate` (and `schedule.recurrence`) on `POST /process/v1/payments` hold the payment for a later day. Payments keeps the order `SCHEDULED`; the case waits for `payments.order.activated.v2` or `payments.order.cancelled.v2`. On the day the process reads the order again and joins the standard flow at eligibility, so limits, screening and the other checks run again with that day's rules; a payment the bank would refuse today is refused, with the usual reason. A cancel ends the case `REJECTED` with `SCHEDULE_CANCELLED`. Each later payment of a repeat is its own case, started when payments publishes `payments.standing-instruction.occurrence-due.v1` (marker table `prc_occurrence_start`, so a second delivery starts nothing). A payee behind a PayNow proxy is not repeated. A bill plan's reference is read from payments on the day and never travels in the event. A plan stopped between the announcement and the start is reported to payments (`:miss`, reason `PLAN_STOPPED`) so the customer is told; the last occurrence of a plan that just turned COMPLETED is still paid.
 
 ## Sample
 
@@ -142,3 +180,21 @@ A remote step that cannot finish returns a failure with one of these codes. The 
 | `TENANT_MISMATCH` | no | The tenant of the step cannot be trusted: a `tenantId` process variable disagrees with the token tenant (case counts), or the token has no tenant. No downstream call is made. The log and the detail hold no tenant value and no payment data. |
 
 The tenant of every step is the token's. Only `TenantGuard` reads the `tenantId` variable, and an architecture test keeps it so. Local steps raise the same refusal as an exception that fails the instance.
+
+### Overseas screening (M6)
+
+The beneficiary and every identifier of the bank that is present (name, BIC, clearing code such as ABA or IFSC) are separate screening subjects, each with its own key (`screen:<paymentId>`, `screen:<paymentId>:bank:<field>`). A subject that fails is asked once more. A `TRUE_HIT` on any subject blocks. If any subject still could not be screened, the answer is `NOT_SCREENED` (rule `SCR-NOT-SCREENED`, reject, reason `SCREENING_UNAVAILABLE`), even if another subject was a `POSSIBLE_HIT`, so a compliance review of the bank cannot release a payment whose beneficiary was never screened. The step output `screening.screeningRefs` keeps the reference of every check for audit.
+
+## Creditor-binding keys: mount and rotation (#338, ADR-0014)
+
+`payments` and `payment-process` read the same properties file (`PAYMENTS_CREDITOR_KEYS_FILE`, `PROCESS_CREDITOR_KEYS_FILE`). The BFF never does.
+
+- **Compose (dev and demo only).** `make demo` runs `tools/gen-dev-creditor-keys.sh`, which writes `deploy/compose/keys/creditor-keys.properties` (git-ignored, labelled as dev keys) and compose mounts the directory read-only at `/run/horus/keys` in both services. `tools/gen-dev-creditor-keys.sh --rotate` adds a key version. These keys are not for any bank environment.
+- **Kubernetes.** Create one Secret per environment from the bank's secret store, never from a file in this repository: `kubectl create secret generic creditor-binding-keys --from-file=creditor-keys.properties=<file>`. Mount it read-only at `/run/horus/keys` in both pods (volume `secret.secretName`, `defaultMode: 0440`, `fsGroup` of the service user), set the file variable to `/run/horus/keys/creditor-keys.properties`, and mount the directory, not a `subPath`: a `subPath` mount never sees an update. No key material goes in chart values; values name only the Secret. Only the `payments` and `payment-process` service accounts may read it. This repository holds no Helm chart for either service yet, so the chart change waits for the chart.
+- **Rotation.**
+  1. Add the new version to the secret store: a new `key.<tenant>.<kid>` line and `active.<tenant>=<newKid>`. Keep every earlier `key.` line.
+  2. Update the Secret. Both services read the file again on change, so no restart is needed. A Kubernetes Secret volume updates within about a minute.
+  3. Check that the file changed in both pods: `kubectl exec <pod> -- ls -l --time-style=full-iso /run/horus/keys/` shows a new modification time. The services reload on modification time only (security finding F1), so a rewrite that keeps the same time is missed; if in doubt, change the file twice at least one second apart or restart the pods.
+  4. Check that a new overseas order carries the new kid in its digest (`OVERSEAS1:<kid>:...`; read it in a test tenant, never log it).
+  5. Retire the old key only when no order in `PENDING_AUTH` holds its kid, and not before the longest `PENDING_AUTH` life plus the step-up token life has passed. Then remove its `key.` line the same way. A key removed early makes those orders answer 503 at sign.
+- **Deploy order.** `payments` 0.24.0 and `payment-process` 0.12.0 roll out together.

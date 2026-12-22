@@ -70,7 +70,8 @@ class CoreSimulatorController {
     record AmountDto(String currency, Long amountMinor) {
     }
 
-    record BookingDto(String reference, String direction, AmountDto amount, String holdId) {
+    record BookingDto(String reference, String direction, AmountDto amount, String holdId, String entryType, String counterpartyName,
+                      String payerNote, String description, String endToEndId) {
     }
 
     record AccountView(String accountId, String currency, String status, List<String> restrictions, long balanceMinor,
@@ -102,7 +103,8 @@ class CoreSimulatorController {
             throw ProblemException.validation("amount.currency", "must be an ISO 4217 code");
         }
         Booking b = control.book(Caller.current().tenantId(), accountId,
-                new BookingRequest(body.reference(), body.direction(), amount, body.holdId()));
+                new BookingRequest(body.reference(), body.direction(), amount, body.holdId(), body.entryType(),
+                        body.counterpartyName(), body.payerNote(), body.description(), body.endToEndId()));
         BookingView view = new BookingView(b.reference(), b.accountId(), b.direction(),
                 new AmountDto(b.amount().currency().getCurrencyCode(), b.amount().minorUnits()), b.holdId(), b.replayed(),
                 b.balance().minorUnits(), b.availableBalance().minorUnits());
@@ -114,6 +116,20 @@ class CoreSimulatorController {
     ResponseEntity<Void> account(@PathVariable String accountId, @RequestBody AccountDto body) {
         control.account(Caller.current().tenantId(), accountId, body.status(), body.restrictions(), body.balanceMinor());
         return ResponseEntity.noContent().build();
+    }
+
+    record ClockDto(Long durationSeconds) {
+    }
+
+    /** Moves the core's clock, and so its business date, forward (#353). */
+    @PostMapping("/core/v1/simulator/clock:advance")
+    @PreAuthorize("hasAuthority('SCOPE_svc:core-acl.simulate')")
+    Map<String, String> advanceClock(@RequestBody ClockDto body) {
+        if (body == null || body.durationSeconds() == null || body.durationSeconds() < 1 || body.durationSeconds() > 2_678_400) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "durationSeconds must be between 1 and 2678400.");
+        }
+        java.time.Instant now = control.advanceClock(java.time.Duration.ofSeconds(body.durationSeconds()));
+        return Map.of("now", now.toString(), "businessDate", java.time.LocalDate.ofInstant(now, java.time.ZoneOffset.UTC).toString());
     }
 
     @GetMapping("/core/v1/simulator")

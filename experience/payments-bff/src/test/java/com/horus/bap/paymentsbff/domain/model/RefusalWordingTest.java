@@ -46,6 +46,15 @@ class RefusalWordingTest {
                 .isEqualTo("This payment is over your limit. No money moved. Lower the amount or change your limit in Settings.");
     }
 
+    /** #317: a wrong bill reference is told in the BFF's own words, not as a declined payment. */
+    @Test
+    void billerAndPlanCodesKeepTheirOwnCodeSoTheCustomerIsToldWhatToFix() {
+        for (String code : List.of("BILLER_REFERENCE_INVALID", "BILLER_NOT_FOUND", "BILLER_DIRECTORY_UNAVAILABLE", "PAYMENT_NOT_SCHEDULED",
+                "STANDING_INSTRUCTION_NOT_FOUND", "STANDING_INSTRUCTION_STATE_CONFLICT", "RECALL_NOT_ALLOWED", "RECALL_WINDOW_PASSED")) {
+            assertThat(RefusalWording.channelCode(code)).isEqualTo(code);
+        }
+    }
+
     @Test
     void moneyLockCodesAreOnTheAllowlistAndAnInventedOneIsNot() {
         for (String code : List.of("MONEY_LOCK_ALREADY_ON", "MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "MONEY_LOCK_NOT_FOUND",
@@ -62,5 +71,30 @@ class RefusalWordingTest {
         for (String code : List.of("SANCTIONS_HIT", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED")) {
             assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
         }
+    }
+
+    @Test
+    void everyOverseasRefusalHasFixedWordsThatNameNoCauseAndKeepTheirCode() {
+        for (String code : List.of("CREDITOR_KIND_NOT_ALLOWED", "FX_QUOTE_REQUIRED", "FX_QUOTE_UNKNOWN", "FX_QUOTE_USED", "FX_QUOTE_EXPIRED", "FX_QUOTE_MISMATCH",
+                "FX_QUOTE_NOT_APPLICABLE", "FX_PAIR_NOT_SUPPORTED", "CORRIDOR_NOT_AVAILABLE", "CORRIDOR_CAP_EXCEEDED", "CHARGE_BEARER_NOT_OFFERED",
+                "PURPOSE_REQUIRED", "PURPOSE_NOT_ALLOWED", "BENEFICIARY_INCOMPLETE")) {
+            assertThat(RefusalWording.publicCode(code)).isEqualTo(code);
+            assertThat(RefusalWording.forCustomer(code)).contains("Nothing was sent").isNotEqualTo(RefusalWording.GENERIC);
+        }
+    }
+
+    @Test
+    void notScreenedAndTheOtherScreeningCodesAreShownAsOneNeutralRefusalThatNeverSaysScreening() {
+        for (String code : List.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT")) {
+            assertThat(RefusalWording.publicCode(code)).isEqualTo("PAYMENT_DECLINED");
+            assertThat(RefusalWording.forCustomer(code)).isEqualTo("This payment cannot be made right now. Nothing was sent. Contact us if you need help.")
+                    .doesNotContainIgnoringCase("screen").doesNotContainIgnoringCase("sanction");
+        }
+    }
+
+    @Test
+    void aChangedCaseIsAChannelCodeWithItsOwnWords() {
+        assertThat(RefusalWording.channelCode("CASE_CHANGED")).isEqualTo("CASE_CHANGED");
+        assertThat(RefusalWording.wordingFor("CASE_CHANGED")).isPresent();
     }
 }

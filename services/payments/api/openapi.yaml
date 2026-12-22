@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.16.0
+  version: 0.25.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -46,6 +46,22 @@ tags:
   description: 'Deprecated: scheme participants belong to the bank''s payment hub (ADR-0008).'
 - name: billers
   description: Registered billers and their ONUS or FAST settlement configuration.
+- name: payment-recalls
+  description: A customer's request to get a settled payment back, the operator's decision and the hub's answer (D-113, #319).
+- name: payment-alerts
+  description: What the customer is told when money arrives or a payment comes back (#320, #321).
+- name: activity
+  description: Account activity, entry detail and receipts, read from the bank's core through core-acl; nothing is copied (DB-Q-08, #322).
+- name: overseas
+  description: Payments abroad (M6, D-131 to D-138). A firm FX quote before the customer confirms, the corridors the bank offers, and the tracking of a payment over days.
+- name: standing-instructions
+  description: Repeating payments (D-089, #312). An instruction is made with the first order that names a recurrence; the customer can skip its next payment or stop it. Each payment is an ordinary order made through the standard process on its day.
+- name: repair-cases
+  description: The four-eyes repair queue of orders the process cannot settle by itself (#328, D-124 to D-126).
+- name: ops-trace
+  description: Search a payment and see every step; evidence export with masked names and a reason (#329, D-128).
+- name: reconciliation
+  description: Match our orders to the hub's daily report; money cases for hub-only orders (#330, D-126, D-127).
 - name: accounts
   description: Account facts and balances read from the bank's core through core-acl (D-080, D-098); nothing is stored.
 paths:
@@ -337,7 +353,11 @@ paths:
       description: |
         One request for every payment type (ADR-0009). `paymentType` is a code from the bank profile's `paymentTypes`; `creditor.kind` must be
         one the type allows, and a proxy, biller or overseas creditor needs the plug-in method the type names. The order starts in `INITIATED`,
-        or in `SCHEDULED` when `requestedExecutionDate` is after today's business date in the bank's time zone. With `schedule.recurrence` and no
+        or in `SCHEDULED` when `requestedExecutionDate` is after today's business date in the bank's time zone. A date that is not a working day of
+        the profile's calendar moves to the next working day (D-111, `businessDayRule` of a recurrence changes the direction), and the order answers with the
+        date it will run. The payment type's `schedule` setting says whether a date (`ONE_OFF`) or a recurrence (`RECURRING`) is allowed (`422 SCHEDULE_NOT_ALLOWED`);
+        a date that has passed answers `422 EXECUTION_DATE_IN_PAST` and one too far ahead `422 EXECUTION_DATE_TOO_FAR`. A scheduled order does nothing until its
+        day (`payments.order.activated.v2`), and then every check runs again. With `schedule.recurrence` and no
         `schedule.standingInstructionId`, `payments` also creates the standing instruction and returns its id; this order is its first occurrence.
         Emits `payments.order.initiated.v2` or `payments.order.scheduled.v2`. The same key and body returns the stored order with `200` and
         `Idempotency-Replayed: true`. A proxy or QR creditor is checked against its confirmed lookup (`422 NAME_CHECK_REQUIRED`,
@@ -383,6 +403,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
         '422':
@@ -391,6 +413,10 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STOPPED
+      - EXECUTION_DATE_IN_PAST
+      - EXECUTION_DATE_TOO_FAR
       - PAYMENT_TYPE_UNKNOWN
       - PAYMENT_TYPE_INACTIVE
       - PAYMENT_TYPE_SUSPENDED
@@ -401,6 +427,9 @@ paths:
       - PAYMENT_METHOD_NOT_ALLOWED
       - SCHEDULE_NOT_ALLOWED
       - CURRENCY_NOT_ALLOWED
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_DIRECTORY_UNAVAILABLE
       - NAME_CHECK_REQUIRED
       - PROXY_LOOKUP_MISMATCH
       - QR_PAYLOAD_INVALID
@@ -408,6 +437,8 @@ paths:
       - QR_EXPIRED
       - QR_AMOUNT_MISMATCH
       - QR_REFERENCE_MISMATCH
+      - CREDITOR_BINDING_MISMATCH
+      - CREDITOR_BINDING_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
     get:
@@ -531,6 +562,138 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+  /api/v2/fx-quotes:
+    post:
+      operationId: requestFxQuoteV2
+      tags:
+      - overseas
+      summary: Ask for a firm FX quote before an overseas payment
+      description: |-
+        The customer asks what a payment abroad costs before confirming (M6, #333). `creditAmount` is what the beneficiary receives. The reply is the
+        hub's firm quote: the customer rate, the fee under each way to share the charges (`OUR`, `SHA`, `BEN`) and `expiresAt`, the only expiry that counts
+        (a countdown on a screen is display only). A quote belongs to this customer, this debit account, this amount and this payment type, and is taken by one order:
+        a payment order names it in `creditor.fxQuoteRef` and a second order, a changed amount or another customer's order is refused.
+        Asking only reads, so the call takes no idempotency key; the number of quotes a customer holds at once is capped (`429 FX_QUOTE_RATE_LIMITED`).
+        A request over the corridor's per-payment cap, read on the amount converted to the debit currency, is `422 CORRIDOR_CAP_EXCEEDED` and is a refusal, never a split.
+      x-horus-query: true
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FxQuoteRequest'
+            examples:
+              satishToIndia:
+                value:
+                  partyId: C-1001
+                  paymentType: SG_SWIFT_OUT
+                  debtorAccount:
+                    accountId: acc_01JD00000000000000000000A1
+                  country: US
+                  creditAmount:
+                    currency: USD
+                    amountMinor: 100000
+      responses:
+        '200':
+          description: The firm quote.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FxQuote'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_TYPE_UNKNOWN
+      - PAYMENT_TYPE_INACTIVE
+      - FX_QUOTE_NOT_APPLICABLE
+      - CORRIDOR_NOT_AVAILABLE
+      - FX_PAIR_NOT_SUPPORTED
+      - CORRIDOR_CAP_EXCEEDED
+      - ACCOUNT_NOT_FOUND
+      - FX_QUOTE_RATE_LIMITED
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+  /api/v2/overseas/corridors:
+    get:
+      operationId: listOverseasCorridorsV2
+      tags:
+      - overseas
+      summary: Where and how the bank sends money abroad
+      description: The corridors the bank profile offers, each with its routes, its per-payment cap, whether a purpose is asked and the purposes to pick from,
+        what a SWIFT beneficiary must carry, and the proxy methods a PayNow link accepts (M6). Read from the profile; nothing is stored.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The corridors, by name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverseasCorridorList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+  /api/v2/payment-orders/{paymentId}/tracking:
+    get:
+      operationId: getOverseasTrackingV2
+      tags:
+      - overseas
+      summary: Follow an overseas payment
+      description: |-
+        The steps an overseas payment has passed, as the customer may read them (M6, #336): at most four (sent, in progress, at another bank, credited),
+        each with the words to show. Steps only move forward and never change the order's status. The agent is a bank, never a person. When the payment is
+        past the bank's resolution deadline, or waits for an operator, `late` is true and `lateNotice` says "we are looking into it"; the reply never
+        names repair or a hub step. The order must be the signed-in customer's own and an overseas one, otherwise `404`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - name: partyId
+        in: query
+        required: false
+        deprecated: true
+        description: Not read. The customer is the one in the token; the order must be theirs.
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The tracking.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverseasTracking'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
   /api/v2/payment-orders/{paymentId}/duplicate:
     get:
       operationId: checkPaymentOrderDuplicateV2
@@ -571,7 +734,7 @@ paths:
       - payment-orders-v2
       summary: Start a scheduled order on its execution date
       description: >-
-        SCHEDULED to INITIATED when the execution-date timer fires; every check runs again from the start. Emits `payments.order.initiated.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
+        SCHEDULED to INITIATED when the execution date comes; every check runs again from the start. `payments` does this itself on the day, so the call is for an operator. Emits `payments.order.activated.v2`. Repeating a transition that already happened with the same key is a replay; a transition the state table does not
         allow answers `409 PAYMENT_STATE_CONFLICT`.
       security:
       - oidc:
@@ -806,7 +969,9 @@ paths:
         a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order,
         expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers
         5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key.
-        A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay
+        For an overseas order `creditorRef` is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<hex>`, ADR-0014), never
+        the beneficiary's account or IBAN; when the key it was made with is no longer held, or the order holds no digest, the answer is the
+        same `503 STEP_UP_UNAVAILABLE` and there is no fallback to a plain binding. A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay
         with the same key answers the first result and does not call iam again.
       security:
       - oidc:
@@ -969,6 +1134,392 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v2/payment-orders/{paymentId}:cancel:
+    post:
+      operationId: cancelPaymentOrderV2
+      tags:
+      - payment-orders-v2
+      summary: Cancel a scheduled order before its day
+      description: >-
+        SCHEDULED to REJECTED with reason `CANCELLED_BY_CUSTOMER`, for the customer named in the body. Nothing was reserved, held or sent yet, so nothing is
+        released. An order of another customer, and an order that does not exist, both answer `404 PAYMENT_NOT_FOUND`. An order past SCHEDULED answers
+        `409 PAYMENT_STATE_CONFLICT`. Cancelling an order that is already cancelled answers `200` with that order and emits nothing, whatever key is used. Emits
+        `payments.order.cancelled.v2`. A repeat with the same key is a replay.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/PaymentId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelOrderV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/OrderV2'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/scheduled-payments:
+    get:
+      operationId: listScheduledPayments
+      tags:
+      - standing-instructions
+      summary: List a customer's one-off scheduled payments
+      description: >-
+        The payments the customer asked to run on a later day, soonest first: orders in `SCHEDULED` that are not an occurrence of a repeating payment (those are
+        listed under `/api/v1/standing-instructions`). `partyId` names the customer the caller acts for; only that customer's payments are returned, so another
+        customer's payment is never in the answer. `runsOn` is the working day the payment runs after the calendar moved a weekend or holiday to the next
+        working day (D-111); the day the customer asked for is on the order. The payee name is masked. Page with `cursor` from `nextCursor`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: One page of the customer's scheduled payments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledPaymentPage'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/standing-instructions:
+    get:
+      operationId: listStandingInstructions
+      tags:
+      - standing-instructions
+      summary: List a customer's repeating payments
+      description: Newest first. `partyId` names the customer the caller acts for; only that customer's instructions are returned.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          default: 20
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's instructions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingInstructionList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/standing-instructions/{instructionId}:
+    get:
+      operationId: getStandingInstruction
+      tags:
+      - standing-instructions
+      summary: Read a repeating payment
+      description: Another customer's instruction answers the same `404` as one that does not exist.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+  /api/v1/standing-instructions/{instructionId}:skip:
+    post:
+      operationId: skipStandingInstruction
+      tags:
+      - standing-instructions
+      summary: Skip the next payment of a repeating payment
+      description: >-
+        The next occurrence is not paid and the plan carries on with the one after (it counts toward `count`). When it was the last, the instruction is
+        `COMPLETED`. An instruction that is not `ACTIVE` answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits `payments.standing-instruction.skipped.v1`
+        and writes an audit row.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionActor'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}:change-amount:
+    post:
+      operationId: changeStandingInstructionAmount
+      tags:
+      - standing-instructions
+      summary: Change the amount of a repeating payment
+      description: >-
+        Changes the amount of the payments not yet started (D-122); a payment already made or already scheduled is not touched. Only the amount
+        changes here: a change of payee, account, frequency or number of payments is a new plan. The instruction must be `ACTIVE`, else
+        `409 STANDING_INSTRUCTION_STATE_CONFLICT`; another customer's instruction is `404`. The currency must be that of the plan, else `422 VALIDATION_FAILED`.
+        The same amount changes nothing. A lower amount needs no step-up and is audited as `AMOUNT_LOWERED`. A raise needs the customer's one-time `stepUpToken`,
+        spent at iam `consumeStepUp` with the action `STANDING_INSTRUCTION_AMOUNT_RAISE` (property `payments.step-up-rule.plan-amount-raise-action`) bound to the instruction
+        and the new amount; it is not stored. Without a token the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`; iam not reachable is
+        `503 STEP_UP_UNAVAILABLE` and nothing changes. Emits
+        `payments.standing-instruction.amount-changed.v1` (the customer is told) and writes an audit row in the same transaction.
+        A replay with the same key answers the first result.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionAmountChange'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - VALIDATION_FAILED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}:stop:
+    post:
+      operationId: stopStandingInstruction
+      tags:
+      - standing-instructions
+      summary: Stop a repeating payment
+      description: >-
+        No occurrence is made from now on. A payment already made, or an order already scheduled, is not touched (cancel a scheduled order by its own id).
+        Stopping a stopped instruction changes nothing. A completed one answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`. Emits
+        `payments.standing-instruction.stopped.v1` and writes an audit row.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StandingInstructionActor'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}/occurrences/{occurrence}:miss:
+    post:
+      operationId: reportMissedOccurrence
+      tags:
+      - standing-instructions
+      summary: Report an announced occurrence that could not be started
+      description: >-
+        The Process layer calls this when an occurrence it was told to pay cannot be started (the plan was stopped meanwhile, or the creditor cannot repeat).
+        It writes an audit row and emits `payments.standing-instruction.occurrence-missed.v1`, which carries a mandatory customer alert. Repeating the same report
+        changes nothing. An occurrence that was never announced, or already has a payment, answers `409 STANDING_INSTRUCTION_STATE_CONFLICT`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: occurrence
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissedOccurrence'
+      responses:
+        '200':
+          $ref: '#/components/responses/StandingInstruction'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
+      - STANDING_INSTRUCTION_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/standing-instructions/{instructionId}/bill-reference:
+    get:
+      operationId: readStandingInstructionBillReference
+      tags:
+      - standing-instructions
+      summary: Open the bill reference of a repeating bill payment
+      description: >-
+        For the Process layer only (scope `svc:payments.write`), on the day an occurrence starts. The reference can be a card number, so the plan keeps it sealed
+        and answers it here in clear with `Cache-Control: no-store`. Every read is audited. Once the plan is stopped, or its sealed reference was deleted (when it stops,
+        completes or passes `payments.scheduling.reference-retention`), the answer is `404`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/InstructionId'
+      - name: partyId
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '200':
+          description: The reference in clear. Never logged, never cached.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandingInstructionBillReference'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - STANDING_INSTRUCTION_NOT_FOUND
   /api/v2/payment-orders/{paymentId}:submit-to-hub:
     post:
       operationId: submitPaymentOrderToHubV2
@@ -3825,6 +4376,1760 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - BILLER_NOT_FOUND
+  /api/v1/payment-recalls:
+    post:
+      operationId: requestPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Ask for a settled payment back
+      description: >-
+        Opens a recall case for the calling customer's own settled payment. Allowed when the payment is `SETTLED`, is a Pay Anyone by account or a PayNow proxy payment,
+        was settled within the recall window (30 days by default, D-113) and has no open case. The customer is the one the calling service acts for (`X-Customer-Id`);
+        no body field names it. `reason` is one of the codes of the bank profile; `evidence` is the customer's own words, kept for the operator and sent to the hub cut to
+        105 characters, never published. The case id is derived from the tenant and the key, so a replay returns the first case. Emits `payments.recall.requested.v1`.
+
+        The payment step-up rule runs on the recalled payment (D-139): when the payment is at or above the signature floor of its type, or the customer's device is in
+        the new-device cooling-off, the request needs the customer's one-time `stepUpToken`, spent at iam `consumeStepUp` with the action `RECALL_REQUEST` bound to the
+        payment, its amount and currency. The token is single use and not stored. Without one the answer is `422 STEP_UP_REQUIRED`; a token iam refuses is `422 STEP_UP_INVALID`;
+        iam not reachable is `503 STEP_UP_UNAVAILABLE`, and no case is opened. `X-Device-Id` is the customer's current device. A customer may open at most
+        `payments.recall.max-per-day` cases (3 by default) in a business-zone calendar day, counted when the case was asked for, so a case closed later still counts; the next is
+        `422 RECALL_DAILY_LIMIT_REACHED`. A payment has one open case: a second request for it answers that case. The `Idempotency-Key` header is required; without it the answer is `422 VALIDATION_FAILED`. The request writes an audit row, publishes the event and
+        raises an alert in the same transaction.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/DeviceId'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallRequest'
+      responses:
+        '201':
+          description: The case is open and waits for an operator. A second request for a payment that already has an open case answers that case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '200':
+          description: The first answer, repeated for a replay of the same key.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+      - RECALL_NOT_ALLOWED
+      - RECALL_WINDOW_PASSED
+      - RECALL_ALREADY_OPEN
+      - RECALL_DAILY_LIMIT_REACHED
+      - STEP_UP_REQUIRED
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+    get:
+      operationId: findPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Find the case of one payment
+      description: >-
+        The calling customer's latest recall case for the payment, or `404 RECALL_NOT_FOUND`. Another customer's payment is `404` as well.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: paymentId
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The latest case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+      - CUSTOMER_MISSING
+  /api/v1/payment-recalls/reasons:
+    get:
+      operationId: listPaymentRecallReasons
+      tags:
+      - payment-recalls
+      summary: The reasons a customer may choose and the limits of the form
+      description: >-
+        The reason codes of the bank profile (`payments.recall.reason-labels`), in the order to list them, each with the label to show, and the limits the
+        form applies. The app lists no code of its own.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The reasons.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecallReasonList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+  /api/v1/payment-recalls/{recallId}:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Read my recall case
+      description: >-
+        The calling customer's case with its status. It shows no operator and no evidence. Another customer's case is `404 RECALL_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      responses:
+        '200':
+          description: The case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseView'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+      - CUSTOMER_MISSING
+  /api/v1/payment-recalls/{recallId}/state:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentRecallState
+      tags:
+      - payment-recalls
+      summary: Read a case for the process
+      description: >-
+        For the process that drives the case: status and the times, without the customer. Service token with `payments:read`.
+      security:
+      - oidc:
+        - payments:read
+      responses:
+        '200':
+          description: The state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecallState'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+  /api/v1/payment-recalls/{recallId}:send:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: sendPaymentRecall
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        description: One key per engine job (AP-08). The send is idempotent by recall id whatever the key; the recall id is the key the hub sees.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      tags:
+      - payment-recalls
+      summary: Send an approved recall to the hub
+      description: >-
+        Called by the process once the case is `APPROVED`. Asks the hub through payment-hub-acl (contract 1.3.0) with the recall id as its idempotency key, so a
+        retry never asks twice. The hub call is made outside any database transaction. A hub that cannot answer is `503 HUB_UNAVAILABLE` and the case stays
+        `APPROVED`; a refusal moves it to `REFUSED`. Emits `payments.recall.sent.v1` or `.refused.v1`.
+      security:
+      - oidc:
+        - payments:write
+      responses:
+        '200':
+          description: The state after sending.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecallState'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+      - RECALL_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+  /api/v1/payment-recalls/{recallId}/case:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentRecallForOperator
+      tags:
+      - payment-recalls
+      summary: Read a case as an operator
+      description: >-
+        The full case for an operator, including the customer's evidence text. Needs a signed-in operator (`payments:recall-approve`).
+      security:
+      - oidc:
+        - payments:recall-approve
+      responses:
+        '200':
+          description: The case.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - RECALL_NOT_FOUND
+  /api/v1/payment-recalls/{recallId}:approve:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: approvePaymentRecall
+      tags:
+      - payment-recalls
+      summary: Approve a recall
+      description: >-
+        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`), nor hold that customer's identity: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer), and a token without it is refused (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Needs `payments:recall-approve`. Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
+        A note is optional. A replay with the same key answers the first result. Emits `payments.recall.approved.v1`.
+      security:
+      - oidc:
+        - payments:recall-approve
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallDecision'
+      responses:
+        '200':
+          description: The case after the decision.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - RECALL_NOT_FOUND
+      - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - RECALL_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-recalls/{recallId}:reject:
+    parameters:
+    - name: recallId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: rejectPaymentRecall
+      tags:
+      - payment-recalls
+      summary: Reject a recall
+      description: >-
+        Four eyes: the operator must not be the customer who asked (`422 FOUR_EYES_REQUIRED`), nor hold that customer's identity: the operator's token must carry the linked-customer claim (`linked_customer_id`, the marker `NONE` for a person who is no customer), and a token without it is refused (`403 FOUR_EYES_IDENTITY_UNKNOWN`). Needs `payments:recall-approve`. Only a `REQUESTED` case can be decided (`409 RECALL_STATE_CONFLICT`).
+        A reason is required. A replay with the same key answers the first result. Emits `payments.recall.rejected.v1`.
+      security:
+      - oidc:
+        - payments:recall-approve
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecallDecision'
+      responses:
+        '200':
+          description: The case after the decision.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecall'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - RECALL_NOT_FOUND
+      - FOUR_EYES_REQUIRED
+      - FOUR_EYES_IDENTITY_UNKNOWN
+      - RECALL_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-recalls/queue:
+    get:
+      operationId: listPaymentRecallsForOperator
+      tags:
+      - payment-recalls
+      summary: List recall cases by status
+      description: >-
+        The operator's queue: cases in one status, oldest first. Needs a signed-in operator (`payments:recall-approve`).
+      security:
+      - oidc:
+        - payments:recall-approve
+      parameters:
+      - name: status
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: The cases.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRecallList'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/payment-alerts:
+    get:
+      operationId: listPaymentAlerts
+      tags:
+      - payment-alerts
+      summary: List my alerts
+      description: >-
+        The calling customer's alerts, newest first, in pages by cursor. An alert is raised once per credit (by hub reference) and once per return. The wording comes from the
+        bank profile and never mentions scam, fraud or risk (D-105). The other party's name is masked.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of alerts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - CUSTOMER_MISSING
+  /api/v1/accounts/{accountId}/activity:
+    parameters:
+    - name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listAccountActivity
+      tags:
+      - activity
+      summary: List the activity of one account
+      description: >-
+        Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
+        (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
+        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response is `Cache-Control: no-store`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/accounts/{accountId}/activity/entry:
+    parameters:
+    - name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getAccountEntry
+      tags:
+      - activity
+      summary: Read one entry with the payer note
+      description: >-
+        One entry by its reference, with the payer note. The note is shown on this detail only and cut to 35 characters (D-115). `404 ENTRY_NOT_FOUND` when the account has
+        no such entry.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - name: reference
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryDetail'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - ENTRY_NOT_FOUND
+      - ACCOUNT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/payment-orders/{paymentId}/receipt:
+    parameters:
+    - name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentReceipt
+      tags:
+      - activity
+      summary: Read the receipt of my payment
+      description: >-
+        The receipt of the calling customer's own payment: the order, the references, the core entry and booking date once settled, and the recall case if one exists.
+        `recallOptions` says whether the customer may ask for this payment back now, why not when not (a code and a sentence to show), and whether the
+        request will need a step-up (D-139); the server decides, the app only shows it. `X-Device-Id` is the customer's current device, used for the cooling-off.
+        Another customer's payment is `404 PAYMENT_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: The receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - PAYMENT_NOT_FOUND
+      - CORE_UNAVAILABLE
+      - CUSTOMER_MISSING
+  /api/v1/billers/{billerCode}:check-reference:
+    post:
+      operationId: checkBillerReference
+      x-horus-query: true
+      tags:
+      - billers
+      summary: Check a reference against the biller's format and check digit
+      description: |
+        The check the screen makes before it asks for an amount. It tests the biller's reference format and, where the biller has one, its
+        check digit rule. It never asks the biller whether the account exists, so it cannot be used to find accounts. One refusal,
+        `422 BILLER_REFERENCE_INVALID`, covers a wrong format and a wrong check digit. Creating an order with a `BILLER` creditor runs the
+        same check, so this call is a convenience for the customer and not the control. Covers the bank's own billers and those of the
+        card and loan processor, including the bank's own card and loan.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '204':
+          description: The reference fits the biller's rule.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_DIRECTORY_UNAVAILABLE
+  /api/v1/billers/{billerCode}:read-figures:
+    post:
+      operationId: readBillerFigures
+      x-horus-query: true
+      tags:
+      - billers
+      summary: Read the card or loan figures for a reference
+      description: |
+        For the bank's own card and loan (`kind` OWN_CARD, OWN_LOAN): what the processor returns for the reference, shown only to the
+        customer the calling service acts for (D-114). A card may carry `statementBalance`, `minimumDue` and `dueDate`; a loan
+        `instalment` and `dueDate`. A figure the processor does not return is absent and the screen shows no row for it; arrears are not
+        requested. `204` means there is nothing to show: a utility biller, a reference that is not this customer's, or a processor that
+        returns nothing or cannot be reached. The payment itself is not affected. Each read counts against the customer's budget
+        (`payments.billers.figures`); the next one answers `429 BILLER_LOOKUPS_LIMITED`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/BillerCode'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerReference'
+      responses:
+        '200':
+          description: The figures the processor returned for this customer's reference.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerFigures'
+        '204':
+          description: Nothing to show.
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - BILLER_NOT_FOUND
+      - BILLER_REFERENCE_INVALID
+      - BILLER_LOOKUPS_LIMITED
+      - BILLER_DIRECTORY_UNAVAILABLE
+  /api/v1/repair-cases:
+    get:
+      operationId: listRepairCases
+      tags:
+      - repair-cases
+      summary: List repair cases
+      description: >-
+        The four-eyes queue, oldest first, in pages. Needs a payments operations role (viewer, maker or checker) and the scope `svc:payments.ops.read`. Tenant comes from the token.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - OPEN
+          - AWAITING_APPROVAL
+          - DONE
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: One page of cases.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCasePage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+    post:
+      operationId: openRepairCase
+      tags:
+      - repair-cases
+      summary: Open a repair case
+      description: >-
+        For the process, which opens a case for a payment it cannot settle (scope `svc:payments.write`, no on-behalf). An order that becomes `UNKNOWN` opens its own case inside payments. A payment has at most one open case: a second request returns it. Never resubmits an order to the hub (D-082). Emits `payments.repair.opened.v1`.
+      security:
+      - oidc:
+        - svc:payments.write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenRepairCase'
+      responses:
+        '201':
+          description: The case.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCase'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/repair-cases/{caseId}:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getRepairCase
+      tags:
+      - repair-cases
+      summary: Read a repair case
+      description: >-
+        The case with the hub answers stored for it (the evidence of record, D-126), the audit trail with both people, and the money case if one was raised.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The case and its trail.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCaseDetail'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+  /api/v1/repair-cases/{caseId}:claim:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: claimRepairCase
+      tags:
+      - repair-cases
+      summary: Claim a case for a lease
+      description: >-
+        A maker only (D-124). The claim is a lease, 15 minutes by default (a bank profile may set another length); held by someone else under a lease that has not run out is `409 REPAIR_CASE_HELD`. A checker cannot claim (`403`). A replay with the same key answers the first result.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The case, held by the caller.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCase'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+      - REPAIR_CASE_HELD
+      - REPAIR_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/repair-cases/{caseId}:release-lease:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: releaseRepairLease
+      tags:
+      - repair-cases
+      summary: Give up a lease or clear a lapsed one
+      description: >-
+        The holder gives the case up. A checker may clear a lease that has run out; a lease still running is `409 REPAIR_CASE_HELD`. Audited with both people.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+        - svc:payments.ops.check
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The case, unclaimed.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCase'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+      - REPAIR_CASE_HELD
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/repair-cases/{caseId}:check-hub:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: checkRepairHubStatus
+      tags:
+      - repair-cases
+      summary: Ask the hub for the order status
+      description: >-
+        The holder only. Asks the hub for the status of the order (a status query, never a submission) and stores the answer as evidence (D-126). The hub call runs outside any database transaction. `503 HUB_UNAVAILABLE` leaves the case unchanged.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The hub answer, stored.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairHubCheck'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+      - REPAIR_NOT_HOLDER
+      - REPAIR_LEASE_LAPSED
+      - HUB_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/repair-cases/{caseId}:prepare:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: prepareRepairAction
+      tags:
+      - repair-cases
+      summary: Prepare one repair action
+      description: >-
+        The holder only. The action rests on the latest stored hub answer: `RESOLVE_SETTLED` needs the hub to say settled with a reference, `RESOLVE_FAILED` needs the hub refusal and a reason, `RELEASE` needs the hub to have no such order. The maker cannot type an outcome the hub did not give (D-126). The case then awaits a second person. Emits `payments.repair.prepared.v1`.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrepareRepair'
+      responses:
+        '200':
+          description: The case, awaiting approval.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCase'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+      - REPAIR_NOT_HOLDER
+      - REPAIR_LEASE_LAPSED
+      - HUB_EVIDENCE_REQUIRED
+      - PAYMENT_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/repair-cases/{caseId}:approve:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: approveRepairAction
+      tags:
+      - repair-cases
+      summary: Approve what another person prepared
+      description: >-
+        A checker who is not the person who prepared (`422 FOUR_EYES_REQUIRED`, enforced in the service and by the table). If the stored hub answer is older than the profile limit (one hour by default), the hub is asked again first; if it no longer supports the action the approval is `409 REPAIR_EVIDENCE_CHANGED` and the checker rejects instead. Applies the action to the order and writes the audit (both people) and the events in one transaction. Nothing is ever resubmitted to the hub. Emits `payments.repair.approved.v1`.
+      security:
+      - oidc:
+        - svc:payments.ops.check
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepairNote'
+      responses:
+        '200':
+          description: The case, done.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCase'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+      - FOUR_EYES_REQUIRED
+      - REPAIR_STATE_CONFLICT
+      - REPAIR_EVIDENCE_CHANGED
+      - HUB_UNAVAILABLE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/repair-cases/{caseId}:reject:
+    parameters:
+    - name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: rejectRepairAction
+      tags:
+      - repair-cases
+      summary: Send a prepared action back
+      description: >-
+        A checker. The case returns to the queue unclaimed with the reason kept; after the profile count of rejections (two by default) it is flagged for a supervisor (D-125). A reason is required. Emits `payments.repair.rejected.v1`.
+      security:
+      - oidc:
+        - svc:payments.ops.check
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepairReason'
+      responses:
+        '200':
+          description: The case, back in the queue.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepairCase'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - REPAIR_CASE_NOT_FOUND
+      - REPAIR_STATE_CONFLICT
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/ops/payments:
+    get:
+      operationId: searchOpsPayments
+      tags:
+      - ops-trace
+      summary: Search payments
+      description: >-
+        Search one tenant's payments by party, reference (payment id, end-to-end id, UETR or hub reference), amount, dates and status; newest first, in pages. Names are masked. Needs a payments operations role and `svc:payments.ops.read`.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: partyId
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: reference
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+      - name: amountMinor
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{3}$
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: One page of hits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsPaymentPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/ops/payments/{paymentId}/trace:
+    parameters:
+    - name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getPaymentTrace
+      tags:
+      - ops-trace
+      summary: See every step of a payment
+      description: >-
+        One list in time order: the process steps, the rule decisions with the rule set and version that decided, the hub calls and answers, and the audit events. Names are masked. Opening a trace is audited with the person and the role (D-128).
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The trace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTrace'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+  /api/v1/ops/payments/{paymentId}:export-evidence:
+    parameters:
+    - name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: exportPaymentEvidence
+      tags:
+      - ops-trace
+      summary: Export the evidence of a payment
+      description: >-
+        Names are masked and a reason is required (D-128). `unmasked: true` needs a checker and the check scope (`403 UNMASKED_EXPORT_FORBIDDEN`); its body is not kept for replay, so a repeat of the key builds the evidence again and is audited again. Audited with the person, the role, the reason and a SHA-256 fingerprint of the content.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportEvidence'
+      responses:
+        '200':
+          description: The evidence file content.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentEvidence'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+      - UNMASKED_EXPORT_FORBIDDEN
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/payment-orders/{paymentId}/rule-decisions:
+    parameters:
+    - name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: recordRuleDecision
+      tags:
+      - ops-trace
+      summary: Record a rule decision
+      description: >-
+        For the process (scope `svc:payments.trace-write`, held by the payment process only; it grants nothing else): payments cannot call upward (D-022), so the process reports each decision with its rule set and version. One record per `decisionKey`, which is the natural idempotency key; the header is accepted for the standard, and a repeat is `200` with `recorded: false`. Shown in the trace.
+      security:
+      - oidc:
+        - svc:payments.trace-write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleDecisionRecord'
+      responses:
+        '201':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleDecisionAck'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - PAYMENT_NOT_FOUND
+  /api/v1/ops/match-runs:
+    post:
+      operationId: runMatch
+      tags:
+      - reconciliation
+      summary: Match our orders with the hub report
+      description: >-
+        A maker or a checker. Reads the hub's whole order report for the business date outside any transaction, then compares by end-to-end id; the hub's status is the evidence of record (D-126). Changes no order and opens no case. The same report returns the run already stored; a later change at the hub (a return after close) gives a new revision. A partial report ends the call (`503 HUB_REPORT_INCOMPLETE`): nothing is concluded from it. `422 CAPABILITY_NOT_SUPPORTED` when the hub gives no report. Emits `payments.match.completed.v1`.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+        - svc:payments.ops.check
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RunMatch'
+      responses:
+        '201':
+          description: The run.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchRun'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - CAPABILITY_NOT_SUPPORTED
+      - HUB_REPORT_INCOMPLETE
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+    get:
+      operationId: listMatchRuns
+      tags:
+      - reconciliation
+      summary: List match runs
+      description: >-
+        Newest first, in pages, optionally for one business date.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: businessDate
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: One page of runs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchRunPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+  /api/v1/ops/match-runs/{runId}:
+    parameters:
+    - name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getMatchRun
+      tags:
+      - reconciliation
+      summary: Read a match run
+      description: >-
+        The counts, the control totals of both sides and whether they tie.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchRun'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - MATCH_RUN_NOT_FOUND
+  /api/v1/ops/match-runs/{runId}/items:
+    parameters:
+    - name: runId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: listMatchItems
+      tags:
+      - reconciliation
+      summary: List the lines of a run
+      description: >-
+        Every line, by id, in pages: matched, mismatched, hub-only and ours-only. `needsWorkOnly` keeps the lines a person must act on.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: outcome
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - MATCHED
+          - MISMATCH
+          - HUB_ONLY
+          - OURS_ONLY
+      - name: needsWorkOnly
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: One page of lines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchItemPage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - MATCH_RUN_NOT_FOUND
+  /api/v1/ops/match-items/{itemId}:open-repair:
+    parameters:
+    - name: itemId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: openRepairFromMatch
+      tags:
+      - reconciliation
+      summary: Take a difference into repair
+      description: >-
+        A maker. Links a mismatch or an ours-only exception to the open repair case of the payment, or opens one of the match kind. Nothing is changed automatically; the repair then follows four eyes.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The line and its case.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchLinked'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - MATCH_ITEM_NOT_FOUND
+      - NO_ORDER_TO_REPAIR
+      - MATCH_ITEM_NEEDS_NO_WORK
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/ops/match-items/{itemId}:open-money-case:
+    parameters:
+    - name: itemId
+      in: path
+      required: true
+      schema:
+        type: string
+    post:
+      operationId: openMoneyCaseFromMatch
+      tags:
+      - reconciliation
+      summary: Open a money case for a hub-only order
+      description: >-
+        A maker. For an order only the hub holds (D-127): a money case owned by Payments Operations, with Finance involved and, by profile, raised to Security and Fraud. One case per line. Emits `payments.money-case.raised.v1`.
+      security:
+      - oidc:
+        - svc:payments.ops.make
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepairNote'
+      responses:
+        '200':
+          description: The line and its money case.
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchLinked'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
+      - MATCH_ITEM_NOT_FOUND
+      - NOT_HUB_ONLY
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/money-cases:
+    get:
+      operationId: listMoneyCases
+      tags:
+      - reconciliation
+      summary: List money cases
+      description: >-
+        Newest first, in pages.
+      security:
+      - oidc:
+        - svc:payments.ops.read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 200
+      responses:
+        '200':
+          description: One page of money cases.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoneyCasePage'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '422':
+          $ref: '#/components/responses/Problem422'
+      x-horus-error-codes:
+      - VALIDATION_FAILED
 components:
   securitySchemes:
     oidc:
@@ -3840,8 +6145,14 @@ components:
             payments:repair: Resolve an UNKNOWN order from an approved four-eyes repair item
             payments:proxy-record: Store an already resolved proxy lookup (legacy record mode); granted to no client by default
             payments:callback-ops: List, read, release and cancel call-back holds (D-101); held by no BFF client
+            payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
+            svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
+            svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
+            svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
+            svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
+            svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
     MandateId:
       name: mandateId
@@ -3851,6 +6162,14 @@ components:
       schema:
         type: string
         pattern: ^[A-Za-z0-9._:-]{1,64}$
+    DeviceId:
+      name: X-Device-Id
+      in: header
+      required: false
+      description: The customer's current device, from the session. Used to find the cooling-off of a newly bound device; without it no cooling-off applies.
+      schema:
+        type: string
+        maxLength: 128
     CustomerLimitType:
       name: limitType
       in: path
@@ -3952,6 +6271,13 @@ components:
       description: ETag version of the resource being modified (AP-09).
       schema:
         type: string
+    InstructionId:
+      name: instructionId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^sti_[0-9A-Z]{26}$
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -4012,6 +6338,16 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    StandingInstruction:
+      description: The instruction after the change, or as stored on a replay (header Idempotency-Replayed true).
+      headers:
+        Idempotency-Replayed:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandingInstruction'
     OrderV2:
       description: The order after the transition, or the stored order on a replay (header Idempotency-Replayed true).
       headers:
@@ -4077,6 +6413,1212 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    OpsMoney:
+      type: object
+      required:
+      - currency
+      - amountMinor
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+    RepairCase:
+      type: object
+      description: One piece of work in the four-eyes queue. The people are the signed-in operators, never fields a caller sends.
+      required:
+      - caseId
+      - paymentId
+      - kind
+      - reasonCode
+      - status
+      - amount
+      - openedAt
+      - rejectCount
+      - flaggedForSupervisor
+      properties:
+        caseId:
+          type: string
+        paymentId:
+          type: string
+        kind:
+          type: string
+          description: A bank profile value, for example `UNKNOWN_OUTCOME` or `MATCH_DIFFERENCE`.
+        reasonCode:
+          type: string
+        reasonText:
+          type: string
+        status:
+          type: string
+          enum:
+          - OPEN
+          - AWAITING_APPROVAL
+          - DONE
+        amount:
+          $ref: '#/components/schemas/OpsMoney'
+        openedAt:
+          type: string
+          format: date-time
+        claimedBy:
+          type: string
+        claimedByName:
+          type: string
+        leaseUntil:
+          type: string
+          format: date-time
+        preparedAction:
+          type: string
+          enum:
+          - RELEASE
+          - RESOLVE_SETTLED
+          - RESOLVE_FAILED
+          - RAISE_MONEY_CASE
+        preparedBy:
+          type: string
+        preparedByName:
+          type: string
+        preparedAt:
+          type: string
+          format: date-time
+        preparedReasonCode:
+          type: string
+        preparedNote:
+          type: string
+        preparedCheckId:
+          type: string
+        decidedBy:
+          type: string
+        decidedByName:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+        outcome:
+          type: string
+          enum:
+          - RELEASED
+          - SETTLED
+          - FAILED
+          - MONEY_CASE_RAISED
+          - SUPERSEDED
+        rejectCount:
+          type: integer
+          format: int32
+        lastRejectReason:
+          type: string
+        lastRejectedAt:
+          type: string
+          format: date-time
+        flaggedForSupervisor:
+          type: boolean
+        ageing:
+          $ref: '#/components/schemas/Ageing'
+    Ageing:
+      type: object
+      description: How long a case has been open (until it was decided, when it was), when it is due and whether it is late. The queue lists the oldest first; the target of a repair case is set per kind in the bank profile, a money case is due at its `dueAt`.
+      required:
+      - ageSeconds
+      - dueAt
+      - breached
+      properties:
+        ageSeconds:
+          type: integer
+          format: int64
+        dueAt:
+          type: string
+          format: date-time
+        breached:
+          type: boolean
+    RepairCasePage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepairCase'
+        nextCursor:
+          type: string
+    OpenRepairCase:
+      type: object
+      required:
+      - paymentId
+      - kind
+      properties:
+        paymentId:
+          type: string
+        kind:
+          type: string
+        reasonCode:
+          type: string
+        reasonText:
+          type: string
+          maxLength: 500
+    PrepareRepair:
+      type: object
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          enum:
+          - RELEASE
+          - RESOLVE_SETTLED
+          - RESOLVE_FAILED
+          - RAISE_MONEY_CASE
+        reasonCode:
+          type: string
+          description: Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons.
+        note:
+          type: string
+          maxLength: 500
+        hubCheckId:
+          type: string
+          description: The latest hub check of the case. Required for every action but `RAISE_MONEY_CASE`.
+    RepairNote:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 500
+    RepairReason:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+    RepairHubCheck:
+      type: object
+      description: The hub's answer to a status query, stored as evidence.
+      required:
+      - checkId
+      - hubStatus
+      - submissionSeen
+      - finalStatus
+      - checkedAt
+      - checkedBy
+      - source
+      properties:
+        checkId:
+          type: string
+        hubStatus:
+          type: string
+          enum:
+          - NOT_FOUND
+          - ACTC
+          - ACCP
+          - PDNG
+          - ACSP
+          - ACSC
+          - RJCT
+          - RETURNED
+        hubReference:
+          type: string
+        hubStatusAt:
+          type: string
+          format: date-time
+        submissionSeen:
+          type: boolean
+        finalStatus:
+          type: boolean
+        reasonCode:
+          type: string
+        isoReasonCode:
+          type: string
+        checkedAt:
+          type: string
+          format: date-time
+        checkedBy:
+          type: string
+        source:
+          type: string
+          enum:
+          - OPERATOR_CHECK
+          - APPROVAL_RECHECK
+    RepairAuditLine:
+      type: object
+      required:
+      - action
+      - actor
+      - actorName
+      - actorRole
+      - at
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        actorName:
+          type: string
+        actorRole:
+          type: string
+          enum:
+          - MAKER
+          - CHECKER
+          - SYSTEM
+        otherActor:
+          type: string
+        otherName:
+          type: string
+        detail:
+          type: string
+        at:
+          type: string
+          format: date-time
+    MoneyCase:
+      type: object
+      description: A case for money that moved at the hub with no matching order of ours, owned by the operations team (D-127).
+      required:
+      - moneyCaseId
+      - source
+      - sourceRef
+      - owner
+      - financeInvolved
+      - dueAt
+      - securityRaised
+      - raisedBy
+      - createdAt
+      properties:
+        moneyCaseId:
+          type: string
+        source:
+          type: string
+          enum:
+          - REPAIR
+          - MATCH
+        sourceRef:
+          type: string
+        paymentId:
+          type: string
+        hubReference:
+          type: string
+        amount:
+          $ref: '#/components/schemas/OpsMoney'
+        owner:
+          type: string
+        financeInvolved:
+          type: boolean
+        dueAt:
+          type: string
+          format: date-time
+        securityRaised:
+          type: boolean
+        note:
+          type: string
+        raisedBy:
+          type: string
+        raisedByName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        ageing:
+          $ref: '#/components/schemas/Ageing'
+    MoneyCasePage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MoneyCase'
+        nextCursor:
+          type: string
+    RepairCaseDetail:
+      type: object
+      required:
+      - repairCase
+      - hubChecks
+      - audit
+      properties:
+        repairCase:
+          $ref: '#/components/schemas/RepairCase'
+        hubChecks:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepairHubCheck'
+        audit:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepairAuditLine'
+        moneyCase:
+          $ref: '#/components/schemas/MoneyCase'
+    OpsPaymentHit:
+      type: object
+      description: One search hit. Names are masked.
+      required:
+      - paymentId
+      - paymentType
+      - partyId
+      - status
+      - currency
+      - amountMinor
+      - createdAt
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        partyId:
+          type: string
+        status:
+          type: string
+        currency:
+          type: string
+        amountMinor:
+          type: integer
+          format: int64
+        endToEndId:
+          type: string
+        hubReference:
+          type: string
+        debtorName:
+          type: string
+        creditorName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        repairCaseId:
+          type: string
+    OpsPaymentPage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpsPaymentHit'
+        nextCursor:
+          type: string
+    TraceStep:
+      type: object
+      description: One step. `detail` holds the rule set and version for a rule step.
+      required:
+      - at
+      - kind
+      - title
+      properties:
+        at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+          enum:
+          - PROCESS
+          - RULE
+          - HUB
+          - AUDIT
+        title:
+          type: string
+        actor:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+    PaymentTrace:
+      type: object
+      required:
+      - paymentId
+      - status
+      - currency
+      - amountMinor
+      - steps
+      properties:
+        paymentId:
+          type: string
+        status:
+          type: string
+        currency:
+          type: string
+        amountMinor:
+          type: integer
+          format: int64
+        hubReference:
+          type: string
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceStep'
+    ExportEvidence:
+      type: object
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 500
+        unmasked:
+          type: boolean
+          default: false
+    PaymentEvidence:
+      type: object
+      required:
+      - fileName
+      - paymentId
+      - exportedAt
+      - exportedBy
+      - exportedByRole
+      - reason
+      - unmasked
+      - trace
+      - fingerprint
+      properties:
+        fileName:
+          type: string
+        paymentId:
+          type: string
+        exportedAt:
+          type: string
+          format: date-time
+        exportedBy:
+          type: string
+        exportedByRole:
+          type: string
+        reason:
+          type: string
+        unmasked:
+          type: boolean
+        trace:
+          $ref: '#/components/schemas/PaymentTrace'
+        fingerprint:
+          type: string
+          description: SHA-256 of the exported content, also kept in the audit.
+    RuleDecisionRecord:
+      type: object
+      required:
+      - decisionKey
+      - stage
+      - ruleSet
+      - ruleSetVersion
+      - outcome
+      - decidedAt
+      properties:
+        decisionKey:
+          type: string
+        stage:
+          type: string
+        ruleSet:
+          type: string
+        ruleSetVersion:
+          type: integer
+          format: int32
+          minimum: 1
+        ruleId:
+          type: string
+        outcome:
+          type: string
+        summary:
+          type: string
+        publishedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+    RuleDecisionAck:
+      type: object
+      required:
+      - paymentId
+      - decisionKey
+      - recorded
+      properties:
+        paymentId:
+          type: string
+        decisionKey:
+          type: string
+        recorded:
+          type: boolean
+    RunMatch:
+      type: object
+      required:
+      - businessDate
+      properties:
+        businessDate:
+          type: string
+          format: date
+    ClassTotal:
+      type: object
+      required:
+      - statusClass
+      - count
+      - minorByCurrency
+      properties:
+        statusClass:
+          type: string
+          enum:
+          - SETTLED
+          - IN_FLIGHT
+          - REJECTED
+          - RETURNED
+          - UNKNOWN
+        count:
+          type: integer
+          format: int64
+        minorByCurrency:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+    MatchRun:
+      type: object
+      required:
+      - runId
+      - businessDate
+      - revision
+      - dayStatus
+      - ourCount
+      - hubCount
+      - matched
+      - mismatched
+      - hubOnly
+      - oursOnlyExceptions
+      - oursOnlyPending
+      - changedAfterClose
+      - totalsAgree
+      - differenceExplained
+      - settledAgrees
+      - allAgree
+      - hubTotals
+      - ourTotals
+      - totalsDifference
+      - createdAt
+      properties:
+        runId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        revision:
+          type: integer
+          format: int32
+        dayStatus:
+          type: string
+          enum:
+          - OPEN
+          - CLOSED_PROVISIONAL
+        cutOffAt:
+          type: string
+          format: date-time
+        lastChangeAt:
+          type: string
+          format: date-time
+        generatedAt:
+          type: string
+          format: date-time
+        ourCount:
+          type: integer
+          format: int32
+        hubCount:
+          type: integer
+          format: int32
+        matched:
+          type: integer
+          format: int32
+        mismatched:
+          type: integer
+          format: int32
+        hubOnly:
+          type: integer
+          format: int32
+        oursOnlyExceptions:
+          type: integer
+          format: int32
+        oursOnlyPending:
+          type: integer
+          format: int32
+        changedAfterClose:
+          type: integer
+          format: int32
+          description: Lines the hub added or changed after it closed the day provisionally (late items and returns after close). A later revision of a day marks them.
+        totalsAgree:
+          type: boolean
+          description: Our totals equal the hub's declared totals in every status class and currency. An order in flight on our side only makes them differ, so this is not the same as `allAgree`.
+        differenceExplained:
+          type: boolean
+          description: The difference between our totals and the hub's is accounted for by the lines that did not match, and the hub's own lines carry its declared totals.
+        settledAgrees:
+          type: boolean
+          description: The settled class alone ties, ours against the hub's. The tie to the settlement statement is a separate check.
+        allAgree:
+          type: boolean
+        hubTotals:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClassTotal'
+        ourTotals:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClassTotal'
+        totalsDifference:
+          type: array
+          description: Ours less the hub's, per status class and currency (signed).
+          items:
+            $ref: '#/components/schemas/ClassTotal'
+        startedBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    MatchRunPage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MatchRun'
+        nextCursor:
+          type: string
+    MatchItem:
+      type: object
+      description: One line of a run. The status of a side that has no record is absent.
+      required:
+      - itemId
+      - outcome
+      - amount
+      - needsWork
+      properties:
+        itemId:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - MATCHED
+          - MISMATCH
+          - HUB_ONLY
+          - OURS_ONLY
+        paymentId:
+          type: string
+        endToEndId:
+          type: string
+        hubReference:
+          type: string
+        ourStatus:
+          type: string
+        ourClass:
+          type: string
+        hubStatus:
+          type: string
+        hubClass:
+          type: string
+        amount:
+          $ref: '#/components/schemas/OpsMoney'
+        hubAmount:
+          $ref: '#/components/schemas/OpsMoney'
+        hubStatusAt:
+          type: string
+          format: date-time
+        classification:
+          type: string
+          description: On an ours-only line, why it is missing; on a line both sides hold, an amount or currency difference, or a late item after the hub closed the day provisionally.
+          enum:
+          - IN_FLIGHT
+          - ROLLS_TO_NEXT_DAY
+          - EXCEPTION
+          - AMOUNT_DIFF
+          - LATE_ITEM
+          - RETURNED_AFTER_CLOSE
+          - CHANGED_AFTER_CLOSE
+        detail:
+          type: string
+        repairCaseId:
+          type: string
+        moneyCaseId:
+          type: string
+        needsWork:
+          type: boolean
+    MatchItemPage:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MatchItem'
+        nextCursor:
+          type: string
+    MatchLinked:
+      type: object
+      required:
+      - item
+      properties:
+        item:
+          $ref: '#/components/schemas/MatchItem'
+        repairCase:
+          $ref: '#/components/schemas/RepairCase'
+        moneyCase:
+          $ref: '#/components/schemas/MoneyCase'
+    RecallRequest:
+      type: object
+      description: What the customer sends to ask for a payment back. The customer is never in the body.
+      required:
+      - paymentId
+      - reason
+      properties:
+        paymentId:
+          type: string
+        reason:
+          type: string
+          description: A reason code of the bank profile (MISTAKE, WRONG_AMOUNT, OTHER by default).
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The customer's one-time step-up token. Needed when the response to the receipt said `stepUpRequired`; spent, never stored.
+        evidence:
+          type: string
+          maxLength: 500
+          description: >-
+            The customer's own words; shown to the operator only, sent to the hub cut to 105 characters. At most `payments.recall.max-evidence`
+            characters (105 by default) after line breaks and tabs become one space. Letters of any script, digits, spaces and
+            `. , ; : ! ? ' " ( ) - / & @ # % + _` only; anything else is `422 VALIDATION_FAILED`.
+    RecallOptions:
+      type: object
+      description: Whether the customer may ask for this payment back now.
+      required:
+      - allowed
+      - stepUpRequired
+      properties:
+        allowed:
+          type: boolean
+        reasonCode:
+          type: string
+          description: Why not, when not allowed (RECALL_NOT_ALLOWED, RECALL_WINDOW_PASSED, RECALL_ALREADY_OPEN, RECALL_DAILY_LIMIT_REACHED).
+        message:
+          type: string
+          description: A sentence to show the customer, from the bank profile.
+        stepUpRequired:
+          type: boolean
+          description: The request needs the customer's step-up token.
+    RecallReasonList:
+      type: object
+      required:
+      - data
+      - maxEvidenceLength
+      - windowDays
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            - label
+            properties:
+              code:
+                type: string
+              label:
+                type: string
+        maxEvidenceLength:
+          type: integer
+          format: int32
+        windowDays:
+          type: integer
+          format: int32
+    StandingInstructionAmountChange:
+      type: object
+      required:
+      - partyId
+      - amount
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer acting. Only the customer who owns the instruction may change it.
+        amount:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The customer's one-time step-up token; needed for a raise, spent and never stored.
+    ScheduledPayment:
+      type: object
+      description: A one-off payment waiting for its day.
+      required:
+      - paymentId
+      - paymentType
+      - status
+      - amount
+      - runsOn
+      - createdAt
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        status:
+          type: string
+        fromAccountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        payeeName:
+          type: string
+          description: The payee's name, masked.
+        reference:
+          type: string
+        runsOn:
+          type: string
+          format: date
+          description: The working day the payment runs, after the calendar moved a weekend or holiday to the next working day.
+        createdAt:
+          type: string
+          format: date-time
+    ScheduledPaymentPage:
+      type: object
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ScheduledPayment'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    RecallDecision:
+      type: object
+      description: An operator's decision.
+      properties:
+        note:
+          type: string
+          maxLength: 500
+          description: Optional on approve.
+        reason:
+          type: string
+          maxLength: 500
+          description: Required on reject.
+    CaseView:
+      type: object
+      description: A recall case as the customer sees it.
+      required:
+      - recallId
+      - paymentId
+      - status
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        reason:
+          type: string
+        caseReference:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    RecallState:
+      type: object
+      description: A recall case as the process sees it.
+      required:
+      - recallId
+      - paymentId
+      - status
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        requestedAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    OperatorRecall:
+      type: object
+      description: A recall case as an operator sees it, with the customer's evidence text.
+      required:
+      - recallId
+      - paymentId
+      - status
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        reason:
+          type: string
+        evidence:
+          type: string
+        caseReference:
+          type: string
+        checkerId:
+          type: string
+        decisionReason:
+          type: string
+        refusalCode:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    OperatorRecallList:
+      type: object
+      description: Recall cases in one status.
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperatorRecall'
+    Alert:
+      type: object
+      description: One alert.
+      required:
+      - alertId
+      - kind
+      - title
+      - body
+      - createdAt
+      properties:
+        alertId:
+          type: string
+        kind:
+          type: string
+          enum:
+          - CREDIT_RECEIVED
+          - PAYMENT_RETURNED
+        title:
+          type: string
+        body:
+          type: string
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        counterpartyNameMasked:
+          type: string
+        reasonCode:
+          type: string
+        entryReference:
+          type: string
+          description: The core entry the alert is about, so the app can open it from the alert. Absent on alerts raised before 0.20.0.
+        createdAt:
+          type: string
+          format: date-time
+    AlertPage:
+      type: object
+      description: A page of alerts, newest first.
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+    ActivityPayment:
+      type: object
+      description: The payment order an entry belongs to.
+      required:
+      - paymentId
+      - status
+      properties:
+        paymentId:
+          type: string
+        paymentType:
+          type: string
+        pending:
+          type: boolean
+          description: True while the hub reports the order pending (PDNG); the wording of a routed order differs.
+        status:
+          type: string
+        payeeName:
+          type: string
+        reference:
+          type: string
+        endToEndId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        createdAt:
+          type: string
+          format: date-time
+        settledAt:
+          type: string
+          format: date-time
+    ActivityEntry:
+      type: object
+      description: One core entry, enriched with its payment when there is one.
+      required:
+      - entryId
+      - direction
+      - amount
+      properties:
+        entryId:
+          type: string
+        direction:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        amount:
+          $ref: '#/components/schemas/Money'
+        entryType:
+          type: string
+        bookingDate:
+          type: string
+          format: date
+        postedAt:
+          type: string
+          format: date-time
+        reference:
+          type: string
+        counterpartyNameMasked:
+          type: string
+        description:
+          type: string
+        payment:
+          $ref: '#/components/schemas/ActivityPayment'
+    ActivityPage:
+      type: object
+      description: A page of activity.
+      required:
+      - data
+      - hasNext
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityEntry'
+        inProgress:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityPayment'
+        nextCursor:
+          type: string
+        hasNext:
+          type: boolean
+        earliestAvailableDate:
+          type: string
+          format: date
+    EntryDetail:
+      type: object
+      description: One entry with the payer note.
+      required:
+      - entry
+      properties:
+        entry:
+          $ref: '#/components/schemas/ActivityEntry'
+        payerNote:
+          type: string
+          maxLength: 35
+    ReceiptRecall:
+      type: object
+      description: The recall case on a receipt.
+      required:
+      - recallId
+      - status
+      properties:
+        recallId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        caseReference:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    Receipt:
+      type: object
+      description: A receipt.
+      required:
+      - payment
+      properties:
+        payment:
+          $ref: '#/components/schemas/ActivityPayment'
+        fromAccountId:
+          type: string
+        hubReference:
+          type: string
+        uetr:
+          type: string
+        coreEntryId:
+          type: string
+        bookingDate:
+          type: string
+          format: date
+        recall:
+          $ref: '#/components/schemas/ReceiptRecall'
+        recallOptions:
+          $ref: '#/components/schemas/RecallOptions'
     PaymentType:
       type: string
       enum:
@@ -5485,6 +9027,53 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/BillerStatus'
+        kind:
+          type: string
+          x-extensible-enum:
+          - UTILITY
+          - OWN_CARD
+          - OWN_LOAN
+          description: UTILITY for a biller of the bank's own directory; OWN_CARD and OWN_LOAN for the billers the card and loan processor serves. Clients must tolerate a value they do not know.
+        referenceCheck:
+          type: string
+          x-extensible-enum:
+          - LUHN
+          description: An extra check digit rule on the reference beside `referenceRegex`; absent when there is none.
+    BillerReference:
+      type: object
+      required:
+      - reference
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The customer's reference with the biller, or the card number or loan reference. It is personal data and is never logged.
+          example: '8812345678'
+    BillerFigures:
+      type: object
+      description: What the processor returned. Every figure is optional; show a row only for a figure that is present (D-114). The owner's id is not passed on.
+      required:
+      - billerCode
+      - kind
+      properties:
+        billerCode:
+          type: string
+          example: OWN-CARD
+        kind:
+          type: string
+          x-extensible-enum:
+          - OWN_CARD
+          - OWN_LOAN
+        statementBalance:
+          $ref: '#/components/schemas/Money'
+        minimumDue:
+          $ref: '#/components/schemas/Money'
+        instalment:
+          $ref: '#/components/schemas/Money'
+        dueDate:
+          type: string
+          format: date
     BillerList:
       type: object
       required:
@@ -5668,19 +9257,29 @@ components:
           type: string
           minLength: 1
           maxLength: 35
-          example: SPSERVICES
+          example: SP-SERVICES
         billReference:
           type: string
           minLength: 1
           maxLength: 35
-          description: The customer's reference with the biller, checked against the biller's reference rule.
+          description: The customer's reference with the biller, checked against the biller's reference rule. An order shows it masked to its last four characters.
           example: '8812345678'
+        name:
+          type: string
+          maxLength: 140
+          readOnly: true
+          description: The biller's display name, set by the service from the biller directory and shown on the order.
+          example: SP Services Ltd
     OverseasCreditor:
       type: object
       description: |
         An overseas beneficiary, executed by the hub over one of two routes (D-078): `PAYNOW_XB` (a PayNow cross-border link, proxy or account
         at the destination) or `SWIFT` (the bank's correspondent network). `fxQuoteRef` is the firm quote the customer confirmed; a change of
         route is a new quote and a new confirmation, never a silent fallback. Originator data comes from KYC, never from this request.
+
+        A SWIFT beneficiary is kept sealed (AES-256-GCM) while the order is in flight and the sealed copy is dropped when the order ends. In every
+        reply the name shows each word by its first letter (`J*** R**`), the account number and IBAN by their last four characters, and the address
+        is not returned. `creditAmount.amountMinor` is a whole number of minor units; a fraction is `422`.
       required:
       - kind
       - route
@@ -5724,6 +9323,22 @@ components:
           - DEBT
           - CRED
           - SHAR
+        creditorRef:
+          type: string
+          writeOnly: true
+          pattern: ^OVERSEAS1:[A-Za-z0-9_-]{1,16}:[0-9a-f]{64}$
+          description: |
+            The keyed digest `payment-process` made when it accepted the payment (ADR-0014): `OVERSEAS1:<kid>:<HMAC-SHA256 hex>` over the tenant,
+            the payment id, the payment type and exactly the creditor sent here (country, beneficiary, bank, `fxQuoteRef`, `creditAmount`,
+            `chargeBearer`, `purposeCode`), under the tenant's key `kid`. Required for an overseas order. The service makes the digest again from
+            what it receives, with the same `kid`, and refuses the order with `422 CREDITOR_BINDING_MISMATCH` when it differs (one message, no
+            field named) or when a beneficiary or bank field is not one the digest binds. An unknown or retired `kid` is `503
+            CREDITOR_BINDING_UNAVAILABLE`. The order keeps the digest; the customer's step-up is bound to it, and no reply returns it.
+            After this the beneficiary, bank, quote, amount and type of the order cannot change.
+        proxyLookupId:
+          type: string
+          readOnly: true
+          description: On a PAYNOW_XB order, the confirmed proxy lookup that names the beneficiary; the hub is sent the destination the lookup kept. Set by the service from `beneficiary.proxy.proxyLookupId`.
     OverseasBeneficiary:
       type: object
       description: The beneficiary in the shape the route needs. PAYNOW_XB needs `proxy` or `accountNumber`; SWIFT needs `name`, `address` and `accountNumber` or `iban`.
@@ -5755,6 +9370,214 @@ components:
               type: string
               minLength: 1
               maxLength: 128
+            proxyLookupId:
+              type: string
+              description: The confirmed proxy lookup that named the beneficiary (name check). The destination comes from the lookup, never from this request; one lookup backs one order.
+    FxQuoteRequest:
+      type: object
+      required:
+      - paymentType
+      - debtorAccount
+      - country
+      - creditAmount
+      properties:
+        partyId:
+          type: string
+          deprecated: true
+          description: Not read. The customer is the one in the token (`customer_id`, or `X-Customer-Id` from a service that holds `svc:on-behalf`).
+        paymentType:
+          type: string
+          description: A bank-profile payment type of kind OVERSEAS, for example SG_XB_PAYNOW or SG_SWIFT_OUT.
+        debtorAccount:
+          type: object
+          required:
+          - accountId
+          properties:
+            accountId:
+              type: string
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: ISO 3166-1 alpha-2 country of the beneficiary's account.
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+    FxQuote:
+      type: object
+      description: A firm quote the hub gave, valid until `expiresAt` and for one payment.
+      required:
+      - quoteId
+      - paymentType
+      - country
+      - creditAmount
+      - convertedAmount
+      - rate
+      - feeOptions
+      - quotedAt
+      - expiresAt
+      properties:
+        quoteId:
+          type: string
+          description: Goes in `creditor.fxQuoteRef` of the order.
+        paymentType:
+          type: string
+        country:
+          type: string
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+        convertedAmount:
+          $ref: '#/components/schemas/Money'
+        rate:
+          type: string
+          description: The customer rate as a decimal string; amounts come from `convertedAmount`, never from this.
+        displayRate:
+          type: object
+          description: The pair the way the bank shows it, for example 1 US$ = S$1.3412. Display only.
+          properties:
+            baseCurrency:
+              type: string
+            quoteCurrency:
+              type: string
+            value:
+              type: string
+        feeOptions:
+          type: array
+          items:
+            type: object
+            required:
+            - chargeBearer
+            - fee
+            - total
+            - estimate
+            properties:
+              chargeBearer:
+                type: string
+                enum:
+                - OUR
+                - SHA
+                - BEN
+                description: OUR the customer pays all charges (the order says DEBT), SHA shared (SHAR), BEN the beneficiary pays (CRED).
+              fee:
+                $ref: '#/components/schemas/Money'
+              total:
+                $ref: '#/components/schemas/Money'
+                description: What leaves the customer's account under this option.
+              estimate:
+                type: boolean
+                description: True where the deductions of other banks are not known (BEN).
+        quotedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    OverseasCorridorList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required:
+            - country
+            - name
+            - currency
+            - routes
+            properties:
+              country:
+                type: string
+              name:
+                type: string
+              currency:
+                type: string
+              routes:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - route
+                  - purposeRequired
+                  - purposes
+                  - beneficiaryFields
+                  - identifierMethods
+                  properties:
+                    route:
+                      type: string
+                      enum:
+                      - PAYNOW_XB
+                      - SWIFT
+                    cap:
+                      $ref: '#/components/schemas/Money'
+                    purposeRequired:
+                      type: boolean
+                    purposes:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          label:
+                            type: string
+                    beneficiaryFields:
+                      type: array
+                      items:
+                        type: string
+                    identifierMethods:
+                      type: array
+                      items:
+                        type: string
+    OverseasTracking:
+      type: object
+      required:
+      - paymentId
+      - status
+      - steps
+      - late
+      properties:
+        paymentId:
+          type: string
+        status:
+          type: string
+        steps:
+          type: array
+          items:
+            type: object
+            required:
+            - step
+            - sequence
+            - title
+            - line
+            - trackedAt
+            properties:
+              step:
+                type: string
+                description: SENT, IN_PROGRESS, AT_INTERMEDIARY or CREDITED. Open; show an unknown step as in progress.
+              sequence:
+                type: integer
+                format: int32
+                minimum: 1
+                maximum: 4
+              title:
+                type: string
+              line:
+                type: string
+              agentName:
+                type: string
+                description: The bank that reported the step, never a person.
+              trackedAt:
+                type: string
+                format: date-time
+        late:
+          type: boolean
+        lateNotice:
+          type: object
+          properties:
+            title:
+              type: string
+            line:
+              type: string
     OverseasBank:
       type: object
       description: The beneficiary's bank. SWIFT needs `bic` or `localClearingCode`.
@@ -5765,7 +9588,7 @@ components:
         localClearingCode:
           type: string
           maxLength: 35
-          description: For example an IFSC code in India.
+          description: The bank's local clearing code. A US ABA routing number (nine digits with a valid checksum) or an Indian IFSC (eleven characters, for example HDFC0001234), as the corridor asks.
         name:
           type: string
           maxLength: 140
@@ -5787,6 +9610,120 @@ components:
         country:
           type: string
           pattern: ^[A-Z]{2}$
+    CancelOrderV2:
+      type: object
+      required:
+      - partyId
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer cancelling. Only the customer who made the order may cancel it.
+    StandingInstructionActor:
+      type: object
+      required:
+      - partyId
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The customer acting. Only the customer who owns the instruction may change it.
+    MissedOccurrence:
+      type: object
+      required:
+      - partyId
+      - reason
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        reason:
+          type: string
+          pattern: ^[A-Z][A-Z_]{1,63}$
+          description: Why the occurrence was not started, as a code, for example `PLAN_STOPPED` or `CREDITOR_CANNOT_REPEAT`.
+    StandingInstructionBillReference:
+      type: object
+      required:
+      - billReference
+      properties:
+        billReference:
+          type: string
+          description: The customer's reference with the biller. It can be a card number.
+    StandingInstructionStatus:
+      type: string
+      description: Open set; a consumer treats a value it does not know as not payable.
+      x-extensible-enum:
+      - ACTIVE
+      - STOPPED
+      - COMPLETED
+    StandingInstruction:
+      type: object
+      description: A repeating payment. The first occurrence is the order that created it; each later one is an ordinary order made on its day.
+      required:
+      - instructionId
+      - partyId
+      - paymentType
+      - status
+      - debtorAccount
+      - amount
+      - creditor
+      - recurrence
+      - firstDate
+      - nextOccurrence
+      - createdAt
+      - updatedAt
+      properties:
+        instructionId:
+          type: string
+          pattern: ^sti_[0-9A-Z]{26}$
+        partyId:
+          type: string
+        paymentType:
+          $ref: '#/components/schemas/PaymentTypeCode'
+        status:
+          $ref: '#/components/schemas/StandingInstructionStatus'
+        debtorAccount:
+          $ref: '#/components/schemas/DebtorAccount'
+        amount:
+          $ref: '#/components/schemas/Money'
+        creditor:
+          $ref: '#/components/schemas/Creditor'
+        remittance:
+          type: string
+          maxLength: 140
+        recurrence:
+          $ref: '#/components/schemas/RecurrenceRule'
+        firstDate:
+          type: string
+          format: date
+          description: The date the customer gave for the first payment, before the calendar moved it. The plan counts from it.
+        nextOccurrence:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The number of the next payment that has not started yet.
+        nextRun:
+          type: string
+          format: date
+          description: The day that payment runs, after the calendar moved it. Absent once the instruction is stopped or complete.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    StandingInstructionList:
+      type: object
+      required:
+      - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StandingInstruction'
     Schedule:
       type: object
       description: |
@@ -6594,7 +10531,7 @@ components:
           amountMinor: 12345
         creditor:
           kind: BILLER
-          billerCode: SPSERVICES
+          billerCode: SP-SERVICES
           billReference: '8812345678'
         uetr: 7c9e6679-7425-40de-944b-e07fc1f90ae7
         endToEndId: E2E01JZ9K3Q7M8T3V5R4N6P2B1CG

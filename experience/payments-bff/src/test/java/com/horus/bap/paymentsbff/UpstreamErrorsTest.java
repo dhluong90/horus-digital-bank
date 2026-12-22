@@ -77,7 +77,7 @@ class UpstreamErrorsTest {
     @Test
     void aNamedCodeAtTheWrongStatusOrAnUnnamed503StaysUnavailable() {
         assertThat(UpstreamErrors.of(upstream(500, "HUB_TIMEOUT", "x", new HttpHeaders()), json)).isInstanceOf(Unavailable.class);
-        assertThat(UpstreamErrors.of(upstream(503, "CORE_UNAVAILABLE", "x", new HttpHeaders()), json)).isInstanceOf(Unavailable.class);
+        assertThat(UpstreamErrors.of(upstream(503, "UNNAMED_OUTAGE", "x", new HttpHeaders()), json)).isInstanceOf(Unavailable.class);
     }
 
     @Test

@@ -21,12 +21,13 @@ public class JdbcOrderStore implements OrderStore {
 
     @Override
     public void insert(PaymentOrder o) {
+        // created_at is the database clock (transaction start), the same clock that stamps the order's outbox events (#332)
         jdbc.sql("INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, "
                         + "amount_minor, currency, remittance_info, end_to_end_id, uetr, status, business_date, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())")
                 .params(o.tenantId(), o.paymentId(), o.paymentType(), o.partyId(), o.debtorAccountId(), o.creditorAccountId(),
                         o.amount().minorUnits(), o.amount().currency().getCurrencyCode(), o.remittanceInformation(), o.endToEndId(),
-                        o.uetr(), o.status().name(), java.sql.Date.valueOf(o.businessDate()), Timestamp.from(o.createdAt()))
+                        o.uetr(), o.status().name(), java.sql.Date.valueOf(o.businessDate()))
                 .update();
     }
 

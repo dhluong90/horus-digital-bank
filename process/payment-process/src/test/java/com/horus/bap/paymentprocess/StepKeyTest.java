@@ -46,6 +46,11 @@ class StepKeyTest {
             }
 
             @Override
+            public Order read(String tenantId, String paymentId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public Order validate(String tenantId, String key, String paymentId) {
                 keysSeen.add(key);
                 return new Order(paymentId, "VALIDATED", false, null, null, null, null, null, null);

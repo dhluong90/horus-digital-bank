@@ -1,13 +1,17 @@
 package com.horus.bap.payments.adapter.out.acl;
 
+import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.payments.application.port.out.PaymentHub;
+import com.horus.bap.payments.domain.model.v2.FxQuote;
 import com.horus.bap.payments.domain.model.v2.HubStatus;
 import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import java.net.ConnectException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -122,6 +126,67 @@ public class RestPaymentHub implements PaymentHub {
         }
     }
 
+    /**
+     * One query, no idempotency key and no retry: the ACL answers within its own budget and a new quote is a new call. A 422 is a
+     * refusal to quote (no pair, over the corridor's cap); the code is the hub's own problem code.
+     */
+    @Override
+    public QuoteOutcome requestFxQuote(String tenantId, QuoteRequest r) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("serviceLevel", r.serviceLevel());
+        body.put("amount", Map.of("currency", r.amount().currency().getCurrencyCode(), "amountMinor", r.amount().minorUnits()));
+        body.put("debitCurrency", r.debitCurrency());
+        body.put("customerId", r.customerId());
+        body.put("debtorAccountId", r.debtorAccountId());
+        try {
+            JsonNode q = client.post().uri("/hub/v1/fx-quotes").headers(h -> AclClients.headers(h, tokens, tenantId, null))
+                    .contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(JsonNode.class);
+            return new Quoted(quote(q));
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            JsonNode problem = problem(e);
+            if (status == 422 || status == 400) {
+                return new QuoteRefused(text(problem, "code", status == 400 ? "VALIDATION_FAILED" : "HUB_REJECTED"),
+                        text(problem, "detail", "The payment hub did not give a quote."));
+            }
+            if (status == 504) {
+                throw new HubTimeout("payment-hub-acl timed out on a quote", null);
+            }
+            throw new HubDown("payment-hub-acl answered a quote with " + status, e);
+        } catch (ResourceAccessException e) {
+            if (isReadTimeout(e)) {
+                throw new HubTimeout("payment-hub-acl did not answer a quote in time", e);
+            }
+            throw new HubDown("payment-hub-acl did not answer a quote", e);
+        } catch (RuntimeException e) {
+            if (e instanceof HubDown) {
+                throw e;
+            }
+            throw new HubDown("payment-hub-acl answered a quote that could not be read", e);
+        }
+    }
+
+    private static HubQuote quote(JsonNode q) {
+        if (q == null || q.path("quoteId").asString("").isBlank()) {
+            throw new HubDown("payment-hub-acl answered a quote without an id", null);
+        }
+        List<FxQuote.FeeOption> options = new ArrayList<>();
+        for (JsonNode o : q.path("feeOptions")) {
+            options.add(new FxQuote.FeeOption(o.path("chargeBearer").asString(), money(o.path("fee")), money(o.path("total")),
+                    o.path("estimate").asBoolean(false)));
+        }
+        JsonNode d = q.path("displayRate");
+        FxQuote.DisplayRate display = d.isMissingNode() || d.isNull() ? null
+                : new FxQuote.DisplayRate(d.path("baseCurrency").asString(), d.path("quoteCurrency").asString(), d.path("value").asString());
+        return new HubQuote(q.path("quoteId").asString(), q.path("serviceLevel").asString(), money(q.path("amount")),
+                q.path("rate").path("value").asString(), money(q.path("convertedAmount")), options, display,
+                Instant.parse(q.path("quotedAt").asString()), Instant.parse(q.path("expiresAt").asString()));
+    }
+
+    private static Money money(JsonNode m) {
+        return Money.ofMinor(m.path("currency").asString(), m.path("amountMinor").asLong());
+    }
+
     @Override
     public StatusAnswer status(String tenantId, String endToEndId) {
         try {
@@ -159,10 +224,31 @@ public class RestPaymentHub implements PaymentHub {
         if (i.debtorName() != null) {
             debtor.put("name", i.debtorName());
         }
+        PaymentHub.Overseas xb = i.overseas();
+        if (xb != null) {
+            debtor.put("customerId", xb.customerId()); // the quote is bound to this customer
+            b.put("fxQuoteId", xb.fxQuoteId());
+            if (xb.purposeCode() != null) {
+                b.put("purposeCode", xb.purposeCode());
+            }
+        }
         b.put("debtor", debtor);
         Map<String, Object> creditor = new LinkedHashMap<>();
-        creditor.put("kind", i.creditorKind());
-        if ("PROXY".equals(i.creditorKind())) {
+        creditor.put("kind", xb != null && xb.iban() != null ? "IBAN" : i.creditorKind());
+        if (xb != null) {
+            if (xb.chargeBearer() != null) {
+                creditor.put("chargeBearer", xb.chargeBearer());
+            }
+            if (xb.address() != null && !xb.address().isEmpty()) {
+                creditor.put("address", xb.address());
+            }
+        }
+        if (xb != null && xb.iban() != null) {
+            creditor.put("iban", xb.iban());
+            if (xb.bic() != null) {
+                creditor.put("bic", xb.bic());
+            }
+        } else if ("PROXY".equals(i.creditorKind())) {
             creditor.put("proxyLookupId", i.proxyLookupId());
         } else {
             creditor.put("accountId", i.creditorAccountNumber());

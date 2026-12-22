@@ -15,9 +15,18 @@ public final class PaymentTypeCatalog {
      *
      * @param methodKind the creditor validation method of {@code pay-account-validation-v1} and {@code pay-payee-confirmation}
      * @param creditor   what the command must carry for the creditor
+     * @param route      for an overseas type, the hub route payments checks the order against (for example PAYNOW_XB or SWIFT); empty otherwise
      */
-    public record Settings(String methodKind, CreditorKind creditor) {
+    public record Settings(String methodKind, CreditorKind creditor, String route) {
+        public Settings(String methodKind, CreditorKind creditor) {
+            this(methodKind, creditor, null);
+        }
+
         public Settings {
+            route = route == null || route.isBlank() ? null : route;
+            if (creditor == CreditorKind.OVERSEAS && route == null) {
+                throw new IllegalArgumentException("an overseas payment type needs a route");
+            }
             Objects.requireNonNull(methodKind, "methodKind");
             Objects.requireNonNull(creditor, "creditor");
             if (methodKind.isBlank()) {

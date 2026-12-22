@@ -66,6 +66,13 @@ class SimulatorController {
     record DebitDto(String mandateId, AmountDto amount, String debitId) {
     }
 
+    record InjectOrderDto(String endToEndId, AmountDto amount, String hubStatus, String serviceLevel, String businessDate,
+                          String settlementCycle) {
+    }
+
+    record ClockDto(Long durationSeconds) {
+    }
+
     record LookupFaultDto(String fault) {
     }
 
@@ -240,6 +247,56 @@ class SimulatorController {
 
     private static boolean positive(AmountDto a) {
         return a != null && a.currency() != null && knownCurrency(a.currency()) && a.amountMinor() != null && a.amountMinor() >= 1;
+    }
+
+    /** An order the ACL never forwarded, for the reconciliation demo (#351). */
+    @PostMapping("/hub/v1/simulator/orders")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Map<String, String>> injectOrder(@RequestBody InjectOrderDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (body == null || body.endToEndId() == null || body.endToEndId().isBlank() || body.endToEndId().length() > 35) {
+            v.add(new ProblemBody.Violation("endToEndId", "REQUIRED", "is required, at most 35 characters"));
+        }
+        if (body == null || body.amount() == null || body.amount().currency() == null
+                || !knownCurrency(body.amount().currency()) || body.amount().amountMinor() == null || body.amount().amountMinor() < 1) {
+            v.add(new ProblemBody.Violation("amount", "INVALID", "needs a three-letter currency and amountMinor of at least 1"));
+        }
+        if (body != null && body.hubStatus() != null && !Set.of("ACTC", "ACCP", "PDNG", "ACSP", "ACSC", "RJCT").contains(body.hubStatus())) {
+            v.add(new ProblemBody.Violation("hubStatus", "INVALID", "must be ACTC, ACCP, PDNG, ACSP, ACSC or RJCT"));
+        }
+        if (body != null && body.serviceLevel() != null && !SERVICE_LEVELS.contains(body.serviceLevel())) {
+            v.add(new ProblemBody.Violation("serviceLevel", "INVALID", "must be INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW or SWIFT"));
+        }
+        if (body != null && body.settlementCycle() != null && body.settlementCycle().length() > 32) {
+            v.add(new ProblemBody.Violation("settlementCycle", "INVALID", "must be at most 32 characters"));
+        }
+        java.time.LocalDate date = null;
+        if (body != null && body.businessDate() != null) {
+            try {
+                date = java.time.LocalDate.parse(body.businessDate());
+            } catch (java.time.format.DateTimeParseException e) {
+                v.add(new ProblemBody.Violation("businessDate", "INVALID", "must be a date, yyyy-mm-dd"));
+            }
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        String ref = control.injectOrder(Caller.current().tenantId(), new HubSimulatorControl.InjectedOrder(body.endToEndId(),
+                com.horus.bap.commons.money.Money.ofMinor(body.amount().currency(), body.amount().amountMinor()),
+                body.hubStatus(), body.serviceLevel(), date, body.settlementCycle()));
+        return ResponseEntity.status(201).body(Map.of("hubReference", ref));
+    }
+
+    /** Moves the hub's and the linked core's clock forward and runs what became due (#353). */
+    @PostMapping("/hub/v1/simulator/clock:advance")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    Map<String, Object> advanceClock(@RequestBody ClockDto body) {
+        if (body == null || body.durationSeconds() == null || body.durationSeconds() < 1 || body.durationSeconds() > 2_678_400L) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.",
+                    List.of(new ProblemBody.Violation("durationSeconds", "INVALID", "must be between 1 and 2678400")));
+        }
+        HubSimulatorControl.ClockMove m = control.advanceClock(Caller.current().tenantId(), Duration.ofSeconds(body.durationSeconds()));
+        return Map.of("now", m.now().toString(), "businessDate", m.businessDate().toString(), "stepsRun", m.stepsRun());
     }
 
     private static boolean knownCurrency(String code) {

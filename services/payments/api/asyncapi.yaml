@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.9.0
+  version: 0.14.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -12,6 +12,10 @@ info:
     order payload `OrderV2`: payment type as a bank profile code, the ADR-0008 states, a creditor summary without personal data, and
     `holdReference` instead of `holdId` and `journalId`. `payments` publishes v1 and v2 side by side on this topic, with the same key, until
     every consumer has moved; the v1 order events are deprecated and sunset on 2027-03-31 (AP-22).
+
+    Consumer note (0.9.0): an order made with a future date is SCHEDULED, and when its day comes it moves to INITIATED with
+    `payments.order.activated.v2`; `payments.order.initiated.v2` is no longer published for that move, only for an order made INITIATED.
+    A consumer that woke on `initiated.v2` for a scheduled order must now wake on `activated.v2`.
 defaultContentType: application/json
 channels:
   payments_events_v1:
@@ -41,6 +45,10 @@ channels:
         $ref: '#/components/messages/MandateDebitAdvised'
       MoneyLockChanged:
         $ref: '#/components/messages/MoneyLockChanged'
+      RecallChanged:
+        $ref: '#/components/messages/RecallChanged'
+      AlertRaised:
+        $ref: '#/components/messages/AlertRaised'
       CallBackHoldChanged:
         $ref: '#/components/messages/CallBackHoldChanged'
       OrderScreeningExempted:
@@ -77,6 +85,16 @@ channels:
         $ref: '#/components/messages/HoldChanged'
       OrderEventV2:
         $ref: '#/components/messages/OrderEventV2'
+      StandingInstructionChanged:
+        $ref: '#/components/messages/StandingInstructionChanged'
+      RepairChanged:
+        $ref: '#/components/messages/RepairChanged'
+      MoneyCaseRaised:
+        $ref: '#/components/messages/MoneyCaseRaised'
+      MatchCompleted:
+        $ref: '#/components/messages/MatchCompleted'
+      OrderTracked:
+        $ref: '#/components/messages/OrderTracked'
 operations:
   publishPaymentsEvents:
     action: send
@@ -222,6 +240,20 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeMoneyLockChanged'
+    RecallChanged:
+      name: payments.recall.changed.v1
+      title: A payment recall changed
+      summary: Published on every state change of a recall case (payments.recall.requested.v1, .approved.v1, .rejected.v1, .sent.v1, .accepted.v1, .refused.v1, and .stuck.v1 when an approved recall was not taken by the hub after the allowed attempts); the same transaction writes the append-only audit row. The customer's evidence text is never published (#319, D-113)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeRecallChanged'
+    AlertRaised:
+      name: payments.alert.raised.v1
+      title: A customer alert was raised
+      summary: Published once per alert (money received, payment returned, recall requested). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeAlertRaised'
     CallBackHoldChanged:
       name: payments.callback-hold.changed.v1
       title: A payment held for a call-back changed
@@ -582,6 +614,34 @@ components:
                   - payments.hold.consumed.v1
               data:
                 $ref: '#/components/schemas/HoldEvent'
+    StandingInstructionChanged:
+      name: payments.standing-instruction.changed.v1
+      title: A repeating payment changed
+      summary: Published on every change of a standing instruction (payments.standing-instruction.created.v1, .occurrence-due.v1, .occurrence-missed.v1, .skipped.v1, .stopped.v1, .amount-changed.v1); the same transaction writes the append-only audit row. occurrence-due says the day of occurrence n has come; the Process layer then makes that payment through the standard process, so every check runs again. The payload carries no creditor. occurrence-missed says an announced or overdue occurrence will not be paid (an outage longer than the catch-up window, or a plan stopped before the Process layer started it); skipped, stopped and occurrence-missed carry `customerAlert` set to MANDATORY, an alert the customer cannot switch off (D-122).
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:instructionId
+          bindingVersion: 0.5.0
+      payload:
+        $ref: '#/components/schemas/EnvelopeStandingInstructionChanged'
+    OrderTracked:
+      name: payments.order.tracked.v1
+      title: An overseas payment passed a tracking step
+      summary: Published once per step the hub reported for an overseas payment (M6, #336), after the step was recorded in the same transaction. It never changes the order's status. Steps only move forward (`sequence` 1 to 4) and can be days apart. `step` is one of the four words a customer may read, or the neutral IN_PROGRESS; the hub's own step never leaves the ACL. The agent is a bank, never a person. Keyed tenantId:paymentId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        $ref: '#/components/schemas/EnvelopeOrderTracked'
     OrderEventV2:
       name: payments.order.v2
       title: Payment Order v2 lifecycle event
@@ -589,8 +649,10 @@ components:
       description: |
         | Type | Transition |
         |---|---|
-        | `payments.order.initiated.v2` | none or SCHEDULED to INITIATED |
-        | `payments.order.scheduled.v2` | created in SCHEDULED for a later execution date |
+        | `payments.order.initiated.v2` | none to INITIATED |
+        | `payments.order.scheduled.v2` | created in SCHEDULED for a later execution date (a weekend or holiday date already moved to the next working day, D-111) |
+        | `payments.order.activated.v2` | SCHEDULED to INITIATED: the execution date came, and the Process layer runs every check again |
+        | `payments.order.cancelled.v2` | SCHEDULED to REJECTED: the customer cancelled before the day (`reasonCode` CANCELLED_BY_CUSTOMER) |
         | `payments.order.validated.v2` | INITIATED to VALIDATED |
         | `payments.order.screening-hold.v2` | VALIDATED to PENDING_REVIEW |
         | `payments.order.screened.v2` | PENDING_REVIEW to VALIDATED |
@@ -647,6 +709,8 @@ components:
                   - payments.order.status-unknown.v2
                   - payments.order.returned.v2
                   - payments.order.compensated.v2
+                  - payments.order.activated.v2
+                  - payments.order.cancelled.v2
               data:
                 $ref: '#/components/schemas/OrderV2'
       examples:
@@ -681,6 +745,27 @@ components:
               hubReference: HUB-20261209-000123
               hubStatus: ACCP
               statusAt: '2026-12-09T09:12:46Z'
+    RepairChanged:
+      name: payments.repair.changed.v1
+      title: A repair case changed
+      summary: Published on every state change of a four-eyes repair case (payments.repair.opened.v1, .prepared.v1, .approved.v1, .rejected.v1); the same transaction writes the append-only audit row with both people. `approved` carries the outcome after the order changed. Keyed by tenantId:caseId. No customer data (#328, D-124 to D-126)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeRepairChanged'
+    MoneyCaseRaised:
+      name: payments.money-case.raised.v1
+      title: A money case was raised
+      summary: Published once per money case, raised from a repair case or from an order only the hub holds (D-127). Owner Payments Operations; consumed by Finance and, when `securityRaised`, by Security and Fraud (#330)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMoneyCaseRaised'
+    MatchCompleted:
+      name: payments.match.completed.v1
+      title: A reconciliation run completed
+      summary: Published once per stored match run (one per tenant, business date and hub report revision) with the counts only; the lines are read by API (#330)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMatchCompleted'
   schemas:
     Money:
       type: object
@@ -1465,6 +1550,191 @@ components:
           - WAIT_ELAPSED
           - CORE
           description: On released, who freed the lien; CORE is a release inside the bank's core, reconciled here.
+    StandingInstructionEvent:
+      type: object
+      required:
+      - instructionId
+      - partyId
+      - paymentType
+      - status
+      - amount
+      - frequency
+      - interval
+      - nextOccurrence
+      properties:
+        instructionId:
+          type: string
+          pattern: ^sti_[0-9A-Z]{26}$
+        partyId:
+          type: string
+        paymentType:
+          type: string
+        status:
+          type: string
+          description: The state after the change. Consumers must tolerate values they do not know yet.
+          enum:
+          - ACTIVE
+          - STOPPED
+          - COMPLETED
+        amount:
+          $ref: '#/components/schemas/Money'
+        frequency:
+          type: string
+        interval:
+          type: integer
+        nextOccurrence:
+          type: integer
+          description: The number of the next occurrence that has not started, after the change.
+        nextRun:
+          type: string
+          format: date
+          description: The day that occurrence runs; absent when the plan is stopped or complete.
+        occurrence:
+          type: integer
+          description: On occurrence-due, the number of the occurrence whose day has come.
+        executionDate:
+          type: string
+          format: date
+          description: On occurrence-due, the day it runs (after the calendar moved it).
+        planDate:
+          type: string
+          format: date
+          description: On occurrence-due, the plan's own date for it, before the calendar moved it.
+        previousAmountMinor:
+          type: integer
+          format: int64
+          description: On amount-changed, the amount in minor units before the change (the new amount is `amount`; the currency does not change).
+        skippedOccurrence:
+          type: integer
+          description: On skipped, the number of the occurrence that will not be paid.
+        late:
+          type: boolean
+          description: On occurrence-due, true when the occurrence is announced after its run day, inside the catch-up window (`payments.scheduling.catch-up-days`).
+        reason:
+          type: string
+          description: On occurrence-missed, why the occurrence will not be paid, a code. `OUTAGE_PAST_CATCH_UP` is an occurrence overdue by more than the catch-up window; the Process layer reports others such as `PLAN_STOPPED`. Consumers must tolerate codes they do not know yet.
+        customerAlert:
+          type: string
+          enum:
+          - MANDATORY
+          description: On skipped, stopped, occurrence-missed and amount-changed, the customer must be told whatever their alert settings (D-122).
+    EnvelopeStandingInstructionChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.standing-instruction.created.v1
+          - payments.standing-instruction.occurrence-due.v1
+          - payments.standing-instruction.occurrence-missed.v1
+          - payments.standing-instruction.skipped.v1
+          - payments.standing-instruction.stopped.v1
+          - payments.standing-instruction.amount-changed.v1
+          description: A consumer must tolerate a type it does not know.
+        subject:
+          type: string
+          description: The instructionId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/StandingInstructionEvent'
+    OrderTrackedEvent:
+      type: object
+      required:
+      - paymentId
+      - partyId
+      - step
+      - sequence
+      - trackedAt
+      properties:
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        step:
+          type: string
+          description: SENT, IN_PROGRESS, AT_INTERMEDIARY or CREDITED. Consumers must tolerate a word they do not know and show it as in progress.
+          x-extensible-enum:
+          - SENT
+          - IN_PROGRESS
+          - AT_INTERMEDIARY
+          - CREDITED
+        sequence:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 4
+        trackedAt:
+          type: string
+          format: date-time
+        agentName:
+          type: string
+          description: The bank that reported the step. Absent on IN_PROGRESS.
+    EnvelopeOrderTracked:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          const: payments.order.tracked.v1
+        subject:
+          type: string
+          description: The paymentId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/OrderTrackedEvent'
     CallBackHoldEvent:
       type: object
       required:
@@ -1736,6 +2006,188 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/MoneyLockEvent'
+    EnvelopeRecallChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.recall.requested.v1
+          - payments.recall.approved.v1
+          - payments.recall.rejected.v1
+          - payments.recall.sent.v1
+          - payments.recall.accepted.v1
+          - payments.recall.refused.v1
+          - payments.recall.stuck.v1
+        subject:
+          type: string
+          description: The recallId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/RecallEvent'
+    EnvelopeAlertRaised:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.alert.raised.v1
+        subject:
+          type: string
+          description: The alertId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/AlertEvent'
+    RecallEvent:
+      type: object
+      required:
+      - recallId
+      - paymentId
+      - partyId
+      - status
+      - reason
+      properties:
+        recallId:
+          type: string
+        paymentId:
+          type: string
+        partyId:
+          type: string
+        status:
+          type: string
+          enum:
+          - REQUESTED
+          - APPROVED
+          - REJECTED
+          - SENT
+          - ACCEPTED
+          - REFUSED
+        reason:
+          type: string
+          description: The customer's reason code (a profile list); never the evidence text.
+        caseReference:
+          type: string
+        refusalCode:
+          type: string
+          description: Set when the case is refused; the hub's or this service's canonical code.
+        requestedAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        answeredAt:
+          type: string
+          format: date-time
+    AlertEvent:
+      type: object
+      required:
+      - alertId
+      - partyId
+      - kind
+      - title
+      - body
+      - createdAt
+      properties:
+        alertId:
+          type: string
+        partyId:
+          type: string
+        kind:
+          type: string
+          enum:
+          - CREDIT_RECEIVED
+          - PAYMENT_RETURNED
+          - RECALL_REQUESTED
+          - REPAIR_RESOLVED
+        paymentId:
+          type: string
+        accountId:
+          type: string
+        amount:
+          type: object
+          required:
+          - currency
+          - amountMinor
+          properties:
+            currency:
+              type: string
+            amountMinor:
+              type: integer
+              format: int64
+        counterpartyNameMasked:
+          type: string
+          description: The other party's name, masked; never in full (D-105).
+        reasonCode:
+          type: string
+          description: The hub's canonical return reason code, on PAYMENT_RETURNED.
+        entryReference:
+          type: string
+          description: The core entry the alert is about (the credit, the return or the payment a recall asks back); absent when the core has none yet.
+        title:
+          type: string
+        body:
+          type: string
+          description: Plain wording from the bank profile; never mentions scam, fraud or risk (D-105).
+        createdAt:
+          type: string
+          format: date-time
     EnvelopeProxyRegistrationChanged:
       type: object
       required:
@@ -1950,3 +2402,251 @@ components:
             - HUB_SETTLEMENT
             - REPAIR
           description: What changed the row; REPAIR only under maker-checker
+    EnvelopeRepairChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.repair.opened.v1
+          - payments.repair.prepared.v1
+          - payments.repair.approved.v1
+          - payments.repair.rejected.v1
+        subject:
+          type: string
+          description: The caseId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/RepairEvent'
+    EnvelopeMoneyCaseRaised:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.money-case.raised.v1
+        subject:
+          type: string
+          description: The moneyCaseId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MoneyCaseEvent'
+    EnvelopeMatchCompleted:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.match.completed.v1
+        subject:
+          type: string
+          description: The runId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MatchEvent'
+    RepairEvent:
+      type: object
+      required:
+      - caseId
+      - paymentId
+      - kind
+      - status
+      - reasonCode
+      - amount
+      properties:
+        caseId:
+          type: string
+        paymentId:
+          type: string
+        kind:
+          type: string
+        status:
+          type: string
+          enum:
+          - OPEN
+          - AWAITING_APPROVAL
+          - DONE
+        reasonCode:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        action:
+          type: string
+          enum:
+          - RELEASE
+          - RESOLVE_SETTLED
+          - RESOLVE_FAILED
+          - RAISE_MONEY_CASE
+        preparedBy:
+          type: string
+        decidedBy:
+          type: string
+        outcome:
+          type: string
+          enum:
+          - RELEASED
+          - SETTLED
+          - FAILED
+          - MONEY_CASE_RAISED
+          - SUPERSEDED
+        rejectCount:
+          type: integer
+          format: int32
+        flaggedForSupervisor:
+          type: boolean
+    MoneyCaseEvent:
+      type: object
+      required:
+      - moneyCaseId
+      - source
+      - sourceRef
+      - owner
+      - financeInvolved
+      - securityRaised
+      - dueAt
+      properties:
+        moneyCaseId:
+          type: string
+        source:
+          type: string
+          enum:
+          - REPAIR
+          - MATCH
+        sourceRef:
+          type: string
+        paymentId:
+          type: string
+        hubReference:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        owner:
+          type: string
+        financeInvolved:
+          type: boolean
+        securityRaised:
+          type: boolean
+        dueAt:
+          type: string
+          format: date-time
+    MatchEvent:
+      type: object
+      required:
+      - runId
+      - businessDate
+      - revision
+      - dayStatus
+      - matched
+      - mismatched
+      - hubOnly
+      - oursOnlyExceptions
+      - totalsAgree
+      properties:
+        runId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        revision:
+          type: integer
+          format: int32
+        dayStatus:
+          type: string
+        matched:
+          type: integer
+          format: int32
+        mismatched:
+          type: integer
+          format: int32
+        hubOnly:
+          type: integer
+          format: int32
+        oursOnlyExceptions:
+          type: integer
+          format: int32
+        totalsAgree:
+          type: boolean

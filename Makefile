@@ -4,7 +4,7 @@ COMPOSE := docker compose -f deploy/compose.yml
 WEB := channels/customer-web
 export PWA_DIST := $(if $(wildcard $(WEB)/package.json),$(WEB)/dist,deploy/static-empty)
 
-.PHONY: build web jars demo demo-reset down smoke e2e test engines ci profile-check
+.PHONY: build web jars demo demo-up demo-reset down smoke e2e test engines ci profile-check
 
 engines:           ## install the Process Engine and Rule Engine into ~/.m2 (public release, no credentials)
 	tools/install-engines.sh
@@ -27,9 +27,16 @@ jars: engines
 	mvn -B -ntp -q package -DskipTests
 
 demo: jars web     ## build, start every container, wait until all are healthy, run the smoke calls
+	tools/gen-dev-creditor-keys.sh
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
 	$(COMPOSE) ps
 	tools/smoke.sh
+
+demo-up:           ## fresh clone to a running stack for the milestone scripts: jars, PWA, dev keys, compose up --build --wait, operator port, no smoke
+	$(MAKE) jars web
+	tools/gen-dev-creditor-keys.sh
+	$(COMPOSE) -f deploy/compose.operator-port.yml up -d --build --wait --wait-timeout 300
+	$(COMPOSE) -f deploy/compose.operator-port.yml ps
 
 demo-reset:        ## drop every volume (databases, Redis, Keycloak) and start again from the seed data
 	$(COMPOSE) down -v

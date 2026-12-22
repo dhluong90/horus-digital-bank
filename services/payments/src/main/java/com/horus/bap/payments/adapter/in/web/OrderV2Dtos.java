@@ -32,6 +32,12 @@ final class OrderV2Dtos {
                     LocalDate requestedExecutionDate, Map<String, Object> schedule) {
     }
 
+    record CancelV2(String partyId) {
+    }
+
+    record ScheduleDto(String standingInstructionId, Integer occurrence) {
+    }
+
     record ValidateV2(String creditorDisplayName) {
     }
 
@@ -68,8 +74,8 @@ final class OrderV2Dtos {
 
     record OrderV2Dto(String paymentId, String status, String paymentType, String partyId, Map<String, String> debtorAccount,
                       MoneyV2 amount, Map<String, Object> creditor, String creditorDisplayName, RemittanceV2 remittance, String uetr,
-                      String endToEndId, LocalDate requestedExecutionDate, MoneyV2 projectedDailyTotal, String limitReservationId,
-                      String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
+                      String endToEndId, LocalDate requestedExecutionDate, ScheduleDto schedule, MoneyV2 projectedDailyTotal,
+                      String limitReservationId, String holdReference, boolean hubPending, SubmissionDto submission, String reasonCode, String reasonMessage,
                       String isoReasonCode, AuthorisationV2 authorisation, Instant createdAt, Instant updatedAt, Instant authorisedAt,
                       Instant settledAt) {
         static OrderV2Dto of(View v) {
@@ -78,11 +84,38 @@ final class OrderV2Dtos {
                     : new RemittanceV2(o.remittance(), o.creditorReference());
             AuthorisationV2 auth = o.authorisationRef() == null ? null : new AuthorisationV2(o.authorisationRef(), o.authMethod(), o.signedAt());
             return new OrderV2Dto(o.paymentId(), o.status().name(), o.paymentType(), o.partyId(), Map.of("accountId", o.debtorAccountId()),
-                    MoneyV2.of(o.amount()), o.creditor(), o.creditorDisplayName(), remittance, o.uetr(), o.endToEndId(),
-                    o.requestedExecutionDate(), MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
+                    MoneyV2.of(o.amount()), visible(o.creditor()), o.creditorDisplayName(), remittance, o.uetr(), o.endToEndId(),
+                    o.requestedExecutionDate(),
+                    v.schedule() == null || v.schedule().standingInstructionId() == null ? null
+                            : new ScheduleDto(v.schedule().standingInstructionId(), v.schedule().occurrence()),
+                    MoneyV2.of(v.projectedDailyTotal()), o.limitReservationId(), o.holdReference(),
                     o.hubPending(), SubmissionDto.of(o.submission()), o.reasonCode(), o.reasonMessage(), o.isoReasonCode(), auth,
                     o.createdAt(), o.updatedAt(), o.authorisedAt(), o.settledAt());
         }
+    }
+
+    /** The settlement destination the service keeps for a biller is not part of the order's creditor as the channel sees it. */
+    static Map<String, Object> visible(Map<String, Object> creditor) {
+        Map<String, Object> shown = new java.util.LinkedHashMap<>(creditor);
+        shown.keySet().removeIf(k -> k.startsWith("settlement") || k.equals("billReferenceEnc") || k.equals("billReferenceKey")
+                || k.equals("billerKind") || k.equals("creditorRef"));
+        if (shown.get("billReference") instanceof String ref) {
+            shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
+        }
+        // An overseas beneficiary's account number and IBAN are shown by their last four, like a bill reference.
+        if (shown.get("beneficiary") instanceof Map<?, ?> b) {
+            Map<String, Object> masked = new java.util.LinkedHashMap<>();
+            // The sealed copies, the keyed indexes and the address never reach a channel; the name is shown as stored, initials only.
+            b.forEach((k, v) -> masked.put(String.valueOf(k), v));
+            masked.keySet().removeIf(k -> k.endsWith("Enc") || k.endsWith("Key"));
+            for (String f : new String[] {"accountNumber", "iban"}) {
+                if (masked.get(f) instanceof String n) {
+                    masked.put(f, n.length() <= 4 ? "****" : "*".repeat(n.length() - 4) + n.substring(n.length() - 4));
+                }
+            }
+            shown.put("beneficiary", masked);
+        }
+        return shown;
     }
 
     record OrderPageV2(List<OrderV2Dto> data, String nextCursor, boolean hasNext) {

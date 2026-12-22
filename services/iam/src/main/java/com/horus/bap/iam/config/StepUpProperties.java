@@ -41,9 +41,9 @@ public record StepUpProperties(
         @DefaultValue("24h") Duration lockoutWindow,
         @DefaultValue("3") @Min(1) int maxLockedChallenges,
         @NotBlank @Size(min = 32) String bindingKey,
-        @DefaultValue({"PAYMENT_ORDER_SIGN", "PAYEE_ADD", "PAYEE_RENAME", "PAYEE_DELETE", "PROXY_REGISTER", "PROXY_REMOVE", "MONEY_LOCK_UNLOCK", "CUSTOMER_LIMIT_RAISE", "MANDATE_APPROVE", "MANDATE_LIMIT_RAISE", "MANDATE_CANCEL"}) @NotEmpty List<String> actions,
+        @DefaultValue({"PAYMENT_ORDER_SIGN", "PAYEE_ADD", "PAYEE_RENAME", "PAYEE_DELETE", "PROXY_REGISTER", "PROXY_REMOVE", "MONEY_LOCK_UNLOCK", "CUSTOMER_LIMIT_RAISE", "RECALL_REQUEST", "STANDING_INSTRUCTION_AMOUNT_RAISE", "MANDATE_APPROVE", "MANDATE_LIMIT_RAISE", "MANDATE_CANCEL"}) @NotEmpty List<String> actions,
         @DefaultValue({"PASSKEY", "SMS_OTP"}) @NotEmpty List<String> methods,
-        @DefaultValue({"PAYMENT_ORDER_SIGN"}) List<String> amountBoundActions,
+        @DefaultValue({"PAYMENT_ORDER_SIGN", "RECALL_REQUEST", "STANDING_INSTRUCTION_AMOUNT_RAISE"}) List<String> amountBoundActions,
         @DefaultValue("currency") @NotBlank String currencyFact,
         @DefaultValue("amountMinor") @NotBlank String amountFact,
         @DefaultValue @Valid Simulated simulated) {

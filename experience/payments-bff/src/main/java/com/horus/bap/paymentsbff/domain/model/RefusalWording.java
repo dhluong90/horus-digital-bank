@@ -27,6 +27,7 @@ public final class RefusalWording {
             Map.entry("FUNDS_LOCKED", "This payment needs money you have locked. No money moved. Lower the amount or unlock the money first."),
             Map.entry("NEW_PAYEE_CAP_EXCEEDED", "This payment is over the limit for a new payee. No money moved. Lower the amount, or try again later."),
             Map.entry("COOLING_OFF_ACTIVE", "Nothing was sent. Payments open again at the time shown."),
+            Map.entry("SCHEDULE_CANCELLED", "You cancelled this scheduled payment. No money moved."),
             Map.entry("HOLD_CANCELLED", "This payment was cancelled. No money moved. Contact us if you need help."),
             Map.entry("PAYMENT_TYPE_SUSPENDED", "This payment type is not available right now. Nothing was sent. Try another way to pay."),
             Map.entry("DIGITAL_PAYMENTS_FROZEN", "Payments are switched off on this account. Nothing was sent. Contact us to switch them on."),
@@ -40,7 +41,29 @@ public final class RefusalWording {
             Map.entry("LIMIT_ABOVE_BANK_MAXIMUM", "That is more than the bank allows. Nothing was changed. Choose a lower limit."),
             Map.entry("LIMIT_TYPE_UNKNOWN", "There is no limit for this type of payment."),
             Map.entry("LIMIT_CHANGED", "Your limit changed. Open Limits to see where it stands."),
-            Map.entry("LIMIT_NO_RAISE_WAITING", "There is no higher limit waiting to start."));
+            Map.entry("LIMIT_NO_RAISE_WAITING", "There is no higher limit waiting to start."),
+            Map.entry("CORRIDOR_CAP_EXCEEDED", "This is more than you can send to that country in one payment. Nothing was sent. Lower the amount."),
+            Map.entry("CORRIDOR_NOT_AVAILABLE", "We cannot send to that country this way. Nothing was sent. Try another way to pay."),
+            Map.entry("FX_PAIR_NOT_SUPPORTED", "We cannot send that currency from this account. Nothing was sent. Try another currency."),
+            Map.entry("FX_QUOTE_RATE_LIMITED", "Too many rate requests. Wait a moment, then ask again."),
+            Map.entry("FX_QUOTE_EXPIRED", "The rate has run out. Nothing was sent. Get a new rate and confirm again."),
+            Map.entry("FX_QUOTE_USED", "This rate was already used. Nothing was sent. Get a new rate."),
+            Map.entry("FX_QUOTE_MISMATCH", "The payment no longer matches the rate you saw. Nothing was sent. Get a new rate."),
+            Map.entry("FX_QUOTE_UNKNOWN", "We do not have that rate any more. Nothing was sent. Get a new rate."),
+            Map.entry("FX_QUOTE_REQUIRED", "Get a rate before you pay. Nothing was sent."),
+            Map.entry("PURPOSE_REQUIRED", "Choose the reason for this payment. Nothing was sent."),
+            Map.entry("BILLER_REFERENCE_INVALID", "Check the reference and try again. Nothing was sent."),
+            Map.entry("PURPOSE_NOT_ALLOWED", "That reason is not offered for this payment. Nothing was sent. Choose again."),
+            Map.entry("CHARGE_BEARER_NOT_OFFERED", "That way of paying the charges is not offered for this rate. Nothing was sent. Choose again."),
+            Map.entry("CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary. Nothing was sent. Try another way to pay."),
+            Map.entry("FX_QUOTE_NOT_APPLICABLE", "A rate is not needed for this payment. Nothing was sent."),
+            Map.entry("BENEFICIARY_INCOMPLETE", "Some details of the person you are paying are missing. Nothing was sent."));
+
+    /**
+     * Codes of a screening outcome. The customer is told only that the payment cannot be made and to contact the bank: never that a screen
+     * ran, which party or list, or what it found. They keep the code {@link #DECLINED}, so the word "screening" never reaches the app.
+     */
+    private static final Set<String> SCREENING = Set.of("NOT_SCREENED", "SCREENING_UNAVAILABLE", "SCREENING_REVIEW_REQUIRED", "SANCTIONS_HIT");
 
     /** Shown for any code without fixed wording. Never names the cause. */
     public static final String GENERIC = "The payment could not be completed. No money moved. Please contact us if you need help.";
@@ -56,6 +79,7 @@ public final class RefusalWording {
             Map.entry("ACCOUNT_NOT_OWNED", "That account is not one of yours. Check the account and try again."),
             Map.entry("IDEMPOTENCY_KEY_REUSE_MISMATCH", "This request key was already used for a different payment. Start the payment again."),
             Map.entry("PAYMENT_NOT_FOUND", "There is no such payment for you."),
+            Map.entry("CASE_CHANGED", "This payment changed since you looked at it. Open it again to check the details."),
             Map.entry("PAYMENT_NOT_WAITING", "This payment is not waiting for your answer. It may already be answered or ended. Open it to see where it stands."),
             Map.entry("IDEMPOTENCY_IN_FLIGHT", "This payment is still being processed. Wait a moment before you try again."),
             Map.entry("SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly."),
@@ -79,13 +103,20 @@ public final class RefusalWording {
             "STEP_UP_INVALID", "STEP_UP_LOCKED", "STEP_UP_METHOD_UNSUPPORTED", "STEP_UP_NOT_FOUND", "STEP_UP_PROOF_INVALID",
             "STEP_UP_REQUIRED", "VALIDATION_FAILED", "PAYMENT_DECLINED",
             "MANDATE_NOT_FOUND", "MANDATE_STATE_CONFLICT", "MANDATE_REQUEST_EXPIRED", "MANDATE_LIMIT_EXCEEDS_REQUEST", "MANDATE_REFUSED",
-            "MANDATE_RESULT_UNKNOWN", "MANDATE_UNAVAILABLE");
+            "MANDATE_RESULT_UNKNOWN", "MANDATE_UNAVAILABLE",
+            // Mapped from upstream by UpstreamErrors with the BFF's own text; without them the customer saw PAYMENT_DECLINED (#317).
+            "BILLER_DIRECTORY_UNAVAILABLE", "BILLER_NOT_FOUND", "BILLER_REFERENCE_INVALID", "PAYMENT_NOT_SCHEDULED",
+            "STANDING_INSTRUCTION_NOT_FOUND", "STANDING_INSTRUCTION_STATE_CONFLICT", "RECALL_ALREADY_OPEN", "RECALL_NOT_ALLOWED",
+            "RECALL_NOT_FOUND", "RECALL_WINDOW_PASSED", "ENTRY_NOT_FOUND", "ACTIVITY_UNAVAILABLE");
 
     private RefusalWording() {
     }
 
     /** The customer message for a refusal code: fixed wording, else the generic text. Never the raw code or upstream text. */
     public static String forCustomer(String reasonCode) {
+        if (reasonCode != null && SCREENING.contains(reasonCode)) {
+            return WORDS.get("PAYMENT_BLOCKED");
+        }
         return of(reasonCode).orElse(GENERIC);
     }
 

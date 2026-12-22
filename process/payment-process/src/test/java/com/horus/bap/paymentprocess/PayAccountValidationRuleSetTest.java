@@ -63,4 +63,12 @@ class PayAccountValidationRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("AV-CURRENCY-UNSUPPORTED");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("CURRENCY_MISMATCH");
     }
+
+    /** #340, An: a family allowance from a USD account is refused like SG_P2P. */
+    @Test
+    void theFamilyAllowanceTypeNeedsAnSgdAccount(RuleSetUnderTest rules) {
+        var inputs = with("accountCurrency", "USD");
+        inputs.put("paymentType", "SG_FAMILY_ALLOWANCE");
+        assertThat(rules.evaluate(inputs).matchedRuleIds()).containsExactly("AV-CURRENCY-UNSUPPORTED");
+    }
 }

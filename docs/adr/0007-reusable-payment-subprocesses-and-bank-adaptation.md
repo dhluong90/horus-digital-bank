@@ -57,7 +57,7 @@ A payment is described on three independent axes:
 A rail or a method is a plug-in made of three parts: an adapter that implements the HORUS rail adapter API, one rail subprocess, and an entry in the bank profile. A bank is onboarded with a **bank profile**, a versioned configuration pack per tenant. The profile is applied through the owning services' APIs with maker-checker, and it changes no code in the parent process.
 
 ### D1. Composition
-- **Families.** The release has two main outbound/inbound parents plus return handling: `payment-order` (single outbound credit transfer, including scheduled execution), `payment-inbound-credit`, and `payment-inbound-return` (handling inbound `pacs.004` returns and `camt.056`/`camt.029` recall settlements). `payment-order-batch` and `payment-order-mandate` stay deferred (ADR-0003).
+- **Families.** The release has two main outbound/inbound parents plus return handling: `payment-order` (single outbound credit transfer, including scheduled execution), `payment-inbound-credit`, and `payment-inbound-return` (handling inbound `pacs.004` returns and `camt.056`/`camt.029` recall settlements). `payment-order-batch` and `payment-order-mandate` stay deferred (ADR-0003). Outbound recall (the customer asks, an operator approves, the hub is asked) is, in M4, a service-owned case in `payments` and not a `payment-inbound-return` instance; ADR-0013 records why and when it moves.
 - **Sixteen subprocesses**, keyed `pay-<name>-v<major>`:
   - `pay-eligibility-v1`
   - `pay-account-validation-v1`

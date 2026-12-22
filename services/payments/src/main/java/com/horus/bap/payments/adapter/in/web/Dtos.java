@@ -260,11 +260,34 @@ final class Dtos {
     }
 
     record BillerDto(String billerCode, String billerName, String settlementMode, String settlementAccountId,
-                     String settlementBankCode, String referenceRegex, String status) {
+                     String settlementBankCode, String referenceRegex, String status, String kind, String referenceCheck) {
         static BillerDto of(Biller b) {
             return new BillerDto(
                 b.billerCode(), b.billerName(), b.settlementMode().name(), b.settlementAccountId(),
-                b.settlementBankCode(), b.referenceRegex(), b.status().name());
+                b.settlementBankCode(), b.referenceRegex(), b.status().name(), b.kind(), b.referenceCheck());
+        }
+    }
+
+    record BillerReferenceDto(String reference) {
+        /** A card number or a loan reference: never printed. */
+        @Override
+        public String toString() {
+            return "BillerReferenceDto[reference=****]";
+        }
+    }
+
+    record MoneyFigureDto(String currency, long amountMinor) {
+        static MoneyFigureDto of(com.horus.bap.commons.money.Money m) {
+            return m == null ? null : new MoneyFigureDto(m.currency().getCurrencyCode(), m.minorUnits());
+        }
+    }
+
+    /** The figures the processor returned; a figure it did not return is absent, and the owner's id is never passed on. */
+    record BillerFiguresDto(String billerCode, String kind, MoneyFigureDto statementBalance, MoneyFigureDto minimumDue,
+                            MoneyFigureDto instalment, java.time.LocalDate dueDate) {
+        static BillerFiguresDto of(com.horus.bap.payments.domain.model.BillerFigures f) {
+            return new BillerFiguresDto(f.billerCode(), f.kind(), MoneyFigureDto.of(f.statementBalance()), MoneyFigureDto.of(f.minimumDue()),
+                MoneyFigureDto.of(f.instalment()), f.dueDate());
         }
     }
 

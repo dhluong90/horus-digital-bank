@@ -6,6 +6,7 @@ import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import com.horus.bap.paymentprocess.domain.model.OverseasRefusals;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,7 +21,9 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     /** The 422 codes of payments that refuse an order at creation (QR, proxy, kill switch, freeze, block); the order does not exist then. */
     static final java.util.Set<String> PROXY_REFUSALS = java.util.Set.of("QR_AMOUNT_MISMATCH", "QR_REFERENCE_MISMATCH", "QR_EXPIRED",
             "QR_PAYLOAD_INVALID", "QR_PROXY_TYPE_UNSUPPORTED", "PROXY_LOOKUP_MISMATCH", "NAME_CHECK_REQUIRED", "PROXY_LOOKUP_EXPIRED",
-            "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED");
+            "PROXY_LOOKUP_NOT_FOUND", "PAYMENT_TYPE_SUSPENDED", "DIGITAL_PAYMENTS_FROZEN", "PAYMENT_BLOCKED",
+            "SCHEDULE_NOT_ALLOWED", "EXECUTION_DATE_IN_PAST", "EXECUTION_DATE_TOO_FAR", "STANDING_INSTRUCTION_STOPPED",
+            "BILLER_REFERENCE_INVALID");
     static final String REFUSED = "REFUSED";
 
     private final RestClient client;
@@ -64,13 +67,40 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         body.put("debtorAccount", debtor);
         body.put("amount", MoneyDto.of(o.amount()));
         Map<String, Object> creditor = new LinkedHashMap<>();
-        if (o.proxyLookupId() != null) {
+        if (o.overseas() != null) {
+            // An overseas beneficiary on a firm quote (M6, #334, #335): the route is the payment type's own, never the customer's; the
+            // rest goes as typed, and payments checks the corridor, the quote and what the beneficiary must carry.
+            creditor.put("kind", "OVERSEAS");
+            creditor.put("route", o.route());
+            creditor.put("country", o.overseas().country());
+            creditor.put("beneficiary", o.overseas().beneficiary());
+            if (!o.overseas().bank().isEmpty()) {
+                creditor.put("bank", o.overseas().bank());
+            }
+            creditor.put("fxQuoteRef", o.overseas().quoteId());
+            if (o.overseas().creditorRef() != null) {
+                // The digest the step-up is bound to. Payments makes its own from what it receives and refuses the order when they differ.
+                creditor.put("creditorRef", o.overseas().creditorRef());
+            }
+            creditor.put("creditAmount", MoneyDto.of(o.overseas().creditAmount()));
+            if (o.overseas().chargeBearer() != null) {
+                creditor.put("chargeBearer", o.overseas().chargeBearer());
+            }
+            if (o.overseas().purposeCode() != null) {
+                creditor.put("purposeCode", o.overseas().purposeCode());
+            }
+        } else if (o.proxyLookupId() != null) {
             // A PayNow proxy or SGQR (#437): payments routes by the confirmed lookup; the method comes from the lookup, so none is sent.
             creditor.put("kind", "PROXY");
             creditor.put("proxyLookupId", o.proxyLookupId());
             if (o.qrPayload() != null) {
                 creditor.put("qrPayload", o.qrPayload());
             }
+        } else if (o.billerCode() != null) {
+            // A biller, including the bank's own card or loan (#310): payments looks up where the money goes; no account is sent.
+            creditor.put("kind", "BILLER");
+            creditor.put("billerCode", o.billerCode());
+            creditor.put("billReference", o.billReference());
         } else {
             creditor.put("kind", "ACCOUNT");
             creditor.put("accountNumber", o.creditorAccountNumber());
@@ -92,6 +122,7 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         }
         body.put("uetr", o.uetr());
         body.put("endToEndId", o.endToEndId());
+        addSchedule(body, o.schedule());
         try {
             return post(BASE, tenantId, key, body);
         } catch (RestClientResponseException e) {
@@ -100,7 +131,47 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
                 // A refusal of the order itself (the QR, its name check, or a kill switch, freeze or block, #305); nothing exists in payments, so the process ends the case REJECTED.
                 return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), p.code(), null, null);
             }
+            if (e.getStatusCode().value() == 422 && p != null && OverseasRefusals.refuses(p.code())) {
+                // The same for an overseas order (M6): the rate, the corridor or the beneficiary was refused. The customer reads fixed words.
+                return new Order(o.paymentId(), REFUSED, false, null, null, p.code(), OverseasRefusals.wording(p.code()).orElse(p.code()),
+                        null, null);
+            }
             throw e;
+        }
+    }
+
+    /** The date to pay on and the repeat, as the order contract names them; nothing is sent for a payment made now. */
+    static void addSchedule(Map<String, Object> body, com.horus.bap.paymentprocess.domain.model.ScheduleSpec s) {
+        if (s == null || s.isEmpty() && s.occurrence() == null) {
+            return;
+        }
+        if (s.executionDate() != null) {
+            body.put("requestedExecutionDate", s.executionDate().toString());
+        }
+        Map<String, Object> schedule = new LinkedHashMap<>();
+        if (s.recurs()) {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("frequency", s.frequency());
+            if (s.interval() != null) {
+                r.put("interval", s.interval());
+            }
+            if (s.count() != null) {
+                r.put("count", s.count());
+            }
+            if (s.endDate() != null) {
+                r.put("endDate", s.endDate().toString());
+            }
+            if (s.businessDayRule() != null) {
+                r.put("businessDayRule", s.businessDayRule());
+            }
+            schedule.put("recurrence", r);
+        }
+        if (s.standingInstructionId() != null) {
+            schedule.put("standingInstructionId", s.standingInstructionId());
+            schedule.put("occurrence", s.occurrence());
+        }
+        if (!schedule.isEmpty()) {
+            body.put("schedule", schedule);
         }
     }
 

@@ -42,4 +42,26 @@ if command -v docker >/dev/null 2>&1; then
     | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["payment-process"]["environment"]; print(e["NEW_DEVICE_COOLING_OFF_ENABLED"],e["NEW_DEVICE_COOLING_OFF_HOURS"],e["NEW_DEVICE_MAX_TOTAL_MINOR"])')"
   [ "$d" = "false 12 20000" ] || { echo "FAIL: compose defaults are '$d'" >&2; exit 1; }
 fi
+# #340: a payment type added to the profile is validated and leaves one audit event with the digest of the applied file.
+audit="$("$repo_root/tools/apply-profile.sh" --emit-audit "$repo_root/profiles/bank-a/profile.yaml")"
+python3 - "$audit" "$(shasum -a 256 "$repo_root/profiles/bank-a/profile.yaml" | cut -d' ' -f1)" <<'PY' || { echo "FAIL: audit event is wrong: $audit" >&2; exit 1; }
+import json, sys
+e = json.loads(sys.argv[1])
+assert e["eventType"] == "profile.applied.v1" and e["profile"] == "bank-a", e
+assert e["sha256"] == sys.argv[2], e
+assert "SG_FAMILY_ALLOWANCE" in e["paymentTypes"], e
+PY
+sed -e 's/creditorKinds: \[PROXY\], methods: \[PAYNOW_MOBILE\]/creditorKinds: [PROXY], methods: [NO_SUCH_METHOD]/' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/badtype.yaml"
+if "$repo_root/tools/apply-profile.sh" --emit-audit "$tmp/badtype.yaml" >/dev/null 2>"$tmp/err"; then
+  echo "FAIL: a payment type with an undefined method was accepted" >&2; exit 1
+fi
+grep -q "NO_SUCH_METHOD" "$tmp/err" || { echo "FAIL: the refusal does not name the method" >&2; exit 1; }
+# #340: the daily limit in the profile and the pay-limits row of the same type must agree; a profile that says S$2,500 against a S$2,000 row is refused.
+sed -e 's/amountMinor: 200000 } } }   # #340/amountMinor: 250000 } } }   # #340/' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/baddaily.yaml"
+grep -q 'amountMinor: 250000' "$tmp/baddaily.yaml" || { echo "FAIL: test setup did not change the daily limit" >&2; exit 1; }
+if "$repo_root/tools/apply-profile.sh" --check "$tmp/baddaily.yaml" >/dev/null 2>"$tmp/err"; then
+  echo "FAIL: a daily limit that disagrees with pay-limits was accepted" >&2; exit 1
+fi
+grep -q DAILY_LIMIT_DISAGREES "$tmp/err" || { echo "FAIL: no DAILY_LIMIT_DISAGREES" >&2; exit 1; }
+"$repo_root/tools/apply-profile.sh" --check "$repo_root/profiles/bank-a/profile.yaml" >/dev/null || { echo "FAIL: the real profile no longer agrees with pay-limits" >&2; exit 1; }
 echo "apply-profile env test passed: 24 h profile gives 24 h, SGD 350.50 gives 35050 minor, 6 h refused, compose resolves 24 h for payment-process"

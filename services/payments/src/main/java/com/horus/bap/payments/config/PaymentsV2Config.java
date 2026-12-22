@@ -233,9 +233,19 @@ class PaymentsV2Config {
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
                                   PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees,
-                                  com.horus.bap.payments.application.port.in.ControlGate gate) {
-        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction(), lookups, payees, gate);
+                                  com.horus.bap.payments.application.port.in.ControlGate gate,
+                                  com.horus.bap.payments.application.port.out.BillerDirectory billers,
+                                  com.horus.bap.payments.application.port.out.BillReferenceProtector references,
+                                  com.horus.bap.payments.application.service.Scheduling scheduling,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderReturnHooks> returnHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas) {
+        OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
+                v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
+        returnHooks.ifAvailable(service::useReturnHooks);
+        service.useRepairHooks(repairHooks::getIfAvailable);
+        overseas.ifAvailable(service::useOverseas);
+        return service;
     }
 
     @Bean
@@ -261,8 +271,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnProperty(prefix = "payments.v2.hub-events", name = "consumer-enabled", havingValue = "true")
-    HubEventConsumer hubEventConsumer(OrderV2UseCase orders, ObjectMapper json) {
-        return new HubEventConsumer(orders, json);
+    HubEventConsumer hubEventConsumer(OrderV2UseCase orders, com.horus.bap.payments.application.port.in.HubAdvices advices,
+                                      ObjectMapper json,
+                                      org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OverseasTrackingUseCase> tracking) {
+        return new HubEventConsumer(orders, advices, tracking.getIfAvailable(), json);
     }
 
     @Configuration

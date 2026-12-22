@@ -21,6 +21,14 @@ public interface ScamSteps {
                 String creditorAccountId, String bankCode, Money amount);
 
     /**
+     * As {@link #facts} for a payment that may be overseas (M6, #334): the beneficiary's name, bank and country are read where the account
+     * and bank code are read. With a country the assessment is of the beneficiary by name in that country, whatever
+     * {@code creditorAccountId} holds; without one it is the account assessment above.
+     */
+    Facts facts(String tenantId, String paymentId, String customerId, String deviceId, String paymentType, boolean newPayee,
+                String creditorAccountId, String bankCode, String creditorName, String creditorCountry, Money amount);
+
+    /**
      * Opens the hold at payments, which pins the limit reservation, and keeps it for the case read. {@code heldAt} is the time of
      * {@link #facts}, so an engine retry sends the same request and payments replays it.
      */

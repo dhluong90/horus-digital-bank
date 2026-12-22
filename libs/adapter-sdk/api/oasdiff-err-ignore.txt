@@ -6,3 +6,6 @@ POST /hub/v1/payment-orders/{endToEndId}:recall response-property-enum-value-add
 POST /hub/v1/payment-orders/{endToEndId}:recall response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`
 POST /hub/v1/proxy-registrations response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`
 DELETE /hub/v1/proxy-registrations/{registrationId} response-property-enum-value-added added the new `NAME_MISMATCH` enum value to the `reasonCode` response property for the response status `422`
+# One-time exception for #313 and #314, granted by the product owner in D-143 on 22 Dec 2026: POST /hub/v1/mandates:apply-account-state was added by #507, has never been released and has no consumer, so the scope svc:payment-hub-acl.account-state and the required request property stateVersion break no one. Delete these two lines with #411.
+POST /hub/v1/mandates:apply-account-state api-security-scope-added the security scope `svc:payment-hub-acl.account-state` was added to the endpoint's security scheme `oidc`
+POST /hub/v1/mandates:apply-account-state new-required-request-property added the new required request property `stateVersion`

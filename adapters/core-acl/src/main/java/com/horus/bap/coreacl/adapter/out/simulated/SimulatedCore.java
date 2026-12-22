@@ -5,7 +5,12 @@ import com.horus.bap.commons.web.ProblemException;
 import com.horus.bap.coreacl.application.port.in.CoreSimulatorControl;
 import com.horus.bap.coreacl.application.port.out.CoreBackend;
 import com.horus.bap.coreacl.domain.model.CoreAccount;
+import com.horus.bap.coreacl.domain.model.CoreBiller;
+import com.horus.bap.coreacl.domain.model.CoreBillerFigures;
 import com.horus.bap.coreacl.domain.model.CoreCapabilities;
+import com.horus.bap.coreacl.domain.model.CoreEntry;
+import com.horus.bap.coreacl.domain.model.EntryPage;
+import com.horus.bap.coreacl.domain.model.EntryText;
 import com.horus.bap.coreacl.domain.model.Hold;
 import com.horus.bap.coreacl.domain.model.HoldStatus;
 import com.horus.bap.coreacl.domain.model.Lien;
@@ -75,6 +80,32 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             return Optional.of(new CoreAccount(a.id, a.customerId, a.productCode, a.currency, a.status, c.restrictions(a, clock.instant()),
                     Money.ofMinor(a.currency, a.balanceMinor), Money.ofMinor(a.currency, c.available(a, now)), businessDate(), a.holderName, c.activeLiens(a, now)));
         }
+    }
+
+    @Override
+    public List<CoreBiller> billers(String tenantId) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            return props.billers().stream().map(b -> new CoreBiller(b.code(), b.name(), b.kind(), b.settlementAccountId(),
+                    b.settlementBankCode(), b.referenceRegex(), b.referenceCheck())).toList();
+        }
+    }
+
+    @Override
+    public Optional<CoreBillerFigures> billerFigures(String tenantId, String billerCode, String reference) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            return props.billers().stream().filter(b -> b.code().equals(billerCode)).findFirst()
+                    .flatMap(b -> b.references().stream().filter(r -> r.reference().equals(reference)).findFirst()
+                            .map(r -> new CoreBillerFigures(b.code(), b.kind(), r.customerId(), money(r.currency(), r.statementBalanceMinor()),
+                                    money(r.currency(), r.minimumDueMinor()), money(r.currency(), r.instalmentMinor()), r.dueDate())));
+        }
+    }
+
+    private static Money money(String currency, Long minor) {
+        return minor == null ? null : Money.ofMinor(currency, minor);
     }
 
     @Override
@@ -198,6 +229,33 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
     }
 
     @Override
+    public Optional<EntryPage> entries(String tenantId, String accountId, LocalDate from, LocalDate to, String reference,
+                                       Instant afterPostedAt, String afterEntryId, int limit) {
+        TenantCore c = core(tenantId);
+        synchronized (c) {
+            c.check();
+            if (!c.accounts.containsKey(accountId)) {
+                return Optional.empty();
+            }
+            Comparator<Stored> newestFirst = Comparator.comparing((Stored e) -> e.entry().postedAt())
+                    .thenComparing(e -> e.entry().entryId()).reversed();
+            List<CoreEntry> matches = c.entries.stream()
+                    .filter(e -> e.entry().accountId().equals(accountId))
+                    .filter(e -> from == null || !e.entry().bookingDate().isBefore(from))
+                    .filter(e -> to == null || !e.entry().bookingDate().isAfter(to))
+                    .filter(e -> reference == null || reference.equals(e.entry().reference()))
+                    .sorted(newestFirst)
+                    .filter(e -> afterPostedAt == null || e.entry().postedAt().isBefore(afterPostedAt)
+                            || (e.entry().postedAt().equals(afterPostedAt) && e.entry().entryId().compareTo(afterEntryId) < 0))
+                    .limit((long) limit + 1)
+                    .map(Stored::entry)
+                    .toList();
+            boolean more = matches.size() > limit;
+            return Optional.of(new EntryPage(more ? matches.subList(0, limit) : matches, more, props.earliestEntryDate()));
+        }
+    }
+
+    @Override
     public LienReleaseOutcome releaseLien(String tenantId, String lienId, ReleaseRestriction satisfied) {
         TenantCore c = core(tenantId);
         synchronized (c) {
@@ -267,6 +325,7 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             Acc a = c.accounts.get(h.accountId());
             a.balanceMinor -= h.amount().minorUnits(); // the core's debit takes the earmarked money
             c.holds.put(holdId, h.withStatus(HoldStatus.CONSUMED));
+            c.log(a, "DEBIT", h.amount(), "HOLD_CAPTURE", h.reference(), h.holdId(), null, null, null, null, clock.instant(), businessDate());
         }
     }
 
@@ -321,6 +380,9 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
         if (request.amount() == null || request.amount().minorUnits() <= 0) {
             throw ProblemException.validation("amount", "must be greater than zero");
         }
+        if (request.entryType() != null && !CoreEntry.TYPES.contains(request.entryType())) {
+            throw ProblemException.validation("entryType", "must be one of " + CoreEntry.TYPES);
+        }
         if (request.holdId() != null && !"DEBIT".equals(request.direction())) {
             throw ProblemException.validation("holdId", "only a debit consumes a hold");
         }
@@ -357,6 +419,10 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
             } else {
                 a.balanceMinor += minor;
             }
+            String type = request.entryType() != null ? request.entryType()
+                    : "CREDIT".equals(request.direction()) ? "CREDIT" : request.holdId() != null ? "HOLD_CAPTURE" : "PAYMENT";
+            c.log(a, request.direction(), request.amount(), type, request.reference(), request.holdId(), request.endToEndId(),
+                    request.counterpartyName(), request.payerNote(), request.description(), now, businessDate());
             c.bookings.put(request.reference(), request);
             c.bookedOn.put(request.reference(), accountId);
             return booking(c, a, request, false, now);
@@ -366,6 +432,14 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
     private static Booking booking(TenantCore c, Acc a, BookingRequest r, boolean replayed, Instant now) {
         return new Booking(r.reference(), a.id, r.direction(), r.amount(), r.holdId(), replayed, Money.ofMinor(a.currency, a.balanceMinor),
                 Money.ofMinor(a.currency, c.available(a, now)));
+    }
+
+    @Override
+    public java.time.Instant advanceClock(java.time.Duration by) {
+        if (clock instanceof AdvanceableClock movable) {
+            return movable.advance(by);
+        }
+        throw new IllegalStateException("this core's clock cannot be moved");
     }
 
     @Override
@@ -383,6 +457,9 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
     }
 
     // ---- state ------------------------------------------------------------------------------------------------------------
+
+    private record Stored(CoreEntry entry) {
+    }
 
     private static final class Acc {
         final String id;
@@ -413,6 +490,8 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
         final Map<String, String> byKey = new HashMap<>();
         final Map<String, BookingRequest> bookings = new HashMap<>();
         final Map<String, String> bookedOn = new HashMap<>();
+        final List<Stored> entries = new ArrayList<>();
+        long entrySequence;
         boolean available = true;
         boolean nativeIdempotency;
         String nextPlaceTimeout;
@@ -422,6 +501,17 @@ public final class SimulatedCore implements CoreBackend, CoreSimulatorControl {
         TenantCore(SimulatedCoreProperties props) {
             props.accounts().forEach(a -> accounts.put(a.id(), new Acc(a)));
             nativeIdempotency = props.nativeIdempotency();
+        }
+
+        /** Appends an entry to the account's log after its balance moved; text is cleaned and masked here, once. */
+        void log(Acc a, String direction, Money amount, String type, String reference, String holdId, String endToEndId,
+                 String counterparty, String payerNote, String description, Instant postedAt, LocalDate bookingDate) {
+            String masked = EntryText.mask(counterparty);
+            String note = "CREDIT".equals(direction) ? EntryText.clean(payerNote, EntryText.NOTE_MAX) : null;
+            String text = masked == null ? EntryText.clean(description, EntryText.NOTE_MAX) : null;
+            entries.add(new Stored(new CoreEntry("ENT-" + String.format(Locale.ROOT, "%06d", ++entrySequence), a.id, direction, amount, type,
+                    bookingDate, bookingDate, postedAt, reference, endToEndId, holdId, masked, note, text,
+                    Money.ofMinor(a.currency, a.balanceMinor))));
         }
 
         void check() {

@@ -7,12 +7,14 @@ import com.horus.bap.paymenthubacl.adapter.out.outbox.OutboxHubEvents;
 import com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcAnswerStore;
 import com.horus.bap.paymenthubacl.adapter.out.persistence.JdbcMessageLog;
 import com.horus.bap.commons.web.ServiceTokenProvider;
+import com.horus.bap.paymenthubacl.adapter.out.simulated.AdvanceableClock;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.RestSimulatedCoreLink;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.SimulatedCoreLink;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.SimulatedHub;
 import com.horus.bap.paymenthubacl.adapter.out.simulated.SimulatedHubProperties;
 import com.horus.bap.paymenthubacl.application.port.in.HubInbound;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend;
+import com.horus.bap.paymenthubacl.application.service.OrderReportService;
 import com.horus.bap.paymenthubacl.application.service.PaymentHubService;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
@@ -35,7 +37,7 @@ class PaymentHubAclConfig {
     @Bean
     @ConditionalOnMissingBean
     Clock clock() {
-        return Clock.systemUTC();
+        return new AdvanceableClock(); // the system clock until the simulator's control API moves it (#353)
     }
 
     /** The backend chosen by the bank profile ({@code acl.paymentHub.backend}); the MVP has only {@code simulated}. */
@@ -67,10 +69,15 @@ class PaymentHubAclConfig {
     }
 
     @Bean
+    OrderReportService orderReportService(PaymentHubBackend backend, JdbcClient jdbc, Clock clock, PaymentHubAclProperties props) {
+        return new OrderReportService(backend, new JdbcMessageLog(jdbc, clock), clock, props.reportSnapshotLifetime(), props.reportOursOnlyGrace());
+    }
+
+    @Bean
     PaymentHubService paymentHubService(PaymentHubBackend backend, JdbcClient jdbc, Outbox outbox, ObjectMapper json,
                                         PlatformTransactionManager tm, Clock clock, PaymentHubAclProperties props) {
-        return new PaymentHubService(backend, new JdbcMessageLog(jdbc), new OutboxHubEvents(outbox),
+        return new PaymentHubService(backend, new JdbcMessageLog(jdbc, clock), new OutboxHubEvents(outbox),
                 new JdbcAnswerStore(new Idempotency(jdbc, "pha_idempotency"), json), new TransactionTemplate(tm), clock,
-                () -> Ulid.prefixed("rcl"), props.pollSchedule(), props.validUntilGrace());
+                () -> Ulid.prefixed("rcl"), props.pollSchedule(), props.validUntilGrace(), props.trackingVisibility());
     }
 }

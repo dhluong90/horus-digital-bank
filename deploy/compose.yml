@@ -251,6 +251,7 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: services/payments }
     environment:
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       DB_URL: jdbc:postgresql://postgres:5432/payments
       DB_USER: payments
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
@@ -260,6 +261,8 @@ services:
       # Payment Order v2 (#274): the hub and the core through their ACLs, with the payments-svc client of the realm.
       PAYMENT_HUB_ACL_URL: http://payment-hub-acl:8092
       CORE_ACL_URL: http://core-acl:8091
+      # A bill reference can be a card number: sealed under this key. A laptop default here; a bank sets it from its vault.
+      PAYMENTS_BILL_REFERENCE_KEY: ${PAYMENTS_BILL_REFERENCE_KEY:-horus-demo-bill-reference-key-change-me}
       SERVICE_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
       PAYMENTS_SVC_CLIENT_SECRET: ${PAYMENTS_SVC_SECRET:-horus-payments-svc-demo}
       # Signing an order spends the customer's step-up at iam with the payments-svc token (#381); iam down means not signed.
@@ -275,6 +278,13 @@ services:
       # features.customerLimits and customerLimits.raiseWaitHours of profiles/bank-a/profile.yaml (D-104, #300).
       PAYMENTS_CUSTOMER_LIMITS_ENABLED: "true"
       PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT: PT24H
+      # features.recalls of profiles/bank-a/profile.yaml (ADR-0013): off refuses new recall requests; open cases still drain.
+      PAYMENTS_RECALL_ENABLED: "true"
+      # The overseas creditor-binding keys (ADR-0014): a mounted file, never a value here. DEV keys from tools/gen-dev-creditor-keys.sh
+      # (make demo runs it); a bank mounts its own from its secret store.
+      PAYMENTS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
+    volumes:
+      - ./compose/keys:/run/horus/keys:ro
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -298,6 +308,8 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
       PAYMENTS_URL: http://payments:8082
       CUSTOMER_URL: http://customer:8086
+      # A bill reference can be a card number: sealed under this key. A laptop default here; a bank sets it from its vault.
+      PROCESS_BILL_REFERENCE_KEY: ${PROCESS_BILL_REFERENCE_KEY:-horus-demo-process-bill-reference-key-change-me}
       # Every payment is screened before it is reserved; without this the default is localhost and every payment is declined.
       SCREENING_URL: http://screening-mock:9092
       SPRING_PROFILES_ACTIVE: dev
@@ -331,6 +343,10 @@ services:
       SCAM_CALL_ZONE: ${SCAM_CALL_ZONE:-Asia/Singapore}
       SCAM_FRAUD_URL: http://fraud-mock:9093
       IAM_URL: http://iam:8087
+      # The same DEV creditor-binding keys as payments (ADR-0014); see tools/gen-dev-creditor-keys.sh.
+      PROCESS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
+    volumes:
+      - ./compose/keys:/run/horus/keys:ro
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
     depends_on:

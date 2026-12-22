@@ -7,7 +7,7 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 - `GET /v1/payments/stream` is server-sent events (`payment.status`), fed by the topic `payments.events.v1`. Each instance reads with its own consumer group from the latest offset and sends only the caller's finished payments.
 - `POST /v1/payments` also takes `type: SG_FAST_ACCOUNT` with `creditorAccount` (number, bank code, typed name) to pay an account at another bank (payment-process contract of #291).
 - `POST /v1/payments` also takes `type: PAYNOW_PROXY` with the `lookupId` of a confirmed name check, and `type: SGQR` with `lookupId` and the scanned `qrPayload` (#437). Both go to payment-process as `SG_P2P`; payments checks the lookup and the amount and reference the QR fixes, and a refusal ends the payment `REJECTED` with `QR_AMOUNT_MISMATCH`, `QR_REFERENCE_MISMATCH` or `QR_EXPIRED` in fixed wording. The `qrPayload` is never logged or echoed. A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy (#441). Demo: `tools/demo-pay-proxy-qr.sh` (built-in QR: Kopi Corner, S$12.50).
-- `GET /v1/payments/methods` (#191, screen 03): the ways to pay the tenant's bank allows, in display order, each with `available`. The channel types and the profile payment type behind each are `payments-bff.methods.channel-types` in `application.yml` (a new type is a line, not code); availability comes from payments `GET /api/v2/payment-types` (profile `active` flag and the operator kill switch). Payments unreachable: `503 SERVICE_UNAVAILABLE`.
+- `GET /v1/payments/methods` (#191, screen 03): the ways to pay the tenant's bank allows, in display order, each with `available`. The channel types and the profile payment type behind each are `payments-bff.methods.channel-types` in `application.yml` (a new type is a line, not code). A channel type listed under `payments-bff.methods.proxy-types` is paid like `PAYNOW_PROXY` (the `lookupId` of a name check, no account, no QR) and starts the profile payment type behind it; it reads back as `PAYNOW_PROXY` (#340, guide `docs/how-to/add-a-payment-type.md`); availability comes from payments `GET /api/v2/payment-types` (profile `active` flag and the operator kill switch). Payments unreachable: `503 SERVICE_UNAVAILABLE`.
 - `GET /v1/payments/fast-participants`: the FAST bank list (screens 04, 05).
 - `POST /v1/payments/proxy-lookups` and `POST /v1/payments/proxy-lookups/{lookupId}:confirm`: the name check (masked name and opaque id only; the party comes from the token; confirm answers 404 for a lookup that is not the caller's). Idempotent on `Idempotency-Key`.
 - `GET /v1/payments/own-bank-accounts/{accountId}/holder-name` (#370): the holder's name of a payable Harbour Bank account, for screen 06; one identical `422 ACCOUNT_NAME_UNAVAILABLE` for an unknown, closed or blocked account; counts against the name-check limit; never cached. A slow payment network on the name check answers `504 NAME_CHECK_TIMEOUT`, an unreachable one `503 NAME_CHECK_UNAVAILABLE`, both with "nothing was sent" (#371); the network limit stays `429 RATE_LIMITED` with `Retry-After`.
@@ -47,3 +47,31 @@ Backend for the payments journey. Port 8085. No database. Maps the channel form 
 ## Input limits
 
 Input limits (#400): an `Idempotency-Key` must be 1 to 64 letters, digits, dot, colon, underscore or hyphen, and the ids in the path (`lookupId`, `registrationId`, `challengeId`, `paymentId`, `payeeId`) must have the shape of their id, else `422 VALIDATION_FAILED` before any downstream call. `creditorAccount` is held to the contract lengths (34, 11, 140). An `X-Customer-Id` sent by the app is never read; the customer comes from the token. The realm client holds `svc:payments.customer.read/write` and no `svc:payments.read/write`; `svc:payment.duplicate-answer` is asked for only on the token exchange of that call.
+
+## Alerts, recall, activity and receipts (#318 to #322)
+
+Routes under `/v1/payments` (openapi 0.15.0): `GET alerts`, `GET recall-reasons`, `GET scheduled` (paged one-off scheduled payments), `POST standing-instructions/{id}:change-amount`, `GET accounts/{accountId}/activity`, `GET accounts/{accountId}/activity/entry?reference=`, `GET {paymentId}/receipt` (JSON, or text with `Accept: text/plain`), `POST {paymentId}/recall` (`Idempotency-Key`) and `GET {paymentId}/recall`. The customer and tenant are the session's. Answers are `Cache-Control: no-store`. Every payment in an answer gets `progress` (headline, detail) from `payments-bff.wording.states`, keyed by order state, with `ROUTED_PENDING` when the hub reports it pending. A core that cannot answer is `503 ACTIVITY_UNAVAILABLE`. No new environment variables; it uses `PAYMENTS_URL`. The recall and receipt calls pass the customer's device from the access token claim named by `payments-bff.device.claim` (default `device_id`), never from a header. A recall body may carry `stepUpToken`; `GET {paymentId}` adds `runsOn` for a waiting payment.
+
+## Overseas (#333 to #336)
+
+`POST /v1/payments/fx-quotes`, `GET /v1/payments/overseas/corridors` and `GET /v1/payments/{paymentId}/tracking` pass through to payments for the
+session's customer. The customer and tenant come from the session, never the body; the contract has no `partyId` or `tenantId` in the request, and the BFF sets the customer itself. Quotes are
+sent `Cache-Control: no-store`. Refusals such as `CORRIDOR_CAP_EXCEEDED` and `FX_QUOTE_EXPIRED` keep their code with the BFF's own fixed wording.
+
+### Paying abroad (#338, openapi 0.18.0)
+
+`POST /v1/payments` takes `SG_SWIFT_OUT` and `SG_XB_PAYNOW` with `creditorAccount.kind = OVERSEAS` (country, beneficiary, bank, `quoteId`, `creditAmount`,
+`chargeBearer`, `purposeCode`; `proxyLookupId` for cross-border PayNow). The BFF checks the shape only and passes the beneficiary on as typed, with the
+caller's `Idempotency-Key`; the corridor, purposes, quote and screening are decided downstream. The beneficiary is personal data: it is not logged and
+its `toString` prints the country and quote only.
+
+- **Read back.** `GET /v1/payments/{id}` shows `creditor`: country, bank, name and account masked by the process, the quote, the credit amount and a
+  `caseVersion`. No reference, digest or clear beneficiary is ever returned.
+- **Sign.** `POST /v1/payments/step-ups` with `PAYMENT_ORDER_SIGN` takes `paymentId` and the `caseVersion` the customer saw. The BFF reads the stored creditor
+  in one call (the keyed reference of ADR-0014 and the masked view together), answers `409 CASE_CHANGED` if the view moved, `422` if `caseVersion` is
+  missing, `503` if the reference is missing (never a fall back to an account), and otherwise gives iam the reference as the binding fact and the masked
+  line as the display. The reference goes to iam only: not to the app, a log, a metric label or an error body.
+- **Words.** Overseas refusals use fixed text (same as payment-process). `NOT_SCREENED` and the other screening codes show as `PAYMENT_DECLINED` with "This
+  payment cannot be made right now. Nothing was sent. Contact us if you need help."; the app is never told that a screen ran or what it found.
+- **Demo.** `tools/demo-m6.sh` places a SWIFT order, signs it, moves the hub clock with `clock:advance` (simulator control 1.4.0) to follow the tracking,
+  and lets a rate lapse. It needs the creditor key files that `tools/gen-dev-creditor-keys.sh` writes (ADR-0014).
