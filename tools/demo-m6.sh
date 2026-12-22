@@ -24,19 +24,27 @@ edge="${EDGE_URL:-http://localhost:8080}"
 hub="${PAYMENT_HUB_ACL_URL:-http://localhost:8092}"
 kc="${KEYCLOAK_URL:-http://localhost:8180}/realms/horus-bank/protocol/openid-connect/token"
 code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
-jar="$(mktemp)"; hdr="$(mktemp)"; trap 'rm -f "$jar" "$hdr" "$pace_file"' EXIT
+jar="$(mktemp)"; hdr="$(mktemp)"; trap 'rm -f "$jar" "$hdr"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # The edge lets one caller send 10 commands (POST) a minute and answers 429 after that (EDGE_COMMANDS_PER_MINUTE, a control kept on in
 # the demo). This run sends more than 10, so it counts its own commands (in a file, as the calls run in sub-shells) and waits for the
 # window to pass before the 10th. The window is counted from our first command, which is never later than the edge's.
-pace_file="$(mktemp)"; echo "0 0" > "$pace_file"
+# The count is kept in a fixed file shared with demo-lib.sh, so a run straight after demo-m5 waits instead of meeting a 429.
+pace_file="${TMPDIR:-/tmp}/horus-demo-pace-$(id -u)"; [[ -f "$pace_file" ]] || echo "0 0" > "$pace_file"
 pace() {
   local start n now; read -r start n < "$pace_file"; now="$(date +%s)"
   if (( now - start >= 60 )); then start="$now"; n=0; fi
   if (( n >= 9 )); then sleep $(( start + 62 - now )); start="$(date +%s)"; n=0; fi
   echo "$start $((n + 1))" > "$pace_file"
 }
-api() { local a; for a in "$@"; do [[ "$a" == -d ]] && pace; done; curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
+api() { # repeats a 429 with a growing wait (the edge asks for about 31 s)
+  local a i out code; for a in "$@"; do [[ "$a" == -d ]] && pace; done
+  for i in 1 2 3 4 5; do
+    out="$(curl -sS -w '\n%{http_code}' -b "$jar" -H 'Content-Type: application/json' "$@")"; code="${out##*$'\n'}"
+    [[ "$code" == 429 ]] || break; sleep $((20 + i * 10))
+  done
+  printf '%s' "${out%$'\n'*}"
+}
 
 pace
 curl -sS -c "$jar" -o /dev/null -H 'Content-Type: application/json' \

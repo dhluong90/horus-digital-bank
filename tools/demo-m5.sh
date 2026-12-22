@@ -40,7 +40,7 @@ f1="$(finish "$p1")"; f2="$(finish "$p2")"
 expect "two payments of Satish ran to the end" "$(brief "$f1") / $(brief "$f2")" "COMPLETED / COMPLETED" "$p1 $p2"
 tokens
 
-case_id=rpr_01JD0000000000000000SEED01; seed_pay=pmt_01JD0000000000000000SEED01
+case_id=rpr_01JD0000000000000000SEED01; seed_pay=pmt_01JD0000000000000000SEED01; seed_e2e=E2E01JD0000000000000000SEED   # the seed order's own endToEndId (payments R__demo_seed.sql)
 
 # ----------------------------------------------------------------------------------------------------------------------
 step "1 to 8. Resolve an unknown payment with a second person"
@@ -77,11 +77,11 @@ expect "the audit holds the maker's steps and the checker's approval, by two use
 
 # ----------------------------------------------------------------------------------------------------------------------
 step "9 to 12. Find a payment and follow it"
-op "$maker" GET "/api/v1/ops/payments?status=COMPLETED&limit=1" >/dev/null
+op "$maker" GET "/api/v1/ops/payments?status=SETTLED&limit=1" >/dev/null
 cursor="$(jq -r '.nextCursor // empty' <<<"$body")"; first="$(jq -r '.data[0].paymentId // empty' <<<"$body")"
-expect "search with a status filter returns one page of one, all COMPLETED" "$http $(jq -r '[.data[]?.status] | (length == 1 and all(. == "COMPLETED"))' <<<"$body")" "200 true" "first=$first nextCursor=${cursor:-none} $(jq -c '[.data[]? | {paymentId, status}]' <<<"$body" 2>/dev/null | cut -c1-200)"
+expect "search with a status filter returns one page of one, all SETTLED" "$http $(jq -r '[.data[]?.status] | (length == 1 and all(. == "SETTLED"))' <<<"$body")" "200 true" "first=$first nextCursor=${cursor:-none} $(jq -c '[.data[]? | {paymentId, status}]' <<<"$body" 2>/dev/null | cut -c1-200)"
 if [[ -n "$cursor" ]]; then
-  op "$maker" GET "/api/v1/ops/payments?status=COMPLETED&limit=1&cursor=$cursor" >/dev/null
+  op "$maker" GET "/api/v1/ops/payments?status=SETTLED&limit=1&cursor=$cursor" >/dev/null
   second="$(jq -r '.data[0].paymentId // empty' <<<"$body")"
   if [[ -n "$second" && "$second" != "$first" ]]; then ok "the cursor leads to the next payment" "$first then $second"; else bad "the cursor leads to the next payment" "http $http $first then '$second'"; fi
 else bad "the cursor leads to the next payment" "no nextCursor although at least two payments completed (answer: $(printf %s "$body" | cut -c1-200))"; fi
@@ -111,7 +111,7 @@ today="$(sgd_date 0)"
 # An order only the hub holds, and one the hub settled that we marked FAILED (the order just released).
 hub POST /hub/v1/simulator/orders "{\"endToEndId\":\"m5-$run-hubonly\",\"amount\":$(money 7700)}" >/dev/null
 expect "the hub is given an order only it holds" "$http" 201
-hub POST /hub/v1/simulator/orders "{\"endToEndId\":\"$seed_pay\",\"amount\":$(money 25000),\"hubStatus\":\"ACSC\"}" >/dev/null
+hub POST /hub/v1/simulator/orders "{\"endToEndId\":\"$seed_e2e\",\"amount\":$(money 25000),\"hubStatus\":\"ACSC\"}" >/dev/null
 expect "the hub is given a settled order for the released payment" "$http" 201
 op "$maker" POST /api/v1/ops/match-runs "{\"businessDate\":\"$today\"}" >/dev/null
 run1="$(jq -r '.runId // empty' <<<"$body")"
@@ -119,7 +119,7 @@ expect "a match run for $today lists matched and the differences" "$http $(jq -r
   "$(jq -c '{matched, mismatched, hubOnly, oursOnlyExceptions}' <<<"$body")"
 op "$maker" POST /api/v1/ops/match-runs "{\"businessDate\":\"$today\"}" >/dev/null
 expect "the same day again is the same run" "$(jq -r '.runId // empty' <<<"$body")" "${run1:-none}"
-op "$maker" GET "/api/v1/ops/match-runs/${run1:-x}/items?limit=200" >/dev/null
+op "$maker" GET "/api/v1/ops/match-runs/${run1:-x}/items?limit=100" >/dev/null
 # Only a line with an order of ours can go to repair (a hub-only line answers 422 NO_ORDER_TO_REPAIR); the answer is {item, repairCase}.
 item="$(jq -r '[.data[]? | select(.outcome == "MISMATCH" and .needsWork and .paymentId != null)][0].itemId // empty' <<<"$body")"
 outcomes="$(jq -c '[.data[]?.outcome] | unique' <<<"$body")"

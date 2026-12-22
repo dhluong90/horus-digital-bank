@@ -18,7 +18,10 @@ payments="${PAYMENTS_URL:-http://127.0.0.1:8082}"
 hubu="${PAYMENT_HUB_ACL_URL:-http://localhost:8092}"
 code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
 run="$(date +%s)"
-work="$(mktemp -d)"; jar="$work/jar"; pace_file="$work/pace"; echo "0 0" > "$pace_file"
+work="$(mktemp -d)"; jar="$work/jar"
+# The rate budget is shared by every demo script run on this machine (one edge, one caller): the count of POSTs lives in a fixed file,
+# so demo-m6 started straight after demo-m5 still waits for the window to pass instead of hitting 429.
+pace_file="${TMPDIR:-/tmp}/horus-demo-pace-$(id -u)"; [[ -f "$pace_file" ]] || echo "0 0" > "$pace_file"
 pass=0; fail=0; nchecks=0
 demo_cleanup_hooks=""   # names of functions a script wants run at exit, space separated
 http=""; body=""
@@ -78,7 +81,7 @@ call() { # curl args -> body; sets $http
     (( post )) && [[ -z "${nopace:-}" ]] && pace
     out="$(curl -sS -w '\n%{http_code}' "$@")"; http="${out##*$'\n'}"; body="${out%$'\n'*}"
     [[ "$http" == 429 ]] || break
-    sleep 20
+    sleep $((20 + i * 10))   # backoff: 30, 40, 50, 60, 70 seconds (the edge asks for about 31)
   done
   printf '%s' "$body"
 }
