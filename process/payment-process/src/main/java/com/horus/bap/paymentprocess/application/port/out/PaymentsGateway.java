@@ -36,4 +36,10 @@ public interface PaymentsGateway {
     Optional<FastParticipant> fastParticipant(String tenantId, String bankCode);
 
     Optional<Biller> biller(String tenantId, String billerCode);
+
+    /**
+     * The registered account name the hub returned for a resolved proxy or QR lookup, read from {@code payments} by the service
+     * token for screening only. Empty when the lookup is unknown or the hub gave no name. Personal data: never logged, never returned to a channel.
+     */
+    Optional<String> proxyRegisteredName(String tenantId, String lookupId);
 }

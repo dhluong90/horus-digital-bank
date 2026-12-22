@@ -299,7 +299,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         }
         return directory.lookup(tenantId, query.proxyType(), query.proxyValue())
                 .<ProxyOutcome>map(p -> new ProxyResolved(Ulid.prefixed("plk"), p.maskedName(), p.bankCode(),
-                        clock.instant().plus(props.proxyLookupTtl())))
+                        clock.instant().plus(props.proxyLookupTtl()), p.registeredName()))
                 .orElseGet(ProxyNotFound::new);
     }
 
@@ -508,8 +508,9 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     @Override
-    public boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode) {
-        return directory.set(tenantId, proxyType, proxyValue, maskedName, bankCode);
+    public boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode,
+                            String registeredName) {
+        return directory.set(tenantId, proxyType, proxyValue, maskedName, bankCode, registeredName);
     }
 
     // ---- firm FX quotes (#352) ----------------------------------------------------------------------------------------

@@ -49,7 +49,11 @@ public interface HubSimulatorControl {
      *
      * @return true when the entry was added
      */
-    boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode);
+    boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode, String registeredName);
+
+    default boolean setProxy(String tenantId, String proxyType, String proxyValue, String maskedName, String bankCode) {
+        return setProxy(tenantId, proxyType, proxyValue, maskedName, bankCode, null);
+    }
 
     /**
      * Announces a credit into one of the bank's accounts, as the hub does for an incoming PayNow or FAST payment (camt.054): one

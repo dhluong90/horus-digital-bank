@@ -235,7 +235,23 @@ public record SimulatedHubProperties(boolean controlEnabled, Boolean statusPush,
      * @param value      the proxy, for example +6591234567
      * @param maskedName the name the customer sees before confirming
      * @param bankCode   the creditor's bank
+     * @param registeredName the registered account name the scheme returns to the bank's server side, for screening; never shown to a
+     *                   customer; null when the scheme returns none
      */
-    public record Proxy(@NotBlank String type, @NotBlank String value, @NotBlank String maskedName, @NotNull String bankCode) {
+    public record Proxy(@NotBlank String type, @NotBlank String value, @NotBlank String maskedName, @NotNull String bankCode,
+                        String registeredName) {
+        @ConstructorBinding
+        public Proxy(@NotBlank String type, @NotBlank String value, @NotBlank String maskedName, @NotNull String bankCode,
+                     String registeredName) {
+            this.type = type;
+            this.value = value;
+            this.maskedName = maskedName;
+            this.bankCode = bankCode;
+            this.registeredName = registeredName;
+        }
+
+        public Proxy(String type, String value, String maskedName, String bankCode) {
+            this(type, value, maskedName, bankCode, null);
+        }
     }
 }

@@ -3152,6 +3152,46 @@ paths:
           $ref: '#/components/responses/Problem404'
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
+  /api/v1/proxy-lookups/{lookupId}/registered-name:
+    get:
+      operationId: getProxyLookupRegisteredName
+      tags:
+      - proxy-lookups
+      summary: Read the registered name of a resolved proxy lookup (service use)
+      description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
+        full name. The customer is only ever shown the masked name; this operation needs a service scope, and a customer token is refused
+        (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
+        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/LookupId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The registered name, or null when the hub gave none.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - lookupId
+                properties:
+                  lookupId:
+                    type: string
+                  registeredName:
+                    type:
+                    - string
+                    - 'null'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+      x-horus-error-codes:
+      - PROXY_LOOKUP_NOT_FOUND
   /api/v1/proxy-lookups/{lookupId}:confirm:
     post:
       operationId: confirmProxyLookup

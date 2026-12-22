@@ -97,8 +97,21 @@ public interface PaymentHub {
     sealed interface ProxyAnswer permits ProxyFound, ProxyMissing, ProxyThrottled {
     }
 
-    /** The proxy resolved: the hub's lookup reference, the masked name, the creditor's bank when the scheme gives it. */
-    record ProxyFound(String hubLookupId, String maskedName, String bankCode, Instant expiresAt) implements ProxyAnswer {
+    /**
+     * The proxy resolved: the hub's lookup reference, the masked name, the creditor's bank when the scheme gives it. The
+     * {@code registeredName} is the scheme's registered account name when the hub returns it; it is for screening only, is never
+     * shown to the customer, never logged, and is {@code null} when the hub gave none.
+     */
+    record ProxyFound(String hubLookupId, String maskedName, String bankCode, Instant expiresAt, String registeredName)
+            implements ProxyAnswer {
+        public ProxyFound(String hubLookupId, String maskedName, String bankCode, Instant expiresAt) {
+            this(hubLookupId, maskedName, bankCode, expiresAt, null);
+        }
+
+        @Override
+        public String toString() {
+            return "ProxyFound[hubLookupId=" + hubLookupId + ", bankCode=" + bankCode + ", expiresAt=" + expiresAt + "]";
+        }
     }
 
     /** The directory does not know the proxy, or cannot name-check it. */

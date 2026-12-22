@@ -253,4 +253,60 @@ class ScreeningServiceTest {
         }, asked).status()).isEqualTo("ERROR");
         assertThat(asked).isEmpty();
     }
+
+    // ---- Proxy and QR payments: the channel holds only the masked name, the registered name is read from payments ----
+
+    private final List<String> names = new ArrayList<>();
+    private final ScreeningPort strictPort = (tenant, key, request) -> {
+        if (request.counterpartyName() == null || request.counterpartyName().isBlank()) {
+            // What the real screening service answers: 400, counterpartyName is required.
+            throw new IllegalStateException("screening HTTP error status=400");
+        }
+        names.add(request.counterpartyName());
+        return new ScreeningDecision(ScreeningPort.ScreeningStatus.CLEAR, "scr-9", null, 0, null, null, null);
+    };
+    private ScreeningService proxyScreening(java.util.Optional<String> registered, boolean lookupFails) {
+        com.horus.bap.paymentprocess.application.port.out.PaymentsGateway payments =
+                org.mockito.Mockito.mock(com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.class);
+        org.mockito.Mockito.when(payments.proxyRegisteredName("bank-a", "pxl_1")).thenAnswer(i -> {
+            if (lookupFails) {
+                throw new IllegalStateException("payments down");
+            }
+            return registered;
+        });
+        return new ScreeningService(strictPort, owner, customers(), audit, Set.of("EVERYDAY"), Set.of("OWN_TRANSFER"), payments);
+    }
+
+    @Test
+    void aProxyPaymentSentWithAnEmptyNameReproducesTheFailClosed400() {
+        // Given the old path: a proxy order has no creditor name, so "" reaches the screening, which answers 400
+        var answer = proxyScreening(java.util.Optional.of("Tan Wei Ming"), false)
+                .screen("bank-a", "pmt_1", "SG_P2P", EVERYDAY, null, "", "C-1001", "", Money.ofMinor("SGD", 2500));
+        // Then it is an ERROR, which the stage rejects: the bug this change removes
+        assertThat(answer.status()).isEqualTo("ERROR");
+        assertThat(names).isEmpty();
+    }
+
+    @Test
+    void aProxyPaymentIsScreenedOnTheRegisteredFullName() {
+        var answer = proxyScreening(java.util.Optional.of("Tan Wei Ming"), false)
+                .screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500));
+        assertThat(answer.status()).isEqualTo("CLEAR");
+        assertThat(names).containsExactly("Tan Wei Ming"); // not "T** W** M***"
+    }
+
+    @Test
+    void aProxyLookupWithNoRegisteredNameIsNameUnavailableAndNothingIsAsked() {
+        assertThat(proxyScreening(java.util.Optional.empty(), false).screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500)).status())
+                .isEqualTo("NAME_UNAVAILABLE");
+        assertThat(proxyScreening(java.util.Optional.of("  "), false).screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500)).status())
+                .isEqualTo("NAME_UNAVAILABLE");
+        assertThat(names).isEmpty();
+    }
+
+    @Test
+    void aProxyLookupThatCannotBeReadIsAnErrorAndFailsClosed() {
+        assertThat(proxyScreening(java.util.Optional.empty(), true).screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500)).status())
+                .isEqualTo("ERROR");
+    }
 }

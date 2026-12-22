@@ -58,7 +58,7 @@ public class ProxyLookupService implements ProxyLookupUseCase {
                 Instant ours = defaultExpiry();
                 Instant expiresAt = f.expiresAt().isBefore(ours) ? f.expiresAt() : ours;
                 boolean onUs = f.bankCode() != null && policy.onUsBankCodes().contains(f.bankCode());
-                yield new Resolution(method, proxyType, f.hubLookupId(), f.maskedName(), f.bankCode(), onUs, expiresAt);
+                yield new Resolution(method, proxyType, f.hubLookupId(), f.maskedName(), f.bankCode(), onUs, expiresAt, f.registeredName());
             }
             case ProxyMissing m -> throw new ProxyNotFound();
             case ProxyThrottled t -> throw new ProxyLookupRateLimited(
@@ -96,7 +96,7 @@ public class ProxyLookupService implements ProxyLookupUseCase {
             expiresAt = endOfDay.isBefore(expiresAt) ? endOfDay : expiresAt;
         }
         Resolution capped = new Resolution(r.method(), r.proxyType(), r.hubLookupId(), r.maskedName(), r.bankCode(), r.onUs(),
-            expiresAt);
+            expiresAt, r.registeredName());
         QrFacts facts = new QrFacts(resolvingMethod, qr.merchantName(), qr.amount(), qr.reference());
         return new QrResolution(capped, facts, qr.proxyValue());
     }
@@ -177,7 +177,8 @@ public class ProxyLookupService implements ProxyLookupUseCase {
             c.expiresAt(),
             now,
             c.hubLookupId(),
-            c.qr()
+            c.qr(),
+            c.payeeNameRegistered()
         );
         store.insert(lookup);
         return lookup;

@@ -296,9 +296,9 @@ final class HubDtos {
     record ProxyLookupRequestDto(String proxyType, String proxyValue, String destinationCountry) {
     }
 
-    record ProxyLookupDto(String lookupId, String maskedName, String bankCode, Instant expiresAt) {
+    record ProxyLookupDto(String lookupId, String maskedName, String bankCode, Instant expiresAt, String registeredName) {
         static ProxyLookupDto of(ProxyResolved r) {
-            return new ProxyLookupDto(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt());
+            return new ProxyLookupDto(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt(), r.registeredName());
         }
     }
 

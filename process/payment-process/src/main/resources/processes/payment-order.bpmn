@@ -290,6 +290,7 @@
         <horus:input name="creditorBank" value="${instance.creditorBank}"/>
         <horus:input name="creditorBankIds" value="${instance.creditorBankIds}"/>
         <horus:input name="billerCode" value="${instance.billerCode}"/>
+        <horus:input name="proxyLookupId" value="${instance.proxyLookupId}"/>
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
       </bpmn:extensionElements>
