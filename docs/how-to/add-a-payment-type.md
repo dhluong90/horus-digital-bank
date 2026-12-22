@@ -68,6 +68,8 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
    To change another type, edit its row in the same way. The example lowers `LIM-P2P-RETAIL-PWA` to S$800 a payment and rewrites its message.
 
+   A change to an existing row does not need a build. On a running stack, the rule engine takes a new `pay-limits` version through its import, request-publish and approve routes, with a second person approving (`/api/bpm/rules/v1/rule-sets/pay-limits`, cockpit users `maker` and `checker` on the dev profile only). `tools/demo-payments.sh scene config-change` plays it: a payment goes through, the daily limit of the type is lowered to S$10 by a new version of the rule set, the next payment is refused, and the original version is published again.
+
 6. Validate and record the change.
 
    ```
