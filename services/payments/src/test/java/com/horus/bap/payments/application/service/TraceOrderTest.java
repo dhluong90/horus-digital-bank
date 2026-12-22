@@ -14,28 +14,43 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/** M5 check 14 (#332): the order row is stamped by the application clock, its events by the database, so they can disagree by a fraction of a millisecond. */
+/** M5 check 14 (#332): the trace shows stored times as they are and leads with the order's own creation step. */
 class TraceOrderTest {
 
     private static final Instant EVENT_AT = Instant.parse("2026-12-22T08:01:24.447016Z");
     private static final Instant CREATED_AT = Instant.parse("2026-12-22T08:01:24.447412Z");
+    private static final Instant AUDIT_AT = Instant.parse("2026-12-22T08:05:00Z");
 
     @Test
-    void trace_is_in_time_order_when_the_order_clock_is_ahead_of_the_first_event() {
-        // Given an order stamped 0.4 ms after its own first event
-        TraceStore store = new Fake();
+    void trace_keeps_the_stored_times_and_leads_with_the_order_created_step() {
+        // Given an order stored 0.4 ms after its own first event, and an audit step that is also titled "Order created"
+        TraceStore store = new Fake(List.of(new TraceStore.AuditRow("OPS", "Order created", "op-9", "VIEWER", null, AUDIT_AT)));
         TraceService service = new TraceService(store, new Direct(), null, Clock.systemUTC());
         OpsActor actor = new OpsActor("op-1", "Operator", Set.of(OpsRole.VIEWER));
 
         // When the trace is built
         TraceUseCase.Trace trace = service.trace("t1", "pmt_1", actor);
 
-        // Then "Order created" is first and no step is earlier than the step before it
-        assertThat(trace.steps().get(0).title()).isEqualTo("Order created");
-        for (int i = 1; i < trace.steps().size(); i++) {
-            assertThat(trace.steps().get(i).at()).isAfterOrEqualTo(trace.steps().get(i - 1).at());
-        }
-        assertThat(trace.steps()).extracting(TraceUseCase.Step::title).containsExactly("Order created", "PaymentAccepted");
+        // Then the order's own step is first with the stored createdAt, the audit step with the same title keeps its own place and time
+        TraceUseCase.Step first = trace.steps().get(0);
+        assertThat(first.kind()).isEqualTo("PROCESS");
+        assertThat(first.at()).isEqualTo(CREATED_AT);
+        assertThat(trace.steps()).extracting(TraceUseCase.Step::at).containsExactly(CREATED_AT, EVENT_AT, AUDIT_AT);
+        assertThat(trace.steps().get(2).kind()).isEqualTo("AUDIT");
+        assertThat(trace.steps().get(2).title()).isEqualTo("Order created");
+    }
+
+    @Test
+    void trace_does_not_fail_on_a_step_without_a_time() {
+        // Given an audit row with no time
+        TraceStore store = new Fake(List.of(new TraceStore.AuditRow("OPS", "Note added", "op-9", "VIEWER", null, null)));
+        TraceService service = new TraceService(store, new Direct(), null, Clock.systemUTC());
+
+        // When the trace is built
+        TraceUseCase.Trace trace = service.trace("t1", "pmt_1", new OpsActor("op-1", "Operator", Set.of(OpsRole.VIEWER)));
+
+        // Then the order step leads and the undated step goes last
+        assertThat(trace.steps()).extracting(TraceUseCase.Step::title).containsExactly("Order created", "PaymentAccepted", "Note added");
     }
 
     private static final class Direct implements com.horus.bap.payments.application.port.out.Transactions {
@@ -46,6 +61,16 @@ class TraceOrderTest {
     }
 
     private static final class Fake implements TraceStore {
+        private final List<AuditRow> audit;
+
+        Fake() {
+            this(List.of());
+        }
+
+        Fake(List<AuditRow> audit) {
+            this.audit = audit;
+        }
+
         @Override
         public List<OrderRow> search(String t, TraceUseCase.SearchQuery q, Instant a, String i, int l) {
             return List.of();
@@ -74,7 +99,7 @@ class TraceOrderTest {
 
         @Override
         public List<AuditRow> audit(String t, String id) {
-            return List.of();
+            return audit;
         }
 
         @Override

@@ -98,6 +98,7 @@ public class TraceService implements TraceUseCase {
         created.put("paymentType", o.paymentType());
         created.put("debtorName", unmasked ? o.debtorName() : HolderNameMask.mask(o.debtorName()));
         created.put("creditorName", unmasked ? o.creditorName() : HolderNameMask.mask(o.creditorName()));
+        Step createdStep = new Step(o.createdAt(), "PROCESS", "Order created", null, created);
         for (TraceStore.OrderEvent ev : store.orderEvents(tenantId, paymentId)) {
             Map<String, Object> d = new TreeMap<>();
             put(d, "status", ev.status());
@@ -137,19 +138,9 @@ public class TraceService implements TraceUseCase {
             put(d, "detail", a.detail());
             steps.add(new Step(a.at(), "AUDIT", a.action(), a.actor(), d));
         }
-        // The order is created before anything happens to it. Its time is the application clock's and the events' is the database's, so a
-        // few milliseconds of skew must not put "Order created" after the first event, nor show a later time before an earlier one. The
-        // creation step is shown no later than the earliest other step, then the whole list is in time order (a stable sort).
-        Instant createdAt = o.createdAt();
-        for (Step s : steps) {
-            if (s.at() != null && s.at().isBefore(createdAt)) {
-                createdAt = s.at();
-            }
-        }
-        steps.add(new Step(createdAt, "PROCESS", "Order created", null, created));
-        steps.sort(Comparator.comparing(Step::at));
-        Step createdStep = steps.stream().filter(s -> "Order created".equals(s.title())).findFirst().orElseThrow();
-        steps.remove(createdStep);
+        // The order is created before anything happens to it, so its step leads the list. It is the step built above, kept by reference
+        // (an audit step with the same title stays where its time puts it). Every time shown is the stored one; the others are in time order.
+        steps.sort(Comparator.comparing(Step::at, Comparator.nullsLast(Comparator.naturalOrder())));
         steps.add(0, createdStep);
         return new Trace(paymentId, o.status(), o.currency(), o.amountMinor(), o.hubReference(), List.copyOf(steps));
     }
