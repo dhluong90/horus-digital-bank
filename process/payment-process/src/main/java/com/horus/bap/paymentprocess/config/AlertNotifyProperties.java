@@ -15,14 +15,17 @@ import org.springframework.validation.annotation.Validated;
  * body), so this holds no customer text.
  *
  * @param groupId the Kafka consumer group of the alert consumer
+ * @param retryBackoffs waits between tries of a transient failure (customer or notify down, 5xx, timeout); when they run out the event is parked
  * @param kinds   per kind (CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED)
  */
 @Validated
 @ConfigurationProperties("payment-process.alert-notify")
 public record AlertNotifyProperties(@NotBlank @DefaultValue("payment-process-alerts") String groupId,
+                                    @DefaultValue({"500ms", "2s", "5s"}) java.util.List<java.time.Duration> retryBackoffs,
                                     Map<String, @Valid Route> kinds) {
 
     public AlertNotifyProperties {
+        retryBackoffs = retryBackoffs == null ? java.util.List.of() : java.util.List.copyOf(retryBackoffs);
         kinds = kinds == null ? Map.of() : Map.copyOf(kinds);
     }
 
