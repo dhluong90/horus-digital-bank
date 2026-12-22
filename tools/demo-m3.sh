@@ -12,7 +12,7 @@
 #   8  the lists: billers, pay methods, scheduled payments, standing instructions
 #   9  an eDDA request arrives from a biller and the customer approves it with step-up    (#313)
 #  10  the customer cancels the eDDA and the next debit is refused                       (#314)
-#  11  a debit under a mandate arrives as an advice, shows under the direct debit and alerts the customer (#313)
+#  11  a debit under a mandate arrives as an advice, shows under the direct debit and alerts the customer, and the alert reaches the notification adapter (#313)
 # The customer contract (payments BFF) has no SCHEDULED status: a payment that waits for its day reads PENDING with scheduledFor set.
 # The payments service itself holds the order as SCHEDULED; the script asserts the BFF contract only.
 # Checks 9 to 11 use the direct-debit routes of the payments BFF (/v1/payments/direct-debits) and the hub's simulator control API.
@@ -180,6 +180,13 @@ for _ in $(seq 1 20); do
   [[ "${alerted:-0}" =~ ^[0-9]+$ ]] && (( alerted >= 1 )) && break; sleep 2
 done
 expect "the debit shows under the direct debit and alerts the customer" "$([[ ${seen:-0} -ge 1 ]] && echo shown || echo none) $([[ ${alerted:-0} -ge 1 ]] && echo alerted || echo none)" "shown alerted" "debits seen: ${seen:-0}, MANDATE_DEBIT alerts: ${alerted:-0}"
+# payment-process turns that alert into a notification (payment-process.alert-notify): it reaches the notification adapter, template MANDATE_DEBIT.
+notified=""
+for _ in $(seq 1 20); do
+  notified="$(notifyq C-1001 | jq -r '[.items[]? | select(.template == "MANDATE_DEBIT" and .event == "MANDATE_DEBIT")] | length' 2>/dev/null)"
+  [[ "${notified:-0}" =~ ^[0-9]+$ ]] && (( notified >= 1 )) && break; sleep 2
+done
+expect_re "the debit alert reaches the notification adapter" "${notified:-0}" '^[1-9][0-9]*$' "MANDATE_DEBIT notifications for C-1001: ${notified:-0}"
 tok="$(stepup MANDATE_CANCEL "{\"mandateId\":\"${mref:-x}\"}")"
 api -H "Idempotency-Key: m3-$run-m2" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/direct-debits/${mref:-x}:cancel" >/dev/null
 expect "the customer cancels the mandate" "$http $(jq -r '.status // empty' <<<"$body")" "200 CANCELLED" "${mref:-none}"

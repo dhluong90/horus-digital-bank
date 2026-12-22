@@ -190,4 +190,6 @@ hub() { # method path [json] -> body; sets $http
 }
 
 # ---- the payments database, for the two demo-only moves of a clock ---------------------------------------------------
+notifyq() { # partyId -> JSON of what the notification adapter sent to that party (demo only; the mock has no host port)
+  docker compose -f "$demo_root/deploy/compose.yml" exec -T notify-mock wget -q -O - "http://localhost:9091/notify/v1/messages?partyId=$1&limit=200" 2>&1; }
 pgq() { docker compose -f "$demo_root/deploy/compose.yml" exec -T postgres psql -U postgres -d payments -tAc "$1" 2>&1; }
