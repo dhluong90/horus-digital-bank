@@ -47,17 +47,19 @@ public class MandateService implements MandateUseCase, MandateNoticeUseCase {
     private final MandateStore store;
     private final CustomerStepUp stepUp;
     private final MandateEvents events;
+    private final AlertService alerts;
     private final Transactions tx;
     private final Clock clock;
     private final Actions actions;
     private final int recentDebits;
 
-    public MandateService(MandateHub hub, MandateStore store, CustomerStepUp stepUp, MandateEvents events, Transactions tx, Clock clock,
-                          Actions actions, int recentDebits) {
+    public MandateService(MandateHub hub, MandateStore store, CustomerStepUp stepUp, MandateEvents events, AlertService alerts, Transactions tx,
+                          Clock clock, Actions actions, int recentDebits) {
         this.hub = hub;
         this.store = store;
         this.stepUp = stepUp;
         this.events = events;
+        this.alerts = alerts;
         this.tx = tx;
         this.clock = clock;
         this.actions = actions;
@@ -203,6 +205,8 @@ public class MandateService implements MandateUseCase, MandateNoticeUseCase {
             boolean ended = mandate.status() == Status.CANCELLED || mandate.status() == Status.EXPIRED || mandate.status() == Status.REJECTED;
             if (ended && !"CUSTOMER".equals(changedBy)) {
                 events.ended(tenantId, mandate, changedBy, eventId);
+                alerts.mandateEnded(tenantId, mandate.customerId(), mandate.mandateId(), mandate.accountId(), mandate.billerName(), changedBy,
+                        clock.instant(), eventId);
             }
             return true;
         }));
@@ -216,6 +220,8 @@ public class MandateService implements MandateUseCase, MandateNoticeUseCase {
             }
             if (store.insertDebit(debit)) {
                 events.debitAdvised(debit, eventId);
+                alerts.mandateDebit(debit.tenantId(), debit.customerId(), debit.debitId(), debit.mandateId(), debit.amount(),
+                        "ACCEPTED".equals(debit.outcome()), debit.reasonCode(), clock.instant(), eventId);
             }
             return true;
         }));

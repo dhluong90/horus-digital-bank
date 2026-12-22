@@ -78,6 +78,26 @@ public class AlertService implements AlertUseCase {
                 null), correlationId);
     }
 
+    /**
+     * The hub advised a collection under a direct debit (#313, #314), accepted or refused. Once per debit; call inside the transaction
+     * that stores the advice. The biller's name is not on the advice, so the alert says "a direct debit" and the amount.
+     */
+    public boolean mandateDebit(String tenantId, String partyId, String debitId, String mandateId, Money amount, boolean accepted,
+                                String reasonCode, Instant at, String correlationId) {
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + " " + (accepted ? props.debitTakenText() : props.debitRefusedText());
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.MANDATE_DEBIT, debitId), partyId, Kind.MANDATE_DEBIT, debitId, null, null,
+                amount, null, accepted ? "ACCEPTED" : (reasonCode == null ? "REFUSED" : reasonCode), null,
+                accepted ? props.debitTakenTitle() : props.debitRefusedTitle(), body, at, null), correlationId);
+    }
+
+    /** A direct debit was ended by the organisation, the bank or a lapse, not by the customer. Once per mandate; call inside a transaction. */
+    public boolean mandateEnded(String tenantId, String partyId, String mandateId, String accountId, String billerName, String endedBy,
+                                Instant at, String correlationId) {
+        String body = (billerName == null || billerName.isBlank() ? "" : billerName + ". ") + props.mandateEndedText();
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.MANDATE_ENDED, mandateId), partyId, Kind.MANDATE_ENDED, mandateId, null,
+                accountId, null, null, endedBy, null, props.mandateEndedTitle(), body, at, null), correlationId);
+    }
+
     /** How a repair ended for the customer. */
     public enum RepairOutcome { SETTLED, FAILED, RELEASED }
 

@@ -112,7 +112,7 @@ class MandateApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.sql("TRUNCATE pay_mandate_debit, pay_mandate_inbox, pay_mandate_cancelling, pay_idempotency, pay_outbox, pay_step_up_use").update();
+        jdbc.sql("TRUNCATE pay_mandate_debit, pay_mandate_inbox, pay_mandate_cancelling, pay_idempotency, pay_outbox, pay_step_up_use, pay_alert").update();
         reset(iam, hub);
         when(iam.consume(anyString(), anyString(), anyString(), eq(TOKEN), anyString(), anyMap())).thenReturn(CONSUMED);
         when(hub.get("bank-a", "C-1001", "MND-1")).thenReturn(Optional.of(mandate("MND-1", "C-1001", Status.PENDING_APPROVAL, null)));
@@ -253,6 +253,11 @@ class MandateApiTest {
         assertThat(consumer.handle(advice)).isTrue();
         assertThat(consumer.handle(advice)).isFalse();
         assertThat(events("payments.mandate-debit.advised.v1")).isEqualTo(1);
+        // The customer is alerted once: a stored alert and the event the BFF pushes; it stays off the alert list (as the recall alert).
+        assertThat(jdbc.sql("SELECT body FROM pay_alert WHERE kind = 'MANDATE_DEBIT' AND party_id = 'C-1001' AND source_key = 'DBT-1'")
+                .query(String.class).list()).singleElement().asString().contains("SGD 120.00").contains("was taken");
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
+        mvc.perform(get("/api/v1/payment-alerts").with(bffFor("C-1001"))).andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
         when(hub.get("bank-a", "C-1001", "MND-1")).thenReturn(Optional.of(mandate("MND-1", "C-1001", Status.ACTIVE, 30000L)));
         mvc.perform(get("/api/v1/mandates/MND-1").with(bffFor("C-1001"))).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.recentDebits[0].debitId").value("DBT-1")).andExpect(jsonPath("$.recentDebits[0].disputeClaim").value(true));
@@ -269,5 +274,17 @@ class MandateApiTest {
         assertThat(consumer.handle(ended)).isTrue();
         assertThat(consumer.handle(ended.replace("msg-2", "msg-3").replace("BILLER", "CUSTOMER"))).isTrue();
         assertThat(events("payments.mandate.ended.v1")).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_alert WHERE kind = 'MANDATE_ENDED' AND party_id = 'C-1001'").query(Integer.class).single())
+                .isEqualTo(1);
+        assertThat(events("payments.alert.raised.v1")).isEqualTo(1);
+    }
+
+    @Test
+    void theServiceScopeWithoutOnBehalfIsNotACustomerCall() throws Exception {
+        RequestPostProcessor processOnly = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+        mvc.perform(get("/api/v1/mandates").with(processOnly).header("X-Customer-Id", "C-1001")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/mandates/MND-1:cancel").with(processOnly).header("X-Customer-Id", "C-1001").header("Idempotency-Key", "k-x")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"stepUpToken\":\"" + TOKEN + "\"}")).andExpect(status().isForbidden());
     }
 }

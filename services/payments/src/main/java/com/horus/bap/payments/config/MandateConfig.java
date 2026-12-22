@@ -12,6 +12,7 @@ import com.horus.bap.payments.application.port.out.MandateEvents;
 import com.horus.bap.payments.application.port.out.MandateHub;
 import com.horus.bap.payments.application.port.out.MandateStore;
 import com.horus.bap.payments.application.port.out.Transactions;
+import com.horus.bap.payments.application.service.AlertService;
 import com.horus.bap.payments.application.service.MandateService;
 import java.time.Clock;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -46,9 +47,9 @@ class MandateConfig {
     }
 
     @Bean
-    MandateService mandateService(MandateHub hub, MandateStore store, CustomerStepUp stepUp, MandateEvents events, Transactions tx,
-                                  Clock clock, MandateProperties p) {
-        return new MandateService(hub, store, stepUp, events, tx, clock,
+    MandateService mandateService(MandateHub hub, MandateStore store, CustomerStepUp stepUp, MandateEvents events, AlertService alerts,
+                                  Transactions tx, Clock clock, MandateProperties p) {
+        return new MandateService(hub, store, stepUp, events, alerts, tx, clock,
                 new MandateService.Actions(p.approveAction(), p.raiseLimitAction(), p.cancelAction()), p.recentDebits());
     }
 

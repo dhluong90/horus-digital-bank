@@ -12,7 +12,7 @@
 #   8  the lists: billers, pay methods, scheduled payments, standing instructions
 #   9  an eDDA request arrives from a biller and the customer approves it with step-up    (#313)
 #  10  the customer cancels the eDDA and the next debit is refused                       (#314)
-#  11  a debit under a mandate arrives as an advice and shows under the direct debit    (#313)
+#  11  a debit under a mandate arrives as an advice, shows under the direct debit and alerts the customer (#313)
 # The customer contract (payments BFF) has no SCHEDULED status: a payment that waits for its day reads PENDING with scheduledFor set.
 # The payments service itself holds the order as SCHEDULED; the script asserts the BFF contract only.
 # Checks 9 to 11 use the direct-debit routes of the payments BFF (/v1/payments/direct-debits) and the hub's simulator control API.
@@ -172,7 +172,14 @@ for _ in $(seq 1 20); do
   seen="$(jq -r --arg d "m3-$run-d1" '[.recentDebits[]? | select(.debitId == $d)] | length' <<<"$body")"
   (( ${seen:-0} >= 1 )) && break; sleep 2
 done
-expect "the debit shows under the direct debit" "$([[ ${seen:-0} -ge 1 ]] && echo shown || echo none)" shown "debits seen: ${seen:-0}"
+# The alert is stored and published as payments.alert.raised.v1, which the payments BFF pushes (D-051). Like the recall alert it is kept
+# off GET /v1/payments/alerts, so the check reads the stored alert and the pushed event in the payments database (demo only).
+alerted=""
+for _ in $(seq 1 20); do
+  alerted="$(pgq "select count(*) from payments.pay_alert a join payments.pay_outbox o on o.event_type = 'payments.alert.raised.v1' and o.payload->>'alertId' = a.alert_id where a.kind = 'MANDATE_DEBIT' and a.party_id = 'C-1001' and a.source_key = 'm3-$run-d1' and o.payload->>'kind' = 'MANDATE_DEBIT'" | tr -d '[:space:]')"
+  [[ "${alerted:-0}" =~ ^[0-9]+$ ]] && (( alerted >= 1 )) && break; sleep 2
+done
+expect "the debit shows under the direct debit and alerts the customer" "$([[ ${seen:-0} -ge 1 ]] && echo shown || echo none) $([[ ${alerted:-0} -ge 1 ]] && echo alerted || echo none)" "shown alerted" "debits seen: ${seen:-0}, MANDATE_DEBIT alerts: ${alerted:-0}"
 tok="$(stepup MANDATE_CANCEL "{\"mandateId\":\"${mref:-x}\"}")"
 api -H "Idempotency-Key: m3-$run-m2" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/direct-debits/${mref:-x}:cancel" >/dev/null
 expect "the customer cancels the mandate" "$http $(jq -r '.status // empty' <<<"$body")" "200 CANCELLED" "${mref:-none}"

@@ -229,7 +229,7 @@ components:
     MandateDebitAdvised:
       name: payments.mandate-debit.advised.v1
       title: The hub took or refused one collection under a direct debit
-      summary: Published once per collection the hub advised (payments.mandate-debit.advised.v1); the alert "a debit was taken" or "a debit was refused" (#314)
+      summary: Published once per collection the hub advised (payments.mandate-debit.advised.v1); the event the "a direct debit was taken" or "was refused" alert is built from; payments also raises that alert itself, kind MANDATE_DEBIT, in payments.alert.raised.v1 (#313, #314)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeMandateDebitAdvised'
@@ -250,7 +250,7 @@ components:
     AlertRaised:
       name: payments.alert.raised.v1
       title: A customer alert was raised
-      summary: Published once per alert (money received, payment returned, recall requested). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeAlertRaised'
@@ -2156,6 +2156,8 @@ components:
           - PAYMENT_RETURNED
           - RECALL_REQUESTED
           - REPAIR_RESOLVED
+          - MANDATE_DEBIT
+          - MANDATE_ENDED
         paymentId:
           type: string
         accountId:

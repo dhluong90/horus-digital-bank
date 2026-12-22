@@ -42,6 +42,9 @@ import java.util.function.Supplier;
  */
 final class SimulatedMandateBook {
 
+    /** Start time of this hub process in base 36, so a restart never reuses a mandate id a payments service may still hold. */
+    private static final String RUN = Long.toString(System.currentTimeMillis() / 1000, 36).toUpperCase(Locale.ROOT);
+
     /** What a call answers and what the hub must advise because of it. */
     record Applied<T>(T answer, List<MandateNotice> notices) {
     }
@@ -81,7 +84,7 @@ final class SimulatedMandateBook {
         Instant now = clock.instant();
         Duration life = requestLifetime(tenantId, in.ttl());
         synchronized (b) {
-            String id = "MND-" + String.format(Locale.ROOT, "%06d", ++b.sequence);
+            String id = "MND-" + RUN + "-" + String.format(Locale.ROOT, "%06d", ++b.sequence);
             Mandate m = new Mandate(id, 1, Status.PENDING_APPROVAL, in.customerId(), in.accountId(), in.billerId(), in.billerName(),
                     in.billerReference(), in.requestedLimit(), null, now, now.plus(life), null, null, false, null);
             b.mandates.put(id, m);

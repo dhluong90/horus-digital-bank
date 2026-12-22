@@ -432,6 +432,20 @@ class StepUpApiTest {
         call("C-2033", "/api/v1/step-ups", "{" + ORDER_SGD_100 + "}", key()).andExpect(status().isCreated());
     }
 
+    @Test
+    void aMandateApproveOrLimitRaiseShowingAnotherLimitThanTheSignedFactsIsRefused() throws Exception {
+        for (String action : new String[] {"MANDATE_APPROVE", "MANDATE_LIMIT_RAISE"}) {
+            String facts = "\"binding\":{\"mandateId\":\"MND-1\",\"currency\":\"SGD\",\"amountMinor\":\"30000\"}";
+            String shown = "\"display\":{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":3000000}},";
+            call("C-2034", "/api/v1/step-ups", "{\"action\":\"" + action + "\",\"method\":\"PASSKEY\"," + shown + facts + "}", key())
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("STEP_UP_DISPLAY_MISMATCH"));
+            String same = "\"display\":{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":30000}},";
+            call("C-2034", "/api/v1/step-ups", "{\"action\":\"" + action + "\",\"method\":\"PASSKEY\"," + same + facts + "}", key())
+                .andExpect(status().isCreated());
+        }
+    }
+
     private long refusedStartRows(String party) {
         return jdbc.sql("SELECT count(*) FROM iam_step_up_audit WHERE tenant_id = 'bank-a' AND party_id = ? AND outcome = 'CUSTOMER_LOCKED'")
             .param(party).query(Long.class).single();
