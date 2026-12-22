@@ -1,6 +1,7 @@
 package com.horus.bap.commons.web;
 
 import java.io.IOException;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -44,7 +45,14 @@ public class HorusWebAutoConfiguration {
     JwtDecoder horusJwtDecoder(HorusSecurityProperties props) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(props.jwksUri()).build();
         decoder.setJwtValidator(TokenValidators.of(props.issuer(), props.audience(), props.allowedClients()));
-        return decoder;
+        return new GenericErrorJwtDecoder(decoder);
+    }
+
+    /** With the resource server on, a blank audience or client list stops the start, whichever decoder is in use (#130). */
+    @Bean
+    @ConditionalOnProperty(prefix = "horus.security", name = "enabled", havingValue = "true", matchIfMissing = true)
+    InitializingBean horusTokenSettingsGuard(HorusSecurityProperties props) {
+        return () -> TokenValidators.requireConfigured(props);
     }
 
     @Bean

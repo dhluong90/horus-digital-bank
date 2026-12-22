@@ -1,6 +1,8 @@
 package com.horus.bap.edgegateway.security;
 
 import java.util.List;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -13,7 +15,9 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
@@ -45,16 +49,45 @@ class SecurityConfig {
                                       @Value("${edge.allowed-clients:customer-pwa,customer-bff,customer-mobile}") List<String> clients) {
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwkSetUri).build();
         decoder.setJwtValidator(tokenValidator(issuer, audience, clients));
-        return decoder;
+        return generic(decoder);
     }
 
+    /** The only text a caller sees for a refused token; the real reason goes to the server log (#132). */
+    static final String GENERIC_DESCRIPTION = "The token is not valid.";
+
+    private static final Log LOG = LogFactory.getLog(SecurityConfig.class);
+
     static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, List<String> clients) {
-        OAuth2Error error = new OAuth2Error("invalid_token", "The token is not meant for this service.", null);
+        if (audience == null || audience.isBlank()) {
+            throw new IllegalStateException("The token audience is blank. Set edge.audience (OIDC_AUDIENCE); the gateway will not "
+                    + "start with the check switched off.");
+        }
+        if (clients == null || clients.stream().allMatch(c -> c == null || c.isBlank())) {
+            throw new IllegalStateException("The allowed client list is blank. Set edge.allowed-clients (OIDC_ALLOWED_CLIENTS); the "
+                    + "gateway will not start with the check switched off.");
+        }
         OAuth2TokenValidator<Jwt> aud = jwt -> jwt.getAudience() != null && jwt.getAudience().contains(audience)
-                ? OAuth2TokenValidatorResult.success() : OAuth2TokenValidatorResult.failure(error);
-        OAuth2TokenValidator<Jwt> azp = jwt -> clients.contains(jwt.getClaimAsString("azp"))
-                ? OAuth2TokenValidatorResult.success() : OAuth2TokenValidatorResult.failure(error);
-        return new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer), aud, azp);
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "The token is not meant for this service.", null));
+        OAuth2TokenValidator<Jwt> azp = jwt -> clients.contains(jwt.getClaimAsString("azp")) ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "The calling client is not allowed here.", null));
+        var all = new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer), aud, azp);
+        return jwt -> {
+            OAuth2TokenValidatorResult result = all.validate(jwt);
+            if (result.hasErrors()) {
+                LOG.warn("Token refused: " + result.getErrors());
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", GENERIC_DESCRIPTION, null));
+            }
+            return result;
+        };
+    }
+
+    /** Decode failures (signature, format) keep their reason in the log and show the caller the generic text. */
+    static ReactiveJwtDecoder generic(ReactiveJwtDecoder inner) {
+        return token -> inner.decode(token).onErrorMap(JwtException.class, e -> {
+            LOG.warn("Token refused: " + e.getMessage());
+            return new BadJwtException(GENERIC_DESCRIPTION);
+        });
     }
 
     @Bean

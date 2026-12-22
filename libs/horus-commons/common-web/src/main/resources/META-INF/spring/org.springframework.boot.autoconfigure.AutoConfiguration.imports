@@ -1,1 +1,2 @@
 com.horus.bap.commons.web.HorusWebAutoConfiguration
+com.horus.bap.commons.web.HorusProductionGuardAutoConfiguration
