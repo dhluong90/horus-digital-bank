@@ -57,3 +57,21 @@ Routes under `/v1/payments` (openapi 0.15.0): `GET alerts`, `GET recall-reasons`
 `POST /v1/payments/fx-quotes`, `GET /v1/payments/overseas/corridors` and `GET /v1/payments/{paymentId}/tracking` pass through to payments for the
 session's customer. The customer and tenant come from the session, never the body; the contract has no `partyId` or `tenantId` in the request, and the BFF sets the customer itself. Quotes are
 sent `Cache-Control: no-store`. Refusals such as `CORRIDOR_CAP_EXCEEDED` and `FX_QUOTE_EXPIRED` keep their code with the BFF's own fixed wording.
+
+### Paying abroad (#338, openapi 0.18.0)
+
+`POST /v1/payments` takes `SG_SWIFT_OUT` and `SG_XB_PAYNOW` with `creditorAccount.kind = OVERSEAS` (country, beneficiary, bank, `quoteId`, `creditAmount`,
+`chargeBearer`, `purposeCode`; `proxyLookupId` for cross-border PayNow). The BFF checks the shape only and passes the beneficiary on as typed, with the
+caller's `Idempotency-Key`; the corridor, purposes, quote and screening are decided downstream. The beneficiary is personal data: it is not logged and
+its `toString` prints the country and quote only.
+
+- **Read back.** `GET /v1/payments/{id}` shows `creditor`: country, bank, name and account masked by the process, the quote, the credit amount and a
+  `caseVersion`. No reference, digest or clear beneficiary is ever returned.
+- **Sign.** `POST /v1/payments/step-ups` with `PAYMENT_ORDER_SIGN` takes `paymentId` and the `caseVersion` the customer saw. The BFF reads the stored creditor
+  in one call (the keyed reference of ADR-0014 and the masked view together), answers `409 CASE_CHANGED` if the view moved, `422` if `caseVersion` is
+  missing, `503` if the reference is missing (never a fall back to an account), and otherwise gives iam the reference as the binding fact and the masked
+  line as the display. The reference goes to iam only: not to the app, a log, a metric label or an error body.
+- **Words.** Overseas refusals use fixed text (same as payment-process). `NOT_SCREENED` and the other screening codes show as `PAYMENT_DECLINED` with "This
+  payment cannot be made right now. Nothing was sent. Contact us if you need help."; the app is never told that a screen ran or what it found.
+- **Demo.** `tools/demo-m6.sh` places a SWIFT order, signs it, moves the hub clock with `clock:advance` (simulator control 1.4.0) to follow the tracking,
+  and lets a rate lapse. It needs the creditor key files that `tools/gen-dev-creditor-keys.sh` writes (ADR-0014).

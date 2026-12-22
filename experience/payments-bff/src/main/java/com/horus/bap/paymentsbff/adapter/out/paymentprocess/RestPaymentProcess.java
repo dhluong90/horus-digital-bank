@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.application.port.out.TokenExchange;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.domain.model.HeldPayment;
+import com.horus.bap.paymentsbff.domain.model.OverseasView;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import java.time.Instant;
@@ -63,7 +64,36 @@ public class RestPaymentProcess implements PaymentProcess {
     record Remittance(String unstructured) {
     }
 
-    record CreditorDto(String accountNumber, String bankCode, String name) {
+    /** The creditor as payment-process takes it: an account at another bank, or (kind OVERSEAS) a beneficiary abroad passed through as typed. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record CreditorDto(String kind, String accountNumber, String bankCode, String name, String country, Map<String, Object> beneficiary,
+                       Map<String, Object> bank, String quoteId, MoneyDto creditAmount, String chargeBearer, String purposeCode,
+                       String proxyLookupId) {
+        CreditorDto(String accountNumber, String bankCode, String name) {
+            this(null, accountNumber, bankCode, name, null, null, null, null, null, null, null, null);
+        }
+
+        static CreditorDto of(PaymentProcess.Overseas o) {
+            return new CreditorDto("OVERSEAS", null, null, null, o.country(), o.beneficiary(), o.bank(), o.quoteId(),
+                    new MoneyDto(o.creditAmount().currency().getCurrencyCode(), o.creditAmount().minorUnits()), o.chargeBearer(), o.purposeCode(),
+                    o.proxyLookupId());
+        }
+
+        /** The beneficiary is personal data: never printed. */
+        @Override
+        public String toString() {
+            return "CreditorDto[kind=" + kind + ", country=" + country + ", quoteId=" + quoteId + "]";
+        }
+    }
+
+    /** The masked view of a beneficiary abroad. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record OverseasViewDto(String country, String bank, String nameMasked, String accountMasked, String quoteId, MoneyDto creditAmount) {
+        OverseasView toDomain() {
+            return new OverseasView(country, bank, nameMasked, accountMasked, quoteId,
+                    creditAmount == null ? null : Money.ofMinor(creditAmount.currency(), creditAmount.amountMinor()));
+        }
     }
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
@@ -94,7 +124,8 @@ public class RestPaymentProcess implements PaymentProcess {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate, java.time.LocalDate scheduledFor) {
+                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate, java.time.LocalDate scheduledFor,
+                OverseasViewDto overseasCreditor) {
     }
 
     /** The two times of a call-back hold (#304); the process shows no reason and neither does this. */
@@ -132,11 +163,16 @@ public class RestPaymentProcess implements PaymentProcess {
         boolean own = OWN.equals(c.type());
         boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type());
         boolean bill = BILL.equals(c.type());
-        if (!own && !proxy && !bill && !OTHER_BANK.equals(c.type())) {
+        boolean overseas = PaymentStatus.isOverseas(c.type());
+        if (!own && !proxy && !bill && !overseas && !OTHER_BANK.equals(c.type())) {
             throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported.");
         }
-        CreditorDto other = own || proxy || bill ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
-        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : bill ? BILL_TYPE : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
+        if (overseas && (c.creditor() == null || c.creditor().overseas() == null)) {
+            throw new Refused(422, "VALIDATION_FAILED", "A payment abroad needs its beneficiary.");
+        }
+        CreditorDto other = own || proxy || bill ? null : overseas ? CreditorDto.of(c.creditor().overseas())
+                : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
+        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : bill ? BILL_TYPE : overseas ? c.type() : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
                 proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient(),
@@ -218,7 +254,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
                     c.hold() == null || c.hold().callBackBy() == null || c.hold().holdExpiresAt() == null ? null
                             : new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()),
-                    earlierOf(c), c.scheduledFor()));
+                    earlierOf(c), c.scheduledFor(), c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();
@@ -246,11 +282,19 @@ public class RestPaymentProcess implements PaymentProcess {
         if (BILL_TYPE.equals(c.paymentType())) {
             return OTHER_BANK;
         }
+        if (PaymentStatus.isOverseas(c.paymentType())) {
+            return c.paymentType();
+        }
         return c.creditorAccount() == null ? OWN : OTHER_BANK;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId) {
+    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasViewDto overseasCreditor) {
+        /** The keyed digest of a beneficiary abroad is a binding secret: never printed. */
+        @Override
+        public String toString() {
+            return "StoredCreditorDto[bankCode=" + bankCode + ", proxyLookupId=" + proxyLookupId + "]";
+        }
     }
 
     @Override
@@ -258,7 +302,8 @@ public class RestPaymentProcess implements PaymentProcess {
         try {
             StoredCreditorDto c = client.get().uri("/process/v1/payments/{id}/creditor", paymentId)
                     .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(StoredCreditorDto.class);
-            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode(), c.proxyLookupId()));
+            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode(), c.proxyLookupId(), c.creditorRef(),
+                    c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

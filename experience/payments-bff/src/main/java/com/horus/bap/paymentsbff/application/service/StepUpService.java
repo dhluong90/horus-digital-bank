@@ -51,11 +51,11 @@ public class StepUpService implements StepUps {
             Map<String, String> facts = new LinkedHashMap<>();
             facts.put("paymentId", order.paymentId());
             facts.put("debtorAccountId", order.fromAccountId());
-            String creditorRef = creditorRef(tenantId, customerId, order);
-            facts.put("creditorRef", creditorRef);
+            Binding creditor = creditorBinding(tenantId, customerId, order, binding.get("caseVersion"));
+            facts.put("creditorRef", creditor.ref());
             facts.put("currency", order.amount().currency().getCurrencyCode());
             facts.put("amountMinor", Long.toString(order.amount().minorUnits()));
-            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), mask(creditorRef));
+            Display display = new Display(order.amount().currency().getCurrencyCode(), order.amount().minorUnits(), creditor.payee());
             return iam.challenge(tenantId, customerId, idempotencyKey, action, method, facts, display);
         }
         if (moneyLockUnlockAction.equals(action)) {
@@ -80,19 +80,41 @@ public class StepUpService implements StepUps {
         return iam.verify(tenantId, customerId, idempotencyKey, challengeId, proof);
     }
 
+    /** The reference iam binds the token to, and what the sheet shows as the payee. The reference of a beneficiary abroad is never shown. */
+    private record Binding(String ref, String payee) {
+    }
+
     /**
      * The reference payments rebuilds from its stored order. For an account at this bank it is the account id; for another
      * bank {@code bankCode:accountNumber}. The case read shows the other bank's number masked, so the stored creditor is read
      * from payment-process (never from the app).
+     *
+     * <p>For a beneficiary abroad (M6) the stored creditor carries the keyed reference (ADR-0014) and the masked view in one read: the view
+     * the customer confirmed and the reference bound are one snapshot. The app sends the {@code caseVersion} of the view it showed; if it
+     * differs from this read the answer is 409 CASE_CHANGED and nothing reaches iam. A read without the reference is 503, never a fall back
+     * to an account.
      */
-    private String creditorRef(String tenantId, String customerId, PaymentStatus order) {
+    private Binding creditorBinding(String tenantId, String customerId, PaymentStatus order, String appCaseVersion) {
         if (order.toAccountId() != null) {
-            return order.toAccountId();
+            return new Binding(order.toAccountId(), mask(order.toAccountId()));
         }
         StoredCreditor c = process.findCreditor(tenantId, customerId, order.paymentId())
                 .orElseThrow(() -> new Refused(404, "PAYMENT_NOT_FOUND", "No payment " + order.paymentId() + " for you."));
+        if (PaymentStatus.isOverseas(order.type())) {
+            if (appCaseVersion == null || appCaseVersion.isBlank()) {
+                throw new Refused(422, "VALIDATION_FAILED", "binding.caseVersion is required to sign a payment abroad.");
+            }
+            if (c.creditorRef() == null || c.creditorRef().isBlank() || c.overseas() == null) {
+                throw new Refused(503, "SERVICE_UNAVAILABLE", "Payments are not available right now. Nothing was sent; try again shortly.");
+            }
+            if (!c.overseas().caseVersion(order.paymentId(), order.type(), order.amount()).equals(appCaseVersion)) {
+                throw new Refused(409, "CASE_CHANGED", "This payment changed since you looked at it. Open it again to check the details.");
+            }
+            return new Binding(c.creditorRef(), c.overseas().payeeLine());
+        }
         // A PayNow or QR payment is bound to its name check: payments rebuilds the same reference from the stored order.
-        return c.proxyLookupId() != null ? c.proxyLookupId() : CreditorRef.of(c.accountNumber(), c.bankCode());
+        String ref = c.proxyLookupId() != null ? c.proxyLookupId() : CreditorRef.of(c.accountNumber(), c.bankCode());
+        return new Binding(ref, mask(ref));
     }
 
     private PaymentStatus order(String tenantId, String customerId, String paymentId) {

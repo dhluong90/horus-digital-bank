@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.17.0
+  version: 0.18.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -83,6 +83,28 @@ paths:
             schema:
               $ref: '#/components/schemas/PaymentRequest'
             examples:
+              satishSwiftToUs:
+                summary: Satish sends USD 1,000.00 by SWIFT to a US account (quote total debited in SGD)
+                value:
+                  type: SG_SWIFT_OUT
+                  fromAccountId: 100-200001-1
+                  creditorAccount:
+                    kind: OVERSEAS
+                    country: US
+                    beneficiary:
+                      name: Anand Kumar
+                      accountNumber: '123456789012'
+                    bank:
+                      bic: CHASUS33
+                    quoteId: fxq_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+                    creditAmount:
+                      currency: USD
+                      amountMinor: 100000
+                    chargeBearer: SHA
+                    purposeCode: FAMT
+                  amount:
+                    currency: SGD
+                    amountMinor: 134250
               satishEverydayToSavings:
                 summary: Satish moves SGD 200.00 from Everyday to Savings
                 value:
@@ -152,6 +174,22 @@ paths:
       - PAYMENT_TYPE_UNSUPPORTED
       - RATE_LIMITED
       - SERVICE_UNAVAILABLE
+      - CREDITOR_KIND_NOT_ALLOWED
+      - FX_QUOTE_REQUIRED
+      - FX_QUOTE_UNKNOWN
+      - FX_QUOTE_USED
+      - FX_QUOTE_EXPIRED
+      - FX_QUOTE_MISMATCH
+      - FX_QUOTE_NOT_APPLICABLE
+      - FX_PAIR_NOT_SUPPORTED
+      - CORRIDOR_NOT_AVAILABLE
+      - CORRIDOR_CAP_EXCEEDED
+      - CHARGE_BEARER_NOT_OFFERED
+      - PURPOSE_REQUIRED
+      - PURPOSE_NOT_ALLOWED
+      - BENEFICIARY_INCOMPLETE
+      - NAME_CHECK_REQUIRED
+      - PAYMENT_DECLINED
   /v1/payments/methods:
     get:
       operationId: listPayMethods
@@ -2418,7 +2456,7 @@ paths:
         Starts a step-up in iam for the signed-in customer, bound to `action` and to the facts in `binding` that the customer
         approves (screens 22, 43 and 48). Call it only when the server asked for step-up (for example a payment in `PENDING_AUTH`
         with a `stepUpHint`, or a payee or PayNow write that answered that step-up is needed); the app never applies a rule of
-        its own. For `PAYMENT_ORDER_SIGN` send only `paymentId`: the BFF reads the stored order and binds its debtor account,
+        its own. For `PAYMENT_ORDER_SIGN` send only `paymentId` (and, for a payment abroad, the `caseVersion` of the `creditor` view the customer confirmed: a different one answers `409 CASE_CHANGED` and nothing is started, so re-read the payment and show it again; a missing one answers `422 VALIDATION_FAILED`): the BFF reads the stored order and binds its debtor account,
         creditor, currency and amount, and the step-up method shows the amount and the masked payee (dynamic linking); any other
         fact the app sends is ignored. For the other actions send the facts the screen shows: `PAYEE_ADD` payeeType, payeeRef;
         `PROXY_REGISTER` proxyType, proxyValue, accountId; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue). The acting service checks the
@@ -2493,6 +2531,7 @@ paths:
       - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
       - PAYMENT_NOT_PENDING
+      - CASE_CHANGED
       - STEP_UP_ACTION_UNSUPPORTED
       - STEP_UP_METHOD_UNSUPPORTED
       - STEP_UP_RATE_LIMITED
@@ -2724,18 +2763,23 @@ components:
       - SG_FAST_ACCOUNT
       - PAYNOW_PROXY
       - SGQR
+      - SG_SWIFT_OUT
+      - SG_XB_PAYNOW
       description: '`OWN_TRANSFER` pays another account of the customer. `SG_FAST_ACCOUNT` pays an account at another bank in Singapore.
         `PAYNOW_PROXY` pays a PayNow mobile number, NRIC/FIN or UEN the customer checked (`lookupId`). `SGQR` pays a scanned SGQR
-        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy.'
+        (`lookupId` and `qrPayload`). A payment read back shows `SGQR` for a scanned QR and `PAYNOW_PROXY` for a proxy. `SG_SWIFT_OUT` and
+        `SG_XB_PAYNOW` are a SWIFT payment and a cross-border PayNow payment to a beneficiary abroad (M6).'
     PayType:
       type: string
-      description: What the customer pays. The four values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.
+      description: What the customer pays. The values of `PaymentType`, and `BILL`, which pays a biller, including the bank's own card or loan (`billerCode` and `billReference`). A bill read back shows `SG_FAST_ACCOUNT` in `type`, because the list of values a read-back may show is fixed.
       enum:
       - OWN_TRANSFER
       - SG_FAST_ACCOUNT
       - PAYNOW_PROXY
       - SGQR
       - BILL
+      - SG_SWIFT_OUT
+      - SG_XB_PAYNOW
     PaymentState:
       type: string
       enum:
@@ -2748,7 +2792,7 @@ components:
         Clients treat an unknown value as PENDING.
     PaymentRequest:
       type: object
-      description: Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; any other combination answers `422 VALIDATION_FAILED`.
+      description: Send `toAccountId` for `OWN_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT`, `lookupId` for `PAYNOW_PROXY` and `lookupId` with `qrPayload` for `SGQR`; `creditorAccount` with `kind` `OVERSEAS` for `SG_SWIFT_OUT` and `SG_XB_PAYNOW` (a payment abroad, on a firm quote from `POST /v1/payments/fx-quotes`; `amount` is the debit and must equal the quote's total). Any other combination answers `422 VALIDATION_FAILED`.
       required:
       - type
       - fromAccountId
@@ -2808,12 +2852,61 @@ components:
             ends the payment REJECTED with `QR_AMOUNT_MISMATCH` or `QR_REFERENCE_MISMATCH` and fixed wording; an expired QR with `QR_EXPIRED`.
     CreditorAccount:
       type: object
-      description: An account at another bank, as the customer typed it.
-      required:
-      - accountNumber
-      - bankCode
-      - name
+      description: >-
+        The creditor the customer typed. `kind` `ACCOUNT` (the default when absent) is an account at another bank: `accountNumber`, `bankCode`
+        and `name` are required. `kind` `OVERSEAS` (`SG_SWIFT_OUT` and `SG_XB_PAYNOW`) is a beneficiary abroad: `country`, `beneficiary`,
+        `quoteId` and `creditAmount` are required, `bank`, `chargeBearer` and `purposeCode` follow the corridor, and `accountNumber`, `bankCode`
+        and `name` are not sent (they go inside `beneficiary`). A mix answers `422 VALIDATION_FAILED`. The corridor, the purposes, the quote and
+        the checks on the beneficiary are decided downstream. The beneficiary is personal data: it is forwarded, never logged, never echoed;
+        a read back shows it masked.
       properties:
+        kind:
+          type: string
+          enum:
+          - ACCOUNT
+          - OVERSEAS
+          description: Absent means `ACCOUNT`.
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: '`OVERSEAS` only: the beneficiary country, ISO 3166 alpha-2.'
+          example: US
+        beneficiary:
+          type: object
+          additionalProperties: true
+          maxProperties: 16
+          description: '`OVERSEAS` only: the beneficiary as the payments API takes it (`name`, `address`, `accountNumber`, `iban`, `proxy`, and the corridor fields it names). Passed through as typed.'
+          example:
+            name: Anand Kumar
+            accountNumber: '123456789012'
+        bank:
+          type: object
+          additionalProperties: true
+          maxProperties: 16
+          description: '`OVERSEAS` only: the beneficiary bank (`bic`, `localClearingCode`, `name`).'
+          example:
+            bic: CHASUS33
+            name: JPMorgan Chase
+        quoteId:
+          type: string
+          maxLength: 64
+          description: '`OVERSEAS` only: the `quoteId` of the firm quote. Used once.'
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+        chargeBearer:
+          type: string
+          pattern: ^[A-Z]{2,4}$
+          description: '`OVERSEAS` only: who pays the charges, for example `SHA` or `OUR`; only the values the corridor offers.'
+          example: SHA
+        purposeCode:
+          type: string
+          pattern: ^[A-Z]{4}$
+          description: '`OVERSEAS` only: the four-letter purpose code the corridor lists, for example `FAMT`.'
+          example: FAMT
+        proxyLookupId:
+          type: string
+          maxLength: 64
+          description: '`OVERSEAS` cross-border PayNow only: the id of the proxy lookup.'
         accountNumber:
           type: string
           minLength: 1
@@ -3032,6 +3125,39 @@ components:
           type: string
           format: date
           description: The working day the waiting payment runs, after a weekend or holiday moved it. Absent when the payment is not waiting.
+        creditor:
+          $ref: '#/components/schemas/OverseasCreditorView'
+    OverseasCreditorView:
+      type: object
+      description: >-
+        The beneficiary abroad of a `SG_SWIFT_OUT` or `SG_XB_PAYNOW` payment, masked by the process. Show it on the confirmation sheet, then
+        send `caseVersion` back in the binding of `createStepUp` so the customer signs exactly what was shown. The name and the account number
+        are masked only; the full beneficiary is never read back, and no reference or digest of it is returned.
+      required:
+      - caseVersion
+      properties:
+        country:
+          type: string
+          example: US
+        bank:
+          type: string
+          description: The bank name or BIC.
+          example: CHASUS33
+        nameMasked:
+          type: string
+          example: S*** K***
+        accountMasked:
+          type: string
+          example: '***9012'
+        quoteId:
+          type: string
+        creditAmount:
+          $ref: '#/components/schemas/Money'
+        caseVersion:
+          type: string
+          maxLength: 64
+          description: Names this view and its order. Changes when the beneficiary, the bank, the quote or an amount of the order changes.
+          example: 5f0c1b7ac2d94e8a6b13f07e9d2a4c58
     HeldPaymentList:
       type: object
       required:
@@ -3908,7 +4034,7 @@ components:
       properties:
         quoteId:
           type: string
-          description: Goes in `creditor.fxQuoteRef` of the order.
+          description: Goes in `creditorAccount.quoteId` of `createPayment`.
         paymentType:
           type: string
         country:

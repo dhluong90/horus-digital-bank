@@ -8,6 +8,7 @@ import com.horus.bap.paymentsbff.adapter.in.web.Dtos.PaymentAccepted;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.PaymentRequest;
 import com.horus.bap.paymentsbff.adapter.in.web.Dtos.Status;
 import com.horus.bap.paymentsbff.application.port.in.PaymentsUseCase;
+import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Creditor;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess.Refused;
 import com.horus.bap.paymentsbff.domain.model.RefusalWording;
@@ -54,6 +55,9 @@ class PaymentsController {
         Creditor creditor = null;
         if ("SG_FAST_ACCOUNT".equals(b.type())) {
             CreditorAccountDto c = b.creditorAccount();
+            if (c != null && (c.overseasKind() || c.hasOverseasFields())) {
+                throw ProblemException.validation("creditorAccount.kind", "a beneficiary abroad applies to a payment abroad only");
+            }
             if (b.toAccountId() != null || c == null || blank(c.accountNumber()) || blank(c.bankCode()) || blank(c.name())) {
                 throw ProblemException.validation("creditorAccount", "send creditorAccount (accountNumber, bankCode, name) and no toAccountId");
             }
@@ -62,6 +66,8 @@ class PaymentsController {
                         + MAX_BANK_CODE + " and name up to " + MAX_NAME + " characters");
             }
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
+        } else if (PaymentStatus.isOverseas(b.type())) {
+            creditor = overseasCreditor(b);
         } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type())) {
             boolean qr = "SGQR".equals(b.type());
             if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
@@ -113,6 +119,33 @@ class PaymentsController {
             out.header("Idempotency-Replayed", "true");
         }
         return out.body(new PaymentAccepted(s.paymentId(), s.status().name()));
+    }
+
+    /**
+     * A payment abroad (M6): the creditor is a beneficiary abroad and nothing else names one. Only the shape is checked here; the corridor,
+     * the purposes, the quote and the screening are decided downstream, and the beneficiary is passed on as typed.
+     */
+    private static Creditor overseasCreditor(PaymentRequest b) {
+        CreditorAccountDto c = b.creditorAccount();
+        if (c == null || !c.overseasKind()) {
+            throw ProblemException.validation("creditorAccount.kind", "a payment abroad needs a creditorAccount of kind OVERSEAS");
+        }
+        if (b.toAccountId() != null || b.payeeId() != null || b.lookupId() != null || b.qrPayload() != null || b.billerCode() != null
+                || b.billReference() != null) {
+            throw ProblemException.validation("creditorAccount", "send the beneficiary in creditorAccount and nothing else that names one");
+        }
+        if (c.accountNumber() != null || c.bankCode() != null || c.name() != null) {
+            throw ProblemException.validation("creditorAccount", "a beneficiary abroad has no accountNumber, bankCode or name of its own; send them in beneficiary");
+        }
+        if (blank(c.country()) || c.beneficiary() == null || c.beneficiary().isEmpty() || blank(c.quoteId()) || c.creditAmount() == null
+                || blank(c.creditAmount().currency())) {
+            throw ProblemException.validation("creditorAccount", "send country, beneficiary, quoteId and creditAmount");
+        }
+        if (c.creditAmount().amountMinor() <= 0) {
+            throw ProblemException.validation("creditorAccount.creditAmount.amountMinor", "must be greater than zero");
+        }
+        return new Creditor(null, null, null, new PaymentProcess.Overseas(c.country(), c.beneficiary(), c.bank(), c.quoteId(),
+                Money.ofMinor(c.creditAmount().currency(), c.creditAmount().amountMinor()), c.chargeBearer(), c.purposeCode(), c.proxyLookupId()));
     }
 
     /** The repeat of a request. The frequency and the bounds are checked here; whether the type may repeat, and the dates, are payments' to decide. */

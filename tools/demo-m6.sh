@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
-# Overseas payments, the part reachable at the edge today (#333, #334, #335):
+# Overseas payments at the edge, the way the app does them (#333 to #336, #338):
 #   1. Satish asks for a firm rate to send USD 1,000 by SWIFT and sees the fee for each way of paying it (OUR, SHA, BEN).
 #   2. He asks for a rate to pay an Indian mobile number by PayNow and sees the country's one-payment cap (demo value S$1,000.00).
 #   3. A rate for more than the cap is refused with CORRIDOR_CAP_EXCEEDED, so nothing is quoted past what can be sent.
+#   4. He places the SWIFT order on the firm rate. The same key again returns the same payment. He is shown the beneficiary masked, a
+#      sign with a stale view is refused (409 CASE_CHANGED), and he signs the view he confirmed with Face ID.
+#   5. The hub's clock is moved by a day, then another (simulator control, hub 1.4.0): the tracking shows the money at the intermediary
+#      bank, then credited. The app never sees a raw hub status, and no digest or account number is in any answer.
+#   6. A rate left to lapse (the clock moved past it) is refused when the order is placed: REJECTED with FX_QUOTE_EXPIRED and fixed words.
 # Corridor caps, fees and purposes are DEMO VALUES from the payments profile; the real levels are the product owner's decision.
-# The order and tracking read (payments service, /api/v2) are exercised by the service tests. The payment process now carries the overseas
-# beneficiary (#334, #335, tested end to end in its OverseasPaymentFlowTest); placing the order at the edge needs the BFF route (#338).
-# Needs `make demo` running (edge 8080, Keycloak 8180), curl and jq.
+# Needs `make demo` running (edge 8080, payment-process, payment-hub-acl 8092, Keycloak 8180), curl and jq. The payment process and
+# payments each need the creditor key file (PROCESS_CREDITOR_KEYS_FILE, PAYMENTS_CREDITOR_KEYS_FILE, ADR-0014) mounted with the same key;
+# without it the order is refused with 503 and step 4 fails at once. The compose and Helm mounts come with the key-file change of deploy/.
 set -euo pipefail
 edge="${EDGE_URL:-http://localhost:8080}"
-jar="$(mktemp)"; trap 'rm -f "$jar"' EXIT
+hub="${PAYMENT_HUB_ACL_URL:-http://localhost:8092}"
+kc="${KEYCLOAK_URL:-http://localhost:8180}/realms/horus-bank/protocol/openid-connect/token"
+code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
+jar="$(mktemp)"; hdr="$(mktemp)"; trap 'rm -f "$jar" "$hdr"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 api() { curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
 
@@ -35,3 +43,75 @@ echo "OK: 2 PayNow INR 50,000.00 quoted, converted $(echo "$q" | jq -c .converte
 q="$(quote c SG_XB_PAYNOW IN INR 99999900)"
 [[ "$(echo "$q" | jq -r .code)" == CORRIDOR_CAP_EXCEEDED ]] || fail "cap not enforced: $q"
 echo "OK: 3 cap    a rate over the corridor cap is refused with CORRIDOR_CAP_EXCEEDED"
+
+# The simulated hub's control API, called with the demo client (never through the edge).
+acl="$(curl -sS -d grant_type=client_credentials -d client_id=acl-demo -d "client_secret=${ACL_DEMO_CLIENT_SECRET:-horus-acl-demo}" "$kc" | jq -r .access_token)"
+[[ -n "$acl" && "$acl" != null ]] || fail "no hub control token"
+advance() { # seconds -> clock after the move
+  curl -sS -H "Authorization: Bearer $acl" -H 'Content-Type: application/json' -d "{\"durationSeconds\":$1}" "$hub/hub/v1/simulator/clock:advance"
+}
+order() { # key quoteJson debitMinor -> paymentId (headers of the answer in $hdr)
+  api -D "$hdr" -H "Idempotency-Key: m6-$run-$1" -d "{\"type\":\"SG_SWIFT_OUT\",\"fromAccountId\":\"$from\",\
+\"amount\":{\"currency\":\"SGD\",\"amountMinor\":$3},\"reference\":\"Supplier invoice\",\
+\"creditorAccount\":{\"kind\":\"OVERSEAS\",\"country\":\"US\",\"beneficiary\":{\"name\":\"Anand Kumar\",\"accountNumber\":\"123456789012\",\
+\"address\":{\"townName\":\"New York\",\"country\":\"US\"}},\"bank\":{\"bic\":\"CHASUS33\",\"localClearingCode\":\"021000021\"},\
+\"quoteId\":\"$(echo "$2" | jq -r .quoteId)\",\"creditAmount\":{\"currency\":\"USD\",\"amountMinor\":100000},\"chargeBearer\":\"SHA\",\"purposeCode\":\"SUPP\"}}" \
+    "$edge/v1/payments" | jq -r '.paymentId // .code'
+}
+status() { api "$edge/v1/payments/$1"; }
+waitfor() { # paymentId jq-filter seconds -> status json where the filter is true
+  local s
+  for _ in $(seq 1 "$3"); do s="$(status "$1")"; [[ "$(echo "$s" | jq -r "$2")" == true ]] && { echo "$s"; return; }; sleep 1; done
+  fail "payment $1 never reached: $2 ($(echo "$s" | jq -c '{status,reasonCode}'))"
+}
+
+# 4. Place the SWIFT order on a firm rate, confirm the masked beneficiary, sign.
+q="$(quote d SG_SWIFT_OUT US USD 100000)"
+debit="$(echo "$q" | jq '[.feeOptions[] | select(.chargeBearer=="SHA")][0].total.amountMinor')"
+[[ "$debit" =~ ^[0-9]+$ ]] || fail "no SHA total in the quote: $q"
+id="$(order e "$q" "$debit")"; [[ "$id" == pmt_* ]] || fail "SWIFT order not accepted: $id"
+again="$(order e "$q" "$debit")"
+[[ "$again" == "$id" ]] && grep -qi '^idempotency-replayed: true' "$hdr" || fail "the same key did not return the same payment ($id, $again)"
+s="$(waitfor "$id" '.status=="PENDING_AUTH"' 60)"
+[[ "$(echo "$s" | jq -r .creditor.nameMasked)" == "A*** K***" ]] || fail "beneficiary not shown masked: $(echo "$s" | jq -c .creditor)"
+[[ "$(echo "$s" | jq -r .creditor.accountMasked)" == *9012 ]] || fail "account not masked: $(echo "$s" | jq -c .creditor)"
+echo "$s" | grep -Eq 'Anand|123456789012|OVERSEAS1|creditorRef' && fail "an unmasked beneficiary or a reference reached the app"
+version="$(echo "$s" | jq -r .creditor.caseVersion)"
+echo "OK: 4a order  $id SWIFT USD 1,000.00 for S\$$(awk "BEGIN{printf \"%.2f\", $debit/100}") (SHA), same key returned the same payment, beneficiary shown $(echo "$s" | jq -r '"\(.creditor.nameMasked) \(.creditor.accountMasked), \(.creditor.country)"')"
+
+stale="$(api -o /dev/null -w '%{http_code}' -H "Idempotency-Key: m6-$run-g" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\",\"caseVersion\":\"stale\"}}" "$edge/v1/payments/step-ups")"
+[[ "$stale" == 409 ]] || fail "a stale view was not refused ($stale)"
+challenge="$(api -H "Idempotency-Key: m6-$run-h" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\",\"caseVersion\":\"$version\"}}" \
+  "$edge/v1/payments/step-ups")"
+[[ "$(echo "$challenge" | jq -r .challengeId)" == sup_* ]] || fail "no step-up challenge: $challenge"
+echo "$challenge" | grep -Eq 'Anand|123456789012|OVERSEAS1' && fail "the challenge carries the beneficiary or the reference"
+token="$(api -H "Idempotency-Key: m6-$run-v" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$(echo "$challenge" | jq -r .challengeId)/verify" | jq -r .stepUpToken)"
+[[ "$token" == sut_* ]] || fail "step-up not verified"
+http="$(api -o /dev/null -w '%{http_code}' -H "Idempotency-Key: m6-$run-s" -d "{\"stepUpToken\":\"$token\"}" "$edge/v1/payments/$id/step-up")"
+[[ "$http" == 202 ]] || fail "the approval was not delivered ($http)"
+echo "OK: 4b sign   a stale view was refused with 409 CASE_CHANGED; the confirmed view was signed with Face ID"
+
+# 5. The hub's clock moves; the tracking follows.
+track() { api "$edge/v1/payments/$id/tracking"; }
+for _ in $(seq 1 60); do [[ "$(track | jq '[.steps[].step] | length')" -ge 1 ]] && break; sleep 1; done
+[[ "$(track | jq -r '.steps[0].step')" == SENT ]] || fail "tracking does not start at SENT: $(track | jq -c .)"
+advance 86400 >/dev/null
+for _ in $(seq 1 30); do [[ "$(track | jq -r '[.steps[].step] | index("AT_INTERMEDIARY")')" != null ]] && break; sleep 1; done
+[[ "$(track | jq -r '[.steps[].step] | index("AT_INTERMEDIARY")')" != null ]] || fail "no AT_INTERMEDIARY after a day: $(track | jq -c .steps)"
+advance 86400 >/dev/null
+for _ in $(seq 1 30); do [[ "$(track | jq -r '[.steps[].step] | index("CREDITED")')" != null ]] && break; sleep 1; done
+t="$(track)"
+[[ "$(echo "$t" | jq -r '[.steps[].step] | index("CREDITED")')" != null ]] || fail "no CREDITED after two days: $(echo "$t" | jq -c .steps)"
+[[ "$(echo "$t" | jq '[.steps[].sequence] == ([.steps[].sequence] | sort)')" == true ]] || fail "tracking steps went backwards"
+[[ "$(echo "$t" | jq '[.steps[].step] | all(. == "SENT" or . == "IN_PROGRESS" or . == "AT_INTERMEDIARY" or . == "CREDITED")')" == true ]] || fail "a raw hub step reached the app"
+echo "OK: 5 track   $(echo "$t" | jq -r '[.steps[] | "\(.step)"] | join(" > ")') after the hub clock moved two days"
+
+# 6. A rate that lapsed is refused with the fixed words.
+q="$(quote f SG_SWIFT_OUT US USD 100000)"
+debit="$(echo "$q" | jq '[.feeOptions[] | select(.chargeBearer=="SHA")][0].total.amountMinor')"
+advance 600 >/dev/null
+id="$(order i "$q" "$debit")"; [[ "$id" == pmt_* ]] || fail "order on a lapsed rate not accepted for the process: $id"
+s="$(waitfor "$id" '.status=="REJECTED"' 60)"
+[[ "$(echo "$s" | jq -r .reasonCode)" == FX_QUOTE_EXPIRED ]] || fail "lapsed rate: $(echo "$s" | jq -c '{status,reasonCode}')"
+[[ "$(echo "$s" | jq -r .reasonMessage)" == "The rate has run out."* ]] || fail "wording: $(echo "$s" | jq -r .reasonMessage)"
+echo "OK: 6 expired $id REJECTED FX_QUOTE_EXPIRED: $(echo "$s" | jq -r .reasonMessage)"
