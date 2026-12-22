@@ -72,11 +72,13 @@ make demo-up
 | `tools/demo-m4.sh` | pending at the hub, recall, return, credit alerts | `make demo-up` |
 | `tools/demo-m5.sh` | repair with a second user, trace, evidence export, match run | `make demo-up` on a fresh seed (`make demo-reset` first for a second run) |
 
+`make demo-up` also serves the operator back office at <http://localhost:8083> (`back-office` in `deploy/compose.yml`; the browser signs in at Keycloak on `localhost:8180`, the API calls go through the same origin to `payments`). Demo operators, from the realm import: maker `op-maker` / `Maker-demo-1`, checker `op-checker` / `Checker-demo-1` (override with `OPERATOR_MAKER_PASSWORD`, `OPERATOR_CHECKER_PASSWORD`). Use them for the four-eyes scenes: a limit change, a repair, and search, trace, export and match. A bank installation sets its own issuer, client and payments URL through `OIDC_PUBLIC_ISSUER`, `OIDC_CLIENT_ID` and `PAYMENTS_UPSTREAM`.
+
 One script wraps all of it for the payments acceptance run:
 
 | Command | What it does |
 |---|---|
-| `tools/demo-payments.sh up` | `make demo-up`, then checks that Satish, op-maker, op-checker and the hub's control API answer |
+| `tools/demo-payments.sh up` | `make demo-up`, then checks that Satish, op-maker, op-checker, the back office and the hub's control API answer |
 | `tools/demo-payments.sh reset` | `docker compose down -v`, then `up`: every database, Redis and Keycloak start again from the seed |
 | `tools/demo-payments.sh hub-reset` | the cheap reset: the hub forgets its orders, scripts, windows and mandates; the payments data stays |
 | `tools/demo-payments.sh scene <name>` | plays one fault scene through the hub's simulator control API: `no-answer`, `hub-reject`, `return-after-settle`, `inbound-credit`, `edda-request`, `fx-expiry`; `scene all` plays the six |
