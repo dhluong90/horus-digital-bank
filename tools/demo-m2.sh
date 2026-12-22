@@ -36,7 +36,16 @@ services:
 E
 files=(-f deploy/compose.yml -f "$ovr")
 dc() { docker compose "${files[@]}" "$@"; }
-cleanup() { [[ "${M2_DOWN:-0}" == 1 ]] && dc down -v >/dev/null 2>&1; rm -rf "$work"; }
+# The script rewrites deploy/.env (profile, then cooling-off on in section 7): keep the file as it was and put it back on exit.
+envf=deploy/.env; envsaved=0; flagged=0
+if [[ -f "$envf" ]]; then cp "$envf" "$work/env.orig"; envsaved=1; fi
+cleanup() {
+  [[ "${M2_DOWN:-0}" == 1 ]] && dc down -v >/dev/null 2>&1
+  if [[ "$envsaved" == 1 ]]; then cp "$work/env.orig" "$envf"; else rm -f "$envf"; fi
+  # Section 7 restarted payment-process with the cooling-off on; put the running stack back too, or the next demo script (proxy-qr) is refused.
+  [[ "$flagged" == 1 && "${M2_DOWN:-0}" != 1 ]] && dc up -d --force-recreate --wait payment-process >/dev/null 2>&1
+  rm -rf "$work"
+}
 trap cleanup EXIT
 
 say() { printf '%s\n' "$*"; }
@@ -173,7 +182,9 @@ expect "the payment to the saved payee left no exemption row" "$(pgq "select cou
 tokens
 [[ -n "$maker" && -n "$checker" ]] || { say "FAIL: operator sign-in did not return a token"; exit 1; }
 roles="$(claim "$maker" realm_access.roles)"
-expect "operator token carries the role payments-operator" "$roles" '["payments-operator"]'
+# op-maker holds the operator role and the maker role (D-124): the API needs both.
+roles="$(jq -c 'sort' <<<"$roles")"
+expect "operator token carries the roles payments-operator and payments-ops-maker" "$roles" '["payments-operator","payments-ops-maker"]'
 op "$maker" GET /api/v1/bank-limit-caps '' >/dev/null
 expect "operator user op-maker can use the bank-caps API" "$http" 200 "GET /api/v1/bank-limit-caps"
 
@@ -328,6 +339,7 @@ expect "cancelling the raise keeps the lower limit, no step-up" "$http $(jq -r '
 step "7. New-device cooling-off (#302, #483, D-104)"
 say "      switching the flag on from the profile: tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env"
 tools/apply-profile.sh --emit-env profiles/bank-a/profile.yaml > deploy/.env || { say "FAIL: profile did not validate"; exit 1; }
+flagged=1
 dc up -d --wait payment-process >/dev/null 2>&1 || { say "FAIL: payment-process did not restart healthy"; exit 1; }
 sleep 15; signin
 id="$(pay_dbs "m2-$run-cool1" 5000)"; s="$(settled "$id" 40)"
