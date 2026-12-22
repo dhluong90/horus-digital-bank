@@ -2770,7 +2770,6 @@ components:
         read-back may show is fixed; the `creditor` view tells the app it is a payment abroad.'
     PayType:
       type: string
-      pattern: ^[A-Z][A-Z0-9_]{1,39}$
       description: >-
         What the customer pays: a channel type of `GET /v1/payments/methods`. The built-in values are `OWN_TRANSFER`, `SG_FAST_ACCOUNT`,
         `PAYNOW_PROXY`, `SGQR`, `BILL` (pays a biller, including the bank's own card or loan, with `billerCode` and `billReference`),
