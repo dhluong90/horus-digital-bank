@@ -34,8 +34,8 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/api/v1/mandates")
 class MandateController {
 
-    private static final String WRITE = "hasAuthority('SCOPE_svc:payments.write')";
-    private static final String READ = "hasAuthority('SCOPE_svc:payments.read')";
+    private static final String WRITE = "hasAnyAuthority('SCOPE_svc:payments.write', 'SCOPE_svc:payments.customer.write')";
+    private static final String READ = "hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')";
     private static final int MAX_TOKEN = 100;
     private static final Pattern ID = Pattern.compile("^[A-Za-z0-9._:-]{1,64}$");
 

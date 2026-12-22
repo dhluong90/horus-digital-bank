@@ -12,11 +12,10 @@
 #   8  the lists: billers, pay methods, scheduled payments, standing instructions
 #   9  an eDDA request arrives from a biller and the customer approves it with step-up    (#313)
 #  10  the customer cancels the eDDA and the next debit is refused                       (#314)
-#  11  a debit under a mandate arrives as an advice and alerts the customer              (#313)
+#  11  a debit under a mandate arrives as an advice and shows under the direct debit    (#313)
 # The customer contract (payments BFF) has no SCHEDULED status: a payment that waits for its day reads PENDING with scheduledFor set.
 # The payments service itself holds the order as SCHEDULED; the script asserts the BFF contract only.
-# Checks 9 to 11 need the mandate routes of the payments BFF. Until #313 and #314 are built the BFF answers 404 for them and the
-# script prints SKIP for those checks (they do not count as a pass or a fail). Set DEMO_STRICT=1 to make a SKIP a failure.
+# Checks 9 to 11 use the direct-debit routes of the payments BFF (/v1/payments/direct-debits) and the hub's simulator control API.
 #
 # Timing. The payments service runs on the system clock, not on the hub's simulator clock, so "the day arrives" is shown by moving the
 # order's execution date to yesterday in the payments database (demo only); the activation job (every 30 seconds) then runs the order.
@@ -148,46 +147,35 @@ expect "a scheduled payment can be read (PENDING with scheduledFor)" "$(waiting 
 
 # ----------------------------------------------------------------------------------------------------------------------
 step "9 to 11. Direct debit with eDDA (#313, #314)"
-# Written from the acceptance criteria of #313 and #314. The route names below follow the hub's /hub/v1/mandates (simulator-control 1.4.0);
-# when the BFF routes land, change them here if they differ. Until then the BFF answers 404 and the three checks are skipped.
-skips=0
-skip() { skips=$((skips + 1)); printf 'SKIP: %s\n      %s\n' "$1" "$2"; if [[ "${DEMO_STRICT:-0}" == 1 ]]; then bad "$1" "skipped under DEMO_STRICT=1: $2"; fi; }
-# gone label: after a call, a 404 means the route is not built yet: print SKIP (a FAIL under DEMO_STRICT=1) and return 0; otherwise return 1.
-gone() { [[ "$http" == 404 ]] || return 1; skip "$1" "http 404: the route is not built yet (#313, #314)"; return 0; }
-api "$edge/v1/payments/mandates" >/dev/null
-if gone "9 to 11 eDDA (the payments BFF has no /v1/payments/mandates yet)"; then :
-else
-  hubacct="$from"; [[ "$hubacct" =~ ^[0-9]{3}- ]] || hubacct="100-200001-1"
-  hub POST /hub/v1/simulator/mandate-requests "{\"customerId\":\"C-1001\",\"accountId\":\"$hubacct\",\"billerId\":\"B-INS-0042\",\"billerName\":\"Harbour Life Insurance\",\"billerReference\":\"POL-$run\",\"requestedLimit\":$(money 30000)}" >/dev/null
-  mid="$(jq -r '.mandateId // empty' <<<"$body")"
-  gone "the hub raised a mandate request" || expect "the hub raised a mandate request" "$http" 201 "$mid"
-  mine=""
-  for _ in $(seq 1 20); do
-    api "$edge/v1/payments/mandates" >/dev/null
-    mine="$(jq -c '[.data[]? | select(.billerName == "Harbour Life Insurance" and .status == "PENDING_APPROVAL")][0] // empty' <<<"$body")"
-    [[ -n "$mine" || "$http" == 404 ]] && break; sleep 2
-  done
-  mref="$(jq -r '.mandateId // empty' <<<"$mine")"
-  if [[ -n "$mref" ]]; then
-    tok="$(stepup MANDATE_APPROVE "{\"mandateId\":\"$mref\"}")"
-    api -H "Idempotency-Key: m3-$run-m1" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/mandates/$mref:approve" >/dev/null
-    gone "the customer approves the request with step-up" || expect "the customer approves the request with step-up and the mandate is ACTIVE" "$http $(jq -r '.status // empty' <<<"$body")" "200 ACTIVE" "$mref"
-  else gone "the request reaches the customer" || skip "the request reaches the customer" "no mandate: eDDA is not built yet (#313, #314)"; fi
-  hub POST /hub/v1/simulator/debits "{\"mandateId\":\"$mid\",\"amount\":$(money 12000),\"debitId\":\"m3-$run-d1\"}" >/dev/null
-  gone "a debit under the mandate is accepted by the hub" || expect "a debit under the mandate is accepted by the hub" "$http $(jq -r .outcome <<<"$body")" "200 ACCEPTED"
-  alerted=""
-  for _ in $(seq 1 20); do
-    api "$edge/v1/payments/alerts?limit=50" >/dev/null
-    alerted="$(jq -r '[.data[]? | select((.kind // "") | test("DEBIT"))] | length' <<<"$body")"
-    (( ${alerted:-0} >= 1 )) && break; sleep 2
-  done
-  if [[ -z "$mref" ]]; then skip "the debit alerts the customer" "no mandate, so no debit: eDDA is not built yet (#313, #314)"
-  else expect "the debit alerts the customer" "$([[ ${alerted:-0} -ge 1 ]] && echo alerted || echo none)" alerted "alerts of kind DEBIT*: ${alerted:-0}"; fi
-  tok="$(stepup MANDATE_CANCEL "{\"mandateId\":\"${mref:-x}\"}")"
-  api -H "Idempotency-Key: m3-$run-m2" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/mandates/${mref:-x}:cancel" >/dev/null
-  gone "the customer cancels the mandate" || expect "the customer cancels the mandate" "$http $(jq -r '.status // empty' <<<"$body")" "200 CANCELLED" "${mref:-none}"
-  hub POST /hub/v1/simulator/debits "{\"mandateId\":\"$mid\",\"amount\":$(money 12000),\"debitId\":\"m3-$run-d2\"}" >/dev/null
-  gone "a later debit is refused" || expect "a later debit is refused" "$(jq -r '"\(.outcome) \(.reasonCode)"' <<<"$body")" "REFUSED NO_MANDATE"
-fi
-(( skips > 0 )) && say "      $skips check(s) skipped: eDDA is not built yet"
+# Harbour Life Insurance asks Satish for a GIRO direct debit of at most SGD 300 a collection. He approves it with a step-up,
+# the hub collects SGD 120 once, he cancels with a step-up, and a later collection is refused.
+hubacct="$from"; [[ "$hubacct" =~ ^[0-9]{3}- ]] || hubacct="100-200001-1"
+hub POST /hub/v1/simulator/mandate-requests "{\"customerId\":\"C-1001\",\"accountId\":\"$hubacct\",\"billerId\":\"B-INS-0042\",\"billerName\":\"Harbour Life Insurance\",\"billerReference\":\"POL-$run\",\"requestedLimit\":$(money 30000)}" >/dev/null
+mid="$(jq -r '.mandateId // empty' <<<"$body")"
+expect "the hub raised a mandate request" "$http" 201 "$mid"
+mine=""
+for _ in $(seq 1 20); do
+  api "$edge/v1/payments/direct-debits" >/dev/null
+  mine="$(jq -c --arg id "$mid" '[.directDebits[]? | select(.mandateId == $id and .status == "PENDING_APPROVAL")][0] // empty' <<<"$body")"
+  [[ -n "$mine" ]] && break; sleep 2
+done
+mref="$(jq -r '.mandateId // empty' <<<"$mine")"
+expect "the request reaches the customer as PENDING_APPROVAL" "${mref:+waiting}" waiting "${mref:-none}"
+tok="$(stepup MANDATE_APPROVE "{\"mandateId\":\"${mref:-x}\",\"currency\":\"SGD\",\"amountMinor\":\"30000\"}")"
+api -H "Idempotency-Key: m3-$run-m1" -d "{\"perDebitLimit\":$(money 30000),\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/direct-debits/${mref:-x}:approve" >/dev/null
+expect "the customer approves the request with step-up and the mandate is ACTIVE" "$http $(jq -r '.status // empty' <<<"$body")" "200 ACTIVE" "${mref:-none}"
+hub POST /hub/v1/simulator/debits "{\"mandateId\":\"$mid\",\"amount\":$(money 12000),\"debitId\":\"m3-$run-d1\"}" >/dev/null
+expect "a debit under the mandate is accepted by the hub" "$http $(jq -r .outcome <<<"$body")" "200 ACCEPTED"
+seen=""
+for _ in $(seq 1 20); do
+  api "$edge/v1/payments/direct-debits/${mref:-x}" >/dev/null
+  seen="$(jq -r --arg d "m3-$run-d1" '[.recentDebits[]? | select(.debitId == $d)] | length' <<<"$body")"
+  (( ${seen:-0} >= 1 )) && break; sleep 2
+done
+expect "the debit shows under the direct debit" "$([[ ${seen:-0} -ge 1 ]] && echo shown || echo none)" shown "debits seen: ${seen:-0}"
+tok="$(stepup MANDATE_CANCEL "{\"mandateId\":\"${mref:-x}\"}")"
+api -H "Idempotency-Key: m3-$run-m2" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/direct-debits/${mref:-x}:cancel" >/dev/null
+expect "the customer cancels the mandate" "$http $(jq -r '.status // empty' <<<"$body")" "200 CANCELLED" "${mref:-none}"
+hub POST /hub/v1/simulator/debits "{\"mandateId\":\"$mid\",\"amount\":$(money 12000),\"debitId\":\"m3-$run-d2\"}" >/dev/null
+expect "a later debit is refused" "$(jq -r '"\(.outcome) \(.reasonCode)"' <<<"$body")" "REFUSED NO_MANDATE"
 demo_finish
