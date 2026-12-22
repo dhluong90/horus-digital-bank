@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.11.0
+  version: 0.12.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -501,6 +501,9 @@ components:
         bankCode:
           type: string
           description: Set for an account at another bank only.
+        billerCode:
+          type: string
+          description: Set for a bill payment only. The step-up binding of a bill is its biller code.
     StepUpCommand:
       type: object
       required:

@@ -34,13 +34,18 @@ public interface PaymentProcess {
 
     /** The creditor as payment-process stores it, unmasked. For the step-up binding only; never returned to the app. */
     record StoredCreditor(String accountNumber, String bankCode, String proxyLookupId, String creditorRef,
-                          com.horus.bap.paymentsbff.domain.model.OverseasView overseas) {
+                          com.horus.bap.paymentsbff.domain.model.OverseasView overseas, String billerCode) {
+        public StoredCreditor(String accountNumber, String bankCode, String proxyLookupId, String creditorRef,
+                              com.horus.bap.paymentsbff.domain.model.OverseasView overseas) {
+            this(accountNumber, bankCode, proxyLookupId, creditorRef, overseas, null);
+        }
+
         public StoredCreditor(String accountNumber, String bankCode, String proxyLookupId) {
-            this(accountNumber, bankCode, proxyLookupId, null, null);
+            this(accountNumber, bankCode, proxyLookupId, null, null, null);
         }
 
         public StoredCreditor(String accountNumber, String bankCode) {
-            this(accountNumber, bankCode, null, null, null);
+            this(accountNumber, bankCode, null, null, null, null);
         }
 
         /** The keyed digest of a beneficiary abroad (ADR-0014) is a binding secret: it is never printed, logged or returned. */
