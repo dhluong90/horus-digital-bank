@@ -2,10 +2,14 @@
 -- took cannot change or go. The digest is made once at accept from the beneficiary, bank, quote, amount and type; the customer's step-up
 -- is bound to it. The service has no update path for these fields; this is the second wall, so a later bug, a script or a hand edit
 -- cannot make the signature cover something else. What may still change: status and the columns of the order's life, and the removal of
--- the sealed beneficiary copies when the order ends (the masked copy, the keyed index and the digest stay).
+-- the removal of the sealed beneficiary copies when the order ends (the masked copy, the keyed index and the digest stay). A sealed copy
+-- may be removed (null or absent) but never replaced by another value: the hub is paid from these copies, so a value moved in from another
+-- order would pay someone else under the same signature.
 -- Additive. Rollback: DROP TRIGGER pay_order_creditor_fixed ON pay_order; DROP FUNCTION pay_order_creditor_fixed();
 --                     DROP TRIGGER pay_fx_quote_fixed ON pay_fx_quote; DROP FUNCTION pay_fx_quote_fixed();
 CREATE FUNCTION pay_order_creditor_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    sealed_key text;
 BEGIN
     IF OLD.creditor ->> 'creditorRef' IS NULL THEN
         RETURN NEW;
@@ -23,6 +27,13 @@ BEGIN
     THEN
         RAISE EXCEPTION 'order % is fixed: its creditor is bound to a digest', OLD.payment_id USING ERRCODE = 'integrity_constraint_violation';
     END IF;
+    FOREACH sealed_key IN ARRAY ARRAY['nameEnc', 'addressEnc', 'accountNumberEnc', 'ibanEnc'] LOOP
+        IF NEW.creditor #> ARRAY['beneficiary', sealed_key] IS NOT NULL
+           AND NEW.creditor #> ARRAY['beneficiary', sealed_key] IS DISTINCT FROM OLD.creditor #> ARRAY['beneficiary', sealed_key]
+           AND NEW.creditor #>> ARRAY['beneficiary', sealed_key] IS NOT NULL THEN
+            RAISE EXCEPTION 'order % is fixed: sealed beneficiary field % cannot be replaced', OLD.payment_id, sealed_key USING ERRCODE = 'integrity_constraint_violation';
+        END IF;
+    END LOOP;
     RETURN NEW;
 END $$;
 

@@ -64,4 +64,18 @@ class SignBindingTest {
         assertThat(k1).isNotEqualTo(SignBinding.consumeKey("bank-a", "pmt_01JD00000000000000000000S1", "s-2"))
                 .isNotEqualTo(SignBinding.consumeKey("bank-a", "pmt_01JD00000000000000000000S2", "s-1"));
     }
+
+    /** Sign-time: an order whose digest was made under a retired or unknown key is not signed (503 STEP_UP_UNAVAILABLE before iam is called). */
+    @Test
+    void signTimeRetiredKeyIsNotHeldSoTheOrderIsNotSigned() {
+        var keys = new com.horus.bap.commons.binding.FileCreditorKeys(java.nio.file.Path.of("src/test/resources/binding/creditor-keys-test.properties"));
+        var overseas = new OverseasOrders(null, null, null, null, null, null, keys, new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
+        var held = order(Map.of("kind", "OVERSEAS", "creditorRef", REF));
+        var retired = order(Map.of("kind", "OVERSEAS", "creditorRef", REF.replace(":k1:", ":k9:")));
+        var none = order(Map.of("kind", "OVERSEAS", "beneficiary", Map.of("name", "J*** R**")));
+
+        assertThat(overseas.bindingKeyHeld(held)).isTrue();
+        assertThat(overseas.bindingKeyHeld(retired)).isFalse();
+        assertThat(overseas.bindingKeyHeld(none)).isFalse();
+    }
 }

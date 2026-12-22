@@ -405,6 +405,27 @@ class OverseasApiTest {
                 .param(q).update()).hasMessageContaining("is fixed");
     }
 
+    @Test
+    void aSealedBeneficiaryCopyCannotBeReplacedByAnotherValueButCanBeRemovedAtTheEndOfTheOrder() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"")).andExpect(status().isCreated());
+        // a sealed value of another order of the same tenant (a mule) opens under the same tenant seal, so it must be refused
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql(
+                "UPDATE pay_order SET creditor = jsonb_set(creditor, '{beneficiary,accountNumberEnc}', '\"mule-sealed-value\"') WHERE payment_id = ?")
+                .param(pid(1)).update()).hasMessageContaining("is fixed");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql(
+                "UPDATE pay_order SET creditor = jsonb_set(creditor, '{beneficiary,ibanEnc}', '\"mule-sealed-value\"') WHERE payment_id = ?")
+                .param(pid(1)).update()).hasMessageContaining("is fixed");
+        // removal for data minimisation still works, by delete and by null
+        assertThat(jdbc.sql("UPDATE pay_order SET creditor = creditor #- '{beneficiary,accountNumberEnc}' #- '{beneficiary,nameEnc}' #- '{beneficiary,addressEnc}' WHERE payment_id = ?")
+                .param(pid(1)).update()).isEqualTo(1);
+        assertThat(jdbc.sql("UPDATE pay_order SET creditor = jsonb_set(creditor, '{beneficiary,ibanEnc}', 'null'::jsonb, false) WHERE payment_id = ?")
+                .param(pid(1)).update()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT creditor->>'creditorRef' FROM pay_order WHERE payment_id = ?").param(pid(1)).query(String.class).single())
+                .startsWith("OVERSEAS1:");
+    }
+
     // ---- #333 the quote is single-use, bound and expires --------------------------------------------------------------------
 
     @Test

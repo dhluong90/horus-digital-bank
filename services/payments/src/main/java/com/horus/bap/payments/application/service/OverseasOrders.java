@@ -14,7 +14,11 @@ import com.horus.bap.payments.application.port.out.PaymentHub;
 import com.horus.bap.payments.domain.model.ProxyLookup;
 import com.horus.bap.payments.domain.model.v2.FxQuote;
 import com.horus.bap.payments.domain.model.v2.PaymentOrderV2;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,13 +54,13 @@ public class OverseasOrders {
     private final ProxyLookupUseCase lookups;
     private final BillReferenceProtector seal;
     private final CreditorKeys keys;
-    private final io.micrometer.core.instrument.Counter bindingMismatch;
+    private final Counter bindingMismatch;
 
     /** @param seal seals the beneficiary of a SWIFT order at rest (AES-256-GCM, bound to the tenant), the same key as a bill reference */
     public OverseasOrders(OverseasPolicy policy, OrderV2Policy orders, FxQuoteStore quotes, OrderV2Store store, ProxyLookupUseCase lookups,
-                          BillReferenceProtector seal, CreditorKeys keys, io.micrometer.core.instrument.MeterRegistry meters) {
+                          BillReferenceProtector seal, CreditorKeys keys, MeterRegistry meters) {
         this.keys = keys;
-        this.bindingMismatch = io.micrometer.core.instrument.Counter.builder("payments.overseas.binding.mismatch")
+        this.bindingMismatch = Counter.builder("payments.overseas.binding.mismatch")
                 .description("Orders refused because the creditor digest payment-process sent differs from the one payments makes; non-zero means drift between the two").register(meters);
         this.policy = policy;
         this.orders = orders;
@@ -148,7 +152,7 @@ public class OverseasOrders {
             bindingMismatch.increment();
             throw bindingRefused();
         }
-        if (!java.security.MessageDigest.isEqual(made.getBytes(java.nio.charset.StandardCharsets.UTF_8), sent.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+        if (!MessageDigest.isEqual(made.getBytes(StandardCharsets.UTF_8), sent.getBytes(StandardCharsets.UTF_8))) {
             bindingMismatch.increment();
             throw bindingRefused();
         }
