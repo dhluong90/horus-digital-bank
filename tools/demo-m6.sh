@@ -5,9 +5,10 @@
 #   3. A rate for more than the cap is refused with CORRIDOR_CAP_EXCEEDED, so nothing is quoted past what can be sent.
 #   4. He places the SWIFT order on the firm rate. The same key again returns the same payment. He is shown the beneficiary masked, a
 #      sign with a stale view is refused (409 CASE_CHANGED), and he signs the view he confirmed with Face ID.
-#   5. The hub's clock is moved by a day, then another (simulator control, hub 1.4.0): the tracking shows the money at the intermediary
+#   5. A rate that lapses while the order waits for the signature is refused when it is signed: REJECTED with FX_QUOTE_EXPIRED and
+#      fixed words (the script waits out the rate's life, about a minute).
+#   6. The hub's clock is moved by a day, then another (simulator control, hub 1.4.0): the tracking shows the money at the intermediary
 #      bank, then credited. The app never sees a raw hub status, and no digest or account number is in any answer.
-#   6. A rate left to lapse (the clock moved past it) is refused when the order is placed: REJECTED with FX_QUOTE_EXPIRED and fixed words.
 # Corridor caps, fees and purposes are DEMO VALUES from the payments profile; the real levels are the product owner's decision.
 # Needs `make demo` running (edge 8080, payment-process, payment-hub-acl 8092, Keycloak 8180), curl and jq. The payment process and
 # payments each need the creditor key file (PROCESS_CREDITOR_KEYS_FILE, PAYMENTS_CREDITOR_KEYS_FILE, ADR-0014) mounted with the same key;
@@ -23,10 +24,21 @@ edge="${EDGE_URL:-http://localhost:8080}"
 hub="${PAYMENT_HUB_ACL_URL:-http://localhost:8092}"
 kc="${KEYCLOAK_URL:-http://localhost:8180}/realms/horus-bank/protocol/openid-connect/token"
 code="${IAM_STEP_UP_SIMULATED_CODE:-246810}"
-jar="$(mktemp)"; hdr="$(mktemp)"; trap 'rm -f "$jar" "$hdr"' EXIT
+jar="$(mktemp)"; hdr="$(mktemp)"; trap 'rm -f "$jar" "$hdr" "$pace_file"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
-api() { curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
+# The edge lets one caller send 10 commands (POST) a minute and answers 429 after that (EDGE_COMMANDS_PER_MINUTE, a control kept on in
+# the demo). This run sends more than 10, so it counts its own commands (in a file, as the calls run in sub-shells) and waits for the
+# window to pass before the 10th. The window is counted from our first command, which is never later than the edge's.
+pace_file="$(mktemp)"; echo "0 0" > "$pace_file"
+pace() {
+  local start n now; read -r start n < "$pace_file"; now="$(date +%s)"
+  if (( now - start >= 60 )); then start="$now"; n=0; fi
+  if (( n >= 9 )); then sleep $(( start + 62 - now )); start="$(date +%s)"; n=0; fi
+  echo "$start $((n + 1))" > "$pace_file"
+}
+api() { local a; for a in "$@"; do [[ "$a" == -d ]] && pace; done; curl -sS -b "$jar" -H 'Content-Type: application/json' "$@"; }
 
+pace
 curl -sS -c "$jar" -o /dev/null -H 'Content-Type: application/json' \
   -d "{\"username\":\"satish\",\"password\":\"${DEMO_USER_PASSWORD:-Satish-demo-1}\"}" "$edge/v1/sessions"
 from="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .accountId')"
@@ -83,7 +95,8 @@ s="$(waitfor "$id" '.status=="PENDING_AUTH"' 60)"
 [[ "$(echo "$s" | jq -r .creditor.accountMasked)" == *9012 ]] || fail "account not masked: $(echo "$s" | jq -c .creditor)"
 echo "$s" | grep -Eq 'Anand|123456789012|OVERSEAS1|creditorRef' && fail "an unmasked beneficiary or a reference reached the app"
 version="$(echo "$s" | jq -r .creditor.caseVersion)"
-echo "OK: 4a order  $id SWIFT USD 1,000.00 for S\$$(awk "BEGIN{printf \"%.2f\", $debit/100}") (SHA), same key returned the same payment, beneficiary shown $(echo "$s" | jq -r '"\(.creditor.nameMasked) \(.creditor.accountMasked), \(.creditor.country)"')"
+dollars="$(awk -v m="$debit" 'BEGIN { printf "%.2f", m / 100 }')"
+echo "OK: 4a order  $id SWIFT USD 1,000.00 for S\$$dollars (SHA), same key returned the same payment, beneficiary shown $(echo "$s" | jq -r '"\(.creditor.nameMasked) \(.creditor.accountMasked), \(.creditor.country)"')"
 
 stale="$(api -o /dev/null -w '%{http_code}' -H "Idempotency-Key: m6-$run-g" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\",\"caseVersion\":\"stale\"}}" "$edge/v1/payments/step-ups")"
 [[ "$stale" == 409 ]] || fail "a stale view was not refused ($stale)"
@@ -97,7 +110,32 @@ http="$(api -o /dev/null -w '%{http_code}' -H "Idempotency-Key: m6-$run-s" -d "{
 [[ "$http" == 202 ]] || fail "the approval was not delivered ($http)"
 echo "OK: 4b sign   a stale view was refused with 409 CASE_CHANGED; the confirmed view was signed with Face ID"
 
-# 5. The hub's clock moves; the tracking follows.
+sent="$id" # the order of step 4, whose money the tracking follows in step 6
+# 5. A rate that lapses while the order waits for the signature is refused with the fixed words. This runs before the hub's clock is
+# moved: payments judges the rate by its own clock, and a hub clock a day ahead would carry every new rate a day past it.
+q="$(quote f SG_SWIFT_OUT US USD 100000)"
+debit="$(echo "$q" | jq '[.feeOptions[] | select(.chargeBearer=="SHA")][0].total.amountMinor')"
+id="$(order i "$q" "$debit")"; [[ "$id" == pmt_* ]] || fail "order on a second rate not accepted for the process: $id"
+# The same amount to the same beneficiary a minute after step 4 is a repeat: the app warns first and the customer confirms it (as in
+# demo-m2).
+waitfor "$id" '.duplicate != null' 60 >/dev/null
+api -H "Idempotency-Key: m6-$run-j" -d '{"confirmed":true}' "$edge/v1/payments/$id/duplicate-answer" >/dev/null
+s="$(waitfor "$id" '.status=="PENDING_AUTH"' 60)"
+version="$(echo "$s" | jq -r .creditor.caseVersion)"
+expires="$(echo "$q" | jq -r '.expiresAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601')"
+while (( $(date +%s) <= expires + 1 )); do sleep 2; done # the customer takes longer than the rate lives
+challenge="$(api -H "Idempotency-Key: m6-$run-k" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\",\"caseVersion\":\"$version\"}}" \
+  "$edge/v1/payments/step-ups")"
+token="$(api -H "Idempotency-Key: m6-$run-l" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$(echo "$challenge" | jq -r .challengeId)/verify" | jq -r .stepUpToken)"
+[[ "$token" == sut_* ]] || fail "step-up not verified for the lapsed rate"
+api -o /dev/null -H "Idempotency-Key: m6-$run-m" -d "{\"stepUpToken\":\"$token\"}" "$edge/v1/payments/$id/step-up"
+s="$(waitfor "$id" '.status=="REJECTED"' 60)"
+[[ "$(echo "$s" | jq -r .reasonCode)" == FX_QUOTE_EXPIRED ]] || fail "lapsed rate: $(echo "$s" | jq -c '{status,reasonCode}')"
+[[ "$(echo "$s" | jq -r .reasonMessage)" == "The rate has run out."* ]] || fail "wording: $(echo "$s" | jq -r .reasonMessage)"
+echo "OK: 5 expired $id REJECTED FX_QUOTE_EXPIRED: $(echo "$s" | jq -r .reasonMessage)"
+
+# 6. The hub's clock moves; the tracking follows.
+id="$sent"
 track() { api "$edge/v1/payments/$id/tracking"; }
 for _ in $(seq 1 60); do [[ "$(track | jq '[.steps[].step] | length')" -ge 1 ]] && break; sleep 1; done
 [[ "$(track | jq -r '.steps[0].step')" == SENT ]] || fail "tracking does not start at SENT: $(track | jq -c .)"
@@ -110,14 +148,5 @@ t="$(track)"
 [[ "$(echo "$t" | jq -r '[.steps[].step] | index("CREDITED")')" != null ]] || fail "no CREDITED after two days: $(echo "$t" | jq -c .steps)"
 [[ "$(echo "$t" | jq '[.steps[].sequence] == ([.steps[].sequence] | sort)')" == true ]] || fail "tracking steps went backwards"
 [[ "$(echo "$t" | jq '[.steps[].step] | all(. == "SENT" or . == "IN_PROGRESS" or . == "AT_INTERMEDIARY" or . == "CREDITED")')" == true ]] || fail "a raw hub step reached the app"
-echo "OK: 5 track   $(echo "$t" | jq -r '[.steps[] | "\(.step)"] | join(" > ")') after the hub clock moved two days"
+echo "OK: 6 track   $(echo "$t" | jq -r '[.steps[] | "\(.step)"] | join(" > ")') after the hub clock moved two days"
 
-# 6. A rate that lapsed is refused with the fixed words.
-q="$(quote f SG_SWIFT_OUT US USD 100000)"
-debit="$(echo "$q" | jq '[.feeOptions[] | select(.chargeBearer=="SHA")][0].total.amountMinor')"
-advance 600 >/dev/null
-id="$(order i "$q" "$debit")"; [[ "$id" == pmt_* ]] || fail "order on a lapsed rate not accepted for the process: $id"
-s="$(waitfor "$id" '.status=="REJECTED"' 60)"
-[[ "$(echo "$s" | jq -r .reasonCode)" == FX_QUOTE_EXPIRED ]] || fail "lapsed rate: $(echo "$s" | jq -c '{status,reasonCode}')"
-[[ "$(echo "$s" | jq -r .reasonMessage)" == "The rate has run out."* ]] || fail "wording: $(echo "$s" | jq -r .reasonMessage)"
-echo "OK: 6 expired $id REJECTED FX_QUOTE_EXPIRED: $(echo "$s" | jq -r .reasonMessage)"
