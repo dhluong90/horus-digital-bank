@@ -23,6 +23,7 @@ public final class RefusalWording {
             Map.entry("NAME_CHECK_REQUIRED", "Check the name before you pay."),
             Map.entry("NAME_MISMATCH", "The name does not match the account. No money moved. Check the name and try again."),
             Map.entry("LIMIT_EXCEEDED", "This payment is over your limit. No money moved. Lower the amount or change your limit in Settings."),
+            Map.entry("PER_PAYMENT_LIMIT_EXCEEDED", "This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."),
             Map.entry("INSUFFICIENT_FUNDS", "There is not enough money in the account. No money moved. Lower the amount or add funds."),
             Map.entry("FUNDS_LOCKED", "This payment needs money you have locked. No money moved. Lower the amount or unlock the money first."),
             Map.entry("NEW_PAYEE_CAP_EXCEEDED", "This payment is over the limit for a new payee. No money moved. Lower the amount, or try again later."),
