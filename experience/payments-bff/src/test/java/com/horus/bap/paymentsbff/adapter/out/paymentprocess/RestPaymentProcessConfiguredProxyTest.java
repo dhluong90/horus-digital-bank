@@ -98,7 +98,19 @@ class RestPaymentProcessConfiguredProxyTest {
                 {"paymentId":"%s","status":"COMPLETED","paymentType":"SG_FAMILY_ALLOWANCE","debtorAccountId":"100-200001-1",
                  "instructedAmount":{"currency":"SGD","amountMinor":30000},"createdAt":"2026-12-10T09:00:00Z"}""".formatted(PMT),
                 MediaType.APPLICATION_JSON));
-        assertThat(adapter.find("bank-a", "C-1001", PMT).orElseThrow().type()).isEqualTo("PAYNOW_PROXY");
+        var status = adapter.find("bank-a", "C-1001", PMT).orElseThrow();
+        assertThat(status.type()).isEqualTo("PAYNOW_PROXY");
+        // AT-22: the configured channel type the customer chose is read back beside it, from configuration only.
+        assertThat(status.channelType()).isEqualTo("FAMILY_ALLOWANCE");
+    }
+
+    @Test
+    void aBuiltInProxyCaseCarriesNoChannelType() {
+        server.expect(requestTo("http://process/process/v1/payments/" + PMT)).andRespond(withSuccess("""
+                {"paymentId":"%s","status":"COMPLETED","paymentType":"SG_P2P","debtorAccountId":"100-200001-1",
+                 "instructedAmount":{"currency":"SGD","amountMinor":2500},"createdAt":"2026-12-10T09:00:00Z"}""".formatted(PMT),
+                MediaType.APPLICATION_JSON));
+        assertThat(adapter.find("bank-a", "C-1001", PMT).orElseThrow().channelType()).isNull();
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.horus.bap.paymentsbff.domain.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.horus.bap.commons.money.Money;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -44,6 +46,25 @@ class RefusalWordingTest {
     void aLimitRefusalTellsTheCustomerWhy() {
         assertThat(RefusalWording.forCustomer("LIMIT_EXCEEDED"))
                 .isEqualTo("This payment is over your limit. No money moved. Lower the amount or change your limit in Settings.");
+    }
+
+
+    /** AT-22: a refusal on a configured type names the daily limit that applied, from the figures the process recorded. */
+    @Test
+    void aDailyLimitRefusalNamesTheLimitAndWhatIsLeft() {
+        var limit = new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 200_000), Money.ofMinor("SGD", 50_000), Money.ofMinor("SGD", 150_000),
+                Instant.parse("2026-12-24T16:00:00Z"));
+
+        assertThat(RefusalWording.forCustomer("LIMIT_EXCEEDED", limit)).isEqualTo(
+                "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 1,500.00 left today. No money moved.");
+    }
+
+    @Test
+    void aLimitFigureIsOnlyShownForALimitRefusal() {
+        var limit = new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 200_000), Money.zero("SGD"), Money.ofMinor("SGD", 200_000), Instant.EPOCH);
+
+        assertThat(RefusalWording.forCustomer("INSUFFICIENT_FUNDS", limit)).isEqualTo(RefusalWording.forCustomer("INSUFFICIENT_FUNDS"));
+        assertThat(RefusalWording.forCustomer("LIMIT_EXCEEDED", null)).isEqualTo(RefusalWording.forCustomer("LIMIT_EXCEEDED"));
     }
 
     /** #317: a wrong bill reference is told in the BFF's own words, not as a declined payment. */

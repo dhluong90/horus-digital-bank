@@ -81,7 +81,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
 ## What the customer sees
 
-`GET /v1/payments/methods` lists `FAMILY_ALLOWANCE` after the types before it, `available: true` when the profile has the type on and an operator has not switched it off. The app sends `type: FAMILY_ALLOWANCE` with the `lookupId` of the name check to `POST /v1/payments`. A payment read back shows `PAYNOW_PROXY`, because the list of read-back values is fixed.
+`GET /v1/payments/methods` lists `FAMILY_ALLOWANCE` after the types before it, `available: true` when the profile has the type on and an operator has not switched it off. The app sends `type: FAMILY_ALLOWANCE` with the `lookupId` of the name check to `POST /v1/payments`. A payment read back shows `type: PAYNOW_PROXY`, because the list of read-back values is fixed, and `channelType: FAMILY_ALLOWANCE` beside it, taken from the same configuration. A payment refused for its daily limit says which limit applied and what is left today, from the figures of the pay-limits row of the type.
 
 ## Limits of this guide
 

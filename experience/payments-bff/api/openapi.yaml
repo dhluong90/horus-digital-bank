@@ -3449,6 +3449,12 @@ components:
           description: The working day the waiting payment runs, after a weekend or holiday moved it. Absent when the payment is not waiting.
         creditor:
           $ref: '#/components/schemas/OverseasCreditorView'
+        channelType:
+          type: string
+          description: >-
+            Present only for a payment of a PayNow type the bank added by configuration (`payments-bff.methods.proxy-types`): the channel
+            type that `GET /v1/payments/methods` lists for it, for example the one the customer chose. `type` stays `PAYNOW_PROXY` for
+            such a payment, because the list of values it may show is fixed. Absent for every other payment.
     OverseasCreditorView:
       type: object
       description: >-

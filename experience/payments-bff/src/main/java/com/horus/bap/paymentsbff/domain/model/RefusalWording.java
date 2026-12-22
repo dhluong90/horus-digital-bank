@@ -120,6 +120,27 @@ public final class RefusalWording {
         return of(reasonCode).orElse(GENERIC);
     }
 
+    /**
+     * The customer message for a refusal. A limit refusal that comes with the figures the process recorded names the daily limit that
+     * applied and what is left today; the figures are the configured limit of the payment type, never a literal here. Any other code,
+     * or a limit refusal without figures, gets the fixed wording of {@link #forCustomer(String)}.
+     */
+    public static String forCustomer(String reasonCode, PaymentStatus.LimitDetail limit) {
+        if (!"LIMIT_EXCEEDED".equals(reasonCode) || limit == null || limit.daily() == null || limit.remaining() == null) {
+            return forCustomer(reasonCode);
+        }
+        return "This payment is over your daily limit of " + show(limit.daily()) + " for this type of payment. You have "
+                + show(limit.remaining()) + " left today. No money moved.";
+    }
+
+    private static String show(com.horus.bap.commons.money.Money m) {
+        java.text.NumberFormat f = java.text.NumberFormat.getNumberInstance(java.util.Locale.ENGLISH);
+        int digits = m.currency().getDefaultFractionDigits();
+        f.setMinimumFractionDigits(digits);
+        f.setMaximumFractionDigits(digits);
+        return m.currency().getCurrencyCode() + " " + f.format(java.math.BigDecimal.valueOf(m.minorUnits(), digits));
+    }
+
     /** The code the customer channel may see: the code itself only if it has fixed wording, else {@link #DECLINED}. */
     public static String publicCode(String reasonCode) {
         if (reasonCode == null) {
