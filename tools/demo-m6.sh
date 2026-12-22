@@ -11,8 +11,14 @@
 # Corridor caps, fees and purposes are DEMO VALUES from the payments profile; the real levels are the product owner's decision.
 # Needs `make demo` running (edge 8080, payment-process, payment-hub-acl 8092, Keycloak 8180), curl and jq. The payment process and
 # payments each need the creditor key file (PROCESS_CREDITOR_KEYS_FILE, PAYMENTS_CREDITOR_KEYS_FILE, ADR-0014) mounted with the same key;
-# without it the order is refused with 503 and step 4 fails at once. The compose and Helm mounts come with the key-file change of deploy/.
+# without it the order is refused with 503 and step 4 fails at once. Compose mounts the dev keys from tools/gen-dev-creditor-keys.sh; this
+# script runs the generator first when the file is missing (the stack must then be started again, `make demo`, to mount it).
 set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ ! -s "$root/deploy/compose/keys/creditor-keys.properties" ]]; then
+  "$root/tools/gen-dev-creditor-keys.sh"
+  echo "NOTE: the dev creditor keys were just created; start the stack again (make demo) so payments and payment-process mount them." >&2
+fi
 edge="${EDGE_URL:-http://localhost:8080}"
 hub="${PAYMENT_HUB_ACL_URL:-http://localhost:8092}"
 kc="${KEYCLOAK_URL:-http://localhost:8180}/realms/horus-bank/protocol/openid-connect/token"
