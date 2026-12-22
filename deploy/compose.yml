@@ -168,6 +168,8 @@ services:
       SPRING_PROFILES_ACTIVE: simulator
       IAM_STEP_UP_SIMULATED_CODE: ${IAM_STEP_UP_SIMULATED_CODE:-246810}
       IAM_STEP_UP_BINDING_KEY: ${IAM_STEP_UP_BINDING_KEY:-horus-demo-step-up-binding-key-change-me}
+      # Demo only: repeated demo runs on one stack start more than the production 10 challenges per 15 minutes. The service default stays 10.
+      HORUS_IAM_STEP_UP_MAX_CHALLENGES_PER_WINDOW: ${DEMO_STEP_UP_MAX_CHALLENGES:-500}
     depends_on:
       postgres: { condition: service_healthy }
       kafka: { condition: service_healthy }

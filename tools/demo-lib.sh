@@ -100,9 +100,14 @@ waitfor() { # paymentId seconds jq-condition -> the status that met it (or the l
 }
 brief() { jq -r '"\(.status)\(if .reasonCode then " " + .reasonCode else "" end)"' <<<"$1"; }
 stepup() { # action binding-json -> stepUpToken (the demo verifier takes the demo code)
-  local c
-  c="$(api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"action\":\"$1\",\"method\":\"PASSKEY\",\"binding\":$2}" "$edge/v1/payments/step-ups" | jq -r .challengeId)"
-  api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$c/verify" | jq -r .stepUpToken
+  # Runs in this shell (output to a file), so $http survives; any non-2xx stops the demo with iam's own answer.
+  local c t="$work/stepup.json"
+  api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"action\":\"$1\",\"method\":\"PASSKEY\",\"binding\":$2}" "$edge/v1/payments/step-ups" >"$t"
+  [[ "$http" == 2?? ]] || die "step-up start for $1 answered http $http: $(jq -r '.code // .title // .' "$t" 2>/dev/null || cat "$t"). On 429 STEP_UP_RATE_LIMITED, iam allows HORUS_IAM_STEP_UP_MAX_CHALLENGES_PER_WINDOW starts per window per customer (compose raises it for the demo)."
+  c="$(jq -r .challengeId "$t")"
+  api -H "Idempotency-Key: su-$run-$RANDOM" -d "{\"proof\":\"$code\"}" "$edge/v1/payments/step-ups/$c/verify" >"$t"
+  [[ "$http" == 2?? ]] || die "step-up verify for $1 answered http $http: $(jq -r '.code // .title // .' "$t" 2>/dev/null || cat "$t")"
+  jq -r .stepUpToken "$t"
 }
 sign() { # paymentId: signs with Face ID
   local tok; tok="$(stepup PAYMENT_ORDER_SIGN "{\"paymentId\":\"$1\"}")"
