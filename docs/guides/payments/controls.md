@@ -1,0 +1,56 @@
+# Controls: limits and scam protection
+
+Limits, confirmations and holds that stop a bad payment before money leaves. Every control runs again when a scheduled payment falls due. API: [payments openapi](../../../services/payments/api/openapi.yaml).
+
+## What it does
+
+| Control | Who acts | Result |
+|---|---|---|
+| Bank cap per payment type and channel | Two operators (maker-checker) | Lowers the limit the rule set gives; the stricter of the channel cap and the `ALL` cap wins |
+| Customer's own lower limit | Customer | A lower value applies at once. A raise needs step-up and waits 24 hours; the old limit holds meanwhile |
+| Step-up or signing | Rule set `pay-step-up` | "Confirm it's you" for a new payee or a large amount; the order is signed with the single-use token |
+| New-device cooling-off | Profile switch | A new device gets a lower new-payee cap and step-up for a period |
+| Repeat-payment warning | Rule set `pay-duplicate-check` | Same payee, amount and type from the same account inside the window: the customer confirms or declines |
+| Scam score and call-back hold | Rule set, then an operator | The payment is held; an operator releases it or it is cancelled at expiry. The customer is never told why |
+| Kill switch and operator block | Two operators | A payment type, or one customer, is refused with a plain message |
+| Screening | Rule set | A true hit blocks; a possible hit waits for review |
+| Money Lock | Customer | Locks an amount of the customer's own account as a lien in the core. Unlock needs step-up and a 48-hour wait |
+
+## Configure it
+
+| Setting | Default | Effect |
+|---|---|---|
+| `PAYMENTS_CUSTOMER_LIMITS_ENABLED` | `false` | `features.customerLimits` of the profile. Off answers `404 FEATURE_NOT_ENABLED` |
+| `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAST,BILL_PAYMENT` | Types a customer may set a limit for |
+| `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | `PT24H` | Wait between a confirmed raise and the day it counts |
+| `payments.step-up-rule.cooling-off-enabled` | `false` in code, on in every bank profile (D-140) | Needs the `device_id` claim on the token; with it on and no claim, the rule fails closed |
+| `payments.step-up-rule.cooling-off-hours` | `12` | Length of the cooling-off |
+| `PAYMENTS_MONEY_LOCK_ENABLED` | `false` | `features.moneyLock`. Off answers `404 FEATURE_NOT_ENABLED` |
+| `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | `PT48H` | Wait between a proved unlock request and the release (D-102) |
+| `DUPLICATE_CHECK_ENABLED`, `DUPLICATE_ANSWER_TIMEOUT` | on, `PT5M` | Repeat-payment warning and how long the customer has to answer |
+| `PAYMENTS_OPERATOR_ROLE`, `PAYMENTS_OPERATOR_CLIENTS` | `payments-operator` | Who counts as an operator session |
+| `STEP_UP_MAX_REFUSED` | `3` | Refused tokens before the order expires with `STEP_UP_ATTEMPTS_EXCEEDED` |
+
+How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a different operator approves with `:approve` (`Idempotency-Key` and `If-Match` required). The same person approving gets `422 FOUR_EYES_REQUIRED`. Nothing applies before approval.
+
+How to switch off a payment type: `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. Orders already sent are not touched.
+
+## Run it
+
+`tools/demo-m2.sh` runs 55 checks in seven groups (warning, bank caps, customer limits, call-back hold, screening, kill switch, cooling-off). It brings the stack down with `docker compose down -v` and builds a fresh one, so it takes several minutes.
+
+The run on 22 Dec 2026 ended with 54 passes and 1 failure. The failing check asserts that the operator token carries exactly one role, `payments-operator`. Since M5 the realm gives `op-maker` the role `payments-ops-maker` as well, so the assertion is out of date. No payment behaviour failed. Output, failing line and result:
+
+```
+FAIL: operator token carries the role payments-operator
+== Result: 54 PASS, 1 FAIL
+exit 1
+```
+
+## Limits
+
+- Where no bank cap exists for a type, a first customer limit is accepted as a lowering. The lowest-of rule keeps it harmless.
+- Money Lock: one active lock per account. The branch and call-centre unlock is not built (#466).
+- If the control tables cannot be read, payments fails closed with `503 PAYMENT_CONTROLS_UNAVAILABLE`.
+- Below the signature floor, step-up for a new payee or a scam signal is decided only by the rule set in `payment-process`. A caller with `svc:payments.write` that skips that decision can authorise such an order unsigned.
+- A raise of a customer limit during the new-device cooling-off is not blocked yet.

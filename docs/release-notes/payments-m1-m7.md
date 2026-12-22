@@ -1,0 +1,60 @@
+# Release notes: payments M1 to M7
+
+What a Singapore retail customer and a bank operator can now do, and what to watch. Each line names its pull request. Details are in the [payments guide](../guides/payments/README.md).
+
+## Pay anyone (M1)
+
+- **Pay another bank in Singapore.** Satish pays an account number and bank code; the hub chooses FAST or MEPS+. PR #377. [Guide](../guides/payments/pay-anyone.md).
+- **Pay a PayNow proxy.** He sees the registered name, masked, and confirms before money moves. PRs #412, #419.
+- **Scan an SGQR or PayNow QR.** The amount and reference the QR fixes are enforced. PR #429.
+- **Payees and PayNow ID.** Add, rename and delete payees with step-up; register or remove his own proxy. PRs #425, #421.
+
+## Controls (M2)
+
+- **Limits that hold.** Two operators set a bank cap; a customer can only lower it, and raises wait 24 hours. PRs #481, #484. [Guide](../guides/payments/controls.md).
+- **Step-up by rule.** "Confirm it's you" for a new payee or a large amount, single use. PRs #473, #410.
+- **Scam protection.** Repeat-payment warning, new-device cooling-off, scam score with call-back hold. PRs #482, #483, #486.
+- **Kill switch, block and screening.** Two operators switch off a type or a customer; true hits are blocked. PR #487.
+- **Money Lock.** The customer locks funds as a lien in the core; unlock needs step-up and a wait. PR #470.
+
+## Bills and pay later (M3)
+
+- **Pay a biller,** including the bank's own card or loan; a wrong reference is refused before sending. PR #510. [Guide](../guides/payments/bills-and-pay-later.md).
+- **Schedule and repeat.** Every check runs again on the day; a lowered cap refuses the payment. PRs #512, #520.
+- **GIRO with eDDA.** The customer approves, limits or cancels a direct debit. PR #509.
+
+## Status and after payment (M4)
+
+- **Always told.** Pending, returned and received are shown in plain words, with alerts. PRs #514, #516. [Guide](../guides/payments/status-and-after-payment.md).
+- **Recall, receipt and activity.** Ask for a settled payment back; read receipts and history from the core. PRs #514, #520.
+- **Alerts for recall, repair and mandate events** reach the customer through `payment-process`. PRs #540, #541.
+
+## Operations (M5)
+
+- **Repair with four eyes.** An unknown payment is resolved by a second person on hub evidence; nothing is resubmitted. PRs #523, #526. [Guide](../guides/payments/operations.md).
+- **Trace and match.** Every step with rule versions, and the day's orders matched to the hub. PRs #523, #527.
+
+## Overseas (M6)
+
+- **Firm rate before confirm,** with fees for each way of paying them. PRs #519, #522. [Guide](../guides/payments/overseas.md).
+- **PayNow cross-border and SWIFT** with a corridor cap, purpose and masked beneficiary, signed against a keyed digest. PRs #525, #528, #530, #532.
+- **Tracking** in four customer steps; the hub clock is movable in the demo. PR #519.
+
+## Acceptance (M7)
+
+- **Add a payment type with no code.** A PayNow type is a profile line and four settings. PR #534. [How-to](../how-to/add-a-payment-type.md).
+- **Demo scripts** for M3 to M5 and `make demo-up`. PR #533. The iam step-up limit fix is PR #539.
+
+## Changes you must act on
+
+- **`PayType` is a string, not an enum, in the payments-bff contract** (PR #534). Regenerate every client generated from the payments-bff or payments contract.
+
+## Known limits
+
+- **Account freeze.** It reaches the hub only in the demo, through the simulator control API, until the operations caller is built as an unscheduled follow-up from An's review on #509. (PR #509)
+- **eDDA mandate ids** from the hub are never reused; the contract states it, so you may key records on them. (PR #509)
+- **Parked alerts.** Alerts for recall, repair and mandate events are delivered by `payment-process`. A failed one is parked in `prc_alert_dead_letter`; there is no replay tool and no purge job yet. (PR #541)
+- **Contract exceptions.** The product owner granted two: D-142 (`svc:payments.trace-write` on the rule-decision route, PR #535) and D-143 (`POST /hub/v1/mandates:apply-account-state`, PR #509). Both are removed with #411.
+- **Demo stack.** The iam step-up limit is 500 challenges per window and is for a laptop only; the service default is 10 per 15 minutes. (PR #539)
+- **`demo-m6` needs a fresh stack.** It moves the hub clock and it never goes back. Run `make demo-reset` before it and before any script after it.
+- **Placeholders.** Corridor caps and fees are demo values, not bank prices (D-134).
