@@ -1,0 +1,16 @@
+# Back office web (operator console): the Vite bundle behind an unprivileged nginx. One image for every environment; the OIDC issuer, the
+# client id and the payments upstream are set by environment variables at start (nginx/default.conf.template).
+# Build context: channels/back-office-web.
+FROM node:22-alpine AS build
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:1.28-alpine
+COPY --from=build /src/dist /usr/share/nginx/html
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+ENV PAYMENTS_UPSTREAM=http://payments:8082 \
+    OIDC_PUBLIC_ISSUER=http://localhost:8180/realms/horus-bank \
+    OIDC_CLIENT_ID=payments-operator
