@@ -1,5 +1,7 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.binding.CreditorBinding;
+import com.horus.bap.commons.binding.CreditorKeys;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.commons.web.ProblemBody.Violation;
 import com.horus.bap.commons.web.ProblemException;
@@ -47,10 +49,15 @@ public class OverseasOrders {
     private final OrderV2Store store;
     private final ProxyLookupUseCase lookups;
     private final BillReferenceProtector seal;
+    private final CreditorKeys keys;
+    private final io.micrometer.core.instrument.Counter bindingMismatch;
 
     /** @param seal seals the beneficiary of a SWIFT order at rest (AES-256-GCM, bound to the tenant), the same key as a bill reference */
     public OverseasOrders(OverseasPolicy policy, OrderV2Policy orders, FxQuoteStore quotes, OrderV2Store store, ProxyLookupUseCase lookups,
-                          BillReferenceProtector seal) {
+                          BillReferenceProtector seal, CreditorKeys keys, io.micrometer.core.instrument.MeterRegistry meters) {
+        this.keys = keys;
+        this.bindingMismatch = io.micrometer.core.instrument.Counter.builder("payments.overseas.binding.mismatch")
+                .description("Orders refused because the creditor digest payment-process sent differs from the one payments makes; non-zero means drift between the two").register(meters);
         this.policy = policy;
         this.orders = orders;
         this.quotes = quotes;
@@ -119,7 +126,55 @@ public class OverseasOrders {
         if (purpose != null) {
             stored.put("purposeCode", purpose);
         }
+        // Last, so every refusal above reaches the customer first. From here the beneficiary, the bank, the quote and the type are fixed.
+        stored.put("creditorRef", boundRef(c, in));
         return stored;
+    }
+
+    /**
+     * The keyed digest of what this order pays (ADR-0014), made here from the bytes received, with the key id payment-process used, and
+     * compared with the one it sent. Payments never normalises or re-reads before it hashes. Any difference is one generic refusal that
+     * does not say which field differed, and is counted. An unknown or purged key id is 503, never a plain account binding.
+     */
+    private String boundRef(Create c, Map<String, Object> in) {
+        String sent = text(in, "creditorRef");
+        String kid = CreditorBinding.kidOf(sent).orElseThrow(OverseasOrders::bindingRefused);
+        var key = keys.find(c.tenantId(), kid).orElseThrow(() -> ProblemException.unavailable("CREDITOR_BINDING_UNAVAILABLE",
+                "The key that binds this payment is not available. Nothing was stored; try again shortly."));
+        String made;
+        try {
+            made = CreditorBinding.ref(key, c.tenantId(), c.paymentId(), c.paymentType(), boundFields(in));
+        } catch (CreditorBinding.Invalid e) {
+            bindingMismatch.increment();
+            throw bindingRefused();
+        }
+        if (!java.security.MessageDigest.isEqual(made.getBytes(java.nio.charset.StandardCharsets.UTF_8), sent.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            bindingMismatch.increment();
+            throw bindingRefused();
+        }
+        return made;
+    }
+
+    /** True when the order holds its digest and the key it was made with is still held. A retired key stays held until the order cannot be signed any more. */
+    public boolean bindingKeyHeld(PaymentOrderV2 order) {
+        return SignBinding.bindingKid(order).flatMap(kid -> keys.find(order.tenantId(), kid)).isPresent();
+    }
+
+    static ProblemException bindingRefused() {
+        return ProblemException.unprocessable("CREDITOR_BINDING_MISMATCH", "Beneficiary not confirmed",
+                "The beneficiary could not be matched to what was confirmed. Start the payment again.");
+    }
+
+    /** The fields the digest covers, picked from what was received with no change; the quote goes by the name the digest uses. */
+    private static Map<String, Object> boundFields(Map<String, Object> in) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String k : List.of("country", "beneficiary", "bank", "creditAmount", "chargeBearer", "purposeCode")) {
+            if (in.containsKey(k)) {
+                out.put(k, in.get(k));
+            }
+        }
+        out.put("quoteId", in.get("fxQuoteRef"));
+        return out;
     }
 
     private void sealedNumber(Map<String, Object> out, String tenant, String field, String clear) {

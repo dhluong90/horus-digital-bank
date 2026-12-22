@@ -15,6 +15,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `KAFKA_BOOTSTRAP` | localhost:9092 | Kafka for the outbox relay; the relay creates the topic |
 | `OIDC_ISSUER`, `OIDC_JWKS_URI` | empty | Keycloak realm `horus-bank` |
 | `OIDC_AUDIENCE`, `OIDC_ALLOWED_CLIENTS` | payments, `payment-process-svc,customer-bff-svc,payments-operator` | token audience and the clients (`azp`) that may call |
+| `PAYMENTS_CREDITOR_KEYS_FILE` | none | path of a file the secret store mounts (a Kubernetes Secret volume), in properties form: `active.<tenant>=<kid>` and `key.<tenant>.<kid>=<base64, 32 bytes or more>`; the same keys as payment-process (`PROCESS_CREDITOR_KEYS_FILE`), readable only by those two service accounts. They bind an overseas order to the customer's step-up (ADR-0014). A retired key stays for at least the longest `PENDING_AUTH` life plus the step-up token life. Read again when the file changes. With no file, an overseas order is refused `503 CREDITOR_BINDING_UNAVAILABLE`. Never put a key in configuration, compose or an image |
 | `PAYMENTS_BILL_REFERENCE_KEY` | none, required | secret of at least 32 characters; the customer's bill reference (it can be a card number) is sealed with AES-256-GCM under a key derived from it, never stored in clear. Set it from the vault; changing it makes sealed references of orders still in flight unreadable |
 | `PAYMENTS_BUSINESS_ZONE` | Asia/Singapore | the day boundary for daily totals |
 | `payments.limit-channels` | MOBILE,WEB | the channels a bank cap or a limit reservation may name, besides ALL |
@@ -86,9 +87,12 @@ Not in this issue: the `payments-bff` routes for screens 29 to 36, the payment-p
 1. `payments` reads the order and requires `PENDING_AUTH`. Any other state answers `409 PAYMENT_STATE_CONFLICT`, and the token is not spent.
 2. It rebuilds the binding from the stored order: `paymentId`, `debtorAccountId`, `creditorRef`, `currency` and `amountMinor`.
    - `creditorRef` is the account number, with `bankCode:` in front for another bank.
-   - For a proxy it is the `proxyLookupId`, for a biller the `billerCode`, and for an overseas beneficiary the IBAN, the account number or `method:value` of the proxy.
+   - For a proxy it is the `proxyLookupId` and for a biller the `billerCode`.
+   - For an overseas beneficiary it is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<HMAC-SHA256 hex>`, ADR-0014), never the IBAN, the account number or the proxy value. It covers the tenant, the payment id, the type and the whole creditor; payments made it from the bytes it received and checked it against the one payment-process sent (`422 CREDITOR_BINDING_MISMATCH`, one message, no field named, counted in `payments.overseas.binding.mismatch`). A key id that is no longer held, or an order with no digest, answers `503 STEP_UP_UNAVAILABLE` before iam is called, and there is no fallback to a plain binding.
 3. It calls iam `consumeStepUp` outside any transaction, with the `payments-svc` token. The order's party goes in `X-Customer-Id`, and the Idempotency-Key is derived from the order and the sign key.
 4. In one transaction it locks the order and checks `PENDING_AUTH` again. It then records the single use of the `authorisationRef` in `pay_step_up_use` (primary key tenant + reference), signs the order with the reference, method and time from iam, and writes `payments.order.signed.v2` to the outbox.
+
+After the digest the order is fixed: the beneficiary, bank, quote, amount, debit account and type of an overseas order cannot change (no service path, and a trigger, migration V48), and a bound quote cannot change or be deleted. The rate, fee and total are locked at accept: the quote is not read again at sign, so an order whose quote lapsed while the customer confirmed still signs at the accepted rate (the quote expiry is enforced before the hub submission).
 
 Refusals:
 

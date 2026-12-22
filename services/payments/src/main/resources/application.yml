@@ -55,6 +55,10 @@ payments:
   # The bill reference may be a card number: it is sealed, never stored in clear (#310). No default; the service refuses to start without it.
   bill-reference:
     key: ${PAYMENTS_BILL_REFERENCE_KEY:}
+  # The keys an overseas order is bound to (ADR-0014): a file mounted from the secret store, never a value here. Without it an overseas
+  # order is refused with 503 and nothing is stored; every other payment type is unaffected.
+  creditor-binding:
+    keys-file: ${PAYMENTS_CREDITOR_KEYS_FILE:}
   # Repeat-payment check (#303, D-103). window mirrors the profile value duplicateCheck.windowMinutes (10 minutes, our choice).
   duplicate-check:
     window: ${PAYMENTS_DUPLICATE_WINDOW:PT10M}

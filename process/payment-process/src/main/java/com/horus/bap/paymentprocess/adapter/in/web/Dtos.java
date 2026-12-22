@@ -48,14 +48,15 @@ final class Dtos {
      * IBAN and proxy value are returned masked only, the same as an account at another bank.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record OverseasCreditorView(String country, String bank, String nameMasked, String accountMasked, String quoteId) {
+    record OverseasCreditorView(String country, String bank, String nameMasked, String accountMasked, String quoteId, MoneyDto creditAmount) {
         static OverseasCreditorView of(PaymentCase c) {
             if (!c.isOverseas()) {
                 return null;
             }
             String bank = c.overseasBank();
             return new OverseasCreditorView(c.overseasCountry(), bank == null || bank.isBlank() ? null : bank,
-                    ExternalCreditor.maskName(c.creditorName()), c.overseasAccountMasked(), c.overseasQuoteId());
+                    ExternalCreditor.maskName(c.creditorName()), c.overseasAccountMasked(), c.overseasQuoteId(),
+                    c.overseasCreditAmount() == null ? null : MoneyDto.of(c.overseasCreditAmount()));
         }
     }
 
@@ -155,7 +156,8 @@ final class Dtos {
     }
 
     /** The creditor as stored, unmasked: {@code accountNumber} and, for an account at another bank, its {@code bankCode}. */
-    record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record CreditorRefDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasCreditorView overseasCreditor) {
         @Override
         public String toString() {
             return "CreditorRefDto[bankCode=" + bankCode + "]";

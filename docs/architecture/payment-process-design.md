@@ -576,6 +576,8 @@ Rails are not plug-ins of the digital bank any more (ADR-0008); the bank's hub c
 
 **Overseas payments for bank-a (D-078).** Two payment types over one `payment-order` definition: `SG_XB_PAYNOW` (PayNow links to UPI, DuitNow and PromptPay; instant; daily corridor cap default S$1,000 in the profile [VERIFY per corridor]; foreign proxy lookup through the hub) and `SG_SWIFT_OUT` (beneficiary name, structured address, account or IBAN, BIC or local clearing code, charge bearer, purpose). Both take a firm FX quote through `POST /hub/v1/fx-quotes` before the customer confirms, carry the quote id into the order, re-quote on expiry, and supply originator data from KYC. The hub prices, screens, routes, settles and tracks. No FX posting legs are booked in the digital bank.
 
+**The overseas creditor is bound by a keyed digest (ADR-0014).** At accept, payment-process normalises the creditor once (NFC, edge spaces trimmed, control and format characters refused) and makes `OVERSEAS1:<kid>:<HMAC-SHA256>` under the tenant's versioned key over a fixed grammar that also carries tenant, payment id and type. It sends the creditor and the digest to payments. Payments recomputes the digest from the bytes it received, refuses a mismatch (422 `CREDITOR_BINDING_MISMATCH`), stores it, and uses the stored value as the step-up binding at sign. The order and its quote are immutable after that (V48 triggers). A missing key is 503 at accept, create and sign; there is no fallback to a plain account binding. The digest is on the service-to-service creditor read only; the case read never carries it.
+
 ## 9. Numbers
 
 Assumptions are marked [A]. They are planning estimates, not measurements.

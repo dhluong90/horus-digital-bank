@@ -88,6 +88,10 @@ payment-process:
   # refuses to start without it.
   bill-reference:
     key: ${PROCESS_BILL_REFERENCE_KEY:}
+  # The keys an overseas order is bound to (ADR-0014): a file mounted from the secret store, never a value here. Without it an overseas
+  # payment is refused with 503 and nothing is started; every other payment type is unaffected.
+  creditor-binding:
+    keys-file: ${PROCESS_CREDITOR_KEYS_FILE:}
   # The payment types this process runs (profile paymentTypes, ADR-0009); a type not listed answers PAYMENT_TYPE_INACTIVE.
   # method-kind picks the creditor check of pay-account-validation-v1; creditor says what the command carries.
   payment-types:

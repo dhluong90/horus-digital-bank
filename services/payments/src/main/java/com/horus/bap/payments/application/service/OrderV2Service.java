@@ -631,6 +631,13 @@ public class OrderV2Service implements OrderV2UseCase {
             // Checked before iam is called, so a token is never spent on an order that cannot be signed.
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_AUTH.");
         }
+        if ("OVERSEAS".equals(order.creditorKind()) && !overseas().bindingKeyHeld(order)) {
+            // An overseas order is bound to a keyed digest. A key that is gone, or an order that holds no digest, is never replaced by a
+            // plain account binding: nothing is signed, and the token is not spent.
+            LOG.warn("order {} not signed: its creditor binding cannot be checked", paymentId);
+            throw ProblemException.unavailable("STEP_UP_UNAVAILABLE",
+                    "The customer's step-up could not be checked; nothing was signed. Repeat the call with the same key.");
+        }
         CustomerStepUp.Outcome outcome;
         try {
             outcome = stepUp.consume(tenantId, order.partyId(), SignBinding.consumeKey(tenantId, paymentId, key), stepUpToken,

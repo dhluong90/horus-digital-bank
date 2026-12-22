@@ -32,10 +32,29 @@ class SignBindingTest {
         assertThat(SignBinding.creditorRef(order(Map.of("kind", "PROXY", "proxyLookupId", "pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB"))))
                 .isEqualTo("pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB");
         assertThat(SignBinding.creditorRef(order(Map.of("kind", "BILLER", "billerCode", "SPSERVICES")))).isEqualTo("SPSERVICES");
-        assertThat(SignBinding.creditorRef(order(Map.of("kind", "OVERSEAS", "beneficiary",
-                Map.of("name", "Priya", "iban", "GB29NWBK60161331926819"))))).isEqualTo("GB29NWBK60161331926819");
-        assertThat(SignBinding.creditorRef(order(Map.of("kind", "OVERSEAS", "beneficiary",
-                Map.of("name", "Priya", "proxy", Map.of("method", "UPI", "value", "priya@okhdfc")))))).isEqualTo("UPI:priya@okhdfc");
+    }
+
+    private static final String REF = "OVERSEAS1:k1:e681809b5b67e9b1099bb34e8565210c9fab36a5fa3b04c252770139fbc1818b";
+
+    @Test
+    void anOverseasBeneficiaryIsBoundByItsKeyedDigestAndNeverByItsAccountIbanOrProxyValue() {
+        var swift = order(Map.of("kind", "OVERSEAS", "creditorRef", REF, "beneficiary",
+                Map.of("name", "J*** R**", "iban", "***6819", "ibanKey", "blind-index", "accountNumber", "***9012")));
+        assertThat(SignBinding.creditorRef(swift)).isEqualTo(REF);
+        assertThat(SignBinding.of(swift).get("creditorRef")).isEqualTo(REF).doesNotContain("6819", "blind-index");
+        assertThat(SignBinding.bindingKid(swift)).contains("k1");
+        var payNow = order(Map.of("kind", "OVERSEAS", "creditorRef", REF, "beneficiary",
+                Map.of("name", "P*** N***", "proxy", Map.of("method", "UPI", "value", "p*****@okhdfc"))));
+        assertThat(SignBinding.creditorRef(payNow)).isEqualTo(REF).doesNotContain("UPI", "okhdfc");
+    }
+
+    @Test
+    void anOverseasOrderWithNoDigestHasNoBindingAndNeverFallsBackToTheAccount() {
+        var none = order(Map.of("kind", "OVERSEAS", "beneficiary", Map.of("name", "J*** R**", "iban", "GB29NWBK60161331926819", "accountNumber", "123456789012")));
+        assertThat(SignBinding.creditorRef(none)).isEmpty();
+        assertThat(SignBinding.bindingKid(none)).isEmpty();
+        assertThat(SignBinding.bindingKid(order(Map.of("kind", "OVERSEAS", "creditorRef", "OVERSEAS:" + "a".repeat(64))))).as("a version 0 reference").isEmpty();
+        assertThat(SignBinding.bindingKid(order(Map.of("kind", "ACCOUNT", "accountNumber", "100-300001-1")))).isEmpty();
     }
 
     @Test

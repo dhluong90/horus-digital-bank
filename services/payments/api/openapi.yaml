@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.22.0
+  version: 0.23.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -435,6 +435,8 @@ paths:
       - QR_EXPIRED
       - QR_AMOUNT_MISMATCH
       - QR_REFERENCE_MISMATCH
+      - CREDITOR_BINDING_MISMATCH
+      - CREDITOR_BINDING_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
     get:
@@ -965,7 +967,9 @@ paths:
         a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order,
         expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers
         5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key.
-        A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay
+        For an overseas order `creditorRef` is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<hex>`, ADR-0014), never
+        the beneficiary's account or IBAN; when the key it was made with is no longer held, or the order holds no digest, the answer is the
+        same `503 STEP_UP_UNAVAILABLE` and there is no fallback to a plain binding. A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay
         with the same key answers the first result and does not call iam again.
       security:
       - oidc:
@@ -8994,6 +8998,18 @@ components:
           - DEBT
           - CRED
           - SHAR
+        creditorRef:
+          type: string
+          writeOnly: true
+          pattern: ^OVERSEAS1:[A-Za-z0-9_-]{1,16}:[0-9a-f]{64}$
+          description: |
+            The keyed digest `payment-process` made when it accepted the payment (ADR-0014): `OVERSEAS1:<kid>:<HMAC-SHA256 hex>` over the tenant,
+            the payment id, the payment type and exactly the creditor sent here (country, beneficiary, bank, `fxQuoteRef`, `creditAmount`,
+            `chargeBearer`, `purposeCode`), under the tenant's key `kid`. Required for an overseas order. The service makes the digest again from
+            what it receives, with the same `kid`, and refuses the order with `422 CREDITOR_BINDING_MISMATCH` when it differs (one message, no
+            field named) or when a beneficiary or bank field is not one the digest binds. An unknown or retired `kid` is `503
+            CREDITOR_BINDING_UNAVAILABLE`. The order keeps the digest; the customer's step-up is bound to it, and no reply returns it.
+            After this the beneficiary, bank, quote, amount and type of the order cannot change.
         proxyLookupId:
           type: string
           readOnly: true

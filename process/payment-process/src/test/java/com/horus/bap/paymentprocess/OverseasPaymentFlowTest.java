@@ -315,4 +315,79 @@ class OverseasPaymentFlowTest {
         String withAccountId = swift(135_000, "Jane Smith", "US").replace("\"creditorAccount\"", "\"creditorAccountId\":\"100-200002-9\",\"creditorAccount\"");
         assertThat(start("k-both", withAccountId).getResponse().getStatus()).isEqualTo(422);
     }
+
+    static RequestPostProcessor bff() {
+        return ExchangedTokens.jwt("bank-a", "C-1001").authorities(
+                new SimpleGrantedAuthority("SCOPE_svc:payment.creditor.read"), new SimpleGrantedAuthority("ROLE_PAYMENT_CHANNEL"));
+    }
+
+    private JsonNode creditorRead(String id) throws Exception {
+        MvcResult r = mvc.perform(get("/process/v1/payments/" + id + "/creditor").with(bff())).andExpect(openApi().isValid(SPEC)).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(200);
+        return json.readTree(r.getResponse().getContentAsString());
+    }
+
+    @Test
+    void OVS_338_theDigestIsMadeOnceAtAcceptAndTheBffReadsItWithTheMaskedViewAndNothingElse() throws Exception {
+        String id = paymentId(start("k-digest-1", swift(135_000, "Jane Smith", "US")));
+        JsonNode read = creditorRead(id);
+
+        // one read: the digest and the masked view the customer confirms, from the same stored case
+        String ref = read.get("creditorRef").asString();
+        assertThat(ref).matches("OVERSEAS1:k2:[0-9a-f]{64}");
+        assertThat(read.at("/overseasCreditor/nameMasked").asString()).isEqualTo("J*** S***");
+        assertThat(read.at("/overseasCreditor/accountMasked").asString()).isEqualTo("***9012");
+        assertThat(read.at("/overseasCreditor/country").asString()).isEqualTo("US");
+        assertThat(read.at("/overseasCreditor/bank").asString()).isEqualTo("JPMorgan Chase");
+        assertThat(read.at("/overseasCreditor/creditAmount/amountMinor").asLong()).isEqualTo(100_000);
+        assertThat(read.at("/overseasCreditor/creditAmount/currency").asString()).isEqualTo("USD");
+        assertThat(read.toString()).doesNotContain("Jane Smith", "123456789012", "CHASUS33");
+        assertThat(read.has("accountNumber")).isFalse();
+
+        // the same digest goes to payments, where it is made again from what payments receives and compared
+        confirm(id);
+        awaitFinished(id);
+        assertThat(downstream.orders.get(id).overseas().creditorRef()).isEqualTo(ref);
+
+        // the digest is the HMAC of the stored creditor under this tenant's key, this payment id and this type
+        var key = new com.horus.bap.commons.binding.FileCreditorKeys(java.nio.file.Path.of(
+                System.getProperty("payment-process.creditor-binding.keys-file"))).find("bank-a", "k2").orElseThrow();
+        assertThat(ref).isEqualTo(com.horus.bap.commons.binding.CreditorBinding.ref(key, "bank-a", id, "SG_SWIFT_OUT",
+                downstream.orders.get(id).overseas().boundFields()));
+    }
+
+    @Test
+    void OVS_338_theDigestIsNeverOnACaseReadAndTheSameBeneficiaryOnTwoPaymentsGivesTwoDigests() throws Exception {
+        String one = paymentId(start("k-digest-2a", swift(135_000, "Jane Smith", "US")));
+        String two = paymentId(start("k-digest-2b", swift(135_000, "Jane Smith", "US")));
+        String refOne = creditorRead(one).get("creditorRef").asString();
+        String refTwo = creditorRead(two).get("creditorRef").asString();
+        assertThat(refOne).isNotEqualTo(refTwo);
+        for (String id : new String[] {one, two}) {
+            String caseRead = mvc.perform(get("/process/v1/payments/" + id).with(satish())).andReturn().getResponse().getContentAsString();
+            assertThat(caseRead).doesNotContain("OVERSEAS1", "creditorRef", refOne.substring(refOne.lastIndexOf(':') + 1),
+                    refTwo.substring(refTwo.lastIndexOf(':') + 1));
+        }
+        confirm(one);
+        confirm(two);
+        awaitFinished(one);
+        awaitFinished(two);
+    }
+
+    @Test
+    void OVS_338_aBeneficiaryTypedWithDecomposedLettersIsStoredAndBoundInNormalForm() throws Exception {
+        String decomposed = "Zoe\u0308 Mu\u0308ller";
+        String id = paymentId(start("k-digest-3", swift(135_000, decomposed, "US")));
+        confirm(id);
+        awaitFinished(id);
+        assertThat(downstream.orders.get(id).overseas().beneficiaryName()).isEqualTo("Zo\u00eb M\u00fcller");
+    }
+
+    @Test
+    void OVS_338_aFieldThatIsNotBoundIsRefusedAndNothingIsStarted() throws Exception {
+        String extra = swift(135_000, "Jane Smith", "US").replace("\"accountNumber\":\"123456789012\"",
+                "\"accountNumber\":\"123456789012\",\"nickname\":\"Jane\"");
+        assertThat(start("k-digest-4", extra).getResponse().getStatus()).isEqualTo(422);
+        assertThat(downstream.calls).doesNotContain("createOrder");
+    }
 }

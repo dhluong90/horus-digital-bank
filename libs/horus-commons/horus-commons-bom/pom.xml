@@ -21,6 +21,11 @@
       </dependency>
       <dependency>
         <groupId>com.horus.bap</groupId>
+        <artifactId>common-binding</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.horus.bap</groupId>
         <artifactId>common-archrules</artifactId>
         <version>${project.version}</version>
       </dependency>

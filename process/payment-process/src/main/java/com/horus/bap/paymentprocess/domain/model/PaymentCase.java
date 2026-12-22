@@ -30,6 +30,10 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     public static final String OVERSEAS_BANK_ID_PREFIX = "overseasBankId.";
     public static final String OVERSEAS_ACCOUNT_MASKED = "overseasAccountMasked";
     public static final String OVERSEAS_QUOTE_ID = "overseasQuoteId";
+    /** What the beneficiary receives, as {@code CUR:minor}: not personal data, shown on the confirmation. */
+    public static final String OVERSEAS_CREDIT_AMOUNT = "overseasCreditAmount";
+    /** The keyed digest the step-up is bound to (ADR-0014). Set once at accept; no update path changes it; never shown to the app. */
+    public static final String OVERSEAS_CREDITOR_REF = "overseasCreditorRef";
     /** The whole overseas creditor as JSON: personal data, so the case store seals it and deletes it when the case ends. */
     public static final String OVERSEAS_PAYLOAD = "overseasPayload";
 
@@ -159,7 +163,11 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         to.bankIdentifiers().forEach((k, v) -> attrs.put(OVERSEAS_BANK_ID_PREFIX + k, v));
         attrs.put(OVERSEAS_ACCOUNT_MASKED, to.maskedAccount());
         attrs.put(OVERSEAS_QUOTE_ID, to.quoteId());
+        attrs.put(OVERSEAS_CREDIT_AMOUNT, to.creditAmount().currency().getCurrencyCode() + ":" + to.creditAmount().minorUnits());
         attrs.put(OVERSEAS_PAYLOAD, payload);
+        if (to.creditorRef() != null) {
+            attrs.put(OVERSEAS_CREDITOR_REF, to.creditorRef());
+        }
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
                 "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, to.beneficiaryName(), null, null, null,
@@ -198,6 +206,21 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return attrs.get(OVERSEAS_QUOTE_ID);
     }
 
+    /** What the beneficiary receives; null for any other payment. */
+    public Money overseasCreditAmount() {
+        String v = attrs.get(OVERSEAS_CREDIT_AMOUNT);
+        if (v == null) {
+            return null;
+        }
+        int colon = v.indexOf(':');
+        return Money.ofMinor(v.substring(0, colon), Long.parseLong(v.substring(colon + 1)));
+    }
+
+    /** The digest the step-up of this overseas payment is bound to; null when none was made. For the BFF's binding read only. */
+    public String overseasCreditorRef() {
+        return attrs.get(OVERSEAS_CREDITOR_REF);
+    }
+
     /** The overseas creditor as JSON; empty once the case has ended (it is deleted then) and for any other payment. */
     public String overseasPayload() {
         return attrs.get(OVERSEAS_PAYLOAD);
@@ -221,6 +244,12 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
 
     /** The same case with attributes added; an existing key is replaced. */
     public PaymentCase withAttrs(Map<String, String> more) {
+        for (String fixed : new String[] {OVERSEAS_CREDITOR_REF, OVERSEAS_QUOTE_ID, OVERSEAS_COUNTRY, OVERSEAS_PAYLOAD}) {
+            if (attrs.containsKey(fixed) && more.containsKey(fixed) && !attrs.get(fixed).equals(more.get(fixed))) {
+                // After accept the beneficiary, the quote and the digest are fixed: there is no path that changes them.
+                throw new IllegalStateException("the overseas creditor of payment " + paymentId + " cannot change after accept");
+            }
+        }
         Map<String, String> merged = new LinkedHashMap<>(attrs);
         merged.putAll(more);
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,

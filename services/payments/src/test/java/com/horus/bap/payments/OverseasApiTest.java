@@ -32,6 +32,7 @@ import com.horus.bap.payments.domain.model.v2.HubUpdate;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
@@ -176,7 +177,34 @@ class OverseasApiTest {
                  "bank":{"bic":"CHASUS33","localClearingCode":"021000021"}}""".formatted(quoteId, bearer, extra);
     }
 
+    /** TEST KEYS ONLY: the key of tenant bank-a the way payment-process holds it (the same fixture file). */
+    static final com.horus.bap.commons.binding.CreditorKeys KEYS = new com.horus.bap.commons.binding.FileCreditorKeys(
+            java.nio.file.Path.of("src/test/resources/binding/creditor-keys-test.properties"));
+
+    /** What payment-process sends: the creditor and the digest it made of it for this payment id and type. A creditor that cannot be bound is sent as it is. */
+    @SuppressWarnings("unchecked")
+    private String withRef(int n, String type, String creditor) throws Exception {
+        Map<String, Object> c = json.readValue(creditor, Map.class);
+        if (!"OVERSEAS".equals(c.get("kind")) || c.containsKey("creditorRef")) {
+            return creditor;
+        }
+        Map<String, Object> bound = new java.util.LinkedHashMap<>();
+        for (String k : List.of("country", "beneficiary", "bank", "creditAmount", "chargeBearer", "purposeCode")) {
+            if (c.containsKey(k)) {
+                bound.put(k, c.get(k));
+            }
+        }
+        bound.put("quoteId", c.get("fxQuoteRef"));
+        try {
+            c.put("creditorRef", com.horus.bap.commons.binding.CreditorBinding.ref(KEYS.active("bank-a").orElseThrow(), "bank-a", pid(n), type, bound));
+        } catch (RuntimeException notBindable) {
+            return creditor;
+        }
+        return json.writeValueAsString(c);
+    }
+
     private ResultActions createOrder(int n, String type, long amountMinor, String creditor) throws Exception {
+        creditor = withRef(n, type, creditor);
         String body = """
                 {"paymentId":"%s","paymentType":"%s","partyId":"C-1001",
                  "debtorAccount":{"accountId":"%s","name":"Satish Kumar"},
@@ -323,6 +351,60 @@ class OverseasApiTest {
         assertThat(jdbc.sql("SELECT payment_id FROM pay_fx_quote").query(String.class).optional()).isEmpty();
     }
 
+    // ---- #338 the creditor is bound to a keyed digest and fixed after it -------------------------------------------------------
+
+    private String refOf(String creditor) throws Exception {
+        return json.readTree(creditor).path("creditorRef").asText();
+    }
+
+    @Test
+    void aDigestThatDoesNotMatchWhatWasReceivedIsRefusedAndNothingIsStored() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        String c = swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"");
+        String good = withRef(1, "SG_SWIFT_OUT", c);
+        String tampered = good.replace("Jane Roe", "Jane Row");
+        assertThat(tampered).isNotEqualTo(good);
+        createOrder(1, "SG_SWIFT_OUT", 137620, tampered).andExpect(status().isUnprocessableEntity())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("CREDITOR_BINDING_MISMATCH"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT payment_id FROM pay_fx_quote").query(String.class).optional()).isEmpty();
+    }
+
+    @Test
+    void aDigestUnderAKeyThisServiceDoesNotHoldIsRefusedWith503AndNothingIsStored() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        String good = withRef(1, "SG_SWIFT_OUT", swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\""));
+        String unknownKid = good.replace("OVERSEAS1:" + com.horus.bap.commons.binding.CreditorBinding.kidOf(refOf(good)).orElseThrow() + ":", "OVERSEAS1:k9:");
+        createOrder(1, "SG_SWIFT_OUT", 137620, unknownKid).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("CREDITOR_BINDING_UNAVAILABLE"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void theDigestIsStoredAndNeverShownAndAnEditAfterItIsRefusedByTheDatabase() throws Exception {
+        hubQuotes("SWIFT", "USD", 100000, 134120, Instant.now().plusSeconds(60));
+        String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
+        String res = createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\""))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        assertThat(res).doesNotContain("creditorRef", "OVERSEAS1:");
+        assertThat(jdbc.sql("SELECT creditor->>'creditorRef' FROM pay_order WHERE payment_id = ?").param(pid(1)).query(String.class).single())
+                .startsWith("OVERSEAS1:");
+        String get = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v2/payment-orders/" + pid(1)).with(service()))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(get).doesNotContain("OVERSEAS1:");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("UPDATE pay_order SET amount_minor = amount_minor + 1 WHERE payment_id = ?")
+                .param(pid(1)).update()).hasMessageContaining("is fixed");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql(
+                "UPDATE pay_order SET creditor = jsonb_set(creditor, '{beneficiary,name}', '\"X\"') WHERE payment_id = ?")
+                .param(pid(1)).update()).hasMessageContaining("is fixed");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("UPDATE pay_fx_quote SET credit_minor = credit_minor + 1 WHERE quote_id = ?")
+                .param(q).update()).hasMessageContaining("is fixed");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.sql("DELETE FROM pay_fx_quote WHERE quote_id = ?")
+                .param(q).update()).hasMessageContaining("is fixed");
+    }
+
     // ---- #333 the quote is single-use, bound and expires --------------------------------------------------------------------
 
     @Test
@@ -354,7 +436,7 @@ class OverseasApiTest {
         String q2 = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
         createOrder(2, "SG_SWIFT_OUT", 137620, swiftCreditor(q2, "DEBT", ",\"purposeCode\":\"SUPP\"")).andExpect(status().isCreated());
         authorise(2, "Jane Roe");
-        jdbc.sql("UPDATE pay_fx_quote SET expires_at = now() - interval '1 second' WHERE quote_id = ?").param(q2).update();
+        lapse(q2);
         call(2, ":submit-to-hub", "s2", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
                 .andExpect(jsonPath("$.reasonCode").value("FX_QUOTE_EXPIRED"));
         verify(hub, never()).submit(anyString(), any());
@@ -582,7 +664,7 @@ class OverseasApiTest {
         String q = quoteId(quote("SG_SWIFT_OUT", "US", "USD", 100000));
         createOrder(1, "SG_SWIFT_OUT", 137620, swiftCreditor(q, "DEBT", ",\"purposeCode\":\"SUPP\"")).andExpect(status().isCreated());
         authorise(1, "Jane Roe");
-        jdbc.sql("UPDATE pay_fx_quote SET expires_at = now() - interval '1 second' WHERE quote_id = ?").param(q).update();
+        lapse(q);
         call(1, ":submit-to-hub", "s1", null).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"));
         String stored = jdbc.sql("SELECT creditor::text FROM pay_order WHERE payment_id = ?").param(pid(1)).query(String.class).single();
         assertThat(stored).doesNotContain("nameEnc", "accountNumberEnc", "addressEnc").contains("J*** R**", "accountNumberKey");
@@ -642,5 +724,15 @@ class OverseasApiTest {
             pool.shutdownNow();
         }
         assertThat(jdbc.sql("SELECT count(*) FROM pay_fx_quote WHERE party_id = 'C-1001'").query(Long.class).single()).isEqualTo(20L);
+    }
+
+    /** Time passing on a bound quote: the wall that stops edits is lifted for the test only, to stand in for the clock. */
+    private void lapse(String quote) {
+        jdbc.sql("ALTER TABLE pay_fx_quote DISABLE TRIGGER pay_fx_quote_fixed").update();
+        try {
+            jdbc.sql("UPDATE pay_fx_quote SET expires_at = now() - interval '1 second' WHERE quote_id = ?").param(quote).update();
+        } finally {
+            jdbc.sql("ALTER TABLE pay_fx_quote ENABLE TRIGGER pay_fx_quote_fixed").update();
+        }
     }
 }

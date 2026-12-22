@@ -1,7 +1,7 @@
 package com.horus.bap.paymentprocess.domain.model;
 
+import com.horus.bap.commons.binding.CreditorBinding;
 import com.horus.bap.commons.money.Money;
-import java.text.Normalizer;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,10 +14,15 @@ import java.util.regex.Pattern;
  * keep the three things screening must read (beneficiary name, bank, country) in one place, and print masked only.
  *
  * <p>The beneficiary and bank maps pass through to payments as they are, one level of nesting at most, so a field the profile adds
- * for a corridor needs no change here.
+ * for a corridor needs no change here. (Since the digest, every field must be one {@link CreditorBinding} knows: an unknown field is a 422,
+ * and every text is made NFC with the spaces at both ends removed before anything else looks at it. What is stored, sent to payments
+ * and the hub, and hashed is that one form.)
+ *
+ * <p>{@code creditorRef} is the keyed digest the step-up is bound to ({@code OVERSEAS1:<kid>:<hex>}), set once at accept by
+ * {@link #withCreditorRef}. It is never shown to the app.
  */
 public record OverseasCreditor(String country, Map<String, Object> beneficiary, Map<String, Object> bank, String quoteId,
-                               Money creditAmount, String chargeBearer, String purposeCode) {
+                               Money creditAmount, String chargeBearer, String purposeCode, String creditorRef) {
 
     public static final int NAME_MAX = 140;
     public static final int VALUE_MAX = 140;
@@ -35,8 +40,6 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
     private static final Pattern IBAN = Pattern.compile("[A-Z]{2}[0-9]{2}[A-Z0-9]{1,30}");
     private static final Pattern METHOD = Pattern.compile("[A-Z][A-Z0-9_]{0,39}");
     private static final Pattern CODE = Pattern.compile("[A-Za-z0-9]+");
-    /** A value with no control character; a free-text field (an address line) may hold letters, digits, spaces and common punctuation. */
-    private static final Pattern TEXT = Pattern.compile("[^\\p{Cntrl}]+");
     private static final List<String> NESTED = List.of("address", "proxy");
 
     public OverseasCreditor {
@@ -58,6 +61,51 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
         }
         chargeBearer = optional("chargeBearer", chargeBearer, 4, BEARER, "two to four capital letters");
         purposeCode = optional("purposeCode", purposeCode, 4, PURPOSE, "four capital letters");
+        if (creditorRef != null && CreditorBinding.kidOf(creditorRef).isEmpty()) {
+            throw new Invalid("creditorRef", "creditorRef is not a version 1 reference");
+        }
+        try {
+            // The shape the digest can bind: an unknown field or a text not in stored form is refused here, not when the digest is made.
+            CreditorBinding.check(boundFields(country, beneficiary, bank, quoteId, creditAmount, chargeBearer, purposeCode));
+        } catch (CreditorBinding.Invalid e) {
+            String field = e.field().startsWith("creditor.") ? e.field().substring("creditor.".length()) : e.field();
+            throw new Invalid(field, field + " is not allowed or not in the form that is stored");
+        }
+    }
+
+    /** The creditor without a digest. */
+    public OverseasCreditor(String country, Map<String, Object> beneficiary, Map<String, Object> bank, String quoteId, Money creditAmount,
+                            String chargeBearer, String purposeCode) {
+        this(country, beneficiary, bank, quoteId, creditAmount, chargeBearer, purposeCode, null);
+    }
+
+    /** The same creditor with the digest it was bound to at accept. */
+    public OverseasCreditor withCreditorRef(String ref) {
+        return new OverseasCreditor(country, beneficiary, bank, quoteId, creditAmount, chargeBearer, purposeCode, ref);
+    }
+
+    /** What the digest covers, as {@link CreditorBinding} reads it. */
+    public Map<String, Object> boundFields() {
+        return boundFields(country, beneficiary, bank, quoteId, creditAmount, chargeBearer, purposeCode);
+    }
+
+    private static Map<String, Object> boundFields(String country, Map<String, Object> beneficiary, Map<String, Object> bank, String quoteId,
+                                                   Money creditAmount, String chargeBearer, String purposeCode) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("country", country);
+        out.put("beneficiary", beneficiary);
+        if (!bank.isEmpty()) {
+            out.put("bank", bank);
+        }
+        out.put("quoteId", quoteId);
+        out.put("creditAmount", Map.of("currency", creditAmount.currency().getCurrencyCode(), "amountMinor", creditAmount.minorUnits()));
+        if (chargeBearer != null) {
+            out.put("chargeBearer", chargeBearer);
+        }
+        if (purposeCode != null) {
+            out.put("purposeCode", purposeCode);
+        }
+        return out;
     }
 
     /** The values of the fields as typed, trimmed of spaces; a blank optional value is absent. */
@@ -70,7 +118,8 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
             proxy.putIfAbsent("proxyLookupId", proxyLookupId);
             b.put("proxy", proxy);
         }
-        return new OverseasCreditor(trim(country), b, bank, trim(quoteId), creditAmount, trim(chargeBearer), trim(purposeCode));
+        return new OverseasCreditor(trim("country", country), b, bank, trim("quoteId", quoteId), creditAmount, trim("chargeBearer", chargeBearer),
+                trim("purposeCode", purposeCode), null);
     }
 
     /** What screening reads first: the name of the person or company that is paid. */
@@ -127,19 +176,9 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
 
     /** The creditor as payments' order contract names it, except the route (payments checks it against the payment type). */
     public Map<String, Object> toMap() {
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("country", country);
-        out.put("beneficiary", beneficiary);
-        if (!bank.isEmpty()) {
-            out.put("bank", bank);
-        }
-        out.put("quoteId", quoteId);
-        out.put("creditAmount", Map.of("currency", creditAmount.currency().getCurrencyCode(), "amountMinor", creditAmount.minorUnits()));
-        if (chargeBearer != null) {
-            out.put("chargeBearer", chargeBearer);
-        }
-        if (purposeCode != null) {
-            out.put("purposeCode", purposeCode);
+        Map<String, Object> out = boundFields();
+        if (creditorRef != null) {
+            out.put("creditorRef", creditorRef);
         }
         return out;
     }
@@ -151,7 +190,7 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
             throw new Invalid("creditAmount", "creditAmount must carry currency and amountMinor");
         }
         return new OverseasCreditor((String) m.get("country"), asMap(m.get("beneficiary")), asMap(m.get("bank")), (String) m.get("quoteId"),
-                Money.ofMinor(currency, minor.longValue()), (String) m.get("chargeBearer"), (String) m.get("purposeCode"));
+                Money.ofMinor(currency, minor.longValue()), (String) m.get("chargeBearer"), (String) m.get("purposeCode"), (String) m.get("creditorRef"));
     }
 
     @Override
@@ -182,9 +221,6 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
         }
         if (!NAME.matcher(value).matches()) {
             throw new Invalid(field, field + " may contain letters, digits, spaces and . , ' / & ( ) - only");
-        }
-        if (!Normalizer.isNormalized(value, Normalizer.Form.NFC)) {
-            throw new Invalid(field, field + " must be in Unicode normal form C");
         }
     }
 
@@ -221,12 +257,12 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
                 return;
             }
             if (v instanceof String s) {
-                String t = trim(s);
+                String t = trim(path, s);
                 if (t == null || t.isEmpty()) {
                     return;
                 }
-                if (t.codePointCount(0, t.length()) > VALUE_MAX || !TEXT.matcher(t).matches()) {
-                    throw new Invalid(path, path + " is too long or has a control character");
+                if (t.codePointCount(0, t.length()) > VALUE_MAX || !t.codePoints().allMatch(CreditorBinding::allowed)) {
+                    throw new Invalid(path, path + " is too long or has a character that is not allowed");
                 }
                 out.put(k, t);
             } else if (v instanceof Map<?, ?> nested && depth > 0 && NESTED.contains(k)) {
@@ -271,19 +307,13 @@ public record OverseasCreditor(String country, Map<String, Object> beneficiary, 
         return value;
     }
 
-    private static String trim(String s) {
-        if (s == null) {
-            return null;
+    /** NFC, then the spaces at both ends removed; null when nothing is left. A lone surrogate is refused. */
+    private static String trim(String field, String s) {
+        try {
+            return CreditorBinding.normalise(field, s);
+        } catch (CreditorBinding.Invalid e) {
+            throw new Invalid(field, field + " is not valid text");
         }
-        int start = 0;
-        int end = s.length();
-        while (start < end && s.charAt(start) == ' ') {
-            start++;
-        }
-        while (end > start && s.charAt(end - 1) == ' ') {
-            end--;
-        }
-        return s.substring(start, end);
     }
 
     /** A value that is missing, too long or has a character outside the allow-list. The message never echoes it. */

@@ -335,7 +335,10 @@ class PaymentController {
     CreditorRefDto creditor(@PathVariable String paymentId) {
         Caller caller = Caller.current();
         var c = payments.get(caller.tenantId(), caller.requireCustomer(), paymentId);
-        return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode(), c.proxyLookupId());
+        // An overseas payment has no account to bind: the BFF gets the digest and the masked view in this one read, so the view the
+        // customer confirms and the binding sent to iam come from the same snapshot. The digest is never on a case read.
+        return new CreditorRefDto(c.creditorAccountId(), c.creditorBankCode(), c.proxyLookupId(), c.overseasCreditorRef(),
+                Dtos.OverseasCreditorView.of(c));
     }
 
     /** A customer holds a handful of payments at most; this only stops a runaway list. */

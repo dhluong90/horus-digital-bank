@@ -77,6 +77,10 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
                 creditor.put("bank", o.overseas().bank());
             }
             creditor.put("fxQuoteRef", o.overseas().quoteId());
+            if (o.overseas().creditorRef() != null) {
+                // The digest the step-up is bound to. Payments makes its own from what it receives and refuses the order when they differ.
+                creditor.put("creditorRef", o.overseas().creditorRef());
+            }
             creditor.put("creditAmount", MoneyDto.of(o.overseas().creditAmount()));
             if (o.overseas().chargeBearer() != null) {
                 creditor.put("chargeBearer", o.overseas().chargeBearer());
