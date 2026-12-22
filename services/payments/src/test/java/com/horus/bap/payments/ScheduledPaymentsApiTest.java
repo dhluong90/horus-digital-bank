@@ -133,6 +133,12 @@ class ScheduledPaymentsApiTest {
                 new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
     }
 
+    /** payments-bff-svc as the realm issues it: the customer-facing scopes and svc:on-behalf, never svc:payments.read or write (#317). */
+    static RequestPostProcessor bff() {
+        return jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"),
+                new SimpleGrantedAuthority("SCOPE_svc:payments.customer.write"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+    }
+
     private ResultActions create(String paymentId, String type, String date, String schedule) throws Exception {
         String body = """
                 {"paymentId":"%s","paymentType":"%s","partyId":"C-1001",
@@ -521,5 +527,43 @@ class ScheduledPaymentsApiTest {
                 .andExpect(status().isUnprocessableContent());
         mvc.perform(get("/api/v1/scheduled-payments").param("partyId", "C-1001").param("cursor", "not-a-cursor").with(service()))
                 .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void theChannelBffWithOnlyTheCustomerScopesReachesItsOwnCustomersEndpointsAndNoOneElses() throws Exception {
+        String id = pmt();
+        create(id, "SG_INTERNAL_OWN", "2026-12-23", MONTHLY_3).andExpect(status().isCreated());
+        String own = "C-1001";
+        String other = "C-2002";
+
+        // The catalogue and the checks of a biller (M3 checks 3 and 8).
+        mvc.perform(get("/api/v1/billers").with(bff()).header("X-Customer-Id", own)).andExpect(status().isOk());
+        mvc.perform(post("/api/v1/billers/SP-SERVICES:check-reference").with(bff()).header("X-Customer-Id", own)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reference\":\"12345678\"}")).andExpect(result ->
+                        assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
+
+        // Lists: the customer's own party only; another party is refused, not an empty list.
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", own).with(bff()).header("X-Customer-Id", own))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].paymentId").value(id));
+        mvc.perform(get("/api/v1/scheduled-payments").param("partyId", other).with(bff()).header("X-Customer-Id", own))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PARTY_FORBIDDEN"));
+        mvc.perform(get("/api/v1/standing-instructions").param("partyId", own).with(bff()).header("X-Customer-Id", own))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isNotEmpty());
+        mvc.perform(get("/api/v1/standing-instructions").param("partyId", other).with(bff()).header("X-Customer-Id", own))
+                .andExpect(status().isForbidden());
+
+        // Reading and cancelling a scheduled payment: another customer's order looks like none, and a body that names someone else is refused.
+        mvc.perform(get("/api/v2/payment-orders/" + id).with(bff()).header("X-Customer-Id", own)).andExpect(status().isOk());
+        mvc.perform(get("/api/v2/payment-orders/" + id).with(bff()).header("X-Customer-Id", other)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/v2/payment-orders/" + id + ":cancel").with(bff()).header("X-Customer-Id", own).header("Idempotency-Key", "b1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"partyId\":\"" + other + "\"}")).andExpect(status().isForbidden());
+        assertThat(statusOf(id)).isEqualTo("SCHEDULED");
+        mvc.perform(post("/api/v2/payment-orders/" + id + ":cancel").with(bff()).header("X-Customer-Id", own).header("Idempotency-Key", "b2")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"partyId\":\"" + own + "\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reasonCode").value("CANCELLED_BY_CUSTOMER"));
+
+        // The broad endpoints stay closed to the BFF: creating an order, and the process-only occurrence report.
+        mvc.perform(post("/api/v2/payment-orders/" + id + ":activate").with(bff()).header("X-Customer-Id", own).header("Idempotency-Key", "b3"))
+                .andExpect(status().isForbidden());
     }
 }

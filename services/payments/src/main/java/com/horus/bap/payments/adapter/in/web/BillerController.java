@@ -30,7 +30,7 @@ class BillerController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(CustomerAccess.READ)
     BillerListDto list(@RequestParam(required = false) BillerStatus status) {
         String tenantId = Caller.current().tenantId();
         return new BillerListDto(
@@ -39,7 +39,7 @@ class BillerController {
     }
 
     @GetMapping("/{billerCode}")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(CustomerAccess.READ)
     BillerDto get(@PathVariable String billerCode) {
         String tenantId = Caller.current().tenantId();
         return BillerDto.of(billers.get(tenantId, billerCode));
@@ -47,7 +47,7 @@ class BillerController {
 
     /** Format and check digit only. The biller is never asked whether the account exists, so the answer cannot be used to find accounts. */
     @PostMapping("/{billerCode}:check-reference")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(CustomerAccess.READ)
     ResponseEntity<Void> checkReference(@PathVariable String billerCode, @RequestBody BillerReferenceDto body) {
         billers.checkReference(Caller.current().tenantId(), billerCode, reference(body));
         return ResponseEntity.noContent().build();
@@ -58,7 +58,7 @@ class BillerController {
      * that is not this customer's, a processor that returns nothing): the payment itself is not affected.
      */
     @PostMapping("/{billerCode}:read-figures")
-    @PreAuthorize("hasAuthority('SCOPE_svc:payments.read')")
+    @PreAuthorize(CustomerAccess.READ)
     ResponseEntity<BillerFiguresDto> readFigures(@PathVariable String billerCode, @RequestBody BillerReferenceDto body) {
         Caller caller = Caller.current();
         return billers.figures(caller.tenantId(), caller.requireCustomer(), billerCode, reference(body))
