@@ -1,0 +1,6 @@
+# DEMO ONLY. Publishes the payments operator API on this machine's loopback so tools/demo-m3.sh, demo-m4.sh and demo-m5.sh can call it as
+# the operators op-maker and op-checker. No customer client can reach it from outside the host. `make demo-up` adds this file.
+# A bank installation does not use it: operators reach the payments API through the back-office shell.
+services:
+  payments:
+    ports: ["127.0.0.1:8082:8082"]
