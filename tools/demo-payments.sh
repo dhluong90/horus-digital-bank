@@ -15,7 +15,7 @@
 #   return-after-settle   the hub settles, then returns the money (RETURN_AFTER_SETTLEMENT, AC04): a RETURN entry, an alert, the receipt in words
 #   inbound-credit  the hub announces a credit into Satish's account: one alert, one activity entry
 #   edda-request    a biller asks Satish for a direct debit (eDDA mandate request): it reaches him as PENDING_APPROVAL
-#   fx-expiry       a firm rate lapses while a SWIFT order waits for the signature: REJECTED with FX_QUOTE_EXPIRED (about a minute of waiting; the
+#   fx-expiry       a firm rate lapses while a SWIFT order waits for the signature: REJECTED with FX_QUOTE_EXPIRED (about 2 minutes of waiting; the
 #                   simulator has no control over the FX rate, so the rate's own life runs out)
 # A hub script is keyed by the end-to-end id, which is only known once the payment exists. So a scene creates a payment that waits for the
 # customer's signature, reads its end-to-end id from the operator payment search, scripts the hub, then signs.
@@ -40,10 +40,14 @@ stack_up() {
 }
 stack_reset() {
   need docker
-  step "Reset: drop every volume, restore deploy/.env, then bring the stack up again"
+  step "Reset: drop every volume, set deploy/.env aside (backed up), then bring the stack up again"
   # demo-m2.sh writes deploy/.env (git-ignored) and leaves cooling-off switched on in it. A fresh clone has no such file and the compose
-  # defaults apply, so the reset puts that state back.
-  rm -f "$demo_root/deploy/.env"
+  # defaults apply, so the reset puts that state back. The file may hold a developer's own overrides, so it is moved aside, not deleted.
+  if [[ -f "$demo_root/deploy/.env" ]]; then
+    local bak="$demo_root/deploy/.env.bak-$(date +%Y%m%d-%H%M%S)"
+    mv "$demo_root/deploy/.env" "$bak" || die "could not back up deploy/.env"
+    printf "NOTE: deploy/.env was moved aside, not deleted: %s\n" "$bak"
+  fi
   "${compose[@]}" down -v || die "docker compose down -v failed"
   stack_up
 }
