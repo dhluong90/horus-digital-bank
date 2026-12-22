@@ -39,7 +39,7 @@ public class JdbcAlertStore implements AlertStore {
      * the new kind with a contract decision of the architect. The repair-resolved alert (#328) is handled the same way.
      */
     private static final java.util.List<String> HIDDEN_FROM_LIST = java.util.List.of(PaymentAlert.Kind.RECALL_REQUESTED.name(),
-            PaymentAlert.Kind.REPAIR_RESOLVED.name());
+            PaymentAlert.Kind.REPAIR_RESOLVED.name(), PaymentAlert.Kind.MANDATE_DEBIT.name(), PaymentAlert.Kind.MANDATE_ENDED.name());
 
     @Override
     public List<PaymentAlert> page(String tenantId, String partyId, String afterCursor, int limit) {

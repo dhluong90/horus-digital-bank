@@ -170,7 +170,13 @@ public final class M4Properties {
                          @NotBlank @DefaultValue("Your payment went through. We have confirmed it with the receiving bank.") String repairSettledText,
                          @NotBlank @DefaultValue("Your payment did not go through and no money has left your account.") String repairFailedText,
                          @NotBlank @DefaultValue("Your payment was not sent and the money held for it is released.") String repairReleasedText,
-                         @Min(1) @Max(100) @DefaultValue("20") int pageSize) {
+                         @Min(1) @Max(100) @DefaultValue("20") int pageSize,
+                         @NotBlank @DefaultValue("A direct debit was taken") String debitTakenTitle,
+                         @NotBlank @DefaultValue("was taken from your account under a direct debit you set up.") String debitTakenText,
+                         @NotBlank @DefaultValue("A direct debit was not taken") String debitRefusedTitle,
+                         @NotBlank @DefaultValue("was asked for under a direct debit and the bank did not pay it.") String debitRefusedText,
+                         @NotBlank @DefaultValue("Your direct debit has ended") String mandateEndedTitle,
+                         @NotBlank @DefaultValue("Your direct debit has ended and nothing more will be taken under it.") String mandateEndedText) {
 
         public Alerts {
             if (returnWording == null || returnWording.isEmpty()) {

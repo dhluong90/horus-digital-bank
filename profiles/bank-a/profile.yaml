@@ -105,6 +105,7 @@ scamHold:        # D-105 (#304): when the bank calls, and when an unanswered hol
   callHoursEnd: 21       # 21:00
   timezone: Asia/Singapore
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
+giro: { eddaRequestMaxDays: 7 }   # D-121, #313: an unanswered direct-debit request lapses at the lesser of the organisation's expiry and this
 customerLimits: { raiseWaitHours: 24 }   # D-104, #300: a customer lowers their own limit at once; raising it needs a step-up, then this wait
 holds:           # D-080: thin register in payments; no ledger
   pattern: A     # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait

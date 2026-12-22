@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.24.0
+  version: 0.25.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -36,6 +36,8 @@ tags:
   description: Store and confirm PayNow proxy lookups.
 - name: proxy-registrations
   description: A customer's own PayNow proxies (mobile number, NRIC) linked to their accounts in the scheme directory, through the hub (#295).
+- name: mandates
+  description: "A customer's GIRO direct debits (eDDA mandates) held at the hub: requests to approve, the limit, cancelling and the last debits (#313, #314)."
 - name: money-locks
   description: A customer's voluntary Money Lock, a lien in the bank's core through core-acl; unlocked by step-up and a profile wait (D-102, #306).
 - name: customer-limits
@@ -3343,6 +3345,320 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/mandates:
+    get:
+      operationId: listMandates
+      tags:
+      - mandates
+      summary: List my direct debits
+      description: >-
+        The calling customer's direct debits in every status, newest request first, read through from the hub (nothing is copied here), each with the
+        last few debits the hub advised. `cancelling` is true while a cancel the customer asked for is not yet confirmed by the hub. Another
+        customer's are never listed. A hub that cannot be reached answers `503 HUB_UNAVAILABLE`; there is no stale copy to show.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The customer's direct debits; empty when there are none.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MandateList'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+      - CUSTOMER_MISSING
+  /api/v1/mandates/{mandateId}:
+    get:
+      operationId: getMandate
+      tags:
+      - mandates
+      summary: One of my direct debits
+      description: A direct debit of the calling customer. Another customer's, or an unknown id, answers the same `404 MANDATE_NOT_FOUND`.
+      security:
+      - oidc:
+        - payments:read
+      parameters:
+      - $ref: '#/components/parameters/MandateId'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The direct debit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_NOT_FOUND
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+      - CUSTOMER_MISSING
+  /api/v1/mandates/{mandateId}:approve:
+    post:
+      operationId: approveMandate
+      tags:
+      - mandates
+      summary: Approve a direct-debit request with a per-collection limit
+      description: >-
+        Approves the organisation's request (eDDA) at a limit per collection, never above what the organisation asked (D-112,
+        `422 MANDATE_LIMIT_EXCEEDS_REQUEST`). The customer's one-time `stepUpToken` is spent here at iam `consumeStepUp` with the action
+        `MANDATE_APPROVE` and the binding mandateId, currency and amountMinor built from this request; it is not stored, and a step-up
+        iam or this service has already used for something else answers `422 STEP_UP_INVALID`. A request nobody answered in time is
+        `422 MANDATE_REQUEST_EXPIRED`; a mandate not waiting for an answer is `409 MANDATE_STATE_CONFLICT`. Another customer's mandate is
+        `404 MANDATE_NOT_FOUND`. A hub that gives no answer in time is `504 HUB_TIMEOUT`: the result is not known, so the caller reads the
+        direct debit and repeats the request with the same key. Emits `payments.mandate.approved.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MandateId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateLimitRequest'
+      responses:
+        '200':
+          description: The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503StepUp'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_REQUEST_EXPIRED
+      - MANDATE_LIMIT_EXCEEDS_REQUEST
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - VALIDATION_FAILED
+  /api/v1/mandates/{mandateId}:reject:
+    post:
+      operationId: rejectMandate
+      tags:
+      - mandates
+      summary: Reject a direct-debit request
+      description: >-
+        Declines the organisation's request. It needs no step-up: refusing is always safe. A request already rejected answers the
+        same result; one that lapsed is `422 MANDATE_REQUEST_EXPIRED`. Emits `payments.mandate.rejected.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MandateId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_REQUEST_EXPIRED
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+  /api/v1/mandates/{mandateId}:set-limit:
+    post:
+      operationId: setMandateLimit
+      tags:
+      - mandates
+      summary: Change the limit per collection
+      description: >-
+        Sets a new limit per collection on an active direct debit, never above the organisation's request. Lowering it needs no step-up
+        (D-112). Raising it needs the customer's `stepUpToken`, spent with the action `MANDATE_LIMIT_RAISE` and the binding mandateId,
+        currency and amountMinor of the new limit; its reference goes to the hub as the proof of the raise. The new limit applies from the
+        next collection. The same limit answers the current result. Emits `payments.mandate.limit-changed.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MandateId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateLimitRequest'
+      responses:
+        '200':
+          description: The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503StepUp'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_LIMIT_EXCEEDS_REQUEST
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - VALIDATION_FAILED
+  /api/v1/mandates/{mandateId}:cancel:
+    post:
+      operationId: cancelMandate
+      tags:
+      - mandates
+      summary: Cancel a direct debit
+      description: >-
+        Cancels an active direct debit. It needs the customer's `stepUpToken`, spent with the action `MANDATE_CANCEL` and the binding
+        mandateId. A collection the hub had already accepted when the cancel arrived stands: the hub turns it into a dispute claim
+        (`disputeClaim` on that debit), and the customer disputes or asks for a refund through the usual routes. While the hub has not
+        answered, the direct debit shows `cancelling`. A direct debit already cancelled answers the same result and spends nothing.
+        Emits `payments.mandate.cancelled.v1`.
+      security:
+      - oidc:
+        - payments:write
+      parameters:
+      - $ref: '#/components/parameters/MandateId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateCancelRequest'
+      responses:
+        '200':
+          description: The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`).
+          headers:
+            Idempotency-Replayed:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503StepUp'
+        '504':
+          $ref: '#/components/responses/Problem504'
+      x-horus-error-codes:
+      - MANDATE_NOT_FOUND
+      - MANDATE_STATE_CONFLICT
+      - HUB_UNAVAILABLE
+      - HUB_TIMEOUT
+      - CUSTOMER_MISSING
+      - IDEMPOTENCY_KEY_REUSE_MISMATCH
+      - IDEMPOTENCY_IN_FLIGHT
+      - STEP_UP_INVALID
+      - STEP_UP_UNAVAILABLE
+      - VALIDATION_FAILED
   /api/v1/customer-limits:
     get:
       operationId: listCustomerLimits
@@ -5838,6 +6154,14 @@ components:
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
             svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
+    MandateId:
+      name: mandateId
+      in: path
+      required: true
+      description: The direct debit's id, as the hub gave it.
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9._:-]{1,64}$
     DeviceId:
       name: X-Device-Id
       in: header
@@ -9942,6 +10266,130 @@ components:
         accountId: 100-200001-1
         maskedName: S***** K****
         registeredAt: '2026-12-11T09:12:45Z'
+    MandateLimitRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - perDebitLimit
+      properties:
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The one-time token from a verified step-up. Required to approve and to raise the limit; not needed to lower it.
+      example:
+        perDebitLimit:
+          currency: SGD
+          amountMinor: 30000
+        stepUpToken: sut_mandateapprovemandateapprovemandateapprove
+    MandateCancelRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - stepUpToken
+      properties:
+        stepUpToken:
+          type: string
+          maxLength: 100
+          description: The one-time token from a verified `MANDATE_CANCEL` step-up.
+    MandateDebit:
+      type: object
+      required:
+      - debitId
+      - amount
+      - outcome
+      - advisedAt
+      properties:
+        debitId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        outcome:
+          type: string
+          enum:
+          - ACCEPTED
+          - REFUSED
+        reasonCode:
+          type: string
+          description: Why the hub refused it - NO_MANDATE, LIMIT_EXCEEDED or INSUFFICIENT_FUNDS; absent when accepted.
+        disputeClaim:
+          type: boolean
+          description: true when the collection was in flight as the customer cancelled and the hub turned it into a dispute claim.
+        advisedAt:
+          type: string
+          format: date-time
+    Mandate:
+      type: object
+      required:
+      - mandateId
+      - status
+      - accountId
+      - billerId
+      - billerName
+      - requestedLimit
+      - requestedAt
+      - requestExpiresAt
+      - suspended
+      - cancelling
+      - recentDebits
+      properties:
+        mandateId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - ACTIVE
+          - REJECTED
+          - EXPIRED
+          - CANCELLED
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+        billerReference:
+          type: string
+          description: The customer's own reference with the organisation, for example a policy number.
+        requestedLimit:
+          $ref: '#/components/schemas/Money'
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        requestedAt:
+          type: string
+          format: date-time
+        requestExpiresAt:
+          type: string
+          format: date-time
+          description: When an unanswered request lapses. An approved direct debit has no expiry (D-117).
+        decidedAt:
+          type: string
+          format: date-time
+        endedBy:
+          type: string
+          description: CUSTOMER, BILLER, BANK or EXPIRY once the direct debit is rejected, cancelled or lapsed.
+        suspended:
+          type: boolean
+          description: true while the debit account is frozen or restricted; the hub refuses every collection until it resumes.
+        cancelling:
+          type: boolean
+          description: true while a cancel the customer asked for is not yet confirmed by the hub.
+        recentDebits:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/MandateDebit'
+    MandateList:
+      type: object
+      required:
+      - mandates
+      properties:
+        mandates:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mandate'
     ProxyRegistrationList:
       type: object
       required:

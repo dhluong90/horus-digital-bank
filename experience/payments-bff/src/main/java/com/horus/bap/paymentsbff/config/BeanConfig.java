@@ -146,6 +146,19 @@ class BeanConfig {
     }
 
     @Bean
+    com.horus.bap.paymentsbff.application.port.out.DirectDebitsGateway directDebitsGateway(ProcessProperties props, ObjectMapper json,
+                                                                                            ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentsbff.adapter.out.payments.RestDirectDebitsGateway(client(props.paymentsUrl(), props), json, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentsbff.application.port.in.DirectDebitsUseCase directDebitsUseCase(
+            com.horus.bap.paymentsbff.application.port.out.DirectDebitsGateway gateway,
+            com.horus.bap.paymentsbff.application.service.StepUpRateLimiter limiter) {
+        return new com.horus.bap.paymentsbff.application.service.DirectDebitsService(gateway, limiter);
+    }
+
+    @Bean
     com.horus.bap.paymentsbff.application.port.out.ScheduledPaymentsGateway scheduledPaymentsGateway(ProcessProperties props, ObjectMapper json,
                                                                                                        ServiceTokenProvider tokens) {
         return new com.horus.bap.paymentsbff.adapter.out.payments.RestScheduledPaymentsGateway(client(props.paymentsUrl(), props), json, tokens);

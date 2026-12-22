@@ -223,6 +223,17 @@ properties:
         minimum: 1
         default: 24
         description: Hours between a confirmed raise of a customer's own limit and the day it counts; until then the lower limit holds. Our choice, not a regulated figure.
+  giro:
+    type: object
+    description: GIRO direct debits (eDDA), #313 and #314.
+    additionalProperties: false
+    properties:
+      eddaRequestMaxDays:
+        type: integer
+        minimum: 1
+        maximum: 30
+        default: 7
+        description: The longest an organisation's request waits for the customer, in days; a request lapses at the lesser of the organisation's own expiry and this (D-121). An assumption for the bank to confirm against the scheme rules.
   holds:
     type: object
     description: Thin hold register in payments (D-080).

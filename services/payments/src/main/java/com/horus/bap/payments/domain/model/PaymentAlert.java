@@ -9,5 +9,5 @@ public record PaymentAlert(String tenantId, String alertId, String partyId, Kind
                            Instant readAt) {
 
     /** {@code entryReference} is the reference of the account entry the alert is about, so the app opens that entry from the alert. */
-    public enum Kind { CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED }
+    public enum Kind { CREDIT_RECEIVED, PAYMENT_RETURNED, RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED }
 }

@@ -53,6 +53,11 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_CUSTOMER_LIMITS_TYPES` | `SG_P2P,SG_FAST,BILL_PAYMENT` | the `limitType` values of the `pay-limits` rule set a customer can set a limit for; any other type is `404 LIMIT_TYPE_UNKNOWN` |
 | `PAYMENTS_CUSTOMER_LIMITS_CURRENCY` | `SGD` | currency of customer limits; it must match the currency of the bank caps |
 | `PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT` | PT24H | `customerLimits.raiseWaitHours` of the bank profile: the wait between a confirmed raise and the day it counts (D-104; our choice, not a regulated figure) |
+| `PAYMENTS_MANDATES_APPROVE_ACTION` | `MANDATE_APPROVE` | the iam step-up action an approval of a GIRO direct debit consumes (binding mandateId, currency, amountMinor; #313) |
+| `PAYMENTS_MANDATES_RAISE_LIMIT_ACTION` | `MANDATE_LIMIT_RAISE` | the iam step-up action a limit raise consumes (binding mandateId, currency, amountMinor of the new limit); lowering needs none (D-112) |
+| `PAYMENTS_MANDATES_CANCEL_ACTION` | `MANDATE_CANCEL` | the iam step-up action a cancel consumes (binding mandateId) |
+| `PAYMENTS_MANDATES_RECENT_DEBITS` | 3 | how many of the hub's latest debits are shown under each direct debit (1 to 10) |
+| `PAYMENTS_MANDATES_GROUP_ID` | `payments-mandates` | consumer group of the hub's mandate and debit events; it must differ from the order consumer's group so both see every event |
 | `PAYMENTS_CUSTOMER_LIMITS_RAISE_ACTION` | `CUSTOMER_LIMIT_RAISE` | the iam step-up action a raise consumes; iam must list it in its `actions` (binding limitType, currency, amountMinor) |
 | `PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY`, `_APPLY_INTERVAL`, `_APPLY_BATCH` | PT30S, PT1M, 50 | when the apply job first runs, how often, and how many raises one run applies |
 | `PAYMENTS_LIMITS_EXPIRY_SWEEP_ENABLED`, `_INTERVAL`, `_INITIAL_DELAY`, `_BATCH` | true, PT30S, PT30S, 100 | the sweep that gives the daily limit back for reservations past their expiry that never reached the hub (pinned, in-flight ones are never touched) |
@@ -335,3 +340,5 @@ The demo realm seeds `aisha` (maker), `daniel` (checker) and `mei` (viewer) besi
   4. Check that a new overseas order carries the new kid in its digest (`OVERSEAS1:<kid>:...`; read it in a test tenant, never log it).
   5. Retire the old key only when no order in `PENDING_AUTH` holds its kid, and not before the longest `PENDING_AUTH` life plus the step-up token life has passed. Then remove its `key.` line the same way. A key removed early makes those orders answer 503 at sign.
 - **Deploy order.** `payments` 0.24.0 and `payment-process` 0.12.0 roll out together (the realm gains `svc:payments.trace-write` for `payment-process-svc` first).
+
+- **Direct-debit alerts** (#313, #314). When the hub advises a collection (taken or refused), and when the organisation, the bank or a lapse ends a mandate, payments stores an alert (kinds `MANDATE_DEBIT`, `MANDATE_ENDED`) and publishes `payments.alert.raised.v1` in the same transaction as the advice or the change, like the recall alert. Both kinds are kept off `GET /api/v1/payment-alerts` (a new enum value there is a breaking change). Wording: `payments.alerts.debit-taken-*`, `debit-refused-*`, `mandate-ended-*`. The mandate routes (`/api/v1/mandates`) take a customer scope, or the service scope together with `svc:on-behalf`, as the recall routes do.

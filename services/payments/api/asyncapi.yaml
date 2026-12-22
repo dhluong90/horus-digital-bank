@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payments events
-  version: 0.13.0
+  version: 0.14.0
   description: |
     Events of the payments service, topic `payments.events.v1`. Consumed by `payments-bff` for the status push and by `customer-bff`
     for the Home projection (MVP), and by `payment-process` to wake its wait states (D-082). Every payment event is keyed `tenantId:paymentId`,
@@ -39,6 +39,10 @@ channels:
         $ref: '#/components/messages/LimitChanged'
       ProxyRegistrationChanged:
         $ref: '#/components/messages/ProxyRegistrationChanged'
+      MandateChanged:
+        $ref: '#/components/messages/MandateChanged'
+      MandateDebitAdvised:
+        $ref: '#/components/messages/MandateDebitAdvised'
       MoneyLockChanged:
         $ref: '#/components/messages/MoneyLockChanged'
       RecallChanged:
@@ -215,6 +219,20 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeProxyRegistrationChanged'
+    MandateChanged:
+      name: payments.mandate.changed.v1
+      title: A customer's GIRO direct debit changed or needs the customer
+      summary: Published when a customer approves, rejects, changes the limit of or cancels a direct debit (payments.mandate.approved.v1, .rejected.v1, .limit-changed.v1, .cancelled.v1; the audit record, with the iam authorisation reference where a step-up was spent), and when the hub tells payments that an organisation asked for one (payments.mandate.requested.v1) or that the organisation, the bank or a lapse ended it (payments.mandate.ended.v1); those two are the alerts. No reference of the customer with the organisation, no step-up token (#313, #314)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMandateChanged'
+    MandateDebitAdvised:
+      name: payments.mandate-debit.advised.v1
+      title: The hub took or refused one collection under a direct debit
+      summary: Published once per collection the hub advised (payments.mandate-debit.advised.v1); the event the "a direct debit was taken" or "was refused" alert is built from; payments also raises that alert itself, kind MANDATE_DEBIT, in payments.alert.raised.v1 (#313, #314)
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EnvelopeMandateDebitAdvised'
     MoneyLockChanged:
       name: payments.money-lock.changed.v1
       title: A customer's Money Lock changed
@@ -232,7 +250,7 @@ components:
     AlertRaised:
       name: payments.alert.raised.v1
       title: A customer alert was raised
-      summary: Published once per alert (money received, payment returned, recall requested). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeAlertRaised'
@@ -1415,6 +1433,78 @@ components:
           enum:
           - ACTIVE
           - REMOVED
+    MandateEvent:
+      type: object
+      required:
+      - mandateId
+      - partyId
+      - accountId
+      - billerId
+      - status
+      properties:
+        mandateId:
+          type: string
+        partyId:
+          type: string
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING_APPROVAL
+          - ACTIVE
+          - REJECTED
+          - EXPIRED
+          - CANCELLED
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        previousLimit:
+          $ref: '#/components/schemas/Money'
+          description: On limit-changed only; the limit before.
+        requestExpiresAt:
+          type: string
+          format: date-time
+          description: On requested only.
+        endedBy:
+          type: string
+          description: On ended only; BILLER, BANK or EXPIRY.
+        authorisationRef:
+          type: string
+          description: The iam challenge id of the customer's step-up, on approved, limit-changed (a raise) and cancelled.
+    MandateDebitEvent:
+      type: object
+      required:
+      - debitId
+      - mandateId
+      - partyId
+      - amount
+      - outcome
+      - advisedAt
+      properties:
+        debitId:
+          type: string
+        mandateId:
+          type: string
+        partyId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        outcome:
+          type: string
+          enum:
+          - ACCEPTED
+          - REFUSED
+        reasonCode:
+          type: string
+        disputeClaim:
+          type: boolean
+        advisedAt:
+          type: string
+          format: date-time
     MoneyLockEvent:
       type: object
       required:
@@ -2066,6 +2156,8 @@ components:
           - PAYMENT_RETURNED
           - RECALL_REQUESTED
           - REPAIR_RESOLVED
+          - MANDATE_DEBIT
+          - MANDATE_ENDED
         paymentId:
           type: string
         accountId:
@@ -2140,6 +2232,93 @@ components:
           type: string
         data:
           $ref: '#/components/schemas/ProxyRegistrationEvent'
+    EnvelopeMandateChanged:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.mandate.approved.v1
+          - payments.mandate.rejected.v1
+          - payments.mandate.limit-changed.v1
+          - payments.mandate.cancelled.v1
+          - payments.mandate.requested.v1
+          - payments.mandate.ended.v1
+        subject:
+          type: string
+          description: The mandateId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MandateEvent'
+    EnvelopeMandateDebitAdvised:
+      type: object
+      required:
+      - specversion
+      - id
+      - source
+      - type
+      - subject
+      - time
+      - tenantid
+      - correlationid
+      - data
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+          enum:
+          - payments.mandate-debit.advised.v1
+        subject:
+          type: string
+          description: The mandateId
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        tenantid:
+          type: string
+        correlationid:
+          type: string
+        causationid:
+          type: string
+        data:
+          $ref: '#/components/schemas/MandateDebitEvent'
     PaymentEventEnvelope:
       type: object
       description: CloudEvents 1.0 structured mode with the HORUS extensions (AP-20); the type is fixed per message.

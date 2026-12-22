@@ -65,6 +65,11 @@ acl:
       recall-delay: 2s
       proxy-lookup-ttl: 5m
       zone: Asia/Singapore
+      # GIRO mandates (#313). bank-max-lifetime mirrors giro.eddaRequestMaxDays of the bank profile (D-121, an assumption for the
+      # bank to confirm); a request lapses at the lesser of the organisation's own expiry and this. bank-max-by-tenant overrides it per tenant.
+      mandates:
+        organisation-ttl: ${ACL_SIMULATOR_MANDATES_ORGANISATION_TTL:P7D}
+        bank-max-lifetime: ${ACL_SIMULATOR_MANDATES_BANK_MAX_LIFETIME:P7D}
       # One set of books with the simulated core (#348); simulator-only, never in a bank profile.
       core-link:
         enabled: ${ACL_SIMULATOR_CORE_LINK_ENABLED:false}

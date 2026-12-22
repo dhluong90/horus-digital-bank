@@ -64,6 +64,11 @@ class SharedBalanceTest {
             }
 
             @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.MandateNotice notice) {
+                return true;
+            }
+
+            @Override
             public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.CreditAdvice advice) {
                 return true;
             }
@@ -152,6 +157,11 @@ class SharedBalanceTest {
 
             @Override
             public boolean receive(String tenantId, RecallAnswer answer) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.MandateNotice notice) {
                 return true;
             }
 

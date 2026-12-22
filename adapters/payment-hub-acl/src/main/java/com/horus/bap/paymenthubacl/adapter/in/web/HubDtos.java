@@ -17,6 +17,7 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuot
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistration;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistrationRequest;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyResolved;
+import com.horus.bap.paymenthubacl.domain.model.Mandate;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.ServiceLevel;
@@ -359,5 +360,89 @@ final class HubDtos {
     }
 
     record HubAvailabilityDto(List<ServiceLevelAvailabilityDto> serviceLevels, Instant checkedAt) {
+    }
+
+    // ---- GIRO mandates (#313, #314) ----------------------------------------------------------------------------------
+
+    record MandateDto(String mandateId, long version, String status, String customerId, String accountId, String billerId,
+                      String billerName, String billerReference, MoneyDto requestedLimit, MoneyDto perDebitLimit, Instant requestedAt,
+                      Instant requestExpiresAt, Instant decidedAt, String endedBy, Boolean suspended,
+                      String suspendedReason) {
+        static MandateDto of(Mandate m) {
+            return new MandateDto(m.mandateId(), m.version(), m.status().name(), m.customerId(), m.accountId(), m.billerId(),
+                    m.billerName(), m.billerReference(), MoneyDto.of(m.requestedLimit()),
+                    m.perDebitLimit() == null ? null : MoneyDto.of(m.perDebitLimit()), m.requestedAt(), m.requestExpiresAt(),
+                    m.decidedAt(), m.endedBy(), m.suspended() ? Boolean.TRUE : null, m.suspendedReason());
+        }
+    }
+
+    record MandateListDto(List<MandateDto> mandates) {
+    }
+
+    /** Approve and set-limit: the customer and the new per-debit limit. */
+    record MandateLimitDto(String customerId, MoneyDto perDebitLimit, String stepUpReference) {
+
+        /** True when the caller named the step-up it verified for this change (hub contract 1.2). */
+        boolean proved() {
+            return stepUpReference != null && !stepUpReference.isBlank() && stepUpReference.length() <= 64;
+        }
+
+        Money limit() {
+            List<ProblemBody.Violation> v = new ArrayList<>();
+            required(v, "customerId", customerId, 64);
+            if (perDebitLimit == null || perDebitLimit.currency() == null || !CURRENCY.matcher(perDebitLimit.currency()).matches()
+                    || perDebitLimit.amountMinor() == null || perDebitLimit.amountMinor() < 1) {
+                v.add(new ProblemBody.Violation("perDebitLimit", "INVALID", "currency is ISO 4217 and amountMinor is at least 1"));
+            }
+            if (!v.isEmpty()) {
+                throw badRequest(v);
+            }
+            return Money.ofMinor(perDebitLimit.currency(), perDebitLimit.amountMinor());
+        }
+    }
+
+    record AccountStateDto(String accountId, String accountState, Long stateVersion) {
+
+        void validate() {
+            List<ProblemBody.Violation> v = new ArrayList<>();
+            required(v, "accountId", accountId, 34);
+            if (accountState == null || !List.of("FROZEN", "RESTRICTED", "ACTIVE", "CLOSED").contains(accountState)) {
+                v.add(new ProblemBody.Violation("accountState", "INVALID", "must be FROZEN, RESTRICTED, ACTIVE or CLOSED"));
+            }
+            if (stateVersion == null || stateVersion < 0) {
+                v.add(new ProblemBody.Violation("stateVersion", "INVALID", "is required and must not be negative"));
+            }
+            if (!v.isEmpty()) {
+                throw badRequest(v);
+            }
+        }
+    }
+
+    record AccountStateResultDto(int affected, List<String> mandateIds) {
+    }
+
+    /** Reject and cancel: the customer only. */
+    record MandateCustomerDto(String customerId) {
+
+        String customer() {
+            List<ProblemBody.Violation> v = new ArrayList<>();
+            required(v, "customerId", customerId, 64);
+            if (!v.isEmpty()) {
+                throw badRequest(v);
+            }
+            return customerId;
+        }
+    }
+
+    static Mandate.Status parseMandateStatus(String status) {
+        if (status == null) {
+            return null;
+        }
+        try {
+            return Mandate.Status.valueOf(status);
+        } catch (IllegalArgumentException e) {
+            throw badRequest(List.of(new ProblemBody.Violation("status", "INVALID",
+                    "must be PENDING_APPROVAL, ACTIVE, REJECTED, EXPIRED or CANCELLED")));
+        }
     }
 }
