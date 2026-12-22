@@ -504,7 +504,8 @@ class PaymentHubAclTest {
     void aSeededProxyResolvesAndAnUnknownOneIs404() throws Exception {
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\"}"))
-                .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"));
+                .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"))
+                .andExpect(jsonPath("$.maskedName").value("T** W** M***")).andExpect(jsonPath("$.registeredName").value("Tan Wei Ming"));
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6500000000\"}"))
                 .andExpect(status().isNotFound()).andExpect(contract());
@@ -540,7 +541,8 @@ class PaymentHubAclTest {
         String id = registrationId(first);
 
         lookup("MOBILE", "+6591234567").andExpect(status().isOk()).andExpect(contract())
-                .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.bankCode").value("HORUSSGSG"));
+                .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.bankCode").value("HORUSSGSG"))
+                .andExpect(jsonPath("$.registeredName").value("Satish Kumar"));
         register("reg-1", SATISH_MOBILE).andExpect(status().isCreated()).andExpect(contract())
                 .andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.registrationId").value(id));
         mvc.perform(get("/hub/v1/proxy-registrations").param("customerId", "C-1001").with(payments(tenant)))

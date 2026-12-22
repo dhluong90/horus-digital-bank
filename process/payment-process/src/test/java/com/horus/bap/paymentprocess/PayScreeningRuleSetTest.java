@@ -156,6 +156,16 @@ class PayScreeningRuleSetTest {
         assertThat(r.output("failClosed", Boolean.class)).isTrue();
     }
 
+    /** A proxy or QR payment whose lookup holds no registered name fails closed with a reason of its own, not the generic outage. */
+    @Test
+    void aProxyPaymentWithNoRegisteredNameIsRejectedWithItsOwnReason(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(Map.of("paymentType", "SG_P2P", "direction", "OUTBOUND", "screeningStatus", "NAME_UNAVAILABLE"));
+        assertThat(r.matchedRuleIds()).containsExactly("SCR-NAME-UNAVAILABLE");
+        assertThat(r.output("outcome", String.class)).isEqualTo("REJECT");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCREENING_NAME_UNAVAILABLE");
+        assertThat(r.output("failClosed", Boolean.class)).isTrue();
+    }
+
     /** #379: when screening is down, a payment to another bank's account (SG_FAST_ACCOUNT) fails closed like SG_FAST. */
     @Test
     void anOtherBankAccountPaymentFailsClosedWhenScreeningIsDown(RuleSetUnderTest rules) {

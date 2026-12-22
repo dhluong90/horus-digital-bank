@@ -49,7 +49,7 @@ public class RestPaymentHub implements PaymentHub {
     record Ack(String paymentId, String hubReference, String ackStatus, Instant acknowledgedAt, Boolean holdConsumedByHub) {
     }
 
-    record ProxyReply(String lookupId, String maskedName, String bankCode, Instant expiresAt) {
+    record ProxyReply(String lookupId, String maskedName, String bankCode, Instant expiresAt, String registeredName) {
     }
 
     @Override
@@ -62,7 +62,8 @@ public class RestPaymentHub implements PaymentHub {
             if (r == null || r.lookupId() == null || r.maskedName() == null || r.expiresAt() == null) {
                 throw new HubDown("payment-hub-acl answered a proxy lookup without a lookup", null);
             }
-            return new ProxyFound(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt());
+            return new ProxyFound(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt(),
+                    r.registeredName() == null || r.registeredName().isBlank() ? null : r.registeredName().trim());
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
             // 404 is "not registered"; a 422 from the hub is "registered but not name-checkable". One answer for both.

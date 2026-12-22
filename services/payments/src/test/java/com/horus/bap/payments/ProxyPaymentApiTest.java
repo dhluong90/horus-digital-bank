@@ -153,6 +153,41 @@ class ProxyPaymentApiTest {
                 .andExpect(jsonPath("$.status").value("AUTHORISED"));
     }
 
+    /** The hub returns the registered name with the masked one: the customer sees the masked name, the bank's service reads the full one. */
+    @Test
+    void theRegisteredNameIsKeptServerSideAndNeverShownToTheCustomer() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        ResultActions created = resolve("rn1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payeeNameMasked").value("TAN W** M***"));
+        assertThat(created.andReturn().getResponse().getContentAsString()).doesNotContain("Tan Wei Ming");
+        String id = lookupId(created);
+        // The plain read of the lookup shows no registered name either
+        String read = mvc.perform(get("/api/v1/proxy-lookups/" + id).with(service())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(read).doesNotContain("Tan Wei Ming");
+        // The service scope reads the full name for screening
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.registeredName").value("Tan Wei Ming"));
+        // A customer token is refused
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"))))
+                .andExpect(status().isForbidden());
+        // Another tenant cannot read it
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"))))
+                .andExpect(status().isNotFound());
+    }
+
+    /** A hub that returns no name leaves none: the read says null and the caller fails closed. */
+    @Test
+    void aHubThatGivesNoRegisteredNameLeavesNone() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("rn2", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name").with(service())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registeredName").doesNotExist());
+    }
+
     @Test
     void resolveModeShowsTheMaskedNameOnlyAndAReplayDoesNotAskTheHubAgain() throws Exception {
         hubKnowsTanWeiMing();

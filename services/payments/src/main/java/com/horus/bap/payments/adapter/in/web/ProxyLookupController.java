@@ -12,6 +12,7 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.QrResolution;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
 import com.horus.bap.payments.application.service.ProxyLookupPolicy;
+import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Clock;
 import java.time.Instant;
 import org.springframework.http.ResponseEntity;
@@ -147,7 +148,7 @@ class ProxyLookupController {
             Resolution r = lookups.resolve(tenant, method, value);
             ProxyLookupDto body = tx.execute(status -> {
                 ProxyLookupDto dto = ProxyLookupDto.of(lookups.create(new Create(tenant, null, partyId, r.method(), r.proxyType(),
-                    value, r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId())));
+                    value, r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId(), null, r.registeredName())));
                 idempotency.complete(tenant, "createProxyLookup", key, 201, json.writeValueAsString(dto));
                 return dto;
             });
@@ -174,7 +175,8 @@ class ProxyLookupController {
             Resolution r = q.resolution();
             ProxyLookupDto body = tx.execute(status -> {
                 ProxyLookupDto dto = ProxyLookupDto.of(lookups.create(new Create(tenant, null, partyId, method, r.proxyType(),
-                    q.proxyValue(), r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId(), q.qr())));
+                    q.proxyValue(), r.bankCode(), null, r.maskedName(), r.onUs(), r.expiresAt(), r.hubLookupId(), q.qr(),
+                    r.registeredName())));
                 idempotency.complete(tenant, "createProxyLookup", key, 201, json.writeValueAsString(dto));
                 return dto;
             });
@@ -189,6 +191,25 @@ class ProxyLookupController {
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.customer.read')")
     ProxyLookupDto get(@PathVariable String lookupId) {
         return ProxyLookupDto.of(lookups.get(Caller.current().tenantId(), lookupId));
+    }
+
+    /**
+     * The registered account name the hub returned for a resolved lookup, for the bank's own screening (payment-process). Service
+     * scope only: a customer token is refused, so the full name never reaches a channel. The name is not logged.
+     */
+    @GetMapping("/{lookupId}/registered-name")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payments.write')")
+    RegisteredNameDto registeredName(@PathVariable String lookupId) {
+        ProxyLookup l = lookups.get(Caller.current().tenantId(), lookupId);
+        return new RegisteredNameDto(l.lookupId(), l.payeeNameRegistered());
+    }
+
+    /** {@code registeredName} is null when the hub gave none; the screening then fails closed. */
+    record RegisteredNameDto(String lookupId, String registeredName) {
+        @Override
+        public String toString() {
+            return "RegisteredNameDto[lookupId=" + lookupId + "]";
+        }
     }
 
     @PostMapping("/{lookupId}:confirm")

@@ -34,10 +34,16 @@ final class SimulatedProxyDirectory {
 
     /** One directory entry; the registration fields are set only for a registration made through this bank. */
     record Entry(String type, String value, String maskedName, String bankCode, String registrationId, String customerId,
-                 String accountId, Instant registeredAt) {
+                 String accountId, Instant registeredAt, String registeredName) {
 
-        Entry renamed(String name, String bank) {
-            return new Entry(type, value, name, bank, registrationId, customerId, accountId, registeredAt);
+        Entry(String type, String value, String maskedName, String bankCode, String registrationId, String customerId,
+              String accountId, Instant registeredAt) {
+            this(type, value, maskedName, bankCode, registrationId, customerId, accountId, registeredAt, null);
+        }
+
+        Entry renamed(String name, String bank, String registered) {
+            return new Entry(type, value, name, bank, registrationId, customerId, accountId, registeredAt,
+                    registered == null ? registeredName : registered);
         }
 
         ProxyRegistration registration() {
@@ -60,7 +66,7 @@ final class SimulatedProxyDirectory {
         return tenants.computeIfAbsent(tenantId, t -> {
             Map<String, Entry> d = new LinkedHashMap<>();
             seed.forEach(p -> d.put(key(p.type(), p.value()),
-                    new Entry(p.type(), normalise(p.type(), p.value()), p.maskedName(), p.bankCode(), null, null, null, null)));
+                    new Entry(p.type(), normalise(p.type(), p.value()), p.maskedName(), p.bankCode(), null, null, null, null, p.registeredName())));
             return d;
         });
     }
@@ -80,7 +86,7 @@ final class SimulatedProxyDirectory {
                 return ownBankCode.equals(held.bankCode()) ? new AlreadyRegistered() : new RegisteredAtOtherBank();
             }
             Entry e = new Entry(r.proxyType(), normalise(r.proxyType(), r.proxyValue()), mask(r.accountHolderName()), ownBankCode,
-                    Ulid.prefixed("prx"), r.customerId(), r.accountId(), clock.instant());
+                    Ulid.prefixed("prx"), r.customerId(), r.accountId(), clock.instant(), r.accountHolderName().trim());
             d.put(key(e.type(), e.value()), e);
             return new Registered(e.registration());
         }
@@ -120,18 +126,22 @@ final class SimulatedProxyDirectory {
      * @return true when the entry was added, false when an existing one was changed
      */
     boolean set(String tenantId, String type, String value, String maskedName, String bankCode) {
+        return set(tenantId, type, value, maskedName, bankCode, null);
+    }
+
+    boolean set(String tenantId, String type, String value, String maskedName, String bankCode, String registeredName) {
         Map<String, Entry> d = directory(tenantId);
         synchronized (d) {
             String k = key(type, value);
             Entry old = d.get(k);
             if (old != null) {
-                d.put(k, old.renamed(maskedName, bankCode == null ? old.bankCode() : bankCode));
+                d.put(k, old.renamed(maskedName, bankCode == null ? old.bankCode() : bankCode, registeredName));
                 return false;
             }
             if (bankCode == null) {
                 throw new IllegalArgumentException("bankCode is required for a new entry");
             }
-            d.put(k, new Entry(type, normalise(type, value), maskedName, bankCode, null, null, null, null));
+            d.put(k, new Entry(type, normalise(type, value), maskedName, bankCode, null, null, null, null, registeredName));
             return true;
         }
     }

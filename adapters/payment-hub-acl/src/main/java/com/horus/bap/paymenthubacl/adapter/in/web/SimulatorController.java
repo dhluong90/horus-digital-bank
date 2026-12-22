@@ -50,7 +50,7 @@ class SimulatorController {
     record WindowDto(String state, Set<String> serviceLevels, Long durationSeconds, String pendingAs) {
     }
 
-    record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode) {
+    record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode, String registeredName) {
     }
 
     record AmountDto(String currency, Long amountMinor) {
@@ -139,7 +139,7 @@ class SimulatorController {
         }
         try {
             boolean added = control.setProxy(Caller.current().tenantId(), body.proxyType(), body.proxyValue(), body.maskedName(),
-                    body.bankCode());
+                    body.bankCode(), body.registeredName());
             return ResponseEntity.status(added ? 201 : 204).build();
         } catch (IllegalArgumentException e) {
             throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", e.getMessage(),
