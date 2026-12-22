@@ -1,7 +1,7 @@
 # Bank profile for bank-a (Singapore). Schema: profiles/schema/profile.schema.yaml (ADR-0009).
 # One Payment Order for every payment method: a type is configuration, every method is a plug-in.
 profile: bank-a
-version: 5
+version: 6
 market: SG
 currency: SGD
 timeZone: Asia/Singapore
@@ -41,6 +41,7 @@ paymentTypes:
   SG_INTERNAL_THIRD_PARTY: { family: payment-order, serviceLevel: ONUS, creditorKinds: [ACCOUNT], nameCheck: REQUIRED, schedule: RECURRING }
   SG_FAST_ACCOUNT:   { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT], schedule: RECURRING }
   SG_P2P:            { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT, PROXY], methods: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR], nameCheck: REQUIRED, schedule: ONE_OFF }
+  SG_FAMILY_ALLOWANCE: { family: payment-order, serviceLevel: INSTANT, creditorKinds: [PROXY], methods: [PAYNOW_MOBILE], nameCheck: REQUIRED, schedule: ONE_OFF, limits: { daily: { currency: SGD, amountMinor: 200000 } } }   # #340: added by configuration only; the daily figure is the pay-limits row LIM-FAMILY-ALLOWANCE
   SG_BILL:           { family: payment-order, serviceLevel: INSTANT, creditorKinds: [BILLER], methods: [BILLERS], schedule: RECURRING }
   SG_XB_PAYNOW:      { family: payment-order, serviceLevel: XB_PAYNOW, creditorKinds: [OVERSEAS], routes: [PAYNOW_XB], methods: [XB_PROXY, XB_VPA, FX_HUB], fxQuote: REQUIRED, nameCheck: REQUIRED, limits: { daily: { currency: SGD, amountMinor: 100000 } } }   # D-078; the per-payment cap is per corridor, see corridors
   SG_SWIFT_OUT:      { family: payment-order, serviceLevel: SWIFT, creditorKinds: [OVERSEAS], routes: [SWIFT], methods: [FX_HUB], fxQuote: REQUIRED }   # D-078

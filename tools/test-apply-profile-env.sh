@@ -42,4 +42,18 @@ if command -v docker >/dev/null 2>&1; then
     | python3 -c 'import json,sys; e=json.load(sys.stdin)["services"]["payment-process"]["environment"]; print(e["NEW_DEVICE_COOLING_OFF_ENABLED"],e["NEW_DEVICE_COOLING_OFF_HOURS"],e["NEW_DEVICE_MAX_TOTAL_MINOR"])')"
   [ "$d" = "false 12 20000" ] || { echo "FAIL: compose defaults are '$d'" >&2; exit 1; }
 fi
+# #340: a payment type added to the profile is validated and leaves one audit event with the digest of the applied file.
+audit="$("$repo_root/tools/apply-profile.sh" --emit-audit "$repo_root/profiles/bank-a/profile.yaml")"
+python3 - "$audit" "$(shasum -a 256 "$repo_root/profiles/bank-a/profile.yaml" | cut -d' ' -f1)" <<'PY' || { echo "FAIL: audit event is wrong: $audit" >&2; exit 1; }
+import json, sys
+e = json.loads(sys.argv[1])
+assert e["eventType"] == "profile.applied.v1" and e["profile"] == "bank-a", e
+assert e["sha256"] == sys.argv[2], e
+assert "SG_FAMILY_ALLOWANCE" in e["paymentTypes"], e
+PY
+sed -e 's/creditorKinds: \[PROXY\], methods: \[PAYNOW_MOBILE\]/creditorKinds: [PROXY], methods: [NO_SUCH_METHOD]/' "$repo_root/profiles/bank-a/profile.yaml" > "$tmp/badtype.yaml"
+if "$repo_root/tools/apply-profile.sh" --emit-audit "$tmp/badtype.yaml" >/dev/null 2>"$tmp/err"; then
+  echo "FAIL: a payment type with an undefined method was accepted" >&2; exit 1
+fi
+grep -q "NO_SUCH_METHOD" "$tmp/err" || { echo "FAIL: the refusal does not name the method" >&2; exit 1; }
 echo "apply-profile env test passed: 24 h profile gives 24 h, SGD 350.50 gives 35050 minor, 6 h refused, compose resolves 24 h for payment-process"

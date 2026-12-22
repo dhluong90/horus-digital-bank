@@ -241,6 +241,7 @@ payments:
       SG_INTERNAL_OWN: { service-level: INSTANT, schedule: RECURRING }
       SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
       SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
+      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "3000.00 SGD", schedule: ONE_OFF }   # #340
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
       SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD", schedule: RECURRING }
       SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }

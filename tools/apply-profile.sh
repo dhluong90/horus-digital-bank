@@ -8,11 +8,15 @@ usage() {
   cat >&2 <<'EOF'
 Usage: tools/apply-profile.sh --check [<profile.yaml>]
        tools/apply-profile.sh --emit-env [<profile.yaml>]
+       tools/apply-profile.sh --emit-audit [<profile.yaml>]
 
 --check     validates a bank profile bundle before applying it.
 --emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
             (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304). Append it to the
             payment-process environment file or pass it to the container.
+--emit-audit validates, then prints one JSON line, the audit event profile.applied.v1 (profile, version, SHA-256 of the file, payment
+            types and who ran it, UTC time). The deployment pipeline stores it with the release record; a change of a payment type
+            is therefore always an event with the digest of the profile that was applied (#340).
 Defaults to profiles/bank-a/profile.yaml when <profile.yaml> is omitted.
 EOF
 }
@@ -22,7 +26,7 @@ profile_path=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --check|--emit-env)
+    --check|--emit-env|--emit-audit)
       mode="${1#--}"
       shift
       if [[ $# -gt 0 && "$1" != -* ]]; then
@@ -42,7 +46,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$mode" != "check" && "$mode" != "emit-env" ]]; then
+if [[ "$mode" != "check" && "$mode" != "emit-env" && "$mode" != "emit-audit" ]]; then
   usage
   exit 2
 fi
@@ -551,6 +555,23 @@ if sys.argv[2] == "emit-env":
     closes = int(scam_value(scam_hold, 'callHoursEnd', HOLD_DEFAULTS))
     print(f"SCAM_CALL_CLOSES={'23:59' if closes == 24 else f'{closes:02d}:00'}")
     print(f"SCAM_CALL_ZONE={scam_value(scam_hold, 'timezone', HOLD_DEFAULTS)}")
+elif sys.argv[2] == "emit-audit":
+    import datetime
+    import getpass
+    import hashlib
+    import json
+    with open(profile_path, "rb") as fh:
+        digest = hashlib.sha256(fh.read()).hexdigest()
+    version = next((c.split(":", 1)[1].strip() for _, i, c in lines if i == 0 and c.startswith("version:")), None)
+    print(json.dumps({
+        "eventType": "profile.applied.v1",
+        "occurredAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "profile": profile_name or "unknown",
+        "version": int(version) if version and version.isdigit() else version,
+        "sha256": digest,
+        "paymentTypes": sorted(entries("paymentTypes")),
+        "appliedBy": getpass.getuser(),
+    }, separators=(",", ":")))
 else:
     print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
 PY

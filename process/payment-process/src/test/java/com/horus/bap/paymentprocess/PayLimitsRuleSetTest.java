@@ -35,6 +35,7 @@ class PayLimitsRuleSetTest {
                 "LIM-P2P-PRESTIGE-PWA",
                 "LIM-P2P-RETAIL-PWA",
                 "LIM-P2P-API",
+                "LIM-FAMILY-ALLOWANCE",
                 "LIM-FAST-PRESTIGE",
                 "LIM-FAST-API",
                 "LIM-FAST-RETAIL",
@@ -89,8 +90,20 @@ class PayLimitsRuleSetTest {
         DecisionResult r = rules.evaluate(inputs("SG_P2P", "PWA", "RETAIL", 50_000));
         assertThat(r.matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
         assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 500_000));
-        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 100_000));
+        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 80_000));
+        assertThat(r.output("reasonMessage", String.class)).isEqualTo("Within the retail PayNow limit of S$800 a payment.");
         assertThat(r.output("limitType", String.class)).isEqualTo("SG_P2P");
+    }
+
+    /** #340: Satish's family allowance to his mother in Johor Bahru sits in its own row and its own counter, added by configuration only. */
+    @Test
+    void familyAllowanceHasItsOwnLimitAndWording(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(inputs("SG_FAMILY_ALLOWANCE", "PWA", "RETAIL", 30_000));
+        assertThat(r.matchedRuleIds()).containsExactly("LIM-FAMILY-ALLOWANCE");
+        assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 200_000));
+        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 50_000));
+        assertThat(r.output("limitType", String.class)).isEqualTo("SG_FAMILY_ALLOWANCE");
+        assertThat(r.output("reasonMessage", String.class)).isEqualTo("Within the family allowance limit of S$500 a payment.");
     }
 
     @Test

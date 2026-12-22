@@ -62,10 +62,10 @@ rules:
     then:
       outcome: "'ALLOW'"
       dailyLimit: "5000 SGD"
-      perTxnLimit: "1000 SGD"
+      perTxnLimit: "800 SGD"
       limitType: "'SG_P2P'"
       reasonCode: "'OK'"
-      reasonMessage: "'Within retail PayNow PWA limit.'"
+      reasonMessage: "'Within the retail PayNow limit of S$800 a payment.'"
   - id: LIM-P2P-API
     when: { paymentType: "== 'SG_P2P'", channel: "== 'API'" }
     then:
@@ -75,6 +75,17 @@ rules:
       limitType: "'SG_P2P'"
       reasonCode: "'OK'"
       reasonMessage: "'Within PayNow API limit.'"
+  # #340: a PayNow type added by configuration only. A family allowance is a monthly sum to one person, so the day total is small and
+  # the figure is the bank's own (a demo value here); the profile line paymentTypes.SG_FAMILY_ALLOWANCE.limits.daily names the same figure.
+  - id: LIM-FAMILY-ALLOWANCE
+    when: { paymentType: "== 'SG_FAMILY_ALLOWANCE'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "2000 SGD"
+      perTxnLimit: "500 SGD"
+      limitType: "'SG_FAMILY_ALLOWANCE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the family allowance limit of S$500 a payment.'"
   - id: LIM-FAST-PRESTIGE
     when: { paymentType: "in ['SG_FAST', 'SG_FAST_ACCOUNT']", segment: "== 'PRESTIGE'" }
     then:

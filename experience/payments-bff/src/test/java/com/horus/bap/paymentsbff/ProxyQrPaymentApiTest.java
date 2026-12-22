@@ -113,6 +113,23 @@ class ProxyQrPaymentApiTest {
         assertThat(sent.getValue().toAccountId()).isNull();
     }
 
+    /** #340: FAMILY_ALLOWANCE is a line of configuration (channel-types and proxy-types), not code; it is paid like a PayNow proxy. */
+    @Test
+    void satishPaysAFamilyAllowanceTypeThatIsOnlyConfiguredAndNoAccountOrQrIsAccepted() throws Exception {
+        when(process.start(any(), any(), eq("k-fa"), any())).thenReturn(new Started(PMT, State.PENDING, false));
+        send("k-fa", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE")).andExpect(status().isAccepted()).andExpect(openApi().isValid(SPEC));
+        ArgumentCaptor<PaymentProcess.Start> sent = ArgumentCaptor.forClass(PaymentProcess.Start.class);
+        verify(process).start(eq("bank-a"), eq("C-1001"), eq("k-fa"), sent.capture());
+        assertThat(sent.getValue().type()).isEqualTo("FAMILY_ALLOWANCE");
+        assertThat(sent.getValue().proxyLookupId()).isEqualTo(LOOKUP);
+        assertThat(sent.getValue().creditor()).isNull();
+        // a QR payload or an account is not part of this type; a missing lookup is refused before any call
+        send("k-fa-qr", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE").replace("\"reference\"", "\"qrPayload\":\"" + QR + "\",\"reference\""))
+                .andExpect(status().isUnprocessableEntity());
+        send("k-fa-nolookup", proxyBody().replace("PAYNOW_PROXY", "FAMILY_ALLOWANCE").replace("\"lookupId\":\"" + LOOKUP + "\",", ""))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
     @Test
     void satishPaysAScannedQrAndBothTheLookupAndThePayloadReachTheProcess() throws Exception {
         when(process.start(any(), any(), eq("k-qr"), any())).thenReturn(new Started(PMT, State.PENDING, false));
