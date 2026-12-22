@@ -3,7 +3,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import type { PayMethod } from '../../api/methodsApi';
 
-type RowId = 'transfer' | 'account' | 'payees' | 'paynow' | 'qr' | 'receive' | 'bills' | 'upcoming' | 'giro';
+type RowId = 'transfer' | 'account' | 'payees' | 'paynow' | 'qr' | 'receive' | 'bills' | 'upcoming' | 'giro' | 'overseas';
 
 interface Row {
   id: RowId;
@@ -25,6 +25,7 @@ const ROWS: Record<RowId, Row> = {
   receive: { id: 'receive', icon: 'wallet', tile: 'sand', title: 'pay.receive', sub: 'pay.receive.sub', live: true },
   bills: { id: 'bills', icon: 'bill', tile: 'sand', title: 'pay.bills', sub: 'pay.bills.sub2', live: true },
   upcoming: { id: 'upcoming', icon: 'clock', tile: '', title: 'pay.upcoming', sub: 'pay.upcoming.sub', live: true, heading: 'pay.manage' },
+  overseas: { id: 'overseas', icon: 'plane', tile: 'sand', title: 'pay.overseas', sub: 'pay.overseas.sub', live: true },
   giro: { id: 'giro', icon: 'wallet', tile: '', title: 'pay.giro', sub: 'pay.giro.sub', live: true },
 };
 
@@ -34,6 +35,8 @@ const SCREEN_OF_TYPE: Record<string, RowId> = {
   SG_FAST_ACCOUNT: 'account',
   PAYNOW_PROXY: 'paynow',
   SGQR: 'qr',
+  SG_SWIFT_OUT: 'overseas',
+  SG_XB_PAYNOW: 'overseas',
 };
 
 /** Screens that are not a way to pay: they follow the bank's list. */
@@ -51,7 +54,9 @@ export function hubRows(methods: readonly PayMethod[] | null, options: { giro?: 
       return row ? [m.available ? row : { ...row, live: false, sub: 'pay.unavailable' as MessageKey }] : [];
     });
   // Direct debits are offered only when the feature is switched on (it follows a contract still in review).
-  return [...fromBank, ...ALWAYS.map((id) => ROWS[id]), ...(options.giro ? [ROWS.giro] : [])];
+  // Two payment types draw one screen: the row appears once, at the first of them.
+  const once = fromBank.filter((r, i) => fromBank.findIndex((x) => x.id === r.id) === i);
+  return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.giro ? [ROWS.giro] : [])];
 }
 
 /** A row that is not available is plain muted text: no chip, no chevron, nothing to tap. */

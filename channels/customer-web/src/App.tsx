@@ -19,6 +19,7 @@ import { Upcoming } from './features/schedule/Upcoming';
 import { DirectDebits } from './features/giro/DirectDebits';
 import { useDirectDebits } from './api/giroApi';
 import { giroEnabled } from './config';
+import { Overseas } from './features/overseas/Overseas';
 import { TransferFlow } from './features/transfer/TransferFlow';
 import { t } from './i18n';
 import { ActivityHub } from './features/activity/ActivityHub';
@@ -27,7 +28,7 @@ import { Icon } from './components/Icon';
 import { HarbourScene } from './components/Harbour';
 import { now, timeOfDay } from './clock';
 
-type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts' | 'bills' | 'upcoming' | 'giro';
+type Overlay = null | 'transfer' | 'account' | 'paynow' | 'qr' | 'receive' | 'moneylock' | 'limits' | 'alerts' | 'bills' | 'upcoming' | 'giro' | 'overseas';
 
 export function App() {
   const home = useHome();
@@ -97,6 +98,9 @@ function Signed() {
   }
   if (overlay === 'giro' && giro) {
     return <DirectDebits accounts={accounts} onExit={close} />;
+  }
+  if (overlay === 'overseas' && accounts.length >= 1) {
+    return <Overseas accounts={accounts} onExit={close} />;
   }
   if (overlay === 'limits') {
     return <Limits onExit={close} />;
