@@ -2874,7 +2874,7 @@ components:
           type: object
           additionalProperties: true
           maxProperties: 16
-          description: '`OVERSEAS` only: the beneficiary as the payments API takes it (`name`, `address`, `accountNumber`, `iban`, `proxy`, and the corridor fields it names). Passed through as typed.'
+          description: '`OVERSEAS` only: the beneficiary as the payments API takes it (`name`, `address`, `accountNumber`, `iban`, `proxy`, and the corridor fields it names). Passed through as typed. At most 16 keys, 3 levels of nesting, 64 values in all and 256 characters per text; more answers `400`.'
           example:
             name: Anand Kumar
             accountNumber: '123456789012'
@@ -2882,7 +2882,7 @@ components:
           type: object
           additionalProperties: true
           maxProperties: 16
-          description: '`OVERSEAS` only: the beneficiary bank (`bic`, `localClearingCode`, `name`).'
+          description: '`OVERSEAS` only: the beneficiary bank (`bic`, `localClearingCode`, `name`). The same limits as `beneficiary`.'
           example:
             bic: CHASUS33
             name: JPMorgan Chase
@@ -3155,7 +3155,7 @@ components:
         caseVersion:
           type: string
           maxLength: 64
-          description: Names this view and its order. Changes when the beneficiary, the bank, the quote or an amount of the order changes.
+          description: Names this view and its order. Changes when the beneficiary, the bank, the quote or an amount of the order changes. It is a staleness token only, never an authorisation control or a binding; what protects the money is a keyed reference the server holds and never returns.
           example: 5f0c1b7ac2d94e8a6b13f07e9d2a4c58
     HeldPaymentList:
       type: object

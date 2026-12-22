@@ -95,7 +95,8 @@ public class StepUpService implements StepUps {
      * to an account.
      */
     private Binding creditorBinding(String tenantId, String customerId, PaymentStatus order, String appCaseVersion) {
-        if (order.toAccountId() != null) {
+        // A payment abroad is checked first: even if the process ever returned an account id for it, the caseVersion check still runs.
+        if (!PaymentStatus.isOverseas(order.type()) && order.toAccountId() != null) {
             return new Binding(order.toAccountId(), mask(order.toAccountId()));
         }
         StoredCreditor c = process.findCreditor(tenantId, customerId, order.paymentId())

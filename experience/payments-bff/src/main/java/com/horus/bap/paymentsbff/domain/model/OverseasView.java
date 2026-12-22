@@ -12,7 +12,9 @@ import java.util.HexFormat;
  *
  * <p>{@link #caseVersion} names this view together with the order it belongs to. The app sends it back when it asks to sign, and the
  * BFF compares it with the view it has just read, so a customer never signs something other than what they confirmed (409 CASE_CHANGED).
- * It is a plain digest of what the customer sees, not of the creditor binding, and carries no secret.
+ * It is a plain digest of what the customer sees, not of the creditor binding, and carries no secret. It is a staleness token only,
+ * never an authorisation control: it is unkeyed and truncated, and what protects the money is the keyed creditor reference the server
+ * derives from the stored order.
  */
 public record OverseasView(String country, String bank, String nameMasked, String accountMasked, String quoteId, Money creditAmount) {
 

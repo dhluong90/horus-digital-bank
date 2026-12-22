@@ -141,11 +141,42 @@ class PaymentsController {
                 || blank(c.creditAmount().currency())) {
             throw ProblemException.validation("creditorAccount", "send country, beneficiary, quoteId and creditAmount");
         }
+        requireBounded("creditorAccount.beneficiary", c.beneficiary());
+        if (c.bank() != null) {
+            requireBounded("creditorAccount.bank", c.bank());
+        }
         if (c.creditAmount().amountMinor() <= 0) {
             throw ProblemException.validation("creditorAccount.creditAmount.amountMinor", "must be greater than zero");
         }
         return new Creditor(null, null, null, new PaymentProcess.Overseas(c.country(), c.beneficiary(), c.bank(), c.quoteId(),
                 Money.ofMinor(c.creditAmount().currency(), c.creditAmount().amountMinor()), c.chargeBearer(), c.purposeCode(), c.proxyLookupId()));
+    }
+
+    private static final int MAX_KEYS = 16;
+    private static final int MAX_DEPTH = 3;
+    private static final int MAX_NODES = 64;
+    private static final int MAX_TEXT = 256;
+
+    /** The beneficiary and the bank are passed on as typed, so their size is bounded here: keys, nesting, total nodes and text length. 400 if exceeded. */
+    private static void requireBounded(String field, java.util.Map<String, Object> map) {
+        if (map.size() > MAX_KEYS || !bounded(map, 1, new int[] {0})) {
+            throw new com.horus.bap.commons.web.ProblemException(400, "VALIDATION_FAILED", "Malformed request",
+                    field + " is too large or nested too deeply.", java.util.List.of(new com.horus.bap.commons.web.ProblemBody.Violation(field, "INVALID",
+                            "at most " + MAX_KEYS + " keys, " + MAX_DEPTH + " levels, " + MAX_NODES + " values and " + MAX_TEXT + " characters per text")));
+        }
+    }
+
+    private static boolean bounded(Object v, int depth, int[] nodes) {
+        if (depth > MAX_DEPTH || ++nodes[0] > MAX_NODES) {
+            return false;
+        }
+        if (v instanceof java.util.Map<?, ?> m) {
+            return m.size() <= MAX_KEYS && m.entrySet().stream().allMatch(e -> String.valueOf(e.getKey()).length() <= MAX_TEXT && bounded(e.getValue(), depth + 1, nodes));
+        }
+        if (v instanceof java.util.Collection<?> l) {
+            return l.stream().allMatch(x -> bounded(x, depth + 1, nodes));
+        }
+        return !(v instanceof CharSequence t) || t.length() <= MAX_TEXT;
     }
 
     /** The repeat of a request. The frequency and the bounds are checked here; whether the type may repeat, and the dates, are payments' to decide. */

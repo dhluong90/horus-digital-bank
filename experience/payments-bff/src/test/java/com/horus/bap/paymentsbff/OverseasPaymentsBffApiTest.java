@@ -23,6 +23,8 @@ import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -124,6 +126,23 @@ class OverseasPaymentsBffApiTest {
             mvc.perform(post("/v1/payments").with(StepUpBffApiTest.satish()).header("Idempotency-Key", "k-bad-" + i++).contentType(MediaType.APPLICATION_JSON)
                     .content(body)).andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
                     .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        verifyNoInteractions(process);
+    }
+
+    @Test
+    void aBeneficiaryOrBankThatIsTooBigOrTooDeepIs400BeforeAnyCall() throws Exception {
+        String many = IntStream.range(0, 17).mapToObj(i -> "\"k" + i + "\":\"v\"").collect(Collectors.joining(","));
+        String[] bad = {
+            SWIFT.replaceFirst("\"beneficiary\":\\{", "\"beneficiary\":{" + many + ","),
+            SWIFT.replaceFirst("\"beneficiary\":\\{", "\"beneficiary\":{\"a\":{\"b\":{\"c\":{\"d\":1}}},"),
+            SWIFT.replaceFirst("\"beneficiary\":\\{", "\"beneficiary\":{\"note\":\"" + "x".repeat(257) + "\","),
+            SWIFT.replaceFirst("\"bank\":\\{", "\"bank\":{" + many + ","),
+        };
+        int i = 0;
+        for (String body : bad) {
+            mvc.perform(post("/v1/payments").with(StepUpBffApiTest.satish()).header("Idempotency-Key", "k-big-" + i++).contentType(MediaType.APPLICATION_JSON)
+                    .content(body)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         }
         verifyNoInteractions(process);
     }

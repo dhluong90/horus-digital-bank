@@ -99,6 +99,16 @@ class OverseasStepUpBffApiTest {
     }
 
     @Test
+    void aPaymentAbroadThatCarriesAnAccountIdIsStillBoundByTheCaseVersion() throws Exception {
+        var withAccount = new PaymentStatus(PMT, PaymentStatus.State.PENDING_AUTH, "SG_SWIFT_OUT", FROM, "acc_01JZ0000000000000000000002", DEBIT, null, null, null,
+                null, Instant.parse("2026-12-10T09:00:00Z"), null);
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(withAccount));
+        when(process.findCreditor("bank-a", "C-1001", PMT)).thenReturn(Optional.of(STORED));
+        signing("{\"paymentId\":\"" + PMT + "\"}", "k-acct").andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        verifyNoInteractions(iam);
+    }
+
+    @Test
     void aSignWithoutTheVersionOfTheViewIsRefusedAndIamIsNotCalled() throws Exception {
         when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(ORDER));
         when(process.findCreditor("bank-a", "C-1001", PMT)).thenReturn(Optional.of(STORED));
