@@ -37,14 +37,15 @@ public class JdbcOrderV2Store implements OrderV2Store {
 
     @Override
     public void insert(PaymentOrderV2 o, String debtorName) {
+        // created_at is the database clock (transaction start), the same clock that stamps the order's outbox events (#332)
         try {
             jdbc.sql("INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, "
                         + "amount_minor, currency, remittance_info, end_to_end_id, uetr, status, business_date, created_at, updated_at, "
                         + "api_version, payee_id, debtor_name, creditor, creditor_reference, requested_execution_date) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?::jsonb, ?, ?)")
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now(), 2, ?, ?, ?::jsonb, ?, ?)")
                 .params(o.tenantId(), o.paymentId(), o.paymentType(), o.partyId(), o.debtorAccountId(), creditorKey(o),
                         o.amount().minorUnits(), o.amount().currency().getCurrencyCode(), o.remittance(), o.endToEndId(), o.uetr(),
-                        o.status().name(), Date.valueOf(o.businessDate()), Timestamp.from(o.createdAt()), Timestamp.from(o.updatedAt()),
+                        o.status().name(), Date.valueOf(o.businessDate()),
                         o.payeeId(), debtorName, json.writeValueAsString(o.creditor()), o.creditorReference(),
                         o.requestedExecutionDate() == null ? null : Date.valueOf(o.requestedExecutionDate()))
                 .update();

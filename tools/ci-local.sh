@@ -39,7 +39,9 @@ job() {
   else results+=("FAIL     $name ($((SECONDS-start))s)"); failed=1; summary; exit 1; fi
 }
 
-j_java()      { tools/install-engines.sh && mvn -B -ntp verify; }
+# clean: contract tests are generated into target/, and a stale target/ skips new contracts.
+# The full reactor builds libs/ itself, so no SNAPSHOT lib is read from ~/.m2.
+j_java()      { tools/install-engines.sh && mvn -B -ntp clean verify; }
 j_mock_core() { (cd libs/adapter-sdk/mock-servers/core && node --test); }
 j_mock_notify() { (cd libs/adapter-sdk/mock-servers/notify && node --test); }
 j_mock_screening() { (cd libs/adapter-sdk/mock-servers/screening && node --test); }
