@@ -220,10 +220,10 @@ final class Dtos {
     /** One held payment for Home (screen 26) and Activity (screen 27). Fixed words; the app puts the formatted {@code holdExpiresAt} where the notice says so. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record HeldPaymentDto(String paymentId, String status, String type, String toAccountId, MoneyDto amount, Instant createdAt, Hold hold,
-                          String title, String notice) {
+                          String title, String notice, String channelType) {
         static HeldPaymentDto of(com.horus.bap.paymentsbff.domain.model.HeldPayment p) {
             return new HeldPaymentDto(p.paymentId(), "PENDING", readBackType(p.type()), p.toAccountId(), MoneyDto.of(p.amount()), p.createdAt(), Hold.of(p.hold()),
-                    com.horus.bap.paymentsbff.domain.model.HeldWording.TITLE, com.horus.bap.paymentsbff.domain.model.HeldWording.NOTICE);
+                    com.horus.bap.paymentsbff.domain.model.HeldWording.TITLE, com.horus.bap.paymentsbff.domain.model.HeldWording.NOTICE, p.channelType());
         }
     }
 

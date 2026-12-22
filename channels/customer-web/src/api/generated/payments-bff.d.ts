@@ -1189,6 +1189,8 @@ export interface components {
             status: string;
             /** @description The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107). */
             type: string;
+            /** @description Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists for it. Absent for every other payment. */
+            channelType?: string;
             /** @description The receiving account when it is at this bank. */
             toAccountId?: string;
             amount: components["schemas"]["Money"];

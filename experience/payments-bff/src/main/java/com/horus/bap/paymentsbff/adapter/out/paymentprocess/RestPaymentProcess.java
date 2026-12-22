@@ -362,7 +362,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     .filter(c -> c.hold() != null && c.hold().callBackBy() != null && c.hold().holdExpiresAt() != null && c.instructedAmount() != null)
                     .map(c -> new HeldPayment(c.paymentId(), typeOf(c), c.creditorAccountId(),
                             Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()), c.createdAt(),
-                            new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt())))
+                            new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()), configuredChannelTypeOf(c)))
                     .toList();
         } catch (RestClientResponseException e) {
             throw refused(e);
