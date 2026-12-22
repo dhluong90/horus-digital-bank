@@ -92,8 +92,9 @@ class MandateApiTest {
     static final String SPEC = "api/openapi.yaml";
     static final String TOKEN = "sut_mandatestepupmandatestepupmandatestepup";
     static final String REF = "sup_01JZ00000000000000000000M1";
-    static final Consumed CONSUMED = new Consumed(REF, "PASSKEY", Instant.parse("2026-12-16T09:00:00Z"));
-    static final Instant NOW = Instant.parse("2026-12-16T09:00:00Z");
+    /** The service reads the real clock, so the request's expiry is built from it and a day later: no date in the test can lapse. */
+    static final Instant NOW = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    static final Consumed CONSUMED = new Consumed(REF, "PASSKEY", NOW);
 
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
