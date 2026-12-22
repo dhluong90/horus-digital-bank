@@ -3161,7 +3161,7 @@ paths:
       description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
         full name. The customer is only ever shown the masked name; this operation needs a service scope (`payments:read` or `payments:write`), and a customer token is refused
         (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
-        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. The response is `Cache-Control: no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
+        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
       security:
       - oidc:
         - payments:read
@@ -4928,7 +4928,7 @@ paths:
       description: >-
         Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
         (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
-        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response is `Cache-Control: no-store`.
+        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
       security:
       - oidc:
         - payments:read
