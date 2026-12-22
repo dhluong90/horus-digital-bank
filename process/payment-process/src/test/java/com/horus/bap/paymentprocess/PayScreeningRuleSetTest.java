@@ -19,6 +19,7 @@ class PayScreeningRuleSetTest {
                 "SCR-TRUE-HIT",
                 "SCR-POSSIBLE-HIT",
                 "SCR-NOT-SCREENED",
+                "SCR-NAME-UNAVAILABLE",
                 "SCR-INSTANT-UNAVAILABLE-REJECT",
                 "SCR-BATCH-UNAVAILABLE-WAIT",
                 "SCR-CLEAR-INBOUND",
