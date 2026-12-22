@@ -72,6 +72,19 @@ make demo-up
 | `tools/demo-m4.sh` | pending at the hub, recall, return, credit alerts | `make demo-up` |
 | `tools/demo-m5.sh` | repair with a second user, trace, evidence export, match run | `make demo-up` on a fresh seed (`make demo-reset` first for a second run) |
 
+One script wraps all of it for the payments acceptance run:
+
+| Command | What it does |
+|---|---|
+| `tools/demo-payments.sh up` | `make demo-up`, then checks that Satish, op-maker, op-checker and the hub's control API answer |
+| `tools/demo-payments.sh reset` | `docker compose down -v`, then `up`: every database, Redis and Keycloak start again from the seed |
+| `tools/demo-payments.sh hub-reset` | the cheap reset: the hub forgets its orders, scripts, windows and mandates; the payments data stays |
+| `tools/demo-payments.sh scene <name>` | plays one fault scene through the hub's simulator control API: `no-answer`, `hub-reject`, `return-after-settle`, `inbound-credit`, `edda-request`, `fx-expiry`; `scene all` plays the six |
+| `tools/demo-payments.sh suite [--fresh]` | runs `demo-m3.sh` to `demo-m6.sh` as one suite; `--fresh` resets first (M5's seed case resolves once) |
+| `tools/demo-payments.sh full` | reset, the six scenes, then the suite |
+
+A fresh run needs no secret beyond the dev creditor keys that `tools/gen-dev-creditor-keys.sh` writes (git-ignored); the demo credentials are the compose defaults. The `fx-expiry` scene waits about a minute, because the simulator has no control over the FX rate and the rate's own life has to run out.
+
 The scripts share `tools/demo-lib.sh`. They call the edge as Satish, wait out the edge's 10 commands a minute, call the operators on port 8082, and move the hub's clock or window through the simulator control API rather than waiting. `DEMO_STRICT=1` turns a SKIP into a failure. CI runs the three in `DEMO_SCRIPTS` of `.github/workflows/demo.yml`.
 
 The demo credentials (Satish's password, the service client secrets), Keycloak in `start-dev` mode and the payment-hub-acl simulator control API (`/hub/v1/simulator/*`) exist for the compose stack only. They are not production settings and must not be reused in a customer environment.
