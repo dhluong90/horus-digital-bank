@@ -235,7 +235,9 @@ scene_config_change() {
   step "Scene config-change (AT-23): a payment type's limit is changed by configuration only"
   begin_scene
   hub_reset
-  local cap id1 id2 s1 s2 et caps_before before_n="" lowered="" msg1 msg2
+  local cap id1 id2 s1 s2 caps_before lowered="" msg2 tree_before="" tree_after=""
+  # The build of the stack may leave its own tracked files changed (a tsbuildinfo), so the scene compares the tree before and after.
+  tree_before="$(git -C "$demo_root" diff 2>/dev/null | cksum)"
   propose() { # perPaymentMinor reason -> changeId; one SG_FAST cap for every channel (the type SG_FAST_ACCOUNT is limited as SG_FAST)
     op "$maker" POST /api/v1/bank-limit-changes "{\"limitType\":\"SG_FAST\",\"dailyLimit\":$(money 100000000),\"perPaymentLimit\":$(money "$1"),\"reason\":\"$2\"}" | jq -r '.changeId // empty'
   }
@@ -274,7 +276,8 @@ scene_config_change() {
   s1="$(finish "$id1")"
   expect "after the cap is put back the same kind of payment goes through again" "$(brief "$s1")" COMPLETED "$id1"
   if git -C "$demo_root" rev-parse --git-dir >/dev/null 2>&1; then
-    if git -C "$demo_root" diff --quiet; then ok "the git tree is unchanged by the scene" "git diff --quiet"; else bad "the git tree is unchanged by the scene" "git diff shows changes"; fi
+    tree_after="$(git -C "$demo_root" diff 2>/dev/null | cksum)"
+    expect "the git tree is the same after the scene as before it" "$tree_after" "$tree_before" "git diff is byte for byte unchanged"
   fi
 }
 
