@@ -13,7 +13,17 @@ public interface PaymentUseCase {
     record StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
                         String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
                         String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId,
-                        String billerCode, String billReference, com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule) {
+                        String billerCode, String billReference, com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule,
+                        com.horus.bap.paymentprocess.domain.model.OverseasCreditor overseas) {
+
+        /** A request that pays no overseas beneficiary. */
+        public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
+                            String creditorAccountId, ExternalCreditor creditorAccount, Money amount, String remittanceInformation,
+                            String endToEndId, String payeeId, String proxyLookupId, String qrPayload, String channel, String deviceId,
+                            String billerCode, String billReference, com.horus.bap.paymentprocess.domain.model.ScheduleSpec schedule) {
+            this(tenantId, customerId, paymentType, debtorAccountId, creditorAccountId, creditorAccount, amount, remittanceInformation,
+                    endToEndId, payeeId, proxyLookupId, qrPayload, channel, deviceId, billerCode, billReference, schedule, null);
+        }
 
         /** A request with no schedule: a payment for today. */
         public StartPayment(String tenantId, String customerId, String paymentType, String debtorAccountId,
@@ -45,7 +55,7 @@ public interface PaymentUseCase {
         public String toString() {
             return "StartPayment[paymentType=" + paymentType + ", debtorAccountId=" + debtorAccountId + ", amount=" + amount
                     + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
-                    + ", billReference=" + (billReference == null ? null : "****") + "]";
+                    + ", billReference=" + (billReference == null ? null : "****") + ", overseas=" + overseas + "]";
         }
     }
 

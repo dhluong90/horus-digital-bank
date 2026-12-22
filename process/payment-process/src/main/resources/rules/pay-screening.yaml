@@ -6,7 +6,7 @@ hitPolicy: first
 inputs:
   - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT, BILL_PAYMENT, INBOUND_CREDIT or GIRO_BATCH" }
   - { name: direction, type: string, description: "OUTBOUND or INBOUND" }
-  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR, NONE or EXEMPT_OWN_ACCOUNT" }
+  - { name: screeningStatus, type: string, description: "CLEAR, POSSIBLE_HIT, TRUE_HIT, UNAVAILABLE, ERROR, NOT_SCREENED, NONE or EXEMPT_OWN_ACCOUNT" }
 
 outputs:
   - { name: outcome, type: string }
@@ -47,6 +47,16 @@ rules:
       action: "'COMPLIANCE_FOUR_EYES'"
       reasonCode: "'SCREENING_REVIEW_REQUIRED'"
       reasonMessage: "'Payment held for four-eyes compliance review.'"
+      failClosed: true
+  # Overseas: at least one subject (the beneficiary or a bank identifier) could not be screened after retries. Whatever the others said, a
+  # compliance review cannot release the payment, because part of it was never screened (M6).
+  - id: SCR-NOT-SCREENED
+    when: { screeningStatus: "== 'NOT_SCREENED'" }
+    then:
+      outcome: "'REJECT'"
+      action: "'FAIL_CLOSED_REJECT'"
+      reasonCode: "'SCREENING_UNAVAILABLE'"
+      reasonMessage: "'At least one party of the payment could not be screened; nothing can be released.'"
       failClosed: true
   - id: SCR-INSTANT-UNAVAILABLE-REJECT
     when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'INTERNAL_TRANSFER', 'BILL_PAYMENT', 'INBOUND_CREDIT']", screeningStatus: "in ['UNAVAILABLE', 'ERROR']" }

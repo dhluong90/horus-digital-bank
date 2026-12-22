@@ -28,6 +28,7 @@ public class EngineProcessLauncher implements ProcessLauncher {
     private final StageToggleProperties stages;
     private final PaymentTypeCatalog types;
     private final PayeeNewness payees;
+    private final OverseasLimitProperties overseasLimits;
 
     public EngineProcessLauncher(ProcessEngine engine) {
         this(engine, StageToggleProperties.defaults());
@@ -48,6 +49,12 @@ public class EngineProcessLauncher implements ProcessLauncher {
     }
 
     public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types, PayeeNewness payees) {
+        this(engine, stages, types, payees, OverseasLimitProperties.defaults());
+    }
+
+    public EngineProcessLauncher(ProcessEngine engine, StageToggleProperties stages, PaymentTypeCatalog types, PayeeNewness payees,
+                                 OverseasLimitProperties overseasLimits) {
+        this.overseasLimits = overseasLimits == null ? OverseasLimitProperties.defaults() : overseasLimits;
         this.payees = payees;
         this.engine = engine;
         this.stages = stages == null ? StageToggleProperties.defaults() : stages;
@@ -97,6 +104,13 @@ public class EngineProcessLauncher implements ProcessLauncher {
         vars.put("creditorAccountId", c.creditorAccountId() == null ? "" : c.creditorAccountId());
         vars.put("bankCode", c.creditorBankCode() == null ? "" : c.creditorBankCode());
         vars.put("creditorName", c.creditorName() == null ? "" : c.creditorName());
+        // An overseas payment (M6): the kind, the hub route of its type, and what screening reads about the beneficiary. The account and the
+        // rest of the beneficiary stay sealed in the case and are read where they are sent.
+        vars.put("creditorKind", types.find(c.paymentType()).map(t -> t.creditor().name()).orElse(""));
+        vars.put("creditorRoute", types.find(c.paymentType()).map(t -> t.route() == null ? "" : t.route()).orElse(""));
+        vars.put("creditorCountry", c.overseasCountry() == null ? "" : c.overseasCountry());
+        vars.put("creditorBank", c.overseasBank() == null ? "" : c.overseasBank());
+        vars.put("creditorBankIds", c.overseasBankIds());
         vars.put("payeeId", c.payeeId() == null ? "" : c.payeeId());
         vars.put("lookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
         vars.put("proxyLookupId", c.proxyLookupId() == null ? "" : c.proxyLookupId());
@@ -146,6 +160,12 @@ public class EngineProcessLauncher implements ProcessLauncher {
         // with step-up is asked for step-up here, as payments (:authorise) will require. The scam hint comes from the scam stage (#304):
         // scamDecision.scamHint, NONE until pay-scam-outcome has run.
         vars.put("amount", io.github.dhluong90.bpm.expr.api.Money.ofMinor(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()));
+        // The daily totals of the two overseas types are the bank's (or the tenant's) configuration, read by the pay-limits rule set.
+        OverseasLimitProperties.Totals overseas = overseasLimits.forTenant(c.tenantId());
+        vars.put("xbPaynowDailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor(overseas.paynowCrossBorder().currency().getCurrencyCode(),
+                overseas.paynowCrossBorder().minorUnits()));
+        vars.put("swiftOutDailyLimit", io.github.dhluong90.bpm.expr.api.Money.ofMinor(overseas.swiftOut().currency().getCurrencyCode(),
+                overseas.swiftOut().minorUnits()));
         vars.put("payeeNew", c.payeeId() != null && !c.payeeId().isBlank()
                 && payees.isNew(c.tenantId(), c.customerId(), c.payeeId()));
         vars.put("payeeAgeHours", 100000);

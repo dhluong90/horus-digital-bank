@@ -20,6 +20,9 @@ class PayLimitsRuleSetTest {
         map.put("channel", channel);
         map.put("segment", segment);
         map.put("projectedDailyTotal", Money.ofMinor("SGD", projectedDailyMinor));
+        // the configured daily totals of the two overseas types (payment-process.limits.overseas): the bank's defaults
+        map.put("xbPaynowDailyLimit", Money.ofMinor("SGD", 100_000));
+        map.put("swiftOutDailyLimit", Money.ofMinor("SGD", 5_000_000));
         return map;
     }
 
@@ -210,9 +213,21 @@ class PayLimitsRuleSetTest {
         DecisionResult swift = rules.evaluate(inputs("SG_SWIFT_OUT", "PWA", "RETAIL", 134_100));
         assertThat(swift.matchedRuleIds()).containsExactly("LIM-SWIFT-OUT");
         assertThat(swift.output("limitType", String.class)).isEqualTo("SG_SWIFT_OUT");
+        assertThat(swift.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 5_000_000));
         DecisionResult paynow = rules.evaluate(inputs("SG_XB_PAYNOW", "PWA", "RETAIL", 30_000));
         assertThat(paynow.matchedRuleIds()).containsExactly("LIM-XB-PAYNOW");
         assertThat(paynow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 100_000));
         assertThat(paynow.output("limitType", String.class)).isEqualTo("SG_XB_PAYNOW");
+    }
+
+    /** M6: a tenant that sets its own totals changes what the rule applies; the rule set holds no figure of its own. */
+    @Test
+    void theOverseasLimitsFollowTheConfiguredTotals(RuleSetUnderTest rules) {
+        Map<String, Object> in = inputs("SG_XB_PAYNOW", "PWA", "RETAIL", 30_000);
+        in.put("xbPaynowDailyLimit", Money.ofMinor("SGD", 250_000));
+        assertThat(rules.evaluate(in).output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 250_000));
+        Map<String, Object> swift = inputs("SG_SWIFT_OUT", "PWA", "RETAIL", 30_000);
+        swift.put("swiftOutDailyLimit", Money.ofMinor("SGD", 2_000_000));
+        assertThat(rules.evaluate(swift).output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 2_000_000));
     }
 }

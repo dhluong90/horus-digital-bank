@@ -22,6 +22,16 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     /** Keys of {@link #attrs}: what a case carries beyond the common fields, so a new payment type adds no column to every copy. */
     public static final String BILLER_CODE = "billerCode";
     public static final String BILL_REFERENCE = "billReference";
+    /** An overseas payment (M6): the beneficiary's country, the hub route, the bank as screening reads it, the account masked, the quote. */
+    public static final String OVERSEAS_COUNTRY = "overseasCountry";
+    public static final String OVERSEAS_ROUTE = "overseasRoute";
+    public static final String OVERSEAS_BANK = "overseasBank";
+    /** Prefix of one attribute per bank identifier (name, BIC, clearing code), each of which screening asks about. */
+    public static final String OVERSEAS_BANK_ID_PREFIX = "overseasBankId.";
+    public static final String OVERSEAS_ACCOUNT_MASKED = "overseasAccountMasked";
+    public static final String OVERSEAS_QUOTE_ID = "overseasQuoteId";
+    /** The whole overseas creditor as JSON: personal data, so the case store seals it and deletes it when the case ends. */
+    public static final String OVERSEAS_PAYLOAD = "overseasPayload";
 
     public PaymentCase {
         if (amount.isNegative() || amount.isZero()) {
@@ -132,6 +142,65 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                 remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
                 "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, null, null, null, null,
                 Map.of(BILLER_CODE, billerCode, BILL_REFERENCE, billReference));
+    }
+
+    /**
+     * A payment to an overseas beneficiary (M6, #334, #335). The beneficiary's name is {@code creditorName}, so screening and the case read
+     * it where they read every creditor's name; there is no account id and no bank code, and the case says it is overseas by its country.
+     * {@code payload} is the creditor as the order needs it, sealed by the case store.
+     */
+    public static PaymentCase openOverseas(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                                           String route, OverseasCreditor to, String payload, Money amount, String remittanceInformation,
+                                           String endToEndId, String uetr, Instant now) {
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put(OVERSEAS_COUNTRY, to.country());
+        attrs.put(OVERSEAS_ROUTE, route);
+        attrs.put(OVERSEAS_BANK, to.bankLabel());
+        to.bankIdentifiers().forEach((k, v) -> attrs.put(OVERSEAS_BANK_ID_PREFIX + k, v));
+        attrs.put(OVERSEAS_ACCOUNT_MASKED, to.maskedAccount());
+        attrs.put(OVERSEAS_QUOTE_ID, to.quoteId());
+        attrs.put(OVERSEAS_PAYLOAD, payload);
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
+                remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, to.beneficiaryName(), null, null, null,
+                null, null, attrs);
+    }
+
+    /** True for a payment to an overseas beneficiary. */
+    public boolean isOverseas() {
+        return attrs.get(OVERSEAS_COUNTRY) != null;
+    }
+
+    public String overseasCountry() {
+        return attrs.get(OVERSEAS_COUNTRY);
+    }
+
+    /** Every identifier of the overseas bank the customer gave, by field name; empty when none. */
+    public Map<String, String> overseasBankIds() {
+        Map<String, String> out = new LinkedHashMap<>();
+        attrs.forEach((k, v) -> {
+            if (k.startsWith(OVERSEAS_BANK_ID_PREFIX) && v != null && !v.isBlank()) {
+                out.put(k.substring(OVERSEAS_BANK_ID_PREFIX.length()), v);
+            }
+        });
+        return out;
+    }
+
+    public String overseasBank() {
+        return attrs.get(OVERSEAS_BANK);
+    }
+
+    public String overseasAccountMasked() {
+        return attrs.get(OVERSEAS_ACCOUNT_MASKED);
+    }
+
+    public String overseasQuoteId() {
+        return attrs.get(OVERSEAS_QUOTE_ID);
+    }
+
+    /** The overseas creditor as JSON; empty once the case has ended (it is deleted then) and for any other payment. */
+    public String overseasPayload() {
+        return attrs.get(OVERSEAS_PAYLOAD);
     }
 
     /** The device the customer paid from, as the verified token named it (#302). Kept for the audit and the cooling-off. */
@@ -278,7 +347,8 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
     /** The creditor account number and the typed name appear masked only, so a case never prints them in a log. */
     @Override
     public String toString() {
-        String creditor = creditorBankCode == null ? creditorAccountId : ExternalCreditor.maskAccountNumber(creditorAccountId);
+        String creditor = isOverseas() ? attrs.get(OVERSEAS_ACCOUNT_MASKED)
+                : creditorBankCode == null ? creditorAccountId : ExternalCreditor.maskAccountNumber(creditorAccountId);
         return "PaymentCase[tenantId=" + tenantId + ", paymentId=" + paymentId + ", paymentType=" + paymentType + ", status=" + status
                 + ", stage=" + stage + ", debtorAccountId=" + debtorAccountId + ", creditorAccountId=" + creditor + ", creditorBankCode="
                 + creditorBankCode + ", creditorName=" + (creditorName == null ? null : ExternalCreditor.maskName(creditorName))

@@ -286,6 +286,27 @@ public final class SubprocessProcessSteps {
         };
     }
 
+    /** Local step assembling canonical {@link SubprocessResult} for an overseas beneficiary (M6). */
+    public static ServiceTaskHandler validationOverseasResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildOverseasResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildOverseasResult(
+                        ProcessStepSupport.tenantId(call),
+                        ruleOutcomes(in),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.str(in, "creditorCountry"));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
     /** Local step assembling canonical {@link SubprocessResult} for FAST bank-code validation. */
     public static ServiceTaskHandler validationFastResult(AccountValidationSteps steps) {
         return new ServiceTaskHandler() {

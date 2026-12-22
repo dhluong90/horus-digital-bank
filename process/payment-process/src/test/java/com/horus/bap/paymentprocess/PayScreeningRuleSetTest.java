@@ -18,6 +18,7 @@ class PayScreeningRuleSetTest {
                 "SCR-OWN-TRANSFER-SKIP",
                 "SCR-TRUE-HIT",
                 "SCR-POSSIBLE-HIT",
+                "SCR-NOT-SCREENED",
                 "SCR-INSTANT-UNAVAILABLE-REJECT",
                 "SCR-BATCH-UNAVAILABLE-WAIT",
                 "SCR-CLEAR-INBOUND",
@@ -140,6 +141,16 @@ class PayScreeningRuleSetTest {
                 "direction", "OUTBOUND",
                 "screeningStatus", "UNKNOWN"));
         assertThat(r.matchedRuleIds()).containsExactly("SCR-DEFAULT-FAIL-CLOSED");
+        assertThat(r.output("outcome", String.class)).isEqualTo("REJECT");
+        assertThat(r.output("reasonCode", String.class)).isEqualTo("SCREENING_UNAVAILABLE");
+        assertThat(r.output("failClosed", Boolean.class)).isTrue();
+    }
+
+    /** M6: a payment with a party that was never screened is rejected, and no review can release it. */
+    @Test
+    void aPaymentWithAPartyThatWasNotScreenedIsRejected(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(Map.of("paymentType", "SG_SWIFT_OUT", "direction", "OUTBOUND", "screeningStatus", "NOT_SCREENED"));
+        assertThat(r.matchedRuleIds()).containsExactly("SCR-NOT-SCREENED");
         assertThat(r.output("outcome", String.class)).isEqualTo("REJECT");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("SCREENING_UNAVAILABLE");
         assertThat(r.output("failClosed", Boolean.class)).isTrue();

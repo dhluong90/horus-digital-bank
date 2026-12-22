@@ -4,8 +4,8 @@
 #   2. He asks for a rate to pay an Indian mobile number by PayNow and sees the country's one-payment cap (demo value S$1,000.00).
 #   3. A rate for more than the cap is refused with CORRIDOR_CAP_EXCEEDED, so nothing is quoted past what can be sent.
 # Corridor caps, fees and purposes are DEMO VALUES from the payments profile; the real levels are the product owner's decision.
-# The order and tracking read (payments service, /api/v2) are exercised by the service tests; the payment process does not carry an
-# overseas beneficiary yet, so placing the order from the app is not part of this script.
+# The order and tracking read (payments service, /api/v2) are exercised by the service tests. The payment process now carries the overseas
+# beneficiary (#334, #335, tested end to end in its OverseasPaymentFlowTest); placing the order at the edge needs the BFF route (#338).
 # Needs `make demo` running (edge 8080, Keycloak 8180), curl and jq.
 set -euo pipefail
 edge="${EDGE_URL:-http://localhost:8080}"

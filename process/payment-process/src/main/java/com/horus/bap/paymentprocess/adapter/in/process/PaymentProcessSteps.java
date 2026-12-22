@@ -84,12 +84,20 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
         return new Local("case.screen", call -> {
             Map<String, Object> in = call.inputs();
-            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
-                    text(in, "creditorName"), Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+            Money amount = Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue());
+            // An overseas payment is screened by name, bank and country whatever creditorAccountId holds; a payment of an overseas type with no
+            // country (or no name) is not skipped but answered ERROR, which the rule set rejects (M6, #334).
+            var a = text(in, "creditorCountry") != null || "OVERSEAS".equals(text(in, "creditorKind"))
+                    ? steps.screenOverseas(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
+                            bankIds(in.get("creditorBankIds"), text(in, "creditorBank")), text(in, "creditorCountry"), amount)
+                    : steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
+                    text(in, "creditorName"), amount);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("screeningStatus", a.status());
             // The reference names the compliance review case; with none given, the payment id does.
             out.put("reviewCaseId", a.screeningRef().isEmpty() ? text(in, "paymentId") : a.screeningRef());
+            // Every reference of every check, so the audit keeps the answer of the one that did not decide the outcome (M6).
+            out.put("screeningRefs", String.join(",", a.allRefs()));
             if ("EXEMPT_OWN_ACCOUNT".equals(a.status())) {
                 // Working copy only (D-110): the immutable audit record is the one payments wrote before this answer was given.
                 out.put("exemptionReason", "EXEMPT_OWN_ACCOUNT");
@@ -102,6 +110,22 @@ public final class PaymentProcessSteps {
             }
             return HandlerResult.completed(out);
         });
+    }
+
+    /** The bank identifiers the case holds; a case started before they were kept has only the label. */
+    private static Map<String, String> bankIds(Object ids, String label) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (ids instanceof Map<?, ?> m) {
+            m.forEach((k, v) -> {
+                if (v instanceof String t && !t.isBlank()) {
+                    out.put(String.valueOf(k), t);
+                }
+            });
+        }
+        if (out.isEmpty() && label != null && !label.isBlank()) {
+            out.put("name", label);
+        }
+        return out;
     }
 
     /** Keeps the end of the cooling-off on the case the rule set refused. */

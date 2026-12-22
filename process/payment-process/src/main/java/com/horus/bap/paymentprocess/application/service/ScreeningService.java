@@ -10,8 +10,11 @@ import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.Screening
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningDirection;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningRequest;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningStatus;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** Asks the screening port about the creditor and hands its answer to the {@code pay-screening} rule set. */
@@ -22,6 +25,13 @@ public class ScreeningService implements ScreeningSteps {
 
     /** The rule of {@code pay-screening} that lets an exempt payment through; written to the audit record. */
     static final String EXEMPTION_RULE_ID = "SCR-OWN-ACCOUNT-EXEMPT";
+
+    private static final String CLEAR = "CLEAR";
+    private static final String POSSIBLE_HIT = "POSSIBLE_HIT";
+    private static final String TRUE_HIT = "TRUE_HIT";
+
+    /** How many times a failed overseas check is asked before the subject counts as not screened (technical resilience, not a business value). */
+    static final int ATTEMPTS = 2;
 
     private final ScreeningPort screening;
     private final AccountFactsGateway accounts;
@@ -63,9 +73,64 @@ public class ScreeningService implements ScreeningSteps {
     }
 
     /**
-     * D-110 condition 8: the exemption stands only once payments has written its immutable audit record. The call is idempotent per
-     * payment, so a step retry is safe. If it fails, the payment is screened (fail closed).
+     * Overseas (M6): the beneficiary and every identifier of the bank that is present (name, BIC, clearing code) are separate subjects,
+     * each in the beneficiary's country, each with its own key so a retry of the step asks the same questions and gets the same
+     * references. A check that fails is asked again (see {@link #ATTEMPTS}). Then: a TRUE_HIT on any subject stands; else, if any subject
+     * could not be screened, the answer is NOT_SCREENED, even when another subject was a POSSIBLE_HIT (a review of the bank must not
+     * release a payment whose beneficiary was never screened); else POSSIBLE_HIT; else CLEAR. Every reference is kept.
      */
+    @Override
+    public Answer screenOverseas(String tenantId, String paymentId, String customerId, String creditorName, Map<String, String> bankIdentifiers,
+                                 String creditorCountry, Money amount) {
+        if (blank(creditorName) || blank(creditorCountry)) {
+            return new Answer(ScreeningStatus.ERROR.name(), ""); // nothing to screen is not a clear answer: fail closed
+        }
+        List<Answer> answers = new ArrayList<>();
+        answers.add(askWithRetry(tenantId, "screen:" + paymentId, customerId, creditorName, creditorCountry, amount));
+        if (bankIdentifiers != null) {
+            new TreeMap<>(bankIdentifiers).forEach((field, value) -> {
+                if (!blank(value)) {
+                    answers.add(askWithRetry(tenantId, "screen:" + paymentId + ":bank:" + field, customerId, value, creditorCountry, amount));
+                }
+            });
+        }
+        List<String> refs = answers.stream().map(Answer::screeningRef).filter(r -> !r.isEmpty()).toList();
+        Answer decisive = answers.stream().filter(a -> TRUE_HIT.equals(a.status())).findFirst().orElse(null);
+        if (decisive == null && answers.stream().anyMatch(a -> !isAnswer(a.status()))) {
+            return new Answer(NOT_SCREENED, "", refs);
+        }
+        if (decisive == null) {
+            decisive = answers.stream().filter(a -> POSSIBLE_HIT.equals(a.status())).findFirst().orElse(answers.get(0));
+        }
+        return new Answer(decisive.status(), decisive.screeningRef(), refs);
+    }
+
+    private Answer askWithRetry(String tenantId, String key, String customerId, String name, String country, Money amount) {
+        Answer a = ask(tenantId, key, customerId, name, country, amount);
+        for (int i = 1; i < ATTEMPTS && !isAnswer(a.status()); i++) {
+            a = ask(tenantId, key, customerId, name, country, amount);
+        }
+        return a;
+    }
+
+    private Answer ask(String tenantId, String key, String customerId, String name, String country, Money amount) {
+        ScreeningDecision d;
+        try {
+            d = screening.screen(tenantId, key, new ScreeningRequest(customerId, ScreeningDirection.OUTBOUND, name, country, null, amount));
+        } catch (RuntimeException e) {
+            return new Answer(ScreeningStatus.ERROR.name(), "");
+        }
+        if (d == null || d.status() == null) {
+            return new Answer(ScreeningStatus.ERROR.name(), "");
+        }
+        return new Answer(d.status().name(), d.screeningRef() == null ? "" : d.screeningRef());
+    }
+
+    /** True when the screening gave a real answer about the subject. */
+    private static boolean isAnswer(String status) {
+        return CLEAR.equals(status) || POSSIBLE_HIT.equals(status) || TRUE_HIT.equals(status);
+    }
+
     private boolean recorded(String tenantId, String paymentId, String customerId, String debtorAccountId, String creditorAccountId) {
         try {
             audit.record(tenantId, "screening-exempt:" + paymentId, paymentId, customerId, debtorAccountId, creditorAccountId,

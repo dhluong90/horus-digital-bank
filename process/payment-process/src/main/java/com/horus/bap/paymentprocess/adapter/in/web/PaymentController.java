@@ -26,6 +26,7 @@ import com.horus.bap.paymentprocess.application.port.in.DuplicateAnswers;
 import com.horus.bap.paymentprocess.application.port.in.StepUpTokens;
 import com.horus.bap.paymentprocess.application.port.in.PaymentUseCase.StartPayment;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
+import com.horus.bap.paymentprocess.domain.model.OverseasCreditor;
 import java.nio.charset.StandardCharsets;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -49,11 +50,14 @@ class PaymentController {
     private final DuplicateAnswers duplicates;
     private final NewDeviceProperties newDevice;
     private final com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds;
+    private final com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher;
 
     PaymentController(PaymentUseCase payments, IdempotentExecutor idempotent, StepUpTokens stepUps, StartTokenPolicy startTokens,
                       NewDeviceProperties newDevice, DuplicateAnswers duplicates,
-                      com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds) {
+                      com.horus.bap.paymentprocess.application.port.out.CallBackHolds holds,
+                      com.horus.bap.paymentprocess.application.port.out.BillReferenceCipher cipher) {
         this.holds = holds;
+        this.cipher = cipher;
         this.duplicates = duplicates;
         this.newDevice = newDevice;
         this.payments = payments;
@@ -138,12 +142,16 @@ class PaymentController {
         String customer = who.customerId();
         String channel = limitChannel(b.channel());
         String remittance = b.remittanceInformation() == null ? null : b.remittanceInformation().unstructured();
-        ExternalCreditor creditorAccount = creditor(b.creditorAccount());
+        boolean overseas = b.creditorAccount() != null && b.creditorAccount().overseas();
+        ExternalCreditor creditorAccount = overseas ? null : creditor(b.creditorAccount());
+        OverseasCreditor overseasCreditor = overseas ? overseas(b) : null;
         Result<Accepted> r = idempotent.execute(who.tenantId(), "startPayment:" + customer, key,
-                fingerprint(b, remittance, creditorAccount) + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
+                fingerprint(b, remittance, creditorAccount) + overseasFingerprint(who.tenantId(), overseasCreditor)
+                        + (channel == null ? "" : "#channel=" + channel), 202, Accepted.class,
                 () -> Accepted.of(payments.start(new StartPayment(who.tenantId(), customer, b.paymentType(),
                         b.debtorAccountId(), b.creditorAccountId(), creditorAccount,
-                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId(), b.billerCode(), b.billReference(), schedule(b)))));
+                        Money.ofMinor(b.instructedAmount().currency(), b.instructedAmount().amountMinor()), remittance, b.endToEndId(), b.payeeId(), b.proxyLookupId(), b.qrPayload(), channel, who.deviceId(), b.billerCode(), b.billReference(), schedule(b),
+                        overseasCreditor))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(r.status())
                 .header("Location", "/process/v1/payments/" + r.body().paymentId());
         if (r.replay()) {
@@ -184,10 +192,71 @@ class PaymentController {
         }
     }
 
+    /**
+     * The overseas beneficiary with its quote (M6, #334, #335), trimmed and bounded; a value outside the limits answers 422
+     * VALIDATION_FAILED. {@code creditorAccountId} is not read for this kind and must be absent. The customer, the tenant and the route
+     * never come from here: the route is the payment type's own.
+     */
+    private static OverseasCreditor overseas(PaymentCommand b) {
+        CreditorAccount to = b.creditorAccount();
+        if (b.creditorAccountId() != null) {
+            throw ProblemException.validation("creditorAccountId", "must be absent when creditorAccount.kind is OVERSEAS");
+        }
+        if (to.accountNumber() != null || to.bankCode() != null || to.name() != null) {
+            throw ProblemException.validation("creditorAccount", "an overseas creditor names its beneficiary and bank in beneficiary and bank");
+        }
+        if (to.creditAmount() == null || to.creditAmount().currency() == null || to.creditAmount().amountMinor() <= 0) {
+            throw ProblemException.validation("creditorAccount.creditAmount", "is required and must be greater than zero: what the beneficiary receives");
+        }
+        try {
+            return OverseasCreditor.of(to.country(), to.beneficiary(), to.bank(), to.quoteId(),
+                    Money.ofMinor(to.creditAmount().currency(), to.creditAmount().amountMinor()), to.chargeBearer(), to.purposeCode(),
+                    to.proxyLookupId());
+        } catch (OverseasCreditor.Invalid e) {
+            throw ProblemException.validation("creditorAccount." + e.field(), e.getMessage());
+        } catch (IllegalArgumentException e) {
+            throw ProblemException.validation("creditorAccount.creditAmount", "is not a valid amount");
+        }
+    }
+
+    /**
+     * Everything of the overseas creditor, as a hash of a canonical form (sorted fields, length-prefixed values), so a replay with another
+     * beneficiary, bank, country, quote, charge bearer or purpose under the same key is a mismatch, and the key row never holds the
+     * beneficiary's account. The hash is keyed (HMAC-SHA-256 under a key derived from the service secret), so a low-entropy account
+     * number cannot be guessed from the stored fingerprint. Empty for any other payment, so keys stored before this release still match.
+     */
+    String overseasFingerprint(String tenantId, OverseasCreditor o) {
+        if (o == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        canonical(o.toMap(), sb);
+        return "#overseas=" + cipher.fingerprint(tenantId, sb.toString());
+    }
+
+    private static void canonical(Object value, StringBuilder sb) {
+        if (value instanceof java.util.Map<?, ?> m) {
+            sb.append('{');
+            new java.util.TreeMap<String, Object>(m.entrySet().stream().collect(java.util.stream.Collectors.toMap(
+                    e -> String.valueOf(e.getKey()), java.util.Map.Entry::getValue))).forEach((k, v) -> {
+                sb.append(k.length()).append(':').append(k).append('=');
+                canonical(v, sb);
+                sb.append(';');
+            });
+            sb.append('}');
+        } else {
+            String text = String.valueOf(value);
+            sb.append(text.getBytes(StandardCharsets.UTF_8).length).append(':').append(text);
+        }
+    }
+
     /** The typed account at another bank, trimmed and bounded; a value outside the limits answers 422 VALIDATION_FAILED. */
     private static ExternalCreditor creditor(CreditorAccount to) {
         if (to == null) {
             return null;
+        }
+        if (to.kind() != null && !"ACCOUNT".equals(to.kind())) {
+            throw ProblemException.validation("creditorAccount.kind", "must be ACCOUNT or OVERSEAS");
         }
         try {
             return ExternalCreditor.of(to.accountNumber(), to.bankCode(), to.name());

@@ -9,5 +9,7 @@ public enum CreditorKind {
     /** A PayNow proxy or a scanned SGQR: {@code proxyLookupId} from a name check, and {@code qrPayload} for a QR; no account. */
     PROXY,
     /** A registered biller, or the bank's own card or loan: {@code billerCode} and {@code billReference}; no account. */
-    BILLER
+    BILLER,
+    /** An overseas beneficiary on a firm FX quote (M6): {@code creditorAccount} with {@code kind=OVERSEAS}; no account id. */
+    OVERSEAS
 }

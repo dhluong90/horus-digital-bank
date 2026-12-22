@@ -10,6 +10,7 @@ import com.horus.bap.paymentprocess.application.port.out.LimitDecisionLookup;
 import com.horus.bap.paymentprocess.application.port.out.ProcessLauncher;
 import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
+import com.horus.bap.paymentprocess.domain.model.OverseasCreditor;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.horus.bap.paymentprocess.domain.model.PaymentTypeCatalog;
 import java.time.Clock;
@@ -35,10 +36,19 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final PaymentTypeCatalog types;
     private final com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault;
     private final java.time.Duration qrPayloadTtl;
+    private final com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas;
 
     public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                           Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
                           com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl) {
+        this(cases, launcher, accounts, decisions, paymentIds, clock, limitZone, types, qrVault, qrPayloadTtl, null);
+    }
+
+    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
+                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
+                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
+                          com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
+        this.overseas = overseas;
         this.qrVault = qrVault;
         this.qrPayloadTtl = qrPayloadTtl;
         this.cases = cases;
@@ -66,6 +76,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
             case OTHER_BANK_ACCOUNT -> toOtherBank(c);
             case PROXY -> toProxy(c);
             case BILLER -> toBiller(c);
+            case OVERSEAS -> toOverseas(c, type);
         };
         if (!debtor.currency().equals(c.amount().currency().getCurrencyCode())) {
             throw new PaymentFailure("CURRENCY_MISMATCH", "The amount is not in the currency of the account to pay from.");
@@ -122,6 +133,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     }
 
     private PaymentCase toOwnAccount(StartPayment c) {
+        rejectOverseas(c);
         if (isBlank(c.creditorAccountId()) || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays one of your accounts: send creditorAccountId only.");
         }
@@ -140,6 +152,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      * the account number fits its format is checked in the process (pay-account-validation-v1), not here.
      */
     private PaymentCase toOtherBank(StartPayment c) {
+        rejectOverseas(c);
         ExternalCreditor to = c.creditorAccount();
         if (c.creditorAccountId() != null || to == null) {
             throw new PaymentFailure("VALIDATION_FAILED",
@@ -155,6 +168,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      * against the order by payments (same party, same QR payload, amount and reference the QR fixes), and confirmed in the process.
      */
     private PaymentCase toProxy(StartPayment c) {
+        rejectOverseas(c);
         if (isBlank(c.proxyLookupId()) || c.creditorAccountId() != null || c.creditorAccount() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a PayNow proxy or QR: send proxyLookupId and no account.");
         }
@@ -172,6 +186,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
      * format and check digit is decided by payments when the order is created, from its directory; a refusal ends the case.
      */
     private PaymentCase toBiller(StartPayment c) {
+        rejectOverseas(c);
         if (isBlank(c.billerCode()) || isBlank(c.billReference()) || c.creditorAccountId() != null || c.creditorAccount() != null
                 || c.proxyLookupId() != null) {
             throw new PaymentFailure("VALIDATION_FAILED", "This payment type pays a biller: send billerCode and billReference and no account.");
@@ -179,6 +194,31 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         return PaymentCase.openBiller(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(),
                 c.billerCode().trim(), c.billReference().trim(), c.amount(), c.remittanceInformation(), c.endToEndId(),
                 UUID.randomUUID().toString(), clock.instant());
+    }
+
+    /**
+     * An overseas beneficiary (M6, #334, #335): {@code creditorAccount.kind=OVERSEAS}, no account id, no other creditor. Payments checks the
+     * corridor, the route, the quote and what the beneficiary must carry when the order is created; a refusal there ends the case. What this
+     * method makes sure of is that the case keeps the beneficiary's name, bank and country where screening reads them.
+     */
+    private PaymentCase toOverseas(StartPayment c, PaymentTypeCatalog.Settings type) {
+        OverseasCreditor to = c.overseas();
+        if (to == null || c.creditorAccountId() != null || c.creditorAccount() != null || c.proxyLookupId() != null
+                || c.billerCode() != null || overseas == null) {
+            throw new PaymentFailure("CREDITOR_KIND_NOT_ALLOWED",
+                    "This payment type pays an overseas beneficiary: send creditorAccount with kind OVERSEAS and no other creditor.");
+        }
+        if (c.schedule() != null && !c.schedule().isEmpty()) {
+            throw new PaymentFailure("SCHEDULE_NOT_ALLOWED", "An overseas payment is made now, on the rate the customer confirmed.");
+        }
+        return PaymentCase.openOverseas(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(), type.route(), to,
+                overseas.write(to), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
+    }
+
+    private static void rejectOverseas(StartPayment c) {
+        if (c.overseas() != null) {
+            throw new PaymentFailure("CREDITOR_KIND_NOT_ALLOWED", "This payment type does not pay an overseas beneficiary.");
+        }
     }
 
     private static boolean isBlank(String s) {
