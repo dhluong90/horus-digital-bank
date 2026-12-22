@@ -450,5 +450,25 @@ services:
       <<: *health
       start_period: 20s
 
+  # Operator console (D-141): the payments operator API is called directly, there is no operator BFF. Demo only: Keycloak is reached
+  # at its public URL from the browser, so the issuer is localhost:8180. Sign in as op-maker or op-checker (see the README).
+  back-office:
+    restart: unless-stopped
+    build:
+      context: ../channels/back-office-web
+      dockerfile: ../../deploy/Dockerfile.back-office
+    environment:
+      PAYMENTS_UPSTREAM: http://payments:8082
+      OIDC_PUBLIC_ISSUER: http://localhost:8180/realms/horus-bank
+      OIDC_CLIENT_ID: payments-operator
+    ports: ["127.0.0.1:8083:8080"]
+    depends_on:
+      payments: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      <<: *health
+      start_period: 5s
+
 volumes:
   pgdata:
