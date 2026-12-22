@@ -62,6 +62,6 @@ RESULT: PASS
 - The payments service runs on the system clock, not the hub simulator's clock. The demo moves an order's date to yesterday in the database to show "the day arrives". Never do this outside the demo.
 - A repeat after `PAYMENTS_SCHEDULING_CALENDAR_THROUGH` (2027-12-31) logs a warning; extend the holiday list first.
 - eDDA mandate ids from the hub are unique per tenant for the life of the hub and never reused, so a consumer may key its own records on them (stated in `payment-hub-acl.yaml`).
-- An account freeze suspends mandates through `POST /hub/v1/mandates:apply-account-state`. In the demo the simulator control API is the only caller. The operations caller is not built yet (#411).
+- An account freeze suspends mandates through `POST /hub/v1/mandates:apply-account-state`. In the demo the simulator control API is the only caller. The operations caller is an unscheduled follow-up from An's review on #509.
 - A mandate approved on a frozen account starts suspended. More than 50 mandates in one call is refused whole.
 - Customer alerts for a direct debit taken, refused or ended are delivered by `payment-process` (see [Status and after payment](status-and-after-payment.md#alerts)).

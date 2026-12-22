@@ -25,7 +25,9 @@ sequenceDiagram
   App->>BFF: POST /v1/payments/proxy-lookups
   BFF->>Pay: resolve proxy
   Pay->>Hub: lookupProxy
-  Hub-->>App: masked registered name, lookupId
+  Hub-->>Pay: masked registered name, lookupId
+  Pay-->>BFF: masked registered name, lookupId
+  BFF-->>App: masked registered name, lookupId
   App->>BFF: POST /v1/payments (type PAYNOW_PROXY, lookupId)
   BFF->>Proc: start payment, exchanged token
   rect rgba(46,125,50,0.12)

@@ -47,11 +47,11 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 ## Changes you must act on
 
-- **`PayType` is a string, not an enum, in the payments API** (PR #534, Kiến). Regenerate every client generated from the payments-bff or payments contract.
+- **`PayType` is a string, not an enum, in the payments-bff contract** (PR #534). Regenerate every client generated from the payments-bff or payments contract.
 
 ## Known limits
 
-- **Account freeze.** It reaches the hub only in the demo, through the simulator control API, until #411 adds the operations caller. (PR #509)
+- **Account freeze.** It reaches the hub only in the demo, through the simulator control API, until the operations caller is built as an unscheduled follow-up from An's review on #509. (PR #509)
 - **eDDA mandate ids** from the hub are never reused; the contract states it, so you may key records on them. (PR #509)
 - **Parked alerts.** Alerts for recall, repair and mandate events are delivered by `payment-process`. A failed one is parked in `prc_alert_dead_letter`; there is no replay tool and no purge job yet. (PR #541)
 - **Contract exceptions.** The product owner granted two: D-142 (`svc:payments.trace-write` on the rule-decision route, PR #535) and D-143 (`POST /hub/v1/mandates:apply-account-state`, PR #509). Both are removed with #411.
