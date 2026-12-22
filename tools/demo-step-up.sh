@@ -20,12 +20,33 @@ from="$(api "$edge/v1/accounts" | jq -r '.data[] | select(.name=="Everyday") | .
 [[ -n "$from" ]] || fail "Satish's Everyday account not found"
 run="$(date +%s)"
 
-pay() { # key -> paymentId
+pay() { # key -> paymentId (retries when the edge answers 429 after the many commands of the step before)
+  local out id
+  for _ in 1 2 3 4; do
+    out="$(pay_once "$1")"; id="$(echo "$out" | jq -r '.paymentId // empty' 2>/dev/null || true)"
+    [[ -n "$id" ]] && { echo "$id"; return; }; sleep 20
+  done
+  echo "$out"
+}
+pay_once() { # key -> response body
   api -H "Idempotency-Key: $1" -d "{\"type\":\"SG_FAST_ACCOUNT\",\"fromAccountId\":\"$from\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":100000},\
 \"creditorAccount\":{\"accountNumber\":\"0123456789\",\"bankCode\":\"DBSSSGSG\",\"name\":\"Lim Mei Ling\"},\"reference\":\"Step-up demo\"}" \
-    "$edge/v1/payments" | jq -r .paymentId
+    "$edge/v1/payments"
 }
 status() { api "$edge/v1/payments/$1"; }
+# The same S$1,000.00 to the same beneficiary is a repeat on every run after the first (and in step 2): the app warns first, and the
+# customer confirms it (as in demo-m6). Answer the warning if there is one; the payment then goes on to the step-up.
+answer_repeat() { # paymentId key
+  local s
+  for _ in $(seq 1 30); do
+    s="$(status "$1")"
+    [[ "$(echo "$s" | jq -r '.status')" == PENDING_AUTH ]] && return 0
+    if [[ "$(echo "$s" | jq -r '.duplicate != null')" == true ]]; then
+      api -H "Idempotency-Key: $2" -d '{"confirmed":true}' "$edge/v1/payments/$1/duplicate-answer" >/dev/null; return 0
+    fi
+    sleep 1
+  done
+}
 await() { # paymentId seconds -> final status
   for _ in $(seq 1 $(( ($2 + 1) / 2 ))); do
     s="$(status "$1")"; [[ "$(echo "$s" | jq -r .status)" != PENDING && "$(echo "$s" | jq -r .status)" != PENDING_AUTH ]] && { echo "$s"; return; }; sleep 2
@@ -35,6 +56,7 @@ await() { # paymentId seconds -> final status
 
 # 1. Confirmed with Face ID.
 id="$(pay "su-$run-a")"; [[ "$id" == pmt_* ]] || fail "payment not accepted"
+answer_repeat "$id" "su-$run-d1"
 # Wait for the payment to ask for the confirmation first, so the commands below do not burn the edge's commands-per-minute limit on 409s.
 for _ in $(seq 1 30); do [[ "$(status "$id" | jq -r .status)" == PENDING_AUTH ]] && break; sleep 1; done
 challenge="$(api -H "Idempotency-Key: su-$run-c" -d "{\"action\":\"PAYMENT_ORDER_SIGN\",\"method\":\"PASSKEY\",\"binding\":{\"paymentId\":\"$id\"}}" \
@@ -54,6 +76,7 @@ echo "OK: 1 confirmed  $id S\$1,000.00 signed with Face ID and sent, COMPLETED"
 
 # 2. Left too long.
 id="$(pay "su-$run-b")"; [[ "$id" == pmt_* ]] || fail "payment not accepted"
+answer_repeat "$id" "su-$run-d2"
 s="$(await "$id" "$wait_s")"
 [[ "$(echo "$s" | jq -r '"\(.status) \(.reasonCode)"')" == "REJECTED STEP_UP_EXPIRED" ]] || fail "expired payment: $(echo "$s" | jq -c '{status,reasonCode}')"
 echo "OK: 2 expired    $id not confirmed in time, REJECTED STEP_UP_EXPIRED, nothing sent"
