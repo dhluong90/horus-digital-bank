@@ -28,6 +28,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -75,9 +76,7 @@ public abstract class ContractBase {
 
     @BeforeEach
     void givenOrdersWaitingForTheCustomer() throws Exception {
-        var service = jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
-                new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
-        var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).defaultRequest(post("/").with(service)).build();
+        var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).defaultRequest(post("/").with(callerToken())).build();
         RestAssuredMockMvc.mockMvc(mvc);
 
         jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_hub_inbox, pay_step_up_use, pay_rule_decision").update();
@@ -92,6 +91,11 @@ public abstract class ContractBase {
         for (String id : new String[] {"pmt_01JD0000000000000000000CS1", "pmt_01JD0000000000000000000CS2", "pmt_01JD0000000000000000000CS3"}) {
             waitForTheCustomer(mvc, id);
         }
+    }
+
+    /** The token a contract group's calls carry by default; a group whose caller holds other scopes overrides it. */
+    protected RequestPostProcessor callerToken() {
+        return jwtService();
     }
 
     private void waitForTheCustomer(org.springframework.test.web.servlet.MockMvc mvc, String id) throws Exception {
@@ -111,7 +115,7 @@ public abstract class ContractBase {
                 .jsonPath("$.status").value("PENDING_AUTH"));
     }
 
-    private static org.springframework.test.web.servlet.request.RequestPostProcessor jwtService() {
+    static RequestPostProcessor jwtService() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"),
                 new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
     }

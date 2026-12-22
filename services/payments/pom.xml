@@ -148,6 +148,12 @@
           <testMode>MOCKMVC</testMode>
           <basePackageForTests>com.horus.bap.payments.contracts</basePackageForTests>
           <baseClassForTests>com.horus.bap.payments.contracts.ContractBase</baseClassForTests>
+          <baseClassMappings>
+            <baseClassMapping>
+              <contractPackageRegex>.*paymentprocess.*</contractPackageRegex>
+              <baseClassFQN>com.horus.bap.payments.contracts.PaymentprocessBase</baseClassFQN>
+            </baseClassMapping>
+          </baseClassMappings>
         </configuration>
       </plugin>
       <plugin>
