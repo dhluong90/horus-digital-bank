@@ -144,6 +144,12 @@ class OpsApiTest {
         return jwt().jwt(j -> j.claim("tenant_id", TENANT)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"));
     }
 
+    /** payment-process-svc as the realm issues it: the narrow trace-write scope plus svc:on-behalf, which it also holds (#332). */
+    static RequestPostProcessor traceWriter() {
+        return jwt().jwt(j -> j.claim("tenant_id", TENANT)).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.trace-write"),
+                new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:on-behalf"));
+    }
+
     static RequestPostProcessor service() {
         return process();
     }
@@ -308,7 +314,15 @@ class OpsApiTest {
     @Test
     void theTraceShowsEveryStepWithTheRuleVersionAndTheExportIsMaskedAndAudited() throws Exception {
         unknownOrder();
-        mvc.perform(post("/api/v1/payment-orders/" + P1 + "/rule-decisions").with(process()).header("Idempotency-Key", "rd1")
+        String decision = """
+                {"decisionKey":"screening-1","stage":"SCREENING","ruleSet":"payment-screening","ruleSetVersion":7,
+                 "ruleId":"R-12","outcome":"PASS","decidedAt":"%s"}""".formatted(Instant.now());
+        // Only the trace-write scope reports a decision: not the order scope, not ops, not a channel BFF (#332).
+        for (var other : List.of(process(), mei(), person(TENANT, "bff", "x", "SCOPE_svc:payments.customer.write", "SCOPE_svc:on-behalf"))) {
+            mvc.perform(post("/api/v1/payment-orders/" + P1 + "/rule-decisions").with(other).header("Idempotency-Key", "rd0")
+                    .contentType(MediaType.APPLICATION_JSON).content(decision)).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/v1/payment-orders/" + P1 + "/rule-decisions").with(traceWriter()).header("Idempotency-Key", "rd1")
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"decisionKey":"screening-1","stage":"SCREENING","ruleSet":"payment-screening","ruleSetVersion":7,
                          "ruleId":"R-12","outcome":"PASS","decidedAt":"%s"}""".formatted(Instant.now())))

@@ -91,7 +91,7 @@ class OpsPaymentsController {
 
     /** The process reports each rule decision with the rule set and version it took (D-022: payments cannot call upward to the process). */
     @PostMapping("/api/v1/payment-orders/{paymentId}/rule-decisions")
-    @PreAuthorize(OpsAuth.PROCESS_WRITE)
+    @PreAuthorize(OpsAuth.TRACE_WRITE)
     ResponseEntity<DecisionAck> recordDecision(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                                @RequestBody DecisionRequest b) {
         if (b == null || isBlank(b.decisionKey()) || isBlank(b.stage()) || isBlank(b.ruleSet()) || b.ruleSetVersion() == null

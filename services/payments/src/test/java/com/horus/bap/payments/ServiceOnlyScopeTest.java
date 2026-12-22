@@ -20,7 +20,7 @@ class ServiceOnlyScopeTest {
     static final Path REALM = Path.of("../../deploy/keycloak/horus-bank-realm.json");
     static final List<String> SERVICE_SCOPES = List.of("svc:payments.read", "svc:payments.write", "svc:payments.proxy-record",
             "svc:payments.balances.read", "svc:payments.duplicate-check", "svc:payments.customer.read",
-            "svc:payments.customer.write");
+            "svc:payments.customer.write", "svc:payments.trace-write");
 
     @Test
     void onlyServiceClientsHoldThePaymentsServiceScopes() throws Exception {
@@ -53,6 +53,23 @@ class ServiceOnlyScopeTest {
             for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
                 client.path(list).forEach(s -> {
                     if (s.asString().equals("svc:payments.duplicate-check")) {
+                        holders.add(client.path("clientId").asString());
+                    }
+                });
+            }
+        }
+        assertThat(holders).containsExactly("payment-process-svc");
+    }
+
+    /** #332: reporting a rule decision to the trace has its own narrow scope, held by the payment process only. */
+    @Test
+    void onlyPaymentProcessHoldsTheTraceWriteScope() throws Exception {
+        JsonNode realm = JsonMapper.builder().build().readTree(Files.readString(REALM));
+        List<String> holders = new ArrayList<>();
+        for (JsonNode client : realm.path("clients")) {
+            for (String list : new String[] {"defaultClientScopes", "optionalClientScopes"}) {
+                client.path(list).forEach(s -> {
+                    if (s.asString().equals("svc:payments.trace-write")) {
                         holders.add(client.path("clientId").asString());
                     }
                 });
