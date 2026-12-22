@@ -75,6 +75,9 @@ check_ready() { # the seed is loaded by the services and the Keycloak realm at s
   need_operator_port
   tokens
   ok "op-maker and op-checker signed in" "payments operator API at $payments"
+  local cfg; cfg="$(curl -s --max-time 5 "$back_office/config.json" || true)"
+  expect "the back office answers and names its client" "$(jq -r '.clientId // "none"' <<<"$cfg" 2>/dev/null)" "payments-operator" \
+    "$back_office  maker op-maker / ${OPERATOR_MAKER_PASSWORD:-Maker-demo-1}  checker op-checker / ${OPERATOR_CHECKER_PASSWORD:-Checker-demo-1}"
   hub GET /hub/v1/simulator >/dev/null
   expect "the hub's simulator control API answers" "$http" 200 "$(jq -c '{mode: (.mode // null)}' <<<"$body" 2>/dev/null)"
 }
