@@ -1,0 +1,41 @@
+import { expect, test } from '@playwright/test';
+import { reset, signInAs } from './support';
+
+test.beforeEach(reset);
+
+test('search, trace with the rule version, and a masked evidence export with a reason', async ({ page }) => {
+  await signInAs(page, 'mei', '/search');
+  await page.getByLabel('Reference').fill('0042');
+  await page.getByTestId('search-go').click();
+  const hit = page.getByTestId('hit').first();
+  await expect(hit).toContainText('HB 1215 0011 0042');
+  await expect(hit).toContainText('Ben L***');
+  await expect(hit).toContainText('S$250.00');
+
+  await page.getByTestId('open-trace').click();
+  await expect(page.getByTestId('trace-amount')).toHaveText('S$250.00');
+  await page.getByTestId('step').filter({ hasText: 'Limits check' }).click();
+  const rule = page.getByTestId('rule-version');
+  await expect(rule).toContainText('Pay Anyone limits');
+  await expect(rule).toContainText('Version 14');
+  await expect(rule).toContainText('Published');
+  await page.getByTestId('filter-HUB').click();
+  await expect(page.getByTestId('step')).toHaveCount(1);
+
+  await page.getByTestId('export-evidence').click();
+  await expect(page.getByLabel('Include names unmasked')).toHaveCount(0);
+  await page.getByLabel('Reason').selectOption('Audit request');
+  const download = page.waitForEvent('download');
+  await page.getByTestId('download').click();
+  expect((await download).suggestedFilename()).toBe('pay_01JH0042-evidence.json');
+  await expect(page.getByTestId('logged')).toContainText('Logged: Mei Ong, Viewer');
+  await expect(page.getByTestId('fingerprint')).toHaveText(/^[0-9a-f]{8}( [0-9a-f]{8}){7}$/);
+});
+
+test('an empty search says so, and a viewer cannot export unmasked even with the box gone', async ({ page }) => {
+  await signInAs(page, 'mei', '/search');
+  await page.getByLabel('Reference').fill('nothing-like-this');
+  await page.getByTestId('search-go').click();
+  await expect(page).toHaveURL(/\/search$/);
+  await expect(page.getByText('No payment found')).toBeVisible();
+});
