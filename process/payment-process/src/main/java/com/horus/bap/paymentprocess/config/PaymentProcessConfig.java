@@ -83,7 +83,8 @@ import tools.jackson.databind.ObjectMapper;
     com.horus.bap.paymentprocess.adapter.out.process.OverseasLimitProperties.class,
     StartTokenProperties.class,
     NewDeviceProperties.class,
-    ScreeningExemptionProperties.class
+    ScreeningExemptionProperties.class,
+    RuleDecisionProperties.class
 })
 class PaymentProcessConfig {
 
@@ -259,8 +260,45 @@ class PaymentProcessConfig {
     }
 
     @Bean
-    LimitDecisionLookup limitDecisionLookup(DecisionLogService log) {
-        return new EngineLimitDecisionLookup(log);
+    EngineLimitDecisionLookup engineDecisionLookup(DecisionLogService log, io.github.dhluong90.bpm.rules.api.VersionService versions) {
+        return new EngineLimitDecisionLookup(log, versions);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.RuleDecisionOutbox ruleDecisionOutbox(JdbcClient jdbc) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcRuleDecisionOutbox(jdbc);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink ruleDecisionSink(DownstreamProperties props, ServiceTokenProvider tokens) {
+        return new com.horus.bap.paymentprocess.adapter.out.http.RestRuleDecisionSink(RestClient.builder(), props, tokens);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.RuleDecisionReporter ruleDecisionReporter(
+            com.horus.bap.paymentprocess.application.port.out.LoggedDecisionLookup log,
+            com.horus.bap.paymentprocess.application.port.out.RuleDecisionOutbox outbox, Clock clock) {
+        return new com.horus.bap.paymentprocess.application.service.RuleDecisionReporter(log, outbox, clock);
+    }
+
+    @Bean
+    ServiceTaskHandler reportRuleDecisionStep(com.horus.bap.paymentprocess.application.port.in.RuleDecisionSteps steps) {
+        return PaymentProcessSteps.reportRuleDecision(steps);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.RuleDecisionRelay ruleDecisionRelay(
+            com.horus.bap.paymentprocess.application.port.out.RuleDecisionOutbox outbox,
+            com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink sink, Clock clock, RuleDecisionProperties props) {
+        return new com.horus.bap.paymentprocess.application.service.RuleDecisionRelay(outbox, sink, clock, props.lease(), props.maxAttempts(),
+                props.initialBackoff(), props.maxBackoff());
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    @ConditionalOnProperty(prefix = "payment-process.rule-decisions", name = "relay-enabled", havingValue = "true", matchIfMissing = true)
+    com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionSweep ruleDecisionSweep(
+            com.horus.bap.paymentprocess.application.service.RuleDecisionRelay relay, RuleDecisionProperties props) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionSweep(relay, props.sweepInterval(), props.batchSize());
     }
 
     @Bean
