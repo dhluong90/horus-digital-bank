@@ -5,7 +5,7 @@
 #   1  pay a utility bill (SINGTEL) with a valid reference                       (#310)
 #   2  pay the bank's own card (OWN-CARD) as a biller                             (#310)
 #   3  a wrong reference is refused before it is sent, in plain words             (#310)
-#   4  a payment dated on a Saturday waits (SCHEDULED) and is moved to a business day (#311)
+#   4  a payment dated on a Saturday waits (PENDING with scheduledFor) and is moved to a business day (#311)
 #   5  on its day every check runs again: a payment is refused because the cap was lowered in between (#311)
 #   6  the customer cancels a scheduled payment                                   (#311)
 #   7  a repeating plan makes a standing instruction and a first order; skip, lower the amount, stop (#312)
@@ -13,8 +13,10 @@
 #   9  an eDDA request arrives from a biller and the customer approves it with step-up    (#313)
 #  10  the customer cancels the eDDA and the next debit is refused                       (#314)
 #  11  a debit under a mandate arrives as an advice and alerts the customer              (#313)
+# The customer contract (payments BFF) has no SCHEDULED status: a payment that waits for its day reads PENDING with scheduledFor set.
+# The payments service itself holds the order as SCHEDULED; the script asserts the BFF contract only.
 # Checks 9 to 11 need the mandate routes of the payments BFF. Until #313 and #314 are built the BFF answers 404 for them and the
-# script prints SKIP for those three (they do not count as a pass or a fail). Set DEMO_STRICT=1 to make a SKIP a failure.
+# script prints SKIP for those checks (they do not count as a pass or a fail). Set DEMO_STRICT=1 to make a SKIP a failure.
 #
 # Timing. The payments service runs on the system clock, not on the hub's simulator clock, so "the day arrives" is shown by moving the
 # order's execution date to yesterday in the payments database (demo only); the activation job (every 30 seconds) then runs the order.
@@ -26,6 +28,9 @@
 # Needs `make demo-up` running (edge 8080, payments 8082 on 127.0.0.1, hub 8092, Keycloak 8180), curl, jq, openssl, python3, docker.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo-lib.sh"
+
+# What the BFF contract says of a payment that waits for its day: PENDING, with scheduledFor set.
+waiting() { jq -r '"\(.status) \(if .scheduledFor then "scheduledFor" else "no-scheduledFor" end)"' <<<"$1"; }
 
 need docker; need_operator_port
 step "0. Sign in"
@@ -68,7 +73,7 @@ step "4. A future-dated payment waits (#311)"
 sat="$(saturday_after 4)"
 ida="$(pay_dbs "m3-$run-s1" $((1100 + c1)) ",\"requestedExecutionDate\":\"$sat\"")"
 s="$(status "${ida:-x}")"
-expect "a payment dated $sat (a Saturday) is SCHEDULED, not sent" "$(jq -r .status <<<"$s")" SCHEDULED "${ida:-none}"
+expect "a payment dated $sat (a Saturday) waits (PENDING with scheduledFor), not sent" "$(waiting "$s")" "PENDING scheduledFor" "${ida:-none} $(jq -c '{status, scheduledFor}' <<<"$s" 2>/dev/null)"
 # The orders for checks 5 and 6 are placed now, a business day ahead.
 d10="$(weekday_in 10)"; d12="$(weekday_in 12)"
 idb="$(pay_dbs "m3-$run-s2" 6000 ",\"requestedExecutionDate\":\"$d10\"")"
@@ -103,15 +108,16 @@ say "      (the cap was raised again so the stack is as it was found)"
 step "6. The customer cancels a scheduled payment (#311)"
 api -X POST -H "Idempotency-Key: m3-$run-c1" "$edge/v1/payments/${idc:-x}:cancel" >/dev/null
 expect "cancel answers 204" "$http" 204 "${idc:-none}"
-s="$(status "${idc:-x}")"
-expect "the cancelled payment reads REJECTED SCHEDULE_CANCELLED" "$(brief "$s")" "REJECTED SCHEDULE_CANCELLED"
+# The case closes a moment after the cancel is accepted: poll until it reaches the end state.
+s="$(waitfor "${idc:-x}" 60 '.status == "REJECTED"')"
+expect "the cancelled payment reads REJECTED SCHEDULE_CANCELLED" "$(brief "$s")" "REJECTED SCHEDULE_CANCELLED" "${idc:-none}"
 
 # ----------------------------------------------------------------------------------------------------------------------
 step "7. A repeating plan (#312)"
 first="$(weekday_in 20)"; amt=$((2500 + c1))
 idr="$(pay_dbs "m3-$run-r1" "$amt" ",\"requestedExecutionDate\":\"$first\",\"recurrence\":{\"frequency\":\"MONTHLY\",\"interval\":1,\"count\":3}")"
 s="$(status "${idr:-x}")"
-expect "the first order of the plan is SCHEDULED" "$(jq -r .status <<<"$s")" SCHEDULED "${idr:-none} on $first"
+expect "the first order of the plan waits (PENDING with scheduledFor)" "$(waiting "$s")" "PENDING scheduledFor" "${idr:-none} on $first"
 plan=""
 for _ in $(seq 1 30); do
   api "$edge/v1/payments/standing-instructions" >/dev/null
@@ -138,7 +144,7 @@ expect "the scheduled list answers and holds the Saturday order" "$http $(jq -r 
 api "$edge/v1/payments/standing-instructions" >/dev/null
 expect "the standing instruction list answers" "$http" 200
 s="$(status "${ida:-x}")"
-expect "a scheduled payment can be read" "$(jq -r '.status // empty' <<<"$s")" SCHEDULED "${ida:-none}"
+expect "a scheduled payment can be read (PENDING with scheduledFor)" "$(waiting "$s")" "PENDING scheduledFor" "${ida:-none}"
 
 # ----------------------------------------------------------------------------------------------------------------------
 step "9 to 11. Direct debit with eDDA (#313, #314)"
@@ -146,28 +152,29 @@ step "9 to 11. Direct debit with eDDA (#313, #314)"
 # when the BFF routes land, change them here if they differ. Until then the BFF answers 404 and the three checks are skipped.
 skips=0
 skip() { skips=$((skips + 1)); printf 'SKIP: %s\n      %s\n' "$1" "$2"; if [[ "${DEMO_STRICT:-0}" == 1 ]]; then bad "$1" "skipped under DEMO_STRICT=1: $2"; fi; }
+# gone label: after a call, a 404 means the route is not built yet: print SKIP (a FAIL under DEMO_STRICT=1) and return 0; otherwise return 1.
+gone() { [[ "$http" == 404 ]] || return 1; skip "$1" "http 404: the route is not built yet (#313, #314)"; return 0; }
 api "$edge/v1/payments/mandates" >/dev/null
-if [[ "$http" == 404 ]]; then
-  for c in "9 eDDA request approved with step-up" "10 eDDA cancelled, a later debit refused" "11 a debit under a mandate alerts the customer"; do skip "$c" "the payments BFF has no /v1/payments/mandates yet (#313, #314)"; done
+if gone "9 to 11 eDDA (the payments BFF has no /v1/payments/mandates yet)"; then :
 else
   hubacct="$from"; [[ "$hubacct" =~ ^[0-9]{3}- ]] || hubacct="100-200001-1"
   hub POST /hub/v1/simulator/mandate-requests "{\"customerId\":\"C-1001\",\"accountId\":\"$hubacct\",\"billerId\":\"B-INS-0042\",\"billerName\":\"Harbour Life Insurance\",\"billerReference\":\"POL-$run\",\"requestedLimit\":$(money 30000)}" >/dev/null
   mid="$(jq -r '.mandateId // empty' <<<"$body")"
-  expect "the hub raised a mandate request" "$http" 201 "$mid"
+  gone "the hub raised a mandate request" || expect "the hub raised a mandate request" "$http" 201 "$mid"
   mine=""
   for _ in $(seq 1 20); do
     api "$edge/v1/payments/mandates" >/dev/null
     mine="$(jq -c '[.data[]? | select(.billerName == "Harbour Life Insurance" and .status == "PENDING_APPROVAL")][0] // empty' <<<"$body")"
-    [[ -n "$mine" ]] && break; sleep 2
+    [[ -n "$mine" || "$http" == 404 ]] && break; sleep 2
   done
   mref="$(jq -r '.mandateId // empty' <<<"$mine")"
   if [[ -n "$mref" ]]; then
     tok="$(stepup MANDATE_APPROVE "{\"mandateId\":\"$mref\"}")"
     api -H "Idempotency-Key: m3-$run-m1" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/mandates/$mref:approve" >/dev/null
-    expect "the customer approves the request with step-up and the mandate is ACTIVE" "$http $(jq -r '.status // empty' <<<"$body")" "200 ACTIVE" "$mref"
-  else bad "the request reaches the customer" "no PENDING_APPROVAL mandate from Harbour Life Insurance in the list"; fi
+    gone "the customer approves the request with step-up" || expect "the customer approves the request with step-up and the mandate is ACTIVE" "$http $(jq -r '.status // empty' <<<"$body")" "200 ACTIVE" "$mref"
+  else gone "the request reaches the customer" || bad "the request reaches the customer" "no PENDING_APPROVAL mandate from Harbour Life Insurance in the list"; fi
   hub POST /hub/v1/simulator/debits "{\"mandateId\":\"$mid\",\"amount\":$(money 12000),\"debitId\":\"m3-$run-d1\"}" >/dev/null
-  expect "a debit under the mandate is accepted by the hub" "$http $(jq -r .outcome <<<"$body")" "200 ACCEPTED"
+  gone "a debit under the mandate is accepted by the hub" || expect "a debit under the mandate is accepted by the hub" "$http $(jq -r .outcome <<<"$body")" "200 ACCEPTED"
   alerted=""
   for _ in $(seq 1 20); do
     api "$edge/v1/payments/alerts?limit=50" >/dev/null
@@ -177,9 +184,9 @@ else
   expect "the debit alerts the customer" "$([[ ${alerted:-0} -ge 1 ]] && echo alerted || echo none)" alerted "alerts of kind DEBIT*: ${alerted:-0}"
   tok="$(stepup MANDATE_CANCEL "{\"mandateId\":\"${mref:-x}\"}")"
   api -H "Idempotency-Key: m3-$run-m2" -d "{\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/mandates/${mref:-x}:cancel" >/dev/null
-  expect "the customer cancels the mandate" "$http $(jq -r '.status // empty' <<<"$body")" "200 CANCELLED" "${mref:-none}"
+  gone "the customer cancels the mandate" || expect "the customer cancels the mandate" "$http $(jq -r '.status // empty' <<<"$body")" "200 CANCELLED" "${mref:-none}"
   hub POST /hub/v1/simulator/debits "{\"mandateId\":\"$mid\",\"amount\":$(money 12000),\"debitId\":\"m3-$run-d2\"}" >/dev/null
-  expect "a later debit is refused" "$(jq -r '"\(.outcome) \(.reasonCode)"' <<<"$body")" "REFUSED NO_MANDATE"
+  gone "a later debit is refused" || expect "a later debit is refused" "$(jq -r '"\(.outcome) \(.reasonCode)"' <<<"$body")" "REFUSED NO_MANDATE"
 fi
 (( skips > 0 )) && say "      $skips check(s) skipped: eDDA is not built yet"
 demo_finish

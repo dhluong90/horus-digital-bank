@@ -72,7 +72,8 @@ tokens
 op "$maker" GET "/api/v1/payment-recalls/queue?status=REQUESTED" >/dev/null
 expect "the operator queue lists the request" "$http $(jq -r --arg r "${rid:-x}" '[.data[]? | select(.recallId == $r)] | length' <<<"$body")" "200 1"
 op "$maker" POST "/api/v1/payment-recalls/${rid:-x}:approve" '{"note":"Customer confirmed by phone"}' >/dev/null
-expect "an operator approves the recall" "$http $(jq -r '.status // empty' <<<"$body")" "200 APPROVED" "${rid:-none}"
+# The process may already have sent the recall when the answer is built, so APPROVED or any later state of the progression is right.
+expect_re "an operator approves the recall (APPROVED, or already SENT, ACCEPTED or REFUSED)" "$http $(jq -r '.status // empty' <<<"$body")" '^200 (APPROVED|SENT|ACCEPTED|REFUSED)$' "${rid:-none}"
 rs=""
 for _ in $(seq 1 45); do
   api "$edge/v1/payments/$id/recall" >/dev/null; rs="$(jq -r '.status // empty' <<<"$body")"

@@ -60,12 +60,16 @@ op "$maker" POST "/api/v1/repair-cases/$case_id:prepare" "{\"action\":\"RELEASE\
 expect "RELEASE is prepared on that evidence and waits for approval" "$http $(jq -r '.status // empty' <<<"$body")" "200 AWAITING_APPROVAL"
 op "$maker" POST "/api/v1/repair-cases/$case_id:approve" '{"note":"self"}' >/dev/null
 expect "the maker cannot approve their own preparation" "$http" 403
+# The seed order was handed to the hub once, long ago, so its trace holds one "Handed to the hub" step before the release.
+# "Nothing sent again" means the number of hub steps does not change when the release is approved.
+op "$checker" GET "/api/v1/ops/payments/$seed_pay/trace" >/dev/null
+hub_before="$(jq -r '[.steps[]? | select(.kind == "HUB")] | length' <<<"$body")"
 op "$checker" POST "/api/v1/repair-cases/$case_id:approve" '{"note":"Hub evidence checked"}' >/dev/null
 expect "a second user approves and the case is DONE" "$http $(jq -r '.status // empty' <<<"$body")" "200 DONE"
 op "$checker" GET "/api/v1/ops/payments/$seed_pay/trace" >/dev/null
 expect "the order is released as FAILED" "$(jq -r '.status // empty' <<<"$body")" FAILED "$(jq -r '[.steps[]?.title] | map(select(test("Hub|hub"))) | join(", ")' <<<"$body")"
-hubsubmits="$(jq -r '[.steps[]? | select(.kind == "HUB" and (.title | test("Handed to the hub")))] | length' <<<"$body")"
-expect "nothing was sent to the hub again" "$hubsubmits" 0 "hub submissions in the trace"
+hub_after="$(jq -r '[.steps[]? | select(.kind == "HUB")] | length' <<<"$body")"
+expect "nothing was sent to the hub again" "$hub_after" "${hub_before:-none}" "hub steps in the trace before and after the approval: ${hub_before:-none}, $hub_after"
 op "$checker" GET "/api/v1/repair-cases/$case_id" >/dev/null
 expect "the audit holds the maker's steps and the checker's approval, by two users" \
   "$(jq -r '[.audit[]? | .actorRole] | (index("MAKER") != null and index("CHECKER") != null)' <<<"$body") $(jq -r '[.audit[]? | select(.actorRole != "SYSTEM") | .actor] | unique | length' <<<"$body")" "true 2" \
@@ -75,16 +79,21 @@ expect "the audit holds the maker's steps and the checker's approval, by two use
 step "9 to 12. Find a payment and follow it"
 op "$maker" GET "/api/v1/ops/payments?status=COMPLETED&limit=1" >/dev/null
 cursor="$(jq -r '.nextCursor // empty' <<<"$body")"; first="$(jq -r '.data[0].paymentId // empty' <<<"$body")"
-expect "search with a status filter returns one page of one, all COMPLETED" "$http $(jq -r '[.data[]?.status] | (length == 1 and all(. == "COMPLETED"))' <<<"$body")" "200 true" "$first"
+expect "search with a status filter returns one page of one, all COMPLETED" "$http $(jq -r '[.data[]?.status] | (length == 1 and all(. == "COMPLETED"))' <<<"$body")" "200 true" "first=$first nextCursor=${cursor:-none} $(jq -c '[.data[]? | {paymentId, status}]' <<<"$body" 2>/dev/null | cut -c1-200)"
 if [[ -n "$cursor" ]]; then
   op "$maker" GET "/api/v1/ops/payments?status=COMPLETED&limit=1&cursor=$cursor" >/dev/null
   second="$(jq -r '.data[0].paymentId // empty' <<<"$body")"
   if [[ -n "$second" && "$second" != "$first" ]]; then ok "the cursor leads to the next payment" "$first then $second"; else bad "the cursor leads to the next payment" "http $http $first then '$second'"; fi
-else bad "the cursor leads to the next payment" "no nextCursor although two payments completed"; fi
+else bad "the cursor leads to the next payment" "no nextCursor although at least two payments completed (answer: $(printf %s "$body" | cut -c1-200))"; fi
 op "$maker" GET "/api/v1/ops/payments/$p1/trace" >/dev/null
-steps="$(jq -c '[.steps[]?.kind] | unique' <<<"$body")"
-expect "the trace shows process, hub and audit steps" "$(jq -r '. as $k | (index("PROCESS") != null and index("HUB") != null and index("AUDIT") != null)' <<<"$steps")" true "$steps"
 expect "the trace is in time order" "$(jq -r '[.steps[]?.at] == ([.steps[]?.at] | sort)' <<<"$body")" true "$(jq -r '.steps | length' <<<"$body") steps"
+# Opening a trace is audited AFTER the trace is built (D-128), so the first read of a payment has no AUDIT step; the second read does.
+op "$maker" GET "/api/v1/ops/payments/$p1/trace" >/dev/null
+expect "opening a trace is audited: the next read shows OPENED_TRACE" "$(jq -r '[.steps[]? | select(.kind == "AUDIT" and .title == "OPENED_TRACE")] | length >= 1' <<<"$body")" true "$(jq -c '[.steps[]?.kind] | unique' <<<"$body")"
+# The own-bank payment p1 never goes to the hub, so process, hub and audit steps are read on the seed order (created, handed to the hub, repaired).
+op "$maker" GET "/api/v1/ops/payments/$seed_pay/trace" >/dev/null
+steps="$(jq -c '[.steps[]?.kind] | unique' <<<"$body")"
+expect "the trace shows process, hub and audit steps" "$(jq -r '(index("PROCESS") != null and index("HUB") != null and index("AUDIT") != null)' <<<"$steps")" true "$steps"
 # The process reports each rule decision after the order; give the outbox a minute.
 rules=""
 for _ in $(seq 1 30); do
@@ -111,12 +120,13 @@ expect "a match run for $today lists matched and the differences" "$http $(jq -r
 op "$maker" POST /api/v1/ops/match-runs "{\"businessDate\":\"$today\"}" >/dev/null
 expect "the same day again is the same run" "$(jq -r '.runId // empty' <<<"$body")" "${run1:-none}"
 op "$maker" GET "/api/v1/ops/match-runs/${run1:-x}/items?limit=200" >/dev/null
-item="$(jq -r '[.data[]? | select(.outcome == "MISMATCH" and .needsWork)][0].itemId // empty' <<<"$body")"
+# Only a line with an order of ours can go to repair (a hub-only line answers 422 NO_ORDER_TO_REPAIR); the answer is {item, repairCase}.
+item="$(jq -r '[.data[]? | select(.outcome == "MISMATCH" and .needsWork and .paymentId != null)][0].itemId // empty' <<<"$body")"
 outcomes="$(jq -c '[.data[]?.outcome] | unique' <<<"$body")"
 if [[ -n "$item" ]]; then
   op "$maker" POST "/api/v1/ops/match-items/$item:open-repair" >/dev/null
-  case_new="$(jq -r '.caseId // .repairCaseId // empty' <<<"$body")"
-  expect "a mismatch opens a repair case" "$([[ "$http" == 20* && -n "$case_new" ]] && echo yes || echo "no (http $http)")" yes "$case_new, outcomes in the run $outcomes"
+  case_new="$(jq -r '.repairCase.caseId // .item.repairCaseId // empty' <<<"$body")"
+  expect "a mismatch opens a repair case" "$([[ "$http" == 20* && -n "$case_new" ]] && echo yes || echo "no (http $http)")" yes "$case_new, outcomes in the run $outcomes; answer $(printf %s "$body" | cut -c1-160)"
 else bad "a mismatch opens a repair case" "no MISMATCH item that needs work; outcomes in the run $outcomes"; fi
 op "$maker" GET "/api/v1/ops/payments/$seed_pay/trace" >/dev/null
 expect "opening the case changed no order" "$(jq -r '.status // empty' <<<"$body")" FAILED "$seed_pay"
