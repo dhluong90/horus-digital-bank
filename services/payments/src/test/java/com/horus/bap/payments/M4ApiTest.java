@@ -360,6 +360,15 @@ class M4ApiTest {
         mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "REJECTED").with(bffFor("C-1001"))).andExpect(status().isForbidden());
     }
 
+    /** #325: the queue's required {@code status} left out is the caller's mistake (400), never an internal error. */
+    @Test
+    void theOperatorQueueWithoutItsRequiredStatusIsABadRequestNotAServerError() throws Exception {
+        mvc.perform(get("/api/v1/payment-recalls/queue").with(operator("op-mai"))).andExpect(status().isBadRequest())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        mvc.perform(get("/api/v1/payment-recalls/queue").param("status", "NOT_A_STATUS").with(operator("op-mai")))
+                .andExpect(status().isBadRequest());
+    }
+
 
     // ---- #319: who may decide (An M1, M2) ---------------------------------------------------------------------------
 
