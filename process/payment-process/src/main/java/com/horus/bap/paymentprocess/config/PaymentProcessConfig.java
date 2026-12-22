@@ -233,12 +233,20 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters alertDeadLetters(JdbcClient jdbc, Clock clock,
+            io.micrometer.core.instrument.MeterRegistry metrics) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcAlertDeadLetters(jdbc, clock, metrics);
+    }
+
+    @Bean
     com.horus.bap.paymentprocess.application.service.AlertNotifier alertNotifier(CustomerGateway customers,
-            com.horus.bap.paymentprocess.application.port.out.AlertNotices notices, ObjectMapper json, AlertNotifyProperties props) {
+            com.horus.bap.paymentprocess.application.port.out.AlertNotices notices, ObjectMapper json, AlertNotifyProperties props,
+            com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters deadLetters) {
         var routes = new java.util.HashMap<String, com.horus.bap.paymentprocess.application.service.AlertNotifier.Route>();
         props.kinds().forEach((kind, r) -> routes.put(kind,
                 new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template())));
-        return new com.horus.bap.paymentprocess.application.service.AlertNotifier(customers, notices, json, routes);
+        return new com.horus.bap.paymentprocess.application.service.AlertNotifier(customers, notices, json, routes, deadLetters,
+                props.retryBackoffs(), d -> Thread.sleep(d.toMillis()));
     }
 
     @Bean

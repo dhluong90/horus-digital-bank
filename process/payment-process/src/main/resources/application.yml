@@ -217,6 +217,9 @@ payment-process:
     # ORDER_EVENTS_CONSUMER_ENABLED=true. The words are the alert's own title and body; here are the channel and template of each kind.
     # A kind left out, or with enabled: false, is not sent. CREDIT_RECEIVED and PAYMENT_RETURNED are on the alert list and pushed by the BFF.
     group-id: ${ALERT_EVENTS_GROUP_ID:payment-process-alerts}
+    # Waits between tries when the customer or notify service is down, answers 5xx or times out. When they run out, or the event is bad
+    # (malformed, bad tenant, bad currency, a 4xx refusal), it is parked in prc_alert_dead_letter and counted in payment.alert_notify.dead{reason}.
+    retry-backoffs: [500ms, 2s, 5s]
     kinds:
       RECALL_REQUESTED: { channel: PUSH_AND_EMAIL, template: PAYMENT_RECALL_REQUESTED }
       REPAIR_RESOLVED: { channel: PUSH, template: PAYMENT_REPAIR_RESOLVED }

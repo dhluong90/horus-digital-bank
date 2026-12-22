@@ -1,13 +1,15 @@
 package com.horus.bap.paymentprocess.application.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymentprocess.application.port.out.AlertDeadLetters;
 import com.horus.bap.paymentprocess.application.port.out.AlertNotices;
+import com.horus.bap.paymentprocess.application.port.out.DownstreamRejectedException;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
 import com.horus.bap.paymentprocess.application.service.AlertNotifier.Result;
 import com.horus.bap.paymentprocess.application.service.AlertNotifier.Route;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -31,6 +33,23 @@ class AlertNotifierTest {
     final List<Sent> sent = new ArrayList<>();
     final Set<String> told = new HashSet<>();
     boolean sendFails;
+    int failuresLeft;
+    boolean rejects;
+    final List<String> parked = new ArrayList<>();
+    final List<Duration> slept = new ArrayList<>();
+    int retries;
+
+    final AlertDeadLetters deadLetters = new AlertDeadLetters() {
+        @Override
+        public void park(String tenantId, String eventId, String kind, String reason) {
+            parked.add(tenantId + "/" + eventId + "/" + reason);
+        }
+
+        @Override
+        public void retried() {
+            retries++;
+        }
+    };
 
     final CustomerGateway customers = new CustomerGateway() {
         @Override
@@ -45,7 +64,10 @@ class AlertNotifierTest {
 
         @Override
         public SentAlert sendAlert(String tenantId, String key, AlertCommand command) {
-            if (sendFails) {
+            if (rejects) {
+                throw new DownstreamRejectedException("400", null);
+            }
+            if (sendFails || failuresLeft-- > 0) {
                 throw new IllegalStateException("customer down");
             }
             sent.add(new Sent(tenantId, key, command));
@@ -78,7 +100,8 @@ class AlertNotifierTest {
             "CREDIT_RECEIVED", new Route(false, "PUSH", null));
 
     AlertNotifier notifier() {
-        return new AlertNotifier(customers, notices, JsonMapper.builder().build(), routes);
+        return new AlertNotifier(customers, notices, JsonMapper.builder().build(), routes, deadLetters,
+                List.of(Duration.ofMillis(500), Duration.ofSeconds(2)), slept::add);
     }
 
     static String event(String id, String tenant, String kind, String title, String body) {
@@ -130,14 +153,78 @@ class AlertNotifierTest {
     }
 
     @Test
-    void aFailedSendIsNotMarkedSoTheRedeliveryTellsTheCustomer() {
-        String e = event("e4", "bank-a", "RECALL_REQUESTED", "Recall requested", "S$120.00");
-        sendFails = true;
-        assertThatThrownBy(() -> notifier().handleMessage(e)).isInstanceOf(IllegalStateException.class);
-        assertThat(told).isEmpty();
+    void anOutageIsRetriedWithBackoffAndThenTold() {
+        failuresLeft = 2;
 
-        sendFails = false;
-        assertThat(notifier().handleMessage(e)).isEqualTo(Result.SENT);
+        var result = notifier().handleMessage(event("e4", "bank-a", "RECALL_REQUESTED", "Recall requested", "S$120.00"));
+
+        assertThat(result).isEqualTo(Result.SENT);
+        assertThat(slept).containsExactly(Duration.ofMillis(500), Duration.ofSeconds(2));
+        assertThat(retries).isEqualTo(2);
+        assertThat(sent).hasSize(1);
+        assertThat(parked).isEmpty();
+    }
+
+    @Test
+    void anOutageThatOutlastsTheRetriesIsParkedNotDroppedAndNotMarkedTold() {
+        sendFails = true;
+
+        var result = notifier().handleMessage(event("e4b", "bank-a", "RECALL_REQUESTED", "Recall requested", "S$120.00"));
+
+        assertThat(result).isEqualTo(Result.PARKED);
+        assertThat(parked).containsExactly("bank-a/e4b/RETRIES_EXHAUSTED");
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    void aRefusalIsPermanentSoItIsParkedAtOnceWithoutRetry() {
+        rejects = true;
+
+        assertThat(notifier().handleMessage(event("e4c", "bank-a", "MANDATE_DEBIT", "t", "b"))).isEqualTo(Result.PARKED);
+        assertThat(parked).containsExactly("bank-a/e4c/REJECTED");
+        assertThat(slept).isEmpty();
+    }
+
+    @Test
+    void aBadCurrencyIsParkedNotDropped() {
+        String e = event("e9", "bank-a", "MANDATE_DEBIT", "t", "b").replace("\"SGD\"", "\"XXQ\"");
+
+        assertThat(notifier().handleMessage(e)).isEqualTo(Result.PARKED);
+        assertThat(parked).containsExactly("bank-a/e9/BAD_CURRENCY");
+        assertThat(sent).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"bank a", "bank/a", "bank-a'; DROP TABLE x;--"})
+    void aTenantOffThePatternIsParkedUnderUnknown(String tenant) {
+        assertThat(notifier().handleMessage(event("e10", tenant, "MANDATE_DEBIT", "t", "b"))).isEqualTo(Result.PARKED);
+        assertThat(parked).containsExactly("unknown/e10/BAD_TENANT");
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
+    void aTenantLongerThan64IsParked() {
+        assertThat(notifier().handleMessage(event("e11", "t".repeat(65), "MANDATE_DEBIT", "t", "b"))).isEqualTo(Result.PARKED);
+        assertThat(parked).containsExactly("unknown/e11/BAD_TENANT");
+    }
+
+    @Test
+    void aMalformedEventIsParkedAndNothingOfItsTextReachesTheLog() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AlertNotifier.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            String secret = "{\"id\":\"e12\", IBAN SG12-SECRET-4455 {";
+
+            assertThat(notifier().handleMessage(secret)).isEqualTo(Result.PARKED);
+
+            assertThat(parked).containsExactly("unknown/unknown/MALFORMED");
+            assertThat(appender.list).noneMatch(l -> l.getFormattedMessage().contains("SECRET")
+                    || (l.getThrowableProxy() != null && l.getThrowableProxy().getMessage().contains("SECRET")));
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     @Test
@@ -158,14 +245,17 @@ class AlertNotifierTest {
     }
 
     @Test
-    void otherEventsAndBrokenOnesAreIgnored() {
+    void otherEventsAreIgnoredAndBrokenOnesAreParked() {
         assertThat(notifier().handleMessage(null)).isEqualTo(Result.IGNORED);
-        assertThat(notifier().handleMessage("not json {")).isEqualTo(Result.IGNORED);
         assertThat(notifier().handleMessage("{\"id\":\"x\",\"type\":\"payments.recall.changed.v1\",\"tenantid\":\"bank-a\",\"data\":{}}"))
                 .isEqualTo(Result.IGNORED);
         String noTenant = "{\"id\":\"e8\",\"type\":\"payments.alert.raised.v1\",\"data\":{\"alertId\":\"a\",\"partyId\":\"C-1\","
                 + "\"kind\":\"MANDATE_DEBIT\",\"body\":\"b\"}}";
-        assertThat(notifier().handleMessage(noTenant)).isEqualTo(Result.IGNORED);
+        assertThat(notifier().handleMessage(noTenant)).isEqualTo(Result.PARKED);
+        String noBody = "{\"id\":\"e13\",\"type\":\"payments.alert.raised.v1\",\"tenantid\":\"bank-a\",\"data\":{\"alertId\":\"a\","
+                + "\"partyId\":\"C-1\",\"kind\":\"MANDATE_DEBIT\"}}";
+        assertThat(notifier().handleMessage(noBody)).isEqualTo(Result.PARKED);
+        assertThat(parked).containsExactly("unknown/e8/BAD_TENANT", "bank-a/e13/MISSING_FIELD");
         assertThat(sent).isEmpty();
     }
 }
