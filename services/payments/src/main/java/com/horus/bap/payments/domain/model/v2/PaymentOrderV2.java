@@ -317,6 +317,20 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         return b.change(this, "payments.order.failed.v2");
     }
 
+    /**
+     * Four-eyes repair gives up an order the hub never took (#328): FAILED with the repair's reason, so the reservation and any channel
+     * hold go back. Never a resubmission (D-082). Only a state that is waiting on the hub can be released.
+     */
+    public Change releasedByRepair(String reason, Instant now) {
+        if (status != OrderStateV2.UNKNOWN && status != OrderStateV2.AUTHORISED && status != OrderStateV2.ROUTED && status != OrderStateV2.SENT) {
+            throw new IllegalTransition("order " + paymentId + " is " + status + "; repair releases only an order waiting on the hub");
+        }
+        Builder b = to(OrderStateV2.FAILED, now);
+        b.reasonCode = reason;
+        b.hubPending = false;
+        return b.change(this, "payments.order.failed.v2");
+    }
+
     public PaymentOrderV2 holdReleased(Instant now) {
         Builder b = new Builder(this);
         b.holdReleased = true;

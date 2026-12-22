@@ -179,6 +179,13 @@ public class OrderV2Service implements OrderV2UseCase {
     // ---- create and read --------------------------------------------------------------------------------------------
 
     private volatile OrderReturnHooks returnHooks;
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks = () -> null;
+
+    /** Wires the repair queue of #328: an order that becomes UNKNOWN opens a case, and one that leaves UNKNOWN closes it. Looked up at use, so the queue may depend on this service. */
+    public void useRepairHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderRepairHooks> hooks) {
+        this.repairHooks = hooks;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -963,6 +970,12 @@ public class OrderV2Service implements OrderV2UseCase {
     }
 
     @Override
+    public View releaseByRepair(String tenantId, String paymentId, String reasonCode, String correlationId) {
+        PaymentOrderV2 order = loadForUpdate(tenantId, paymentId);
+        return view(commit(apply(order, o -> o.releasedByRepair(reasonCode, clock.instant())), correlationId));
+    }
+
+    @Override
     public View resolve(String tenantId, String paymentId, Resolve r, String correlationId) {
         if (r.makerId().equals(r.checkerId())) {
             throw ProblemException.unprocessable("FOUR_EYES_REQUIRED", "Four-eyes approval required",
@@ -1181,6 +1194,14 @@ public class OrderV2Service implements OrderV2UseCase {
         }
         if (c.order() != null && c.order().status() != c.previous() && compensatedNow(c.order())) {
             events.orderV2Changed(COMPENSATED, c.order(), null, correlationId);
+        }
+        if (c.order() != null && c.order().status() != c.previous()) {
+            var hooks = repairHooks.get();
+            if (hooks != null && c.order().status() == OrderStateV2.UNKNOWN) {
+                hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);
+            } else if (hooks != null && c.previous() == OrderStateV2.UNKNOWN) {
+                hooks.orderLeftUnknown(c.order().tenantId(), c.order().paymentId(), correlationId);
+            }
         }
         return c.order();
     }

@@ -36,15 +36,16 @@ public class JdbcAlertStore implements AlertStore {
     /**
      * The recall-requested alert is pushed through {@code payments.alert.raised.v1} and kept here, but the customer's alert list of
      * contract 0.20.0 holds money alerts only: a new value of that response enum is a breaking change for oasdiff (CT-02). The list takes
-     * the new kind with a contract decision of the architect.
+     * the new kind with a contract decision of the architect. The repair-resolved alert (#328) is handled the same way.
      */
-    private static final String HIDDEN_FROM_LIST = PaymentAlert.Kind.RECALL_REQUESTED.name();
+    private static final java.util.List<String> HIDDEN_FROM_LIST = java.util.List.of(PaymentAlert.Kind.RECALL_REQUESTED.name(),
+            PaymentAlert.Kind.REPAIR_RESOLVED.name());
 
     @Override
     public List<PaymentAlert> page(String tenantId, String partyId, String afterCursor, int limit) {
         if (afterCursor == null) {
             return jdbc.sql("""
-                    SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind <> :hidden
+                    SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind NOT IN (:hidden)
                     ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
                     .param("t", tenantId).param("p", partyId).param("hidden", HIDDEN_FROM_LIST).param("n", limit + 1).query(JdbcAlertStore::map).list();
         }
@@ -52,7 +53,7 @@ public class JdbcAlertStore implements AlertStore {
         Instant at = Instant.parse(afterCursor.substring(0, bar));
         String id = afterCursor.substring(bar + 1);
         return jdbc.sql("""
-                SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind <> :hidden AND (created_at, alert_id) < (:at, :id)
+                SELECT * FROM pay_alert WHERE tenant_id = :t AND party_id = :p AND kind NOT IN (:hidden) AND (created_at, alert_id) < (:at, :id)
                 ORDER BY created_at DESC, alert_id DESC LIMIT :n""")
                 .param("t", tenantId).param("p", partyId).param("hidden", HIDDEN_FROM_LIST).param("at", ts(at)).param("id", id).param("n", limit + 1)
                 .query(JdbcAlertStore::map).list();

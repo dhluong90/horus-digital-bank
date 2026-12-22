@@ -64,6 +64,23 @@ public class AlertService implements AlertUseCase {
                 entryReference(entryReference), props.recallRequestedTitle(), body, at, null), correlationId);
     }
 
+    /** What a four-eyes repair decided about a payment whose outcome was unknown (#328). Once per case; call inside the transaction of the approval. */
+    public boolean repairResolved(String tenantId, String partyId, String caseId, String paymentId, String accountId, Money amount,
+                                  String payeeMasked, RepairOutcome outcome, Instant at, String correlationId) {
+        String why = switch (outcome) {
+            case SETTLED -> props.repairSettledText();
+            case FAILED -> props.repairFailedText();
+            case RELEASED -> props.repairReleasedText();
+        };
+        String body = amount.currency().getCurrencyCode() + " " + format(amount) + ". " + why;
+        return raise(new PaymentAlert(tenantId, id(tenantId, Kind.REPAIR_RESOLVED, caseId), partyId, Kind.REPAIR_RESOLVED, caseId, paymentId,
+                accountId, amount, payeeMasked == null ? null : HolderNameMask.mask(payeeMasked), outcome.name(), null, props.repairTitle(), body, at,
+                null), correlationId);
+    }
+
+    /** How a repair ended for the customer. */
+    public enum RepairOutcome { SETTLED, FAILED, RELEASED }
+
     private static String entryReference(String reference) {
         return reference == null || reference.isBlank() ? null : reference;
     }

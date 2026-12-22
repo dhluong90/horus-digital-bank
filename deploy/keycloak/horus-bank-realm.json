@@ -11,6 +11,69 @@
   "ssoSessionMaxLifespan": 43200,
   "clientScopes": [
     {
+      "name": "svc:payments.ops.read",
+      "protocol": "openid-connect",
+      "description": "Payments operations, read (#328 to #330, D-124, D-128). Search, trace, match and the repair queue; evidence export with masked names and a reason. Held by the payments-operator client only, never by a BFF, customer or service client. The API also needs the person to hold a payments-ops role.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payments.ops.make",
+      "protocol": "openid-connect",
+      "description": "Payments operations, prepare (#328, D-124). Claim a repair case for a lease, check the hub, prepare a repair, open a money case. Held by the payments-operator client only. The API also needs the payments-ops-maker role.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "name": "svc:payments.ops.check",
+      "protocol": "openid-connect",
+      "description": "Payments operations, approve (#328, D-124, D-128). Approve or reject a repair another person prepared, release a lapsed lease, export unmasked evidence. Held by the payments-operator client only. The API also needs the payments-ops-checker role.",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "aud-payments",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "payments",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "name": "accounts:read",
       "protocol": "openid-connect",
       "attributes": {
@@ -1196,7 +1259,10 @@
         "tenant",
         "payments:operator",
         "svc:payments.callback-ops",
-        "svc:payments.recall-approve"
+        "svc:payments.recall-approve",
+        "svc:payments.ops.read",
+        "svc:payments.ops.make",
+        "svc:payments.ops.check"
       ],
       "optionalClientScopes": []
     }
@@ -1261,7 +1327,8 @@
         ]
       },
       "realmRoles": [
-        "payments-operator"
+        "payments-operator",
+        "payments-ops-maker"
       ],
       "credentials": [
         {
@@ -1286,12 +1353,91 @@
         ]
       },
       "realmRoles": [
-        "payments-operator"
+        "payments-operator",
+        "payments-ops-checker"
       ],
       "credentials": [
         {
           "type": "password",
           "value": "${OPERATOR_CHECKER_PASSWORD:Checker-demo-1}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "aisha",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Aisha Tan",
+      "email": "aisha@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ],
+        "linked_customer_id": [
+          "NONE"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator",
+        "payments-ops-maker"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_AISHA_PASSWORD:Aisha-demo-1}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "daniel",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Daniel Koh",
+      "email": "daniel@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ],
+        "linked_customer_id": [
+          "NONE"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator",
+        "payments-ops-checker"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_DANIEL_PASSWORD:Daniel-demo-1}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "mei",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Mei Ong",
+      "email": "mei@example.com",
+      "attributes": {
+        "tenant_id": [
+          "bank-a"
+        ],
+        "linked_customer_id": [
+          "NONE"
+        ]
+      },
+      "realmRoles": [
+        "payments-operator",
+        "payments-ops-viewer"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${OPERATOR_MEI_PASSWORD:Mei-demo-1}",
           "temporary": false
         }
       ]
@@ -1328,6 +1474,26 @@
       "roles": [
         "payments-operator"
       ]
+    },
+    {
+      "clientScope": "svc:payments.ops.read",
+      "roles": [
+        "payments-ops-maker",
+        "payments-ops-checker",
+        "payments-ops-viewer"
+      ]
+    },
+    {
+      "clientScope": "svc:payments.ops.make",
+      "roles": [
+        "payments-ops-maker"
+      ]
+    },
+    {
+      "clientScope": "svc:payments.ops.check",
+      "roles": [
+        "payments-ops-checker"
+      ]
     }
   ],
   "roles": {
@@ -1335,6 +1501,18 @@
       {
         "name": "payments-operator",
         "description": "A bank operator who may use the payments operator API: kill switch, operator block, control audit (D-101, #305). Held by people only, never by a service or customer client."
+      },
+      {
+        "name": "payments-ops-maker",
+        "description": "Payments operations maker (D-124): claims a repair case for a 15-minute lease, checks the hub, prepares a repair, opens a money case. Never approves."
+      },
+      {
+        "name": "payments-ops-checker",
+        "description": "Payments operations checker (D-124, D-128): approves or rejects what another person prepared, releases a lapsed lease, exports unmasked evidence with a reason. Cannot claim a case."
+      },
+      {
+        "name": "payments-ops-viewer",
+        "description": "Payments operations viewer (D-128): searches, reads a trace and the match, exports evidence with masked names and a reason."
       }
     ]
   }
