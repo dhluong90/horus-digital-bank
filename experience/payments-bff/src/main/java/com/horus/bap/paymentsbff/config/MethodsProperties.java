@@ -38,6 +38,11 @@ public record MethodsProperties(@NotEmpty Map<String, String> channelTypes, Set<
         }
     }
 
+    /** True when the app may send this channel type: a built-in type or a configured channel type. Anything else is refused at the edge. */
+    public boolean isKnownType(String type) {
+        return BUILT_IN.contains(type) || channelTypes.containsKey(type);
+    }
+
     /** The profile payment type behind each configured proxy channel type. */
     public Map<String, String> proxyPaymentTypes() {
         Map<String, String> out = new LinkedHashMap<>();
