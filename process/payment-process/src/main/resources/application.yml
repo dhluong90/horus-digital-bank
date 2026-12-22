@@ -212,3 +212,15 @@ payment-process:
     occurrence-claim-lease: ${OCCURRENCE_CLAIM_LEASE:2m}
     occurrence-sweep-interval: ${OCCURRENCE_SWEEP_INTERVAL:1m}
     retry-backoffs: [500ms, 1500ms, 3000ms]
+  alert-notify:
+    # Tells the customer the alerts payments raises (payments.alert.raised.v1, #313, #314) that GET /v1/payments/alerts does not list. Needs
+    # ORDER_EVENTS_CONSUMER_ENABLED=true. The words are the alert's own title and body; here are the channel and template of each kind.
+    # A kind left out, or with enabled: false, is not sent. CREDIT_RECEIVED and PAYMENT_RETURNED are on the alert list and pushed by the BFF.
+    group-id: ${ALERT_EVENTS_GROUP_ID:payment-process-alerts}
+    kinds:
+      RECALL_REQUESTED: { channel: PUSH_AND_EMAIL, template: PAYMENT_RECALL_REQUESTED }
+      REPAIR_RESOLVED: { channel: PUSH, template: PAYMENT_REPAIR_RESOLVED }
+      MANDATE_DEBIT: { channel: PUSH, template: MANDATE_DEBIT }
+      MANDATE_ENDED: { channel: PUSH_AND_EMAIL, template: MANDATE_ENDED }
+      CREDIT_RECEIVED: { enabled: false, channel: PUSH }
+      PAYMENT_RETURNED: { enabled: false, channel: PUSH }

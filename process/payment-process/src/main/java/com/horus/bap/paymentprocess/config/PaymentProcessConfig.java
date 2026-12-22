@@ -72,6 +72,7 @@ import tools.jackson.databind.ObjectMapper;
 /** Wires the application to its adapters. The engines' own beans come from their starters. */
 @Configuration
 @EnableConfigurationProperties({
+    AlertNotifyProperties.class,
     BillReferenceProperties.class,
     CreditorBindingProperties.class,
     DownstreamProperties.class,
@@ -224,6 +225,27 @@ class PaymentProcessConfig {
     @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
     OrderEventConsumer orderEventConsumer(OrderEventCorrelator correlator) {
         return new OrderEventConsumer(correlator);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.port.out.AlertNotices alertNotices(JdbcClient jdbc, Clock clock) {
+        return new com.horus.bap.paymentprocess.adapter.out.persistence.JdbcAlertNotices(jdbc, clock);
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.application.service.AlertNotifier alertNotifier(CustomerGateway customers,
+            com.horus.bap.paymentprocess.application.port.out.AlertNotices notices, ObjectMapper json, AlertNotifyProperties props) {
+        var routes = new java.util.HashMap<String, com.horus.bap.paymentprocess.application.service.AlertNotifier.Route>();
+        props.kinds().forEach((kind, r) -> routes.put(kind,
+                new com.horus.bap.paymentprocess.application.service.AlertNotifier.Route(r.enabled(), r.channel(), r.template())));
+        return new com.horus.bap.paymentprocess.application.service.AlertNotifier(customers, notices, json, routes);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "payment-process.events", name = "consumer-enabled", havingValue = "true")
+    com.horus.bap.paymentprocess.adapter.in.kafka.AlertEventConsumer alertEventConsumer(
+            com.horus.bap.paymentprocess.application.service.AlertNotifier notifier) {
+        return new com.horus.bap.paymentprocess.adapter.in.kafka.AlertEventConsumer(notifier);
     }
 
     @Bean

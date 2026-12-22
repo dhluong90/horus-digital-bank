@@ -250,7 +250,7 @@ components:
     AlertRaised:
       name: payments.alert.raised.v1
       title: A customer alert was raised
-      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation). Consumed by payments-bff, which pushes the title and body to the customer (D-051); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
+      summary: Published once per alert (money received, payment returned, recall requested, a direct debit taken or refused or ended by the organisation). Consumed by payments-bff, which pushes the title and body to the customer (D-051), and by payment-process, which tells the customer the kinds the alert list does not show (RECALL_REQUESTED, REPAIR_RESOLVED, MANDATE_DEBIT, MANDATE_ENDED) through customer and the notification adapter, once per event id (#313, #314); the alert is also readable from the alert list, so a missed push loses nothing (#320, #321)
       contentType: application/json
       payload:
         $ref: '#/components/schemas/EnvelopeAlertRaised'
