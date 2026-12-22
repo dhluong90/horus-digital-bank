@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.10.0
+  version: 0.11.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -239,6 +239,12 @@ paths:
       description: 'For the channel BFF only: the account number and, for an account at another bank, the bank code, so the BFF can build the
         creditor reference of the step-up binding exactly as `payments` rebuilds it (`bankCode:accountNumber`). A case read shows the number
         masked; this read does not, so it is never passed on to the app. Another customer''s payment answers `404`.
+
+        For a payment to a beneficiary abroad (`SG_SWIFT_OUT`, `SG_XB_PAYNOW`) there is no account to bind. The read carries `creditorRef`,
+        the keyed digest the step-up is bound to (`OVERSEAS1:<kid>:<64 hex>`, ADR-0014), and the masked `overseasCreditor` view, both from
+        the same stored case, so what the customer confirms and what is bound are one snapshot. The digest is made once at accept and no call
+        changes it. It is never on a case read, and the BFF never passes it to the app. When it is missing for an overseas payment the
+        BFF answers 503 and does not fall back to an account binding.
 
         '
       security:
@@ -478,8 +484,15 @@ components:
   schemas:
     CreditorRef:
       type: object
-      description: The stored creditor. An account (`accountNumber`, with `bankCode` at another bank) or, for a PayNow proxy or QR, the `proxyLookupId` only.
+      description: The stored creditor. An account (`accountNumber`, with `bankCode` at another bank), for a PayNow proxy or QR the `proxyLookupId` only, or for a beneficiary abroad the `creditorRef` and the masked `overseasCreditor` view.
       properties:
+        creditorRef:
+          type: string
+          pattern: ^OVERSEAS1:[A-Za-z0-9_-]{1,16}:[0-9a-f]{64}$
+          description: 'Overseas payments only. HMAC-SHA256 under the tenant''s versioned key of the creditor, the payment id, the tenant and the payment type (ADR-0014). The BFF binds the step-up to it and never returns it to the app.'
+          example: OVERSEAS1:k1:e681809b5b67e9b1099bb34e8565210c9fab36a5fa3b04c252770139fbc1818b
+        overseasCreditor:
+          $ref: '#/components/schemas/OverseasCreditorView'
         accountNumber:
           type: string
         proxyLookupId:
@@ -741,6 +754,8 @@ components:
           example: '***9012'
         quoteId:
           type: string
+        creditAmount:
+          $ref: '#/components/schemas/Money'
     PaymentCommand:
       type: object
       description: 'Send `creditorAccountId` for `INTERNAL_TRANSFER`, `creditorAccount` for `SG_FAST_ACCOUNT` and `creditorAccount` with `kind` `OVERSEAS` for `SG_XB_PAYNOW` and `SG_SWIFT_OUT`; any other combination

@@ -98,7 +98,7 @@ final class OrderV2Dtos {
     static Map<String, Object> visible(Map<String, Object> creditor) {
         Map<String, Object> shown = new java.util.LinkedHashMap<>(creditor);
         shown.keySet().removeIf(k -> k.startsWith("settlement") || k.equals("billReferenceEnc") || k.equals("billReferenceKey")
-                || k.equals("billerKind"));
+                || k.equals("billerKind") || k.equals("creditorRef"));
         if (shown.get("billReference") instanceof String ref) {
             shown.put("billReference", ref.length() <= 4 ? "****" : "*".repeat(ref.length() - 4) + ref.substring(ref.length() - 4));
         }

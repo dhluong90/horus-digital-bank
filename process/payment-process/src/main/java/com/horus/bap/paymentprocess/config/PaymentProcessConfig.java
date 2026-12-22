@@ -73,6 +73,7 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 @EnableConfigurationProperties({
     BillReferenceProperties.class,
+    CreditorBindingProperties.class,
     DownstreamProperties.class,
     HubWaitProperties.class,
     StepUpWaitProperties.class,
@@ -315,14 +316,28 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+    com.horus.bap.commons.binding.CreditorKeys creditorKeys(CreditorBindingProperties properties) {
+        return properties.keysFile() == null || properties.keysFile().isBlank() ? com.horus.bap.commons.binding.CreditorKeys.none()
+                : new com.horus.bap.commons.binding.FileCreditorKeys(java.nio.file.Path.of(properties.keysFile()));
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+    com.horus.bap.paymentprocess.application.port.out.CreditorBinder creditorBinder(com.horus.bap.commons.binding.CreditorKeys keys) {
+        return new com.horus.bap.paymentprocess.adapter.out.binding.KeyedCreditorBinder(keys);
+    }
+
+    @Bean
     PaymentService paymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                                   Clock clock, LimitProperties limit, PaymentTypeProperties types,
                                   com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault,
                                   @org.springframework.beans.factory.annotation.Value("${horus.payment-process.qr-payload-ttl:PT1H}")
                                   java.time.Duration qrPayloadTtl,
-                                  com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
+                                  com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas,
+                                  com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder) {
         return new PaymentService(cases, launcher, accounts, decisions, () -> Ulid.prefixed("pmt"), clock, limit.zone(),
-                types.catalog(), qrVault, qrPayloadTtl, overseas);
+                types.catalog(), qrVault, qrPayloadTtl, overseas, binder);
     }
 
     @Bean

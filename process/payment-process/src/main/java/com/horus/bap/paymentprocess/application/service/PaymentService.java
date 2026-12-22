@@ -37,6 +37,7 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
     private final com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault;
     private final java.time.Duration qrPayloadTtl;
     private final com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas;
+    private final com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder;
 
     public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
                           Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
@@ -48,6 +49,15 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
                           Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
                           com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
                           com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas) {
+        this(cases, launcher, accounts, decisions, paymentIds, clock, limitZone, types, qrVault, qrPayloadTtl, overseas, null);
+    }
+
+    public PaymentService(CaseStore cases, ProcessLauncher launcher, AccountDirectory accounts, LimitDecisionLookup decisions,
+                          Supplier<String> paymentIds, Clock clock, ZoneId limitZone, PaymentTypeCatalog types,
+                          com.horus.bap.paymentprocess.application.port.out.QrPayloadVault qrVault, java.time.Duration qrPayloadTtl,
+                          com.horus.bap.paymentprocess.application.port.out.OverseasCreditors overseas,
+                          com.horus.bap.paymentprocess.application.port.out.CreditorBinder binder) {
+        this.binder = binder;
         this.overseas = overseas;
         this.qrVault = qrVault;
         this.qrPayloadTtl = qrPayloadTtl;
@@ -211,8 +221,15 @@ public class PaymentService implements PaymentUseCase, PaymentSteps {
         if (c.schedule() != null && !c.schedule().isEmpty()) {
             throw new PaymentFailure("SCHEDULE_NOT_ALLOWED", "An overseas payment is made now, on the rate the customer confirmed.");
         }
-        return PaymentCase.openOverseas(c.tenantId(), idFor(c), c.customerId(), c.paymentType(), c.debtorAccountId(), type.route(), to,
-                overseas.write(to), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
+        if (binder == null) {
+            throw new com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException("no creditor binder is configured", null);
+        }
+        // The digest is made once, here, over exactly what is stored and sent on; nothing downstream normalises or re-reads it. No key means
+        // no digest, and the payment is not started (503): there is no fallback to a plain account binding.
+        String paymentId = idFor(c);
+        OverseasCreditor bound = to.withCreditorRef(binder.bind(c.tenantId(), paymentId, c.paymentType(), to));
+        return PaymentCase.openOverseas(c.tenantId(), paymentId, c.customerId(), c.paymentType(), c.debtorAccountId(), type.route(), bound,
+                overseas.write(bound), c.amount(), c.remittanceInformation(), c.endToEndId(), UUID.randomUUID().toString(), clock.instant());
     }
 
     private static void rejectOverseas(StartPayment c) {

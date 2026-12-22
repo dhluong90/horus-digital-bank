@@ -70,3 +70,14 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Owner | `backend-engineer` (Hải), in `services/payments`. |
 | Closing issue | #390 follow-up: per-client ceiling and read audit for `GET /api/v1/accounts/{accountId}/facts` and `POST /api/v1/accounts/balances:query`. |
 | Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
+
+## R-04: Masked confirmation of an overseas beneficiary (#338, ADR-0014)
+
+| | |
+|---|---|
+| Asset | The beneficiary of a payment abroad, and the customer's money. |
+| Exploit scenario | Malware or a malicious overlay on the customer's device places an overseas order with a mule beneficiary. The masked view (first letter of each name word, last four characters of the account, bank, country, credit amount) is built from what was typed, so it looks right, and the customer confirms it with step-up. |
+| Control in place | The step-up is bound to a keyed digest of the full creditor, the payment id, the tenant and the type, so nothing can be swapped after the confirmation (ADR-0014). The bank and the credit amount are shown with the masked name and account. Screening by name, bank and country, the name check, the corridor cap, the cooling-off after a new device and the scam scoring run before the order is reserved. |
+| Residual risk (to accept in writing) | The step-up proves the customer confirmed what the app showed, not that the beneficiary is the one they meant. A fraudster who controls the entry on the device is not stopped by the binding. |
+| Closes with | Not closed. Reduced by screening and the scam controls. |
+| Decision | Luong to accept in writing before the M6 demo (An's review of #338). |

@@ -63,6 +63,10 @@
     </dependency>
     <dependency>
       <groupId>com.horus.bap</groupId>
+      <artifactId>common-binding</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.horus.bap</groupId>
       <artifactId>common-web</artifactId>
     </dependency>
     <dependency>
@@ -157,6 +161,8 @@
           <systemPropertyVariables>
             <!-- a throwaway key for the tests only; a real deployment sets PAYMENTS_BILL_REFERENCE_KEY from its vault -->
             <payments.bill-reference.key>test-only-bill-reference-key-0123456789</payments.bill-reference.key>
+            <!-- TEST KEYS ONLY (see the file header); a real deployment mounts the file from its secret store and sets PAYMENTS_CREDITOR_KEYS_FILE -->
+            <payments.creditor-binding.keys-file>${project.basedir}/src/test/resources/binding/creditor-keys-test.properties</payments.creditor-binding.keys-file>
           </systemPropertyVariables>
         </configuration>
       </plugin>

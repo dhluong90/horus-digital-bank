@@ -33,7 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** Overseas payments (M6, #333 to #336): the firm quote, the corridor rules on an order, and tracking. */
 @Configuration
-@EnableConfigurationProperties(OverseasProperties.class)
+@EnableConfigurationProperties({OverseasProperties.class, CreditorBindingProperties.class})
 class OverseasConfig {
 
     @Bean
@@ -58,9 +58,17 @@ class OverseasConfig {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+    com.horus.bap.commons.binding.CreditorKeys creditorKeys(CreditorBindingProperties properties) {
+        return properties.keysFile() == null || properties.keysFile().isBlank() ? com.horus.bap.commons.binding.CreditorKeys.none()
+                : new com.horus.bap.commons.binding.FileCreditorKeys(java.nio.file.Path.of(properties.keysFile()));
+    }
+
+    @Bean
     OverseasOrders overseasOrders(OverseasPolicy policy, OrderV2Policy orders, FxQuoteStore quotes, OrderV2Store store,
-                                  ProxyLookupUseCase lookups, BillReferenceProtector seal) {
-        return new OverseasOrders(policy, orders, quotes, store, lookups, seal);
+                                  ProxyLookupUseCase lookups, BillReferenceProtector seal, com.horus.bap.commons.binding.CreditorKeys keys,
+                                  io.micrometer.core.instrument.MeterRegistry meters) {
+        return new OverseasOrders(policy, orders, quotes, store, lookups, seal, keys, meters);
     }
 
     @Bean
