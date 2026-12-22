@@ -176,7 +176,7 @@ done
 # off GET /v1/payments/alerts, so the check reads the stored alert and the pushed event in the payments database (demo only).
 alerted=""
 for _ in $(seq 1 20); do
-  alerted="$(pgq "select count(*) from payments.pay_alert a join payments.pay_outbox o on o.event_type = 'payments.alert.raised.v1' and o.payload->>'alertId' = a.alert_id where a.kind = 'MANDATE_DEBIT' and a.party_id = 'C-1001' and a.source_key = 'm3-$run-d1' and o.payload->>'kind' = 'MANDATE_DEBIT'" | tr -d '[:space:]')"
+  alerted="$(pgq "select count(*) from payments.pay_alert a join payments.pay_outbox o on o.event_type = 'payments.alert.raised.v1' and o.payload->'data'->>'alertId' = a.alert_id where a.kind = 'MANDATE_DEBIT' and a.party_id = 'C-1001' and a.source_key = 'm3-$run-d1' and o.payload->'data'->>'kind' = 'MANDATE_DEBIT'" | tr -d '[:space:]')"
   [[ "${alerted:-0}" =~ ^[0-9]+$ ]] && (( alerted >= 1 )) && break; sleep 2
 done
 expect "the debit shows under the direct debit and alerts the customer" "$([[ ${seen:-0} -ge 1 ]] && echo shown || echo none) $([[ ${alerted:-0} -ge 1 ]] && echo alerted || echo none)" "shown alerted" "debits seen: ${seen:-0}, MANDATE_DEBIT alerts: ${alerted:-0}"
