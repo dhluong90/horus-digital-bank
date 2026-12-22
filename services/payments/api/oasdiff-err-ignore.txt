@@ -1,2 +1,2 @@
-# One-time exception for #332, granted by the product owner in D-142 on 22 Dec 2026: the narrow scope svc:payments.trace-write replaces svc:payments.write on recordRuleDecision; its only caller, payment-process, ships in the same release. Delete this file with #411.
+# One-time exception for #332, granted by the product owner in D-142 on 22 Dec 2026: the narrow scope svc:payments.trace-write replaces svc:payments.write on recordRuleDecision; its only caller, payment-process, ships in the same release. This exception is tied to D-142 and stays until the contract baseline includes the scope.
 POST /api/v1/payment-orders/{paymentId}/rule-decisions api-security-scope-added the security scope `svc:payments.trace-write` was added to the endpoint's security scheme `oidc`
