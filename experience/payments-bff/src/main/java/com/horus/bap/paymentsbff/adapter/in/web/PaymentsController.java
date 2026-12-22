@@ -35,10 +35,13 @@ class PaymentsController {
     private static final int MAX_BANK_CODE = 11;
     private static final int MAX_NAME = 140;
 
+    private final java.util.Set<String> proxyTypes;
     private final PaymentsUseCase payments;
     private final com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled;
 
-    PaymentsController(PaymentsUseCase payments, com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled) {
+    PaymentsController(PaymentsUseCase payments, com.horus.bap.paymentsbff.application.port.in.ScheduledPaymentsUseCase scheduled,
+                       com.horus.bap.paymentsbff.config.MethodsProperties methods) {
+        this.proxyTypes = methods.proxyTypes();
         this.payments = payments;
         this.scheduled = scheduled;
     }
@@ -68,7 +71,7 @@ class PaymentsController {
             creditor = new Creditor(c.accountNumber(), c.bankCode(), c.name());
         } else if (PaymentStatus.isOverseas(b.type())) {
             creditor = overseasCreditor(b);
-        } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type())) {
+        } else if ("PAYNOW_PROXY".equals(b.type()) || "SGQR".equals(b.type()) || proxyTypes.contains(b.type())) {
             boolean qr = "SGQR".equals(b.type());
             if (blank(b.lookupId()) || b.toAccountId() != null || b.creditorAccount() != null || b.payeeId() != null || blank(b.qrPayload()) != !qr) {
                 throw ProblemException.validation("lookupId", qr ? "send lookupId and qrPayload from the scanned QR, and no account"

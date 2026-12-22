@@ -40,6 +40,7 @@ public class RestPaymentProcess implements PaymentProcess {
     private final Map<String, String> channelByClient;
     private final String duplicateAnswerScope;
     private final String heldReadScope;
+    private final Map<String, String> proxyPaymentTypes;
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
                               Map<String, String> channelByClient, String duplicateAnswerScope) {
@@ -48,6 +49,14 @@ public class RestPaymentProcess implements PaymentProcess {
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
                               Map<String, String> channelByClient, String duplicateAnswerScope, String heldReadScope) {
+        this(client, json, tokens, exchange, exchangeRetryAfterSeconds, channelByClient, duplicateAnswerScope, heldReadScope, Map.of());
+    }
+
+    /** @param proxyPaymentTypes configured channel types paid like a PayNow proxy, each with the profile payment type it starts (#340) */
+    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
+                              Map<String, String> channelByClient, String duplicateAnswerScope, String heldReadScope,
+                              Map<String, String> proxyPaymentTypes) {
+        this.proxyPaymentTypes = Map.copyOf(proxyPaymentTypes);
         this.duplicateAnswerScope = duplicateAnswerScope;
         this.heldReadScope = heldReadScope;
         this.channelByClient = Map.copyOf(channelByClient);
@@ -161,7 +170,8 @@ public class RestPaymentProcess implements PaymentProcess {
     @Override
     public Started start(String tenantId, String customerId, String idempotencyKey, Start c) {
         boolean own = OWN.equals(c.type());
-        boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type());
+        boolean configuredProxy = proxyPaymentTypes.containsKey(c.type());
+        boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type()) || configuredProxy;
         boolean bill = BILL.equals(c.type());
         boolean overseas = PaymentStatus.isOverseas(c.type());
         if (!own && !proxy && !bill && !overseas && !OTHER_BANK.equals(c.type())) {
@@ -172,7 +182,7 @@ public class RestPaymentProcess implements PaymentProcess {
         }
         CreditorDto other = own || proxy || bill ? null : overseas ? CreditorDto.of(c.creditor().overseas())
                 : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
-        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : bill ? BILL_TYPE : overseas ? c.type() : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
+        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? (configuredProxy ? proxyPaymentTypes.get(c.type()) : PROXY) : bill ? BILL_TYPE : overseas ? c.type() : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
                 proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient(),
@@ -275,7 +285,10 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY, a scanned SGQR as SGQR (#441). */
-    private static String typeOf(Case c) {
+    private String typeOf(Case c) {
+        if (proxyPaymentTypes.containsValue(c.paymentType())) {
+            return PAYNOW_PROXY; // a configured PayNow type reads back as a proxy payment: the list of read-back values is fixed
+        }
         if (PROXY.equals(c.paymentType())) {
             return Boolean.TRUE.equals(c.scannedQr()) ? SGQR : PAYNOW_PROXY;
         }
