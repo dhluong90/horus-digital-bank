@@ -5836,6 +5836,7 @@ components:
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
+            svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
     DeviceId:
       name: X-Device-Id
