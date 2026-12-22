@@ -125,6 +125,23 @@ class StepUpBffApiTest {
                 .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.action").value("PAYMENT_ORDER_SIGN"));
     }
 
+    /** #317: a bill has no account number; its binding is the biller code, as payments rebuilds it. It used to fail with a NullPointerException. */
+    @Test
+    void signingABillBindsTheBillerCodeInsteadOfAnAccount() throws Exception {
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(ORDER_SGD_100));
+        when(process.findCreditor("bank-a", "C-1001", PMT)).thenReturn(Optional.of(
+                new PaymentProcess.StoredCreditor(null, null, null, null, null, "SINGTEL")));
+        Map<String, String> facts = Map.of("paymentId", PMT, "debtorAccountId", "acc_01JZ0000000000000000000001",
+                "creditorRef", "SINGTEL", "currency", "SGD", "amountMinor", "10000");
+        when(iam.challenge(eq("bank-a"), eq("C-1001"), eq("k-bill"), eq("PAYMENT_ORDER_SIGN"), eq(null), eq(facts),
+                eq(new StepUpGateway.Display("SGD", 10000L, "SINGTEL"))))
+                .thenReturn(new Issued(new Challenge(SUP, "PAYMENT_ORDER_SIGN", "SMS_OTP", "PENDING", Instant.parse("2026-12-10T09:03:00Z"), 5,
+                        Map.of()), false));
+        mvc.perform(post("/v1/payments/step-ups").with(satish()).header("Idempotency-Key", "k-bill").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"PAYMENT_ORDER_SIGN\",\"binding\":{\"paymentId\":\"" + PMT + "\"}}"))
+                .andExpect(status().isCreated());
+    }
+
     @Test
     void signingAnUnknownOrderIs404AndIamIsNotCalled() throws Exception {
         when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.empty());

@@ -46,6 +46,15 @@ class RefusalWordingTest {
                 .isEqualTo("This payment is over your limit. No money moved. Lower the amount or change your limit in Settings.");
     }
 
+    /** #317: a wrong bill reference is told in the BFF's own words, not as a declined payment. */
+    @Test
+    void billerAndPlanCodesKeepTheirOwnCodeSoTheCustomerIsToldWhatToFix() {
+        for (String code : List.of("BILLER_REFERENCE_INVALID", "BILLER_NOT_FOUND", "BILLER_DIRECTORY_UNAVAILABLE", "PAYMENT_NOT_SCHEDULED",
+                "STANDING_INSTRUCTION_NOT_FOUND", "STANDING_INSTRUCTION_STATE_CONFLICT", "RECALL_NOT_ALLOWED", "RECALL_WINDOW_PASSED")) {
+            assertThat(RefusalWording.channelCode(code)).isEqualTo(code);
+        }
+    }
+
     @Test
     void moneyLockCodesAreOnTheAllowlistAndAnInventedOneIsNot() {
         for (String code : List.of("MONEY_LOCK_ALREADY_ON", "MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE", "MONEY_LOCK_NOT_FOUND",

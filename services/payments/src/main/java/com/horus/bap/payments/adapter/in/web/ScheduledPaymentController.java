@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/scheduled-payments")
 class ScheduledPaymentController {
 
-    private static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read')";
+    private static final String READ = CustomerAccess.READ;
 
     private final OrderV2UseCase orders;
 
@@ -56,6 +56,7 @@ class ScheduledPaymentController {
         if (partyId.isBlank()) {
             throw ProblemException.validation("partyId", "is required");
         }
+        CustomerAccess.requireOwnParty(partyId);
         OrderV2UseCase.Page page;
         try {
             page = orders.scheduledOneOffs(Caller.current().tenantId(), partyId, cursor, limit);

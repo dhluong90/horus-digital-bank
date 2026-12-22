@@ -54,6 +54,9 @@ class OrderV2Controller {
 
     private static final String WRITE = "hasAnyAuthority('SCOPE_payments:write', 'SCOPE_svc:payments.write')";
     private static final String READ = "hasAnyAuthority('SCOPE_payments:read', 'SCOPE_svc:payments.read')";
+    /** The channel BFF's customer-facing scopes, with ownership enforced in the method (#317). */
+    private static final String CUSTOMER_READ = CustomerAccess.READ;
+    private static final String CUSTOMER_WRITE = CustomerAccess.WRITE;
     private static final Pattern PAYMENT_ID = Pattern.compile("^pmt_[0-9A-Z]{26}$");
     private static final Pattern RESERVATION_ID = Pattern.compile("^lim_[0-9A-Z]{26}$");
 
@@ -105,9 +108,13 @@ class OrderV2Controller {
     }
 
     @GetMapping("/{paymentId}")
-    @PreAuthorize(READ)
+    @PreAuthorize(CUSTOMER_READ)
     OrderV2Dto get(@PathVariable String paymentId) {
-        return OrderV2Dto.of(orders.get(Caller.current().tenantId(), paymentId));
+        var view = orders.get(Caller.current().tenantId(), paymentId);
+        if (!CustomerAccess.mayRead(view.order().partyId())) {
+            throw ProblemException.notFound("PAYMENT_NOT_FOUND", "Payment not found."); // another customer's order looks like no order
+        }
+        return OrderV2Dto.of(view);
     }
 
     @PostMapping("/{paymentId}:activate")
@@ -118,10 +125,11 @@ class OrderV2Controller {
 
     /** The customer cancels an order that is still SCHEDULED. The caller names the customer; any other customer's order answers 404. */
     @PostMapping("/{paymentId}:cancel")
-    @PreAuthorize(WRITE)
+    @PreAuthorize(CUSTOMER_WRITE)
     ResponseEntity<OrderV2Dto> cancel(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                       @RequestBody CancelV2 b) {
         require(b != null && b.partyId() != null && !b.partyId().isBlank(), "partyId");
+        CustomerAccess.requireOwnParty(b.partyId());
         Caller caller = Caller.current();
         return answer(idempotent.execute(caller.tenantId(), "cancelOrderV2", key, "cancel|" + paymentId + "|" + b.partyId(), 200,
                 OrderV2Dto.class, () -> OrderV2Dto.of(orders.cancel(caller.tenantId(), paymentId, b.partyId(), Correlation.current()))));

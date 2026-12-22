@@ -289,7 +289,8 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasViewDto overseasCreditor) {
+    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasViewDto overseasCreditor,
+                             String billerCode) {
         /** The keyed digest of a beneficiary abroad is a binding secret: never printed. */
         @Override
         public String toString() {
@@ -303,7 +304,7 @@ public class RestPaymentProcess implements PaymentProcess {
             StoredCreditorDto c = client.get().uri("/process/v1/payments/{id}/creditor", paymentId)
                     .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(StoredCreditorDto.class);
             return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode(), c.proxyLookupId(), c.creditorRef(),
-                    c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain()));
+                    c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain(), c.billerCode()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();
