@@ -16,7 +16,7 @@ Six lines in six places. Each one is configuration that ships with the service i
 |---|---|---|
 | 1 | `profiles/bank-a/profile.yaml` | Add the type under `paymentTypes` and raise `version` by one. |
 | 2 | `process/payment-process/src/main/resources/application.yml` | Add it under `payment-types` with `method-kind` and `creditor`. |
-| 3 | `services/payments/src/main/resources/application.yml` | Add it under `payment-types` with its service level and, from S$3,000, `signature-required-from`. |
+| 3 | `services/payments/src/main/resources/application.yml` | Add it under `payment-types` with its service level and `signature-required-from` (the same as `SG_P2P`, S$1,000: never above the threshold of the matching `pay-step-up` row, which `StepUpFloorContractTest` checks). |
 | 4 | `experience/payments-bff/src/main/resources/application.yml` | Add the channel type under `methods.channel-types` and list it under `methods.proxy-types`. |
 | 5 | `process/payment-process/src/main/resources/rules/pay-limits.yaml` | Add a row with the limit and the wording of the type. |
 
@@ -41,7 +41,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 3. Tell payments its service level and signature floor. The floor must not be above S$3,000, the step-up catch-all; `StepUpFloorContractTest` fails the build if it is.
 
    ```yaml
-   SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "3000.00 SGD", schedule: ONE_OFF }
+   SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
    ```
 
 4. Offer it in the app. The first line is the channel type the app sends and the profile type behind it; the second marks it as paid like a PayNow proxy.
