@@ -538,6 +538,7 @@ class ScheduledPaymentsApiTest {
 
         // The catalogue and the checks of a biller (M3 checks 3 and 8).
         mvc.perform(get("/api/v1/billers").with(bff()).header("X-Customer-Id", own)).andExpect(status().isOk());
+        mvc.perform(get("/api/v2/payment-types").with(bff()).header("X-Customer-Id", own)).andExpect(status().isOk()); // the pay methods
         mvc.perform(post("/api/v1/billers/SP-SERVICES:check-reference").with(bff()).header("X-Customer-Id", own)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reference\":\"12345678\"}")).andExpect(result ->
                         assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
