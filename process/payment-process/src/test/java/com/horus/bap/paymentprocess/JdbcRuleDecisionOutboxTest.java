@@ -102,8 +102,7 @@ class JdbcRuleDecisionOutboxTest {
         assertThat(outbox.claimDue(10, Duration.ofMinutes(1), NOW.plusSeconds(2))).isEmpty();
         assertThat(outbox.claimDue(10, Duration.ofMinutes(1), NOW.plusSeconds(6))).singleElement()
                 .satisfies(d -> assertThat(d.attempts()).isEqualTo(1));
-        assertThat(outbox.deadCount("bank-a")).isEqualTo(1);
-        assertThat(outbox.deadCount("bank-b")).isZero();
+        assertThat(outbox.deadCounts()).containsEntry("bank-a", 1).doesNotContainKey("bank-b");
         assertThat(jdbc.sql("SELECT length(last_error) FROM prc_rule_decision_outbox WHERE decision_key = 'LIMITS:d3'").query(Integer.class)
                 .single()).isEqualTo(500);
     }

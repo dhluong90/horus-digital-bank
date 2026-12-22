@@ -289,16 +289,24 @@ class PaymentProcessConfig {
     @Bean
     com.horus.bap.paymentprocess.application.service.RuleDecisionRelay ruleDecisionRelay(
             com.horus.bap.paymentprocess.application.port.out.RuleDecisionOutbox outbox,
-            com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink sink, Clock clock, RuleDecisionProperties props) {
-        return new com.horus.bap.paymentprocess.application.service.RuleDecisionRelay(outbox, sink, clock, props.lease(), props.maxAttempts(),
+            com.horus.bap.paymentprocess.application.port.out.RuleDecisionSink sink, Clock clock, RuleDecisionProperties props, DownstreamProperties downstream) {
+        Duration lease = props.effectiveLease(downstream.connectTimeout().plus(downstream.readTimeout()));
+        return new com.horus.bap.paymentprocess.application.service.RuleDecisionRelay(outbox, sink, clock, lease, props.maxAttempts(),
                 props.initialBackoff(), props.maxBackoff());
+    }
+
+    @Bean
+    com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionDeadGauge ruleDecisionDeadGauge(
+            com.horus.bap.paymentprocess.application.port.out.RuleDecisionOutbox outbox, io.micrometer.core.instrument.MeterRegistry registry) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionDeadGauge(outbox, registry);
     }
 
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(prefix = "payment-process.rule-decisions", name = "relay-enabled", havingValue = "true", matchIfMissing = true)
     com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionSweep ruleDecisionSweep(
-            com.horus.bap.paymentprocess.application.service.RuleDecisionRelay relay, RuleDecisionProperties props) {
-        return new com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionSweep(relay, props.sweepInterval(), props.batchSize());
+            com.horus.bap.paymentprocess.application.service.RuleDecisionRelay relay, RuleDecisionProperties props,
+            com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionDeadGauge deadGauge) {
+        return new com.horus.bap.paymentprocess.adapter.in.scheduling.RuleDecisionSweep(relay, props.sweepInterval(), props.batchSize(), deadGauge);
     }
 
     @Bean

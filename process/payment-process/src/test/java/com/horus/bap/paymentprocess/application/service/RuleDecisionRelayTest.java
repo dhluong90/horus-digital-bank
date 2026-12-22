@@ -71,8 +71,10 @@ class RuleDecisionRelayTest {
         }
 
         @Override
-        public int deadCount(String tenantId) {
-            return (int) rows.values().stream().filter(r -> r.status().equals("DEAD") && r.d().tenantId().equals(tenantId)).count();
+        public Map<String, Integer> deadCounts() {
+            Map<String, Integer> counts = new java.util.TreeMap<>();
+            rows.values().stream().filter(r -> r.status().equals("DEAD")).forEach(r -> counts.merge(r.d().tenantId(), 1, Integer::sum));
+            return counts;
         }
     }
 
@@ -185,8 +187,41 @@ class RuleDecisionRelayTest {
         assertThat(row.status()).isEqualTo("DEAD");
         assertThat(row.attempts()).isEqualTo(3);
         assertThat(row.error()).contains("503");
-        assertThat(outbox.deadCount("bank-a")).isEqualTo(1);
-        assertThat(outbox.deadCount("bank-b")).isZero();
+        assertThat(outbox.deadCounts()).containsEntry("bank-a", 1).doesNotContainKey("bank-b");
+    }
+
+    @Test
+    void aTokenRejectedWithA401IsRetriedAndDeliveredOnceAccepted() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", ex -> {
+            ex.getRequestBody().readAllBytes();
+            ex.sendResponseHeaders(calls.incrementAndGet() == 1 ? 401 : 200, -1);
+            ex.close();
+        });
+        server.start();
+        try {
+            var props = new com.horus.bap.paymentprocess.adapter.out.http.DownstreamProperties("http://127.0.0.1:" + server.getAddress().getPort(),
+                    "http://unused", "http://unused", null, "services", null, Duration.ofSeconds(2), Duration.ofSeconds(5));
+            var real = new com.horus.bap.paymentprocess.adapter.out.http.RestRuleDecisionSink(
+                    org.springframework.web.client.RestClient.builder(), props,
+                    new com.horus.bap.commons.web.ServiceTokenProvider(null, "services", null, org.springframework.web.client.RestClient.builder(), clock));
+            RuleDecisionRelay realRelay = new RuleDecisionRelay(outbox, real, clock, Duration.ofMinutes(1), 3, Duration.ofSeconds(5), Duration.ofSeconds(20));
+            reporter.report("bank-a", "pmt_1", "SCREENING", "dec_1");
+
+            assertThat(realRelay.relay(10)).as("401 first").isZero();
+            MemoryOutbox.Row waiting = outbox.rows.values().iterator().next();
+            assertThat(waiting.status()).isEqualTo("PENDING");
+            assertThat(waiting.attempts()).isEqualTo(1);
+            assertThat(waiting.error()).contains("401");
+
+            clock.now = NOW.plusSeconds(5);
+            assertThat(realRelay.relay(10)).as("then accepted").isEqualTo(1);
+            assertThat(outbox.rows.values()).extracting(MemoryOutbox.Row::status).containsExactly("SENT");
+            assertThat(calls).hasValue(2);
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

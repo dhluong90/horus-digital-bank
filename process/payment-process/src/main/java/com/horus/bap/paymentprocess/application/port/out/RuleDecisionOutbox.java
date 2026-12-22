@@ -24,6 +24,6 @@ public interface RuleDecisionOutbox {
 
     void markDead(RuleDecisionRecord decision, int attempts, String error);
 
-    /** How many rows are dead-lettered for a tenant; an operator reads it and re-queues after a fix. */
-    int deadCount(String tenantId);
+    /** How many rows are dead-lettered, per tenant that has any; read by the metric an alert watches. */
+    java.util.Map<String, Integer> deadCounts();
 }

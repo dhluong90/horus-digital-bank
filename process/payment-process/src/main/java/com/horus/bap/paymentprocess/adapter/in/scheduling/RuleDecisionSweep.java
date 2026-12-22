@@ -16,10 +16,12 @@ public class RuleDecisionSweep {
     private final RuleDecisionRelay relay;
     private final Duration interval;
     private final int batch;
+    private final RuleDecisionDeadGauge deadGauge;
     private ScheduledExecutorService executor;
 
-    public RuleDecisionSweep(RuleDecisionRelay relay, Duration interval, int batch) {
+    public RuleDecisionSweep(RuleDecisionRelay relay, Duration interval, int batch, RuleDecisionDeadGauge deadGauge) {
         this.relay = relay;
+        this.deadGauge = deadGauge;
         this.interval = interval;
         this.batch = batch;
     }
@@ -44,6 +46,11 @@ public class RuleDecisionSweep {
             relay.relay(batch);
         } catch (RuntimeException e) {
             LOG.warn("rule decision relay pass failed, it will run again: {}", e.toString());
+        }
+        try {
+            deadGauge.refresh();
+        } catch (RuntimeException e) {
+            LOG.warn("rule decision dead-letter gauge not refreshed: {}", e.toString());
         }
     }
 }

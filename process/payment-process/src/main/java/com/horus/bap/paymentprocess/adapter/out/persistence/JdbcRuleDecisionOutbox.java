@@ -68,9 +68,11 @@ public class JdbcRuleDecisionOutbox implements RuleDecisionOutbox {
     }
 
     @Override
-    public int deadCount(String tenantId) {
-        return jdbc.sql("SELECT count(*) FROM prc_rule_decision_outbox WHERE tenant_id = :t AND status = 'DEAD'").param("t", tenantId)
-                .query(Integer.class).single();
+    public java.util.Map<String, Integer> deadCounts() {
+        java.util.Map<String, Integer> counts = new java.util.TreeMap<>();
+        jdbc.sql("SELECT tenant_id, count(*) AS n FROM prc_rule_decision_outbox WHERE status = 'DEAD' GROUP BY tenant_id")
+                .query((rs, i) -> counts.put(rs.getString("tenant_id"), rs.getInt("n"))).list();
+        return counts;
     }
 
     private static final String KEY = "WHERE tenant_id = :t AND payment_id = :p AND decision_key = :k";
