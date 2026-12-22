@@ -32,6 +32,14 @@ public interface ScreeningSteps {
     Answer screen(String tenantId, String paymentId, String paymentType, String debtorAccountId, String creditorAccountId, String creditorBankCode, String customerId, String creditorName, Money amount);
 
     /**
+     * Screens a bill payment (#317). A bill has no counterparty name typed by the customer, so the subject is the biller's registered
+     * name, read from payments by {@code billerCode}; the bank screens its billers like any other creditor (no design or decision exempts
+     * them). A biller that is unknown, inactive or has no name, or a lookup that fails, is {@code ERROR}: nothing is asked with an empty
+     * name and nothing is cleared without a screening (the stage fails closed).
+     */
+    Answer screenBiller(String tenantId, String paymentId, String customerId, String billerCode, Money amount);
+
+    /**
      * Screens an overseas payment's beneficiary (M6, #334, #335). The beneficiary's name and country are screened, and so is the
      * beneficiary's bank in its country, whatever {@code creditorAccountId} holds: an overseas creditor has none, and that never skips the
      * screening. Every identifier of the bank that is present (name, BIC, clearing code) is its own check. A missing name or country is

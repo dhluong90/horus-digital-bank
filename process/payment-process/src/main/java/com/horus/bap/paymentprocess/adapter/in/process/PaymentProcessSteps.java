@@ -102,6 +102,8 @@ public final class PaymentProcessSteps {
             var a = text(in, "creditorCountry") != null || "OVERSEAS".equals(text(in, "creditorKind"))
                     ? steps.screenOverseas(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
                             bankIds(in.get("creditorBankIds"), text(in, "creditorBank")), text(in, "creditorCountry"), amount)
+                    : "BILLER".equals(text(in, "creditorKind"))
+                    ? steps.screenBiller(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "billerCode"), amount)
                     : steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
                     text(in, "creditorName"), amount);
             Map<String, Object> out = new LinkedHashMap<>();
