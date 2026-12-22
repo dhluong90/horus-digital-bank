@@ -52,6 +52,7 @@ public final class RefusalWording {
             Map.entry("FX_QUOTE_UNKNOWN", "We do not have that rate any more. Nothing was sent. Get a new rate."),
             Map.entry("FX_QUOTE_REQUIRED", "Get a rate before you pay. Nothing was sent."),
             Map.entry("PURPOSE_REQUIRED", "Choose the reason for this payment. Nothing was sent."),
+            Map.entry("BILLER_REFERENCE_INVALID", "Check the reference and try again. Nothing was sent."),
             Map.entry("PURPOSE_NOT_ALLOWED", "That reason is not offered for this payment. Nothing was sent. Choose again."),
             Map.entry("CHARGE_BEARER_NOT_OFFERED", "That way of paying the charges is not offered for this rate. Nothing was sent. Choose again."),
             Map.entry("CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary. Nothing was sent. Try another way to pay."),
@@ -100,7 +101,11 @@ public final class RefusalWording {
             "PROXY_REGISTERED_AT_OTHER_BANK", "PROXY_REGISTRATION_NOT_FOUND", "PROXY_REGISTRATION_REFUSED", "PROXY_TYPE_NOT_SUPPORTED",
             "RATE_LIMITED", "SAME_ACCOUNT", "STEP_UP_ACTION_UNSUPPORTED", "STEP_UP_ALREADY_VERIFIED", "STEP_UP_CUSTOMER_LOCKED",
             "STEP_UP_INVALID", "STEP_UP_LOCKED", "STEP_UP_METHOD_UNSUPPORTED", "STEP_UP_NOT_FOUND", "STEP_UP_PROOF_INVALID",
-            "STEP_UP_REQUIRED", "VALIDATION_FAILED", "PAYMENT_DECLINED");
+            "STEP_UP_REQUIRED", "VALIDATION_FAILED", "PAYMENT_DECLINED",
+            // Mapped from upstream by UpstreamErrors with the BFF's own text; without them the customer saw PAYMENT_DECLINED (#317).
+            "BILLER_DIRECTORY_UNAVAILABLE", "BILLER_NOT_FOUND", "BILLER_REFERENCE_INVALID", "PAYMENT_NOT_SCHEDULED",
+            "STANDING_INSTRUCTION_NOT_FOUND", "STANDING_INSTRUCTION_STATE_CONFLICT", "RECALL_ALREADY_OPEN", "RECALL_NOT_ALLOWED",
+            "RECALL_NOT_FOUND", "RECALL_WINDOW_PASSED", "ENTRY_NOT_FOUND", "ACTIVITY_UNAVAILABLE");
 
     private RefusalWording() {
     }

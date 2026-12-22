@@ -197,4 +197,4 @@ The beneficiary and every identifier of the bank that is present (name, BIC, cle
   3. Check that the file changed in both pods: `kubectl exec <pod> -- ls -l --time-style=full-iso /run/horus/keys/` shows a new modification time. The services reload on modification time only (security finding F1), so a rewrite that keeps the same time is missed; if in doubt, change the file twice at least one second apart or restart the pods.
   4. Check that a new overseas order carries the new kid in its digest (`OVERSEAS1:<kid>:...`; read it in a test tenant, never log it).
   5. Retire the old key only when no order in `PENDING_AUTH` holds its kid, and not before the longest `PENDING_AUTH` life plus the step-up token life has passed. Then remove its `key.` line the same way. A key removed early makes those orders answer 503 at sign.
-- **Deploy order.** `payments` 0.23.0 and `payment-process` 0.11.0 roll out together.
+- **Deploy order.** `payments` 0.24.0 and `payment-process` 0.12.0 roll out together.

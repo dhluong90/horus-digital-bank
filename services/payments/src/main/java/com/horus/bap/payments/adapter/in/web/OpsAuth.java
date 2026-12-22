@@ -9,6 +9,8 @@ final class OpsAuth {
     static final String MAKE_OR_CHECK = "(hasAuthority('SCOPE_svc:payments.ops.make') or hasAuthority('SCOPE_svc:payments.ops.check'))"
             + " and @opsAccess.makerOrChecker(authentication)";
     /** The process that drives payments: the service scope alone, never an on-behalf token. */
+    /** Rule decisions reported by the payment process (#332): a narrow trace-write scope, held by payment-process-svc only, no ops or order scope. */
+    static final String TRACE_WRITE = "hasAuthority('SCOPE_svc:payments.trace-write')";
     static final String PROCESS_WRITE = "hasAuthority('SCOPE_svc:payments.write') and !hasAuthority('SCOPE_svc:on-behalf')";
 
     private OpsAuth() {

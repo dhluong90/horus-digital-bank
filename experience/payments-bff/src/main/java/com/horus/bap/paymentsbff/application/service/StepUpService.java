@@ -113,6 +113,10 @@ public class StepUpService implements StepUps {
             }
             return new Binding(c.creditorRef(), c.overseas().payeeLine());
         }
+        // A bill is bound to its biller code, which is what payments rebuilds from the stored order (SignBinding, kind BILLER) (#317).
+        if (c.billerCode() != null && !c.billerCode().isBlank()) {
+            return new Binding(c.billerCode(), c.billerCode());
+        }
         // A PayNow or QR payment is bound to its name check: payments rebuilds the same reference from the stored order.
         String ref = c.proxyLookupId() != null ? c.proxyLookupId() : CreditorRef.of(c.accountNumber(), c.bankCode());
         return new Binding(ref, mask(ref));
