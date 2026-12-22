@@ -62,6 +62,10 @@ q="$(quote a SG_SWIFT_OUT US USD 100000)"
 [[ "$(echo "$q" | jq '.feeOptions | length')" -ge 1 ]] || fail "SWIFT quote shows no fee: $q"
 echo "OK: 1 SWIFT  USD 1,000.00 quoted at $(echo "$q" | jq -r .rate), fees $(echo "$q" | jq -c '[.feeOptions[] | {chargeBearer, total: .total.amountMinor}]')"
 
+# The hub's clock only moves forward (step 6 moves it two days) and quotes carry its time. A stack that already ran this script has a
+# clock days ahead of real time, and step 5 would wait for a rate that never lapses; stop with the way out instead.
+ahead=$(( $(echo "$q" | jq -r '.expiresAt | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601') - $(date +%s) ))
+(( ahead < 600 )) || fail "the hub's clock is $ahead s ahead of real time (an earlier run of this script moved it, and it never goes back). Start a clean stack: docker compose -f deploy/compose.yml down -v && make demo-up"
 q="$(quote b SG_XB_PAYNOW IN INR 5000000)"
 [[ -n "$(echo "$q" | jq -r '.quoteId // empty')" ]] || fail "no PayNow quote: $q"
 echo "OK: 2 PayNow INR 50,000.00 quoted, converted $(echo "$q" | jq -c .convertedAmount), valid until $(echo "$q" | jq -r .expiresAt)"
@@ -98,7 +102,13 @@ debit="$(echo "$q" | jq '[.feeOptions[] | select(.chargeBearer=="SHA")][0].total
 id="$(order e "$q" "$debit")"; [[ "$id" == pmt_* ]] || fail "SWIFT order not accepted: $id"
 again="$(order e "$q" "$debit")"
 [[ "$again" == "$id" ]] && grep -qi '^idempotency-replayed: true' "$hdr" || fail "the same key did not return the same payment ($id, $again)"
-s="$(waitfor "$id" '.status=="PENDING_AUTH"' 60)"
+# On a stack that already ran this script, the same amount to the same beneficiary inside the duplicate window is a repeat: the app
+# warns first and the customer confirms it. The first run on a fresh stack goes straight to the signature.
+s="$(waitfor "$id" '.status=="PENDING_AUTH" or .duplicate != null' 60)"
+if [[ "$(echo "$s" | jq -r '.duplicate != null')" == true ]]; then
+  api -H "Idempotency-Key: m6-$run-e2" -d '{"confirmed":true}' "$edge/v1/payments/$id/duplicate-answer" >/dev/null
+  s="$(waitfor "$id" '.status=="PENDING_AUTH"' 60)"
+fi
 [[ "$(echo "$s" | jq -r .creditor.nameMasked)" == "A*** K***" ]] || fail "beneficiary not shown masked: $(echo "$s" | jq -c .creditor)"
 [[ "$(echo "$s" | jq -r .creditor.accountMasked)" == *9012 ]] || fail "account not masked: $(echo "$s" | jq -c .creditor)"
 echo "$s" | grep -Eq 'Anand|123456789012|OVERSEAS1|creditorRef' && fail "an unmasked beneficiary or a reference reached the app"
