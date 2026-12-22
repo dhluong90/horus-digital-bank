@@ -5,6 +5,7 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { createM4 } from './mock-m4.mjs';
+import { createM6, XB_PROXIES } from './mock-m6.mjs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 8099);
 const DAILY_LIMIT = 300000;
@@ -26,6 +27,8 @@ const METHODS = [
   { type: 'SG_FAST_ACCOUNT', available: true },
   { type: 'PAYNOW_PROXY', available: true },
   { type: 'SGQR', available: true },
+  { type: 'SG_XB_PAYNOW', available: true },
+  { type: 'SG_SWIFT_OUT', available: true },
 ];
 const BANKS = [
   { bankCode: 'DBSSSGSG', bankName: 'DBS Bank Ltd', bic: 'DBSSSGSG', accountFormatRegex: '^[0-9][0-9-]{7,14}[0-9]$', minLength: 9, maxLength: 16, active: true },
@@ -90,6 +93,7 @@ const payments = new Map();
 const keys = new Map();
 const streams = new Set();
 const m4 = createM4();
+const m6 = createM6({ push: (p) => push(p), tokens, challenges, ulid });
 const sessions = new Set();
 function reset() {
   accounts = [
@@ -118,6 +122,7 @@ function reset() {
   keys.clear();
   sessions.clear();
   m4.reset();
+  m6.reset();
   instructions = [
     { instructionId: 'sti_01JZ9K3Q7M8T3V5R4N6P2B1CFA', status: 'ACTIVE', paymentType: 'SG_FAST_ACCOUNT', fromAccountId: '100-200001-1', amount: sgd(50000), payeeLabel: '••••6789', frequency: 'MONTHLY', interval: 1, count: 6, nextOccurrence: 1, nextRun: '2026-12-18', runs: ['2026-12-18', '2027-01-18', '2027-02-18', '2027-03-18', '2027-04-18', '2027-05-18'] },
   ];
@@ -141,7 +146,8 @@ const json = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
 };
-const body = (req) => new Promise((ok) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => ok(d ? JSON.parse(d) : {})); });
+// The body is read once per request, so a handler that does not take the request leaves it for the next.
+const body = (req) => (req.__body ??= new Promise((ok) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => ok(d ? JSON.parse(d) : {})); }));
 const authed = (req) => /(^|;\s*)hb_session=([^;]+)/.test(req.headers.cookie ?? '') && sessions.has(RegExp.$2);
 
 function push(p) {
@@ -196,6 +202,7 @@ createServer(async (req, res) => {
     res.writeHead(204, { 'Set-Cookie': 'hb_session=; Max-Age=0; Path=/' });
     return res.end();
   }
+  if (path.startsWith('/__m6/') && await m6.handle(req, res, { path, url, json, problem, body, payments, keys, accounts: () => accounts })) return;
   if (path.startsWith('/__m4/')) { await m4.handle(req, res, { path, url, json, problem, body }); return; }
   // Test hook: the day a scheduled payment runs and a check refuses it.
   if (req.method === 'POST' && path === '/__refuse-scheduled') {
@@ -206,6 +213,7 @@ createServer(async (req, res) => {
   if (!path.startsWith('/v1/')) { res.writeHead(404); return res.end(); }
   if (!authed(req)) return problem(res, 401, 'UNAUTHENTICATED', 'Unauthorized');
   if (await m4.handle(req, res, { path, url, json, problem, body })) return;
+  if (await m6.handle(req, res, { path, url, json, problem, body, payments, keys, accounts: () => accounts })) return;
 
   if (path === '/v1/home') return json(res, 200, { displayName: 'Satish', accounts });
   if (path === '/v1/accounts') return json(res, 200, { data: accounts, hasNext: false });
@@ -303,6 +311,13 @@ createServer(async (req, res) => {
     }
     if (v === '+6590000001') return problem(res, 504, 'NAME_CHECK_TIMEOUT', 'Timeout');
     if (v === '+6590000002') return problem(res, 429, 'RATE_LIMITED', 'Too many', { 'Retry-After': '30' });
+    if (XB_PROXIES[b.method]) {
+      const xb = XB_PROXIES[b.method][v];
+      if (!xb) return problem(res, 422, 'PROXY_NOT_FOUND', 'Not found', {}, 'We could not find this on UPI. Check it and try again.');
+      const l = { lookupId: `pxl_${ulid()}`, method: b.method, proxyType: 'FOREIGN', proxyValueMasked: xb[1], payeeNameMasked: xb[0], onUs: false, status: 'PENDING', expiresAt: new Date(Date.now() + 900000).toISOString(), createdAt: new Date().toISOString() };
+      lookups.set(l.lookupId, l);
+      return json(res, 200, l);
+    }
     const hit = PROXIES[b.method]?.[v];
     if (!hit) return problem(res, 422, 'PROXY_NOT_FOUND', 'Not found');
     const l = { lookupId: `pxl_${ulid()}`, method: b.method, proxyType: b.method.replace('PAYNOW_', ''), proxyValueMasked: hit[1], payeeNameMasked: hit[0], onUs: false, status: 'PENDING', mismatch: v === '+6591111111', expiresAt: new Date(Date.now() + 900000).toISOString(), createdAt: new Date().toISOString() };

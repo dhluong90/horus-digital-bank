@@ -18,6 +18,8 @@ interface Props {
   /** Receives the one-time token; resolve when the guarded request has used it. A rejection is shown here. */
   onToken: (token: string) => Promise<void>;
   onCancel: () => void;
+  /** The bank says what was shown has changed (409 CASE_CHANGED): nothing was started. The screen that showed it shows it again. */
+  onCaseChanged?: () => void;
 }
 
 type Phase = 'starting' | 'ready' | 'working' | 'expired';
@@ -39,7 +41,7 @@ export async function deliverToPayment(paymentId: string, token: string): Promis
 }
 
 /** "Confirm it's you" (screens 22, 43, 48). The server decided it is needed; this screen only gets the proof. */
-export function ConfirmItsYou({ action, binding, signing, onToken, onCancel }: Props) {
+export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onCaseChanged }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [problem, setProblem] = useState<{ title: string; body: string } | null>(null);
@@ -62,6 +64,7 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel }: P
         setPhase('ready');
       },
       (e: unknown) => {
+        if (onCaseChanged && e instanceof ApiError && e.code === 'CASE_CHANGED') return onCaseChanged();
         setProblem(describe(e, setWaitUntil));
         setPhase('expired');
       },

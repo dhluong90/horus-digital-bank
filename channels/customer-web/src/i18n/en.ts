@@ -1,8 +1,10 @@
 // All user-facing copy lives here. English first; a second language is another file with the same keys.
 import { activityEn } from './activity';
+import { overseasEn } from './overseas';
 
 export const en = {
   ...activityEn,
+  ...overseasEn,
   'app.name': 'Harbour Bank',
   'greeting.morning': 'Good morning',
   'greeting.afternoon': 'Good afternoon',

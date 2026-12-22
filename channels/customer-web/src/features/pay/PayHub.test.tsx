@@ -29,7 +29,12 @@ describe('PayHub reads the ways to pay from the bank', () => {
   });
 
   it('offers every method when the list could not be read, so the payment decides', () => {
-    expect(ids(null)).toEqual(['transfer', 'account', 'paynow', 'qr', 'payees', 'receive', 'bills', 'upcoming']);
+    expect(ids(null)).toEqual(['transfer', 'account', 'paynow', 'qr', 'overseas', 'payees', 'receive', 'bills', 'upcoming']);
+  });
+
+  it('draws one Overseas row for the two payment types abroad', () => {
+    const rows = hubRows([{ type: 'SG_XB_PAYNOW', available: true }, { type: 'SG_SWIFT_OUT', available: true }]).map((r) => r.id);
+    expect(rows.filter((id) => id === 'overseas')).toHaveLength(1);
   });
 
   it('offers direct debits only when the feature is on', () => {

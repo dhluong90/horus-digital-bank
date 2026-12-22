@@ -1,0 +1,19 @@
+/* M6 overseas (#338): the quote card, the hold bar and the dimmed fee choices. Built from the app's tokens; no new colour or radius. */
+.qcard{margin-top:8px;padding:20px;border-radius:var(--r-card);background:var(--g-hero);color:var(--c-on-accent);box-shadow:var(--e3)}
+.qcard .caps{color:var(--c-on-accent-2)}
+.qcard .big{display:block;font-size:var(--t-big);font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
+.qcard .big small{font-size:.5em;font-weight:700}
+.qcard .qrow{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.28);font-size:15px;color:var(--c-on-accent-2)}
+.qcard .qrow b{font-size:20px;font-weight:800;color:var(--c-on-accent);font-variant-numeric:tabular-nums}
+.qcard.expired{background:var(--c-tag);color:var(--c-ink-2);box-shadow:var(--e1)}
+.qcard.expired .caps,.qcard.expired .qrow{color:var(--c-ink-3);border-color:var(--c-hair)}
+.qcard.expired .qrow b{color:var(--c-ink-2)}
+.qhold{margin-top:16px}
+.qhold-row{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;font-weight:600;color:var(--c-ink-2)}
+.qhold-row b{font-size:20px;font-weight:800;color:var(--c-ink);font-variant-numeric:tabular-nums}
+.qbar{margin-top:8px;height:8px;border-radius:4px;background:var(--c-mint-2);overflow:hidden}
+.qbar i{display:block;height:100%;background:var(--c-accent);border-radius:4px;transition:width 1s linear}
+.qmoved{color:var(--c-ink-2);font-weight:600}
+.opts.dim .opt{opacity:.55}
+.maskedview .kv dd{letter-spacing:.02em}
+@media (prefers-reduced-motion:reduce){.qbar i{transition:none}}
