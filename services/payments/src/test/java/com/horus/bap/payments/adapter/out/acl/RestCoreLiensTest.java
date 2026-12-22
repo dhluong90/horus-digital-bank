@@ -103,4 +103,15 @@ class RestCoreLiensTest {
                 new CoreLiens.Lien("LIN-000002", "lck_0", Money.ofMinor("SGD", 100), "RELEASED"));
         assertThat(path.get()).startsWith("GET /core/v1/liens?accountId=100-200001-1");
     }
+
+    /** core-acl 1.2.0 listCoreLiens refuses a limit above 50 with 422; asking for more made every read of a locked account fail. */
+    @Test
+    void listAsksForNoMoreThanTheCoreLetsItRead() throws Exception {
+        CoreLiens liens = serve(200, "{\"data\":[]}");
+        liens.list("bank-a", "100-200001-1");
+        String query = path.get().substring(path.get().indexOf('?') + 1);
+        int limit = java.util.Arrays.stream(query.split("&")).filter(p -> p.startsWith("limit="))
+                .mapToInt(p -> Integer.parseInt(p.substring("limit=".length()))).findFirst().orElse(20);
+        assertThat(limit).isBetween(1, 50);
+    }
 }
