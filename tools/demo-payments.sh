@@ -6,7 +6,7 @@
 #   tools/demo-payments.sh check              the readiness check alone: Satish signs in, op-maker and op-checker get tokens, the hub answers
 #   tools/demo-payments.sh hub-reset          the cheap reset: the hub forgets its orders, scripts, windows and mandates; the payments data stays
 #   tools/demo-payments.sh scene <name>       play one fault scene (names below); `scene list` prints them, `scene all` plays the six
-#   tools/demo-payments.sh suite [--fresh]    run demo-m3, demo-m4, demo-m5 and demo-m6 as one suite; --fresh resets the stack first
+#   tools/demo-payments.sh suite [--fresh]    run demo-m3, demo-m4, demo-m5, demo-m6 (m6 last: it moves the hub clock for good); --fresh resets the stack first
 #   tools/demo-payments.sh full               reset, the six scenes, then the suite: the acceptance run from a clean state
 #
 # Scenes. Each is driven by the hub's simulator control API (/hub/v1/simulator, client acl-demo) and the app's own calls; no data is edited.
@@ -18,7 +18,7 @@
 #   fx-expiry       a firm rate lapses while a SWIFT order waits for the signature: REJECTED with FX_QUOTE_EXPIRED (about a minute of waiting; the
 #                   simulator has no control over the FX rate, so the rate's own life runs out)
 # A hub script is keyed by the end-to-end id, which is only known once the payment exists. So a scene creates a payment that waits for the
-# customer's signature, reads its end-to-end id from the operator trace, scripts the hub, then signs.
+# customer's signature, reads its end-to-end id from the operator payment search, scripts the hub, then signs.
 #
 # Secrets: none beyond the dev keys that tools/gen-dev-creditor-keys.sh writes (git-ignored) and the demo credentials in deploy/ that
 # demo-lib.sh reads from the environment with their demo defaults. Needs JDK 25, Maven 3.9, Node 22, Docker with Compose v2 for up and reset;
@@ -40,7 +40,10 @@ stack_up() {
 }
 stack_reset() {
   need docker
-  step "Reset: drop every volume, then bring the stack up again"
+  step "Reset: drop every volume, restore deploy/.env, then bring the stack up again"
+  # demo-m2.sh writes deploy/.env (git-ignored) and leaves cooling-off switched on in it. A fresh clone has no such file and the compose
+  # defaults apply, so the reset puts that state back.
+  rm -f "$demo_root/deploy/.env"
   "${compose[@]}" down -v || die "docker compose down -v failed"
   stack_up
 }
@@ -81,13 +84,13 @@ pay_waiting() { # key amountMinor beneficiaryAccount -> paymentId, waits for PEN
   [[ "$(jq -r .status <<<"$s")" == PENDING_AUTH ]] || die "payment $id does not wait for the signature (it reads $(brief "$s")), so the hub cannot be scripted in time"
   printf '%s' "$id"
 }
-e2e_of() { # paymentId -> end-to-end id, read from the operator trace
-  op "$checker" GET "/api/v1/ops/payments/$1/trace" >/dev/null
-  jq -r '.order.endToEndId // .endToEndId // .payment.endToEndId // empty' <<<"$body"
+e2e_of() { # paymentId -> end-to-end id, read from the operator payment search (it is the payment id for a new order)
+  op "$checker" GET "/api/v1/ops/payments?reference=$1" >/dev/null
+  jq -r --arg p "$1" '[.data[]? | select(.paymentId == $p)][0].endToEndId // empty' <<<"$body"
 }
 script_hub() { # paymentId scenarioJsonFields -> scripts the hub for that payment
   local e; e="$(e2e_of "$1")"
-  [[ -n "$e" ]] || die "no end-to-end id for $1 in the operator trace: $(cut -c1-300 <<<"$body")"
+  [[ -n "$e" ]] || die "no end-to-end id for $1 in the operator search: $(cut -c1-300 <<<"$body")"
   hub POST /hub/v1/simulator/scripts "{\"endToEndId\":\"$e\",$2}" >/dev/null
   [[ "$http" == 204 ]] || die "the hub refused the script (http $http $body)"
   printf '%s' "$e"
@@ -102,8 +105,8 @@ scene_no_answer() {
   step "Scene no-answer: the hub never answers the submission"
   begin_scene
   local id e s found="" i
-  id="$(pay_waiting "pp-$run-na" $((100100 + c1)) "7700$run")"
-  e="$(script_hub "$id" '"scenario":"NOT_RECEIVED"')"
+  id="$(pay_waiting "pp-$run-na" $((100100 + c1)) "7700$run")" || exit 1
+  e="$(script_hub "$id" '"scenario":"NOT_RECEIVED"')" || exit 1
   ok "the hub is scripted not to answer $e" "payment $id waits for the signature"
   sign "$id"
   for i in $(seq 1 60); do
@@ -119,8 +122,8 @@ scene_hub_reject() {
   step "Scene hub-reject: the hub rejects at submission (AM04)"
   begin_scene
   local id e s
-  id="$(pay_waiting "pp-$run-hr" $((100200 + c1)) "7701$run")"
-  e="$(script_hub "$id" '"scenario":"REJECT_AT_SUBMIT","isoReasonCode":"AM04"')"
+  id="$(pay_waiting "pp-$run-hr" $((100200 + c1)) "7701$run")" || exit 1
+  e="$(script_hub "$id" '"scenario":"REJECT_AT_SUBMIT","isoReasonCode":"AM04"')" || exit 1
   ok "the hub is scripted to reject $e with AM04" "payment $id"
   sign "$id"
   s="$(waitfor "$id" 90 '.status == "REJECTED"')"
@@ -131,8 +134,8 @@ scene_return_after_settle() {
   begin_scene
   local id e s amt text i returns=0 alerts=0
   amt=$((100300 + c1))
-  id="$(pay_waiting "pp-$run-ra" "$amt" "7702$run")"
-  e="$(script_hub "$id" '"scenario":"RETURN_AFTER_SETTLEMENT","isoReasonCode":"AC04","delaySeconds":6')"
+  id="$(pay_waiting "pp-$run-ra" "$amt" "7702$run")" || exit 1
+  e="$(script_hub "$id" '"scenario":"RETURN_AFTER_SETTLEMENT","isoReasonCode":"AC04","delaySeconds":6')" || exit 1
   ok "the hub is scripted to settle and then return $e" "payment $id"
   sign "$id"
   for i in $(seq 1 45); do
@@ -186,7 +189,11 @@ scene_edda_request() {
 scene_fx_expiry() {
   step "Scene fx-expiry: the rate lapses while the order waits for the signature"
   begin_scene
-  local q debit id s version challenge token expires usd
+  local q debit id s version challenge token expires usd ahead
+  # demo-m6 moves the hub's clock forward for good. A rate is judged by the system clock of payments, so a hub clock that runs ahead
+  # puts the end of the rate's life days away.
+  ahead="$(hub GET /hub/v1/simulator | jq -r '.hub | capture("clock=(?<c>[^ ]+)").c | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 - now | floor')"
+  [[ "$ahead" =~ ^-?[0-9]+$ ]] && (( ahead < 30 )) || die "the hub's clock runs ${ahead:-?} seconds ahead of real time (a clock move of demo-m6 or a scene is permanent): run 'tools/demo-payments.sh reset' first"
   usd=$((100000 + c1))
   q="$(api -H "Idempotency-Key: pp-$run-fxq" -d "{\"paymentType\":\"SG_SWIFT_OUT\",\"debtorAccount\":{\"accountId\":\"$from\"},\"country\":\"US\",\
 \"creditAmount\":{\"currency\":\"USD\",\"amountMinor\":$usd}}" "$edge/v1/payments/fx-quotes")"
@@ -230,7 +237,9 @@ run_scene() {
   esac
 }
 
-# ---- the suite ----------------------------------------------------------------------------------------------------------
+# ---- the suite ---
+# Order matters. demo-m6 moves the hub's clock forward for good, and after that demo-m3's bill payments fail, so m6 runs last.
+# demo-m5 resolves the seed repair case once, so a second run needs `suite --fresh` (a full reset).-------------------------------------------------------------------------------------------------------
 suite() {
   local s rc results="" failed=0
   [[ "${1:-}" == --fresh ]] && stack_reset
