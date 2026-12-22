@@ -1982,6 +1982,7 @@ components:
       example:
         accountId: 100-200001-1
         accountState: FROZEN
+        stateVersion: 7
     AccountStateChangeResult:
       type: object
       required:
