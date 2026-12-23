@@ -143,7 +143,7 @@ describe('Money Lock screens', () => {
 });
 
 describe('locked-money refusal (screen 36)', () => {
-  it('shows the BFF message as given, the lock figures and Available from the availability read', async () => {
+  it('shows our sentence, the lock figures and Available from the availability read', async () => {
     locks = [lock()];
     server.use(http.get('*/v1/home', () => HttpResponse.json({ displayName: 'Satish', accounts })));
     renderIt(
@@ -157,7 +157,8 @@ describe('locked-money refusal (screen 36)', () => {
         onOpenMoneyLock={() => undefined}
       />,
     );
-    expect(screen.getByText('This payment needs money you have locked. No money moved.')).toBeVisible();
+    expect(screen.getByText('Locked money cannot be sent.')).toBeVisible();
+    expect(screen.queryByText('This payment needs money you have locked. No money moved.')).toBeNull();
     expect(await screen.findByText('S$3,000.00')).toBeVisible();
     expect(await screen.findByText('S$2,000.00')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Open Money Lock' })).toBeVisible();

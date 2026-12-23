@@ -8,6 +8,7 @@ import { t } from '../../i18n';
 import { formatMoneyShort, type Money } from '../../money';
 import { HarbourRefusal } from './HarbourRefusal';
 import { PAY_ROUTES, type PayRoute } from './refusal';
+import type { DailyLimit } from '../../api/types';
 
 const sgd = (amountMinor: number): Money => ({ currency: 'SGD', amountMinor });
 const amount = sgd(250000);
@@ -28,12 +29,13 @@ afterEach(() => {
 
 interface Options {
   message?: string | null;
+  limit?: DailyLimit | null;
   withAmount?: Money | null;
   amountEditable?: boolean;
   moneyLock?: boolean;
 }
 
-function show(route: PayRoute, code: string | null, { message = null, withAmount = amount, amountEditable = true, moneyLock = true }: Options = {}) {
+function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true }: Options = {}) {
   const handlers = { onSend: vi.fn(), onChange: vi.fn(), onAgain: vi.fn(), onExit: vi.fn(), onOpenMoneyLock: vi.fn() };
   const { onOpenMoneyLock, ...rest } = handlers;
   render(
@@ -41,7 +43,7 @@ function show(route: PayRoute, code: string | null, { message = null, withAmount
       <HarbourRefusal
         route={route}
         paymentId="pmt_1"
-        rejection={{ code, message, limit: null }}
+        rejection={{ code, message, limit }}
         amount={withAmount}
         toName="Mei"
         amountEditable={amountEditable}
@@ -102,6 +104,73 @@ describe.each(PAY_ROUTES)('the Harbour refusal on the %s route', (route) => {
   it.each(['PAYMENT_BLOCKED', 'FUNDS_LOCKED', 'LIMIT_EXCEEDED', 'PER_PAYMENT_LIMIT_EXCEEDED', 'INSUFFICIENT_FUNDS', 'COOLING_OFF_ACTIVE', 'HUB_REJECTED', 'SOMETHING_NEW'])('%s says Nothing was sent', (code) => {
     show(route, code);
     expect(within(screen.getByRole('alert')).getByText(t('reject.kicker'))).toBeVisible();
+  });
+});
+
+describe('the Harbour refusal, wording', () => {
+  const BANK = 'The bank said this in its own words.';
+
+  it.each([
+    ['PAYMENT_BLOCKED', 'reject.PAYMENT_BLOCKED.body'],
+    ['INSUFFICIENT_FUNDS', 'reject.INSUFFICIENT_FUNDS.body'],
+    ['HUB_REJECTED', 'reject.HUB_REJECTED.body'],
+    ['PAYMENT_TYPE_SUSPENDED', 'reject.PAYMENT_TYPE_SUSPENDED.body'],
+    ['DIGITAL_PAYMENTS_FROZEN', 'reject.DIGITAL_PAYMENTS_FROZEN.body'],
+  ] as const)('%s shows our sentence, not the bank message', (code, key) => {
+    show('account', code, { message: BANK });
+    expect(screen.getByText(t(key))).toBeVisible();
+    expect(screen.queryByText(BANK)).toBeNull();
+  });
+
+  it('the locked screen shows our sentence, not the bank message', () => {
+    show('account', 'FUNDS_LOCKED', { message: BANK });
+    expect(screen.getByText(t('reject.FUNDS_LOCKED.body'))).toBeVisible();
+    expect(screen.queryByText(BANK)).toBeNull();
+  });
+
+  it('the daily limit without figures shows our sentence, not the bank message', () => {
+    show('transfer', 'LIMIT_EXCEEDED', { message: BANK });
+    expect(screen.getByText(t('reject.LIMIT_EXCEEDED.body'))).toBeVisible();
+    expect(screen.queryByText(BANK)).toBeNull();
+  });
+
+  it('the limit for one payment keeps the bank sentence, which names the cap', () => {
+    show('transfer', 'PER_PAYMENT_LIMIT_EXCEEDED', { message: 'Send S$200 or less in one payment.' });
+    expect(screen.getByText('Send S$200 or less in one payment.')).toBeVisible();
+  });
+
+  it('a declined repeat shows its heading alone', () => {
+    show('paynow', 'DUPLICATE_DECLINED', { message: BANK });
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByRole('heading', { level: 1 }).textContent).toBe(t('reject.DUPLICATE_DECLINED.title'));
+    expect(alert.querySelectorAll('p')).toHaveLength(1);
+    expect(screen.queryByText(BANK)).toBeNull();
+  });
+
+  it('PAYMENT_TYPE_SUSPENDED and DIGITAL_PAYMENTS_FROZEN offer only Back to home', () => {
+    show('account', 'PAYMENT_TYPE_SUSPENDED');
+    expect(actions()).toEqual([t('reject.close')]);
+    cleanup();
+    show('paynow', 'DIGITAL_PAYMENTS_FROZEN');
+    expect(actions()).toEqual([t('reject.close')]);
+  });
+
+  it('daily limit with nothing left offers only Back to home', () => {
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    show('transfer', 'LIMIT_EXCEEDED', { limit: { daily: sgd(300000), usedToday: sgd(300000), remaining: sgd(0), resetsAt } });
+    expect(screen.getByText(t('limit.usedUp'))).toBeVisible();
+    expect(actions()).toEqual([t('reject.close')]);
+  });
+
+  it('daily limit with some left keeps sending what is left and Change amount', () => {
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    show('transfer', 'LIMIT_EXCEEDED', { limit: { daily: sgd(300000), usedToday: sgd(100000), remaining: sgd(200000), resetsAt } });
+    expect(actions()).toEqual([t('limit.sendNow', { amount: formatMoneyShort(sgd(200000)) }), t('reject.change'), t('reject.close')]);
+  });
+
+  it('daily limit with an unknown position keeps Change amount', () => {
+    show('transfer', 'LIMIT_EXCEEDED');
+    expect(actions()).toEqual([t('reject.change'), t('reject.close')]);
   });
 });
 

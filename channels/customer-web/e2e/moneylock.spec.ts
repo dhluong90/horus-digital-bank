@@ -103,7 +103,7 @@ test('a payment over the available amount shows the locked-money refusal, and th
   await page.getByRole('button', { name: 'Review' }).click();
   await page.getByRole('button', { name: /^Move S\$/ }).click();
   await expect(page.getByRole('heading', { name: 'Some of your money is locked' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('This payment needs money you have locked. No money moved. Lower the amount or unlock the money first.')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Locked money cannot be sent.');
   await expect(page.locator('.jrows.plain .jrow').filter({ hasText: 'Available' })).toContainText('S$2,000.00');
   await snap(page, '36-pay-err-locked');
 

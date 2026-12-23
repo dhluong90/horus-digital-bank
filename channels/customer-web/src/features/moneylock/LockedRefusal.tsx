@@ -6,8 +6,8 @@ import { formatMoney } from '../../money';
 import { NothingSent } from '../refusal/NothingSent';
 
 interface Props {
-  /** The BFF's sentence for the refusal, shown as given. */
-  message: string | null;
+  /** Our sentence under the heading, from the shared refusal wording. */
+  message: string;
   /** The next steps, from the shared refusal mapping. */
   children: ReactNode;
 }
@@ -32,7 +32,7 @@ export function LockedRefusal({ message, children }: Props) {
       <div role="alert">
         <NothingSent />
         <h1>{t('ml.refusal.title')}</h1>
-        {message ? <p>{message}</p> : null}
+        <p>{message}</p>
       </div>
       {rows.length > 0 ? (
         <dl className="jrows plain">

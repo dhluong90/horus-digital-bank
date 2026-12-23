@@ -71,7 +71,9 @@ test('a cancelled hold says nothing was sent and offers Pay again', async ({ pag
   await payTo(page, '5555555555');
   await expect(page.getByRole('heading', { name: 'We could not reach you' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible();
-  await expect(page.getByText('The bank could not reach you in time.')).toBeVisible();
+  // Our sentence, not the bank's.
+  await expect(page.getByRole('alert')).toContainText('Your money is available again.');
+  await expect(page.getByText('The bank could not reach you in time.')).toHaveCount(0);
   await expect(page.locator('.result .opts').getByRole('button')).toHaveText(['Pay again']);
   await snap(page, '28-p-hold-cancelled');
   await page.getByRole('button', { name: 'Pay again' }).click();

@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PAY_ROUTES, refusalFor, type PayRoute, type RefusalAction, type RefusalPlan } from './refusal';
+import { BFF_CODE_DECISIONS, PAY_ROUTES, refusalFor, type PayRoute, type RefusalAction, type RefusalPlan } from './refusal';
 
 const open = { amountEditable: true, canOpenMoneyLock: true };
 const pick = (p: RefusalPlan) => ({ kind: p.kind, wording: p.wording, actions: p.actions });
@@ -7,6 +9,25 @@ const pick = (p: RefusalPlan) => ({ kind: p.kind, wording: p.wording, actions: p
 describe.each(PAY_ROUTES)('the refusal mapping on the %s route', (route: PayRoute) => {
   it('paused (PAYMENT_BLOCKED) offers only the way home', () => {
     expect(pick(refusalFor('PAYMENT_BLOCKED', route, open))).toEqual({ kind: 'plain', wording: 'PAYMENT_BLOCKED', actions: ['home'] });
+  });
+
+  it.each(['PAYMENT_TYPE_SUSPENDED', 'DIGITAL_PAYMENTS_FROZEN'])('%s is switched off: our words and home only, no new amount', (code) => {
+    expect(pick(refusalFor(code, route, open))).toEqual({ kind: 'plain', wording: code, actions: ['home'] });
+  });
+
+  it('LIMIT_EXCEEDED with nothing left today offers home only', () => {
+    expect(pick(refusalFor('LIMIT_EXCEEDED', route, { ...open, noLimitLeft: true }))).toEqual({ kind: 'dailyLimit', wording: 'LIMIT_EXCEEDED', actions: ['home'] });
+  });
+
+  it('every mapped reason uses our sentence; the bank sentence only for an unknown reason and the limit for one payment', () => {
+    const mapped = Object.entries(BFF_CODE_DECISIONS).filter(([, d]) => d === 'mapped').map(([c]) => c);
+    for (const code of mapped) {
+      const p = refusalFor(code, route, open);
+      if (p.kind === 'plain' && p.wording !== 'default') expect([code, p.body]).not.toEqual([code, 'bank']);
+    }
+    expect(refusalFor('SOMETHING_NEW', route, open).body).toBe('bank');
+    expect(refusalFor('PER_PAYMENT_LIMIT_EXCEEDED', route, open).body).toBe('bank');
+    expect(refusalFor('DUPLICATE_DECLINED', route, open).body).toBe('none');
   });
 
   it('FUNDS_LOCKED shows the locked screen with Change amount and Open Money Lock', () => {
@@ -79,5 +100,31 @@ describe('route-specific refusals', () => {
   it('a held payment that was cancelled offers Pay again only; a declined repeat offers Done only', () => {
     expect(actionsOf('HOLD_CANCELLED', 'account')).toEqual(['payAgain']);
     expect(actionsOf('DUPLICATE_DECLINED', 'paynow')).toEqual(['done']);
+  });
+});
+
+describe('the payments BFF wording list', () => {
+  // The codes the BFF shows customers. A new one must get a deliberate decision in BFF_CODE_DECISIONS, never a silent default.
+  const source = readFileSync(resolve(process.cwd(), '../../experience/payments-bff/src/main/java/com/horus/bap/paymentsbff/domain/model/RefusalWording.java'), 'utf8');
+  const words = /WORDS = Map\.ofEntries\(([\s\S]*?)\);/.exec(source)?.[1] ?? '';
+  const codes = [...words.matchAll(/Map\.entry\("([A-Z_]+)"/g)].map((m) => m[1]);
+
+  it('is read from the BFF source', () => {
+    expect(codes.length).toBeGreaterThan(20);
+  });
+
+  it('has a client decision for every code', () => {
+    expect(codes.filter((c) => c !== undefined && !(c in BFF_CODE_DECISIONS))).toEqual([]);
+  });
+
+  it('maps every code marked as mapped on at least one route', () => {
+    for (const [code, decision] of Object.entries(BFF_CODE_DECISIONS)) {
+      if (decision !== 'mapped') continue;
+      const worded = PAY_ROUTES.some((route) => {
+        const p = refusalFor(code, route, open);
+        return p.wording !== 'default' || p.kind !== 'plain';
+      });
+      expect([code, worded]).toEqual([code, true]);
+    }
   });
 });

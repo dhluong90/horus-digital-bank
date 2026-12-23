@@ -35,9 +35,11 @@ export interface RefusalProps {
 
 /** A payment the bank refused, the same screen on every payment route. Calm, specific, and always with a next step. */
 export function HarbourRefusal(props: RefusalProps) {
+  const limit = props.rejection?.limit ?? null;
   const plan = refusalFor(props.rejection?.code ?? null, props.route, {
     amountEditable: props.amountEditable ?? true,
     canOpenMoneyLock: !!props.onOpenMoneyLock,
+    noLimitLeft: limit !== null && limit.remaining.amountMinor <= 0,
   });
   return (
     <div className="view result">
@@ -49,7 +51,7 @@ export function HarbourRefusal(props: RefusalProps) {
         {plan.kind === 'dailyLimit' ? (
           <OverLimit plan={plan} {...props} />
         ) : plan.kind === 'locked' ? (
-          <LockedRefusal message={props.rejection?.message ?? null}>
+          <LockedRefusal message={t(bodyKey(plan))}>
             <Actions plan={plan} props={props} />
           </LockedRefusal>
         ) : plan.kind === 'coolingOff' ? (
@@ -126,15 +128,28 @@ function Actions({ plan, props, remaining = null }: { plan: RefusalPlan; props: 
 const titleKey = (plan: RefusalPlan): MessageKey => (plan.wording === 'default' ? 'reject.default.title' : (`reject.${plan.wording}.title` as MessageKey));
 const bodyKey = (plan: RefusalPlan): MessageKey => (plan.wording === 'default' ? 'reject.default.body' : (`reject.${plan.wording}.body` as MessageKey));
 
+/** Our sentence for a mapped reason; the bank's only where the plan asks for it, with ours when the bank sent none. */
+function bodyOf(plan: RefusalPlan, rejection: Rejection | null): string | null {
+  switch (plan.body) {
+    case 'none':
+      return null;
+    case 'bank':
+      return rejection?.message ?? t(bodyKey(plan));
+    case 'ours':
+      return t(bodyKey(plan));
+  }
+}
+
 function Refused(props: RefusalProps & { plan: RefusalPlan }) {
   const { plan, rejection, amount, enteredName } = props;
   const title = plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+  const body = bodyOf(plan, rejection);
   return (
     <>
       <div role="alert">
         <NothingSent />
         <h1>{title}</h1>
-        <p>{rejection?.message ?? t(bodyKey(plan))}</p>
+        {body ? <p>{body}</p> : null}
         {plan.showsEnteredName && enteredName ? <p>{t('reject.NAME_MISMATCH.entered', { name: enteredName })}</p> : null}
       </div>
       <Actions plan={plan} props={props} />
@@ -177,7 +192,7 @@ function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
       <div role="alert">
         <NothingSent />
         <h1>{asked ? t('limit.title', { amount: asked }) : t('limit.titleNoAmount')}</h1>
-        <p>{lead(limit, remaining, toName, rejection?.message ?? null)}</p>
+        <p>{lead(limit, remaining, toName)}</p>
       </div>
       {limit && asked ? <Gauge limit={limit} asked={asked} /> : null}
       <p className="reset">
@@ -189,7 +204,7 @@ function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
   );
 }
 
-function lead(limit: DailyLimit | null, remaining: Money | null, toName: string, serverMessage: string | null) {
+function lead(limit: DailyLimit | null, remaining: Money | null, toName: string) {
   if (remaining) {
     return (
       <>
@@ -200,7 +215,7 @@ function lead(limit: DailyLimit | null, remaining: Money | null, toName: string,
     );
   }
   if (limit) return t('limit.usedUp');
-  return serverMessage ?? t('reject.LIMIT_EXCEEDED.body');
+  return t('reject.LIMIT_EXCEEDED.body');
 }
 
 function resetLine(limit: DailyLimit) {

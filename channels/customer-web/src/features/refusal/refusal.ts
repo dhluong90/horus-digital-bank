@@ -26,6 +26,8 @@ export const WORDED = [
   'FUNDS_LOCKED',
   'INSUFFICIENT_FUNDS',
   'PAYMENT_BLOCKED',
+  'PAYMENT_TYPE_SUSPENDED',
+  'DIGITAL_PAYMENTS_FROZEN',
   'HUB_REJECTED',
   'NAME_MISMATCH',
   'CHECK_AGAIN',
@@ -50,6 +52,11 @@ export interface RefusalPlan {
   namesAmount: boolean;
   /** The name the customer typed is shown under the sentence. */
   showsEnteredName: boolean;
+  /**
+   * Where the sentence under the heading comes from: our wording for every reason we map, the bank's `reasonMessage` only for a reason
+   * we have no words for (and for the limit of one payment, whose cap is not yet a contract field), none when the heading says it all.
+   */
+  body: 'ours' | 'bank' | 'none';
 }
 
 export interface RefusalContext {
@@ -57,6 +64,8 @@ export interface RefusalContext {
   amountEditable: boolean;
   /** False when the route has no way to Money Lock: the locked screen then offers home. */
   canOpenMoneyLock: boolean;
+  /** True when the daily limit is known and nothing is left today: every amount would be refused, so home is the only way on. */
+  noLimitLeft?: boolean | undefined;
 }
 
 const ANY_ROUTE: ReadonlySet<string> = new Set([
@@ -66,6 +75,8 @@ const ANY_ROUTE: ReadonlySet<string> = new Set([
   'FUNDS_LOCKED',
   'INSUFFICIENT_FUNDS',
   'PAYMENT_BLOCKED',
+  'PAYMENT_TYPE_SUSPENDED',
+  'DIGITAL_PAYMENTS_FROZEN',
   'COOLING_OFF_ACTIVE',
   'HUB_REJECTED',
   'STEP_UP_EXPIRED',
@@ -82,6 +93,7 @@ const plan = (kind: RefusalKind, wording: RefusalPlan['wording'], actions: reado
   actions,
   namesAmount: false,
   showsEnteredName: false,
+  body: wording === 'default' ? 'bank' : 'ours',
   ...extra,
 });
 
@@ -94,14 +106,18 @@ export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalCon
   const known = code !== null && (ANY_ROUTE.has(code) || (QR_CODES.has(code) && (route === 'qr' || route === 'paynow')) || (code === 'NAME_MISMATCH' && route !== 'transfer' && route !== 'bill')) ? code : null;
   switch (known) {
     case 'PAYMENT_BLOCKED':
-      // Paused: a new amount would be refused again, so home is the only way on.
-      return plan('plain', 'PAYMENT_BLOCKED', ['home']);
+    case 'PAYMENT_TYPE_SUSPENDED':
+    case 'DIGITAL_PAYMENTS_FROZEN':
+      // Paused or switched off: a new amount would be refused again, so home is the only way on.
+      return plan('plain', known, ['home']);
     case 'FUNDS_LOCKED':
       return plan('locked', 'FUNDS_LOCKED', [change, ctx.canOpenMoneyLock ? 'moneyLock' : 'home']);
     case 'LIMIT_EXCEEDED':
+      if (ctx.noLimitLeft) return plan('dailyLimit', 'LIMIT_EXCEEDED', ['home']);
       return plan('dailyLimit', 'LIMIT_EXCEEDED', ctx.amountEditable ? ['sendLeft', change, 'home'] : [change, 'home']);
     case 'PER_PAYMENT_LIMIT_EXCEEDED':
-      return plan('plain', 'PER_PAYMENT_LIMIT_EXCEEDED', [change, 'home'], { namesAmount: true });
+      // The bank's sentence names the cap ("Send S$200 or less"), which the contract does not carry yet: keep it until it does.
+      return plan('plain', 'PER_PAYMENT_LIMIT_EXCEEDED', [change, 'home'], { namesAmount: true, body: 'bank' });
     case 'NEW_PAYEE_CAP_EXCEEDED':
     case 'INSUFFICIENT_FUNDS':
       return plan('plain', known, [change, 'home']);
@@ -116,7 +132,8 @@ export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalCon
     case 'HOLD_CANCELLED':
       return plan('plain', 'HOLD_CANCELLED', ['payAgain']);
     case 'DUPLICATE_DECLINED':
-      return plan('plain', 'DUPLICATE_DECLINED', ['done']);
+      // The heading says it all: the customer chose not to send it.
+      return plan('plain', 'DUPLICATE_DECLINED', ['done'], { body: 'none' });
     case 'NAME_MISMATCH':
       // A PayNow or QR name is never shown again here: a fresh check shows its own.
       return route === 'account' ? plan('plain', 'NAME_MISMATCH', ['again', 'home'], { showsEnteredName: true }) : plan('plain', 'CHECK_AGAIN', ['checkAgain', 'home']);
@@ -128,3 +145,61 @@ export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalCon
       return plan('plain', 'default', [change, 'home']);
   }
 }
+
+/**
+ * Every code the payments BFF words for customers (its `RefusalWording` list), with what this screen does with it. A test reads the
+ * BFF list and fails when a code appears here without a deliberate decision.
+ * - `mapped`: `refusalFor` gives it its own heading, sentence and next steps.
+ * - `bank`: the plain refusal with the bank's sentence and "Change amount"; the code is not a payment refusal on these routes, or
+ *   needs no more than the bank's words.
+ * - `overseas`: raised only by the overseas flow, which has its own screen and never reaches this one.
+ */
+export const BFF_CODE_DECISIONS: Readonly<Record<string, 'mapped' | 'bank' | 'overseas'>> = {
+  QR_AMOUNT_MISMATCH: 'mapped',
+  QR_REFERENCE_MISMATCH: 'mapped',
+  QR_EXPIRED: 'mapped',
+  NAME_MISMATCH: 'mapped',
+  LIMIT_EXCEEDED: 'mapped',
+  INSUFFICIENT_FUNDS: 'mapped',
+  FUNDS_LOCKED: 'mapped',
+  NEW_PAYEE_CAP_EXCEEDED: 'mapped',
+  COOLING_OFF_ACTIVE: 'mapped',
+  HOLD_CANCELLED: 'mapped',
+  PAYMENT_TYPE_SUSPENDED: 'mapped',
+  DIGITAL_PAYMENTS_FROZEN: 'mapped',
+  PAYMENT_BLOCKED: 'mapped',
+  DUPLICATE_DECLINED: 'mapped',
+  DUPLICATE_NOT_CONFIRMED: 'mapped',
+  STEP_UP_EXPIRED: 'mapped',
+  STEP_UP_ATTEMPTS_EXCEEDED: 'mapped',
+  // Raised at the scan or name check, before a payment exists.
+  QR_PAYLOAD_INVALID: 'bank',
+  QR_PROXY_TYPE_UNSUPPORTED: 'bank',
+  PROXY_LOOKUP_MISMATCH: 'bank',
+  PROXY_LOOKUP_EXPIRED: 'bank',
+  NAME_CHECK_REQUIRED: 'bank',
+  // Scheduled payments, limit settings and bill references have their own screens.
+  SCHEDULE_CANCELLED: 'bank',
+  LIMIT_ABOVE_BANK_MAXIMUM: 'bank',
+  LIMIT_TYPE_UNKNOWN: 'bank',
+  LIMIT_CHANGED: 'bank',
+  LIMIT_NO_RAISE_WAITING: 'bank',
+  BILLER_REFERENCE_INVALID: 'bank',
+  CREDITOR_ACCOUNT_CLOSED: 'bank',
+  CREDITOR_ACCOUNT_INVALID: 'bank',
+  CORRIDOR_CAP_EXCEEDED: 'overseas',
+  CORRIDOR_NOT_AVAILABLE: 'overseas',
+  FX_PAIR_NOT_SUPPORTED: 'overseas',
+  FX_QUOTE_RATE_LIMITED: 'overseas',
+  FX_QUOTE_EXPIRED: 'overseas',
+  FX_QUOTE_USED: 'overseas',
+  FX_QUOTE_MISMATCH: 'overseas',
+  FX_QUOTE_UNKNOWN: 'overseas',
+  FX_QUOTE_REQUIRED: 'overseas',
+  FX_QUOTE_NOT_APPLICABLE: 'overseas',
+  PURPOSE_REQUIRED: 'overseas',
+  PURPOSE_NOT_ALLOWED: 'overseas',
+  CHARGE_BEARER_NOT_OFFERED: 'overseas',
+  CREDITOR_KIND_NOT_ALLOWED: 'overseas',
+  BENEFICIARY_INCOMPLETE: 'overseas',
+};

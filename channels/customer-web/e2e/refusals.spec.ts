@@ -3,9 +3,10 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // One refusal screen on every payment route (#57): the same Harbour frame and the same mapping from the BFF reasonCode.
+// The sentence is our wording for every mapped reason, never the bank's; only the limit for one payment keeps the bank's sentence.
 // Paused offers home only; locked money shows the locked rows; a limit names itself; every refusal says nothing was sent.
 // The refusal is produced by answering the payment read; the locked rows come from a real lock on the stand-in edge.
-// SHOTS57=1 also writes each refusal at 390x844 and 1440x900 (morning) into design/57-shots/morning.
+// SHOTS57=1 also writes each refusal at 390x844, 1440x900 and 1440x1200 (morning) into design/57-shots/morning.
 test.use({ deviceScaleFactor: 1 });
 test.setTimeout(120_000);
 
@@ -15,7 +16,7 @@ async function snap(page: Page, name: string) {
   if (!process.env['SHOTS57']) return;
   mkdirSync(out, { recursive: true });
   const keep = page.viewportSize();
-  for (const [w, h] of [[390, 844], [1440, 900]] as const) {
+  for (const [w, h] of [[390, 844], [1440, 900], [1440, 1200]] as const) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(250);
     await page.screenshot({ path: resolve(out, `${w}x${h}-${name}.jpg`), type: 'jpeg', quality: 82 });
@@ -107,6 +108,9 @@ async function release(page: Page) {
 
 const opts = (page: Page) => page.locator('.result .opts').getByRole('button');
 const nothingSent = (page: Page) => expect(page.getByRole('alert').getByText('Nothing was sent', { exact: true })).toBeVisible();
+// The payments BFF's own sentences for these codes: the screen must not show them.
+const BANK_BLOCKED = 'This payment cannot be made right now. Nothing was sent. Contact us if you need help.';
+const BANK_LOCKED = 'This payment needs money you have locked. No money moved. Lower the amount or unlock the money first.';
 const ROUTES: Route[] = ['transfer', 'account', 'paynow', 'qr', 'bill'];
 const ORDER: Record<Route, number> = { transfer: 60, account: 63, paynow: 66, qr: 69, bill: 72 };
 
@@ -115,9 +119,11 @@ for (const route of ROUTES) {
     await signIn(page);
     const n = ORDER[route];
 
-    await refuse(page, route, 'PAYMENT_BLOCKED', 'Payments are paused on your account.');
+    await refuse(page, route, 'PAYMENT_BLOCKED', BANK_BLOCKED);
     await expect(page.getByRole('heading', { level: 1, name: 'This payment is paused' })).toBeVisible({ timeout: 15_000 });
     await nothingSent(page);
+    await expect(page.getByRole('alert')).toContainText('Payments are paused on your account.');
+    await expect(page.getByText(BANK_BLOCKED)).toHaveCount(0);
     await expect(opts(page)).toHaveText(['Back to home']);
     await expect(page.getByRole('button', { name: /Try again|Start again|Change amount/ })).toHaveCount(0);
     await snap(page, `${n}-refusal-${route}-paused`);
@@ -128,6 +134,7 @@ for (const route of ROUTES) {
     await refuse(page, route, 'PER_PAYMENT_LIMIT_EXCEEDED', 'Send S$200 or less in one payment.');
     await expect(page.getByRole('heading', { level: 1, name: 'S$300 is above your limit for one payment' })).toBeVisible({ timeout: 15_000 });
     await nothingSent(page);
+    await expect(page.getByRole('alert')).toContainText('Send S$200 or less in one payment.');
     await expect(opts(page)).toHaveText(['Change amount', 'Back to home']);
     await snap(page, `${n + 2}-refusal-${route}-per-payment`);
     await release(page);
@@ -137,9 +144,11 @@ for (const route of ROUTES) {
     // A real lock of S$1,000.00 on Everyday, so the rows are the customer's own figures.
     const lock = await page.request.post('/v1/payments/money-locks', { data: { accountId: '100-200001-1', amount: { currency: 'SGD', amountMinor: 100000 } }, headers: { 'Idempotency-Key': crypto.randomUUID() } });
     expect(lock.status(), await lock.text()).toBe(201);
-    await refuse(page, route, 'FUNDS_LOCKED', 'This payment needs money you have locked.');
+    await refuse(page, route, 'FUNDS_LOCKED', BANK_LOCKED);
     await expect(page.getByRole('heading', { level: 1, name: 'Some of your money is locked' })).toBeVisible({ timeout: 15_000 });
     await nothingSent(page);
+    await expect(page.getByRole('alert')).toContainText('Locked money cannot be sent.');
+    await expect(page.getByText(BANK_LOCKED)).toHaveCount(0);
     const rows = page.locator('.jrows.plain');
     await expect(rows.locator('.jrow').filter({ hasText: 'Locked' })).toContainText('S$1,000.00');
     await expect(rows.locator('.jrow').filter({ hasText: 'Available' })).toContainText('S$');
