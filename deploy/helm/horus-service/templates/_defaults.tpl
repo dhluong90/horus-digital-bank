@@ -22,6 +22,11 @@ mtls:
   port: 0
   # Secret with keystore.p12, truststore.p12 and password, issued from the bank's PKI or cert-manager. Never the dev certificates.
   secretName: ""
+  # CIDRs the service itself lets use its plain port besides loopback, when it opens the mTLS port (HORUS_MTLS_PLAIN_ALLOWED_SOURCES).
+  # Empty means loopback only (fail closed), which also refuses the kubelet probes, so a chart with an mTLS port must set it: the
+  # addresses the probes come from (the node network and, on some network plugins, each node's pod gateway) and the plain callers.
+  # It is the second line behind the network policy, for a cluster whose network plugin does not enforce policies.
+  plainAllowedSources: []
 networkPolicy:
   enabled: true
   # Services allowed to call the mTLS port: the app.kubernetes.io/name of their pods. The same names go to the service as the

@@ -8,6 +8,10 @@ mtls:
   # Secret with keystore.p12, truststore.p12 and password for this service, from the bank's PKI or cert-manager.
   secretName: payment-process-mtls
   port: 8444
+  # Who may use the plain port at the application, besides loopback; empty would mean loopback only and refuse the probes.
+  # These are kind's defaults (node network 172.18.0.0/16, pod network 10.244.0.0/16); set your cluster's at install, for example
+  # --set 'mtls.plainAllowedSources={10.20.0.0/24,10.244.0.0/16}'. The network policy opens the plain port to no pod; probes come from the node.
+  plainAllowedSources: [172.18.0.0/16, 10.244.0.0/16]
 networkPolicy:
   allowedCallers: [payments-bff]
   egress:

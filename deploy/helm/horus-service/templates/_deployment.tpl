@@ -40,6 +40,11 @@ spec:
             - { name: HORUS_MTLS_PORT, value: {{ $v.mtls.port | quote }} }
             # Fail closed: an empty list refuses every call.
             - { name: HORUS_MTLS_ALLOWED_CALLERS, value: {{ join "," $v.networkPolicy.allowedCallers | quote }} }
+            # Plain port: loopback plus these CIDRs. Empty would refuse the probes, so the chart insists on an explicit list.
+            {{- if not $v.mtls.plainAllowedSources }}
+            {{- fail (printf "%s: mtls.plainAllowedSources is required when mtls.port is set (the node network for the probes, see _defaults.tpl)" $v.name) }}
+            {{- end }}
+            - { name: HORUS_MTLS_PLAIN_ALLOWED_SOURCES, value: {{ join "," $v.mtls.plainAllowedSources | quote }} }
             {{- end }}
             {{- end }}
             {{- range $k, $val := $v.env }}

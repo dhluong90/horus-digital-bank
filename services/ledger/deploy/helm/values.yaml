@@ -1,4 +1,5 @@
-# No service calls the ledger in the demo stack yet. The three callers named in the issue are listed so the first client works at once; tighten when the real clients are known.
+# No service calls the ledger today: payments reads balances from the core through core-acl (D-080, D-098), and the demo stack
+# does not run the ledger. So no caller is allowed and the mTLS port refuses every call.
 # Everything not set here has the default of the horus-service library chart (deploy/helm/horus-service/templates/_defaults.tpl).
 name: ledger
 # Set at install: --set image.repository=... --set image.tag=...
@@ -8,8 +9,15 @@ mtls:
   # Secret with keystore.p12, truststore.p12 and password for this service, from the bank's PKI or cert-manager.
   secretName: ledger-mtls
   port: 8445
+  # Who may use the plain port at the application, besides loopback; empty would mean loopback only and refuse the probes.
+  # These are kind's defaults (node network 172.18.0.0/16, pod network 10.244.0.0/16); set your cluster's at install, for example
+  # --set 'mtls.plainAllowedSources={10.20.0.0/24,10.244.0.0/16}'. The network policy opens the plain port to no pod; probes come from the node.
+  plainAllowedSources: [172.18.0.0/16, 10.244.0.0/16]
 networkPolicy:
-  allowedCallers: [customer-bff, payments-bff, payment-process]
+  # Empty: no service may call the ledger (fail closed). To add a client, add the app.kubernetes.io/name of its pods, which is also
+  # the name in its certificate, for example `allowedCallers: [payment-process]`, and add the ledger (port 8445) to that client's
+  # networkPolicy.egress. The chart then opens the network policy and sets HORUS_MTLS_ALLOWED_CALLERS from this one list.
+  allowedCallers: []
   egress:
     - { name: postgres, port: 5432 }
     - { name: kafka, port: 9092 }
