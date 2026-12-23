@@ -13,6 +13,8 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcLimitStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupBudget;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcRegisteredNameReadAudit;
+import com.horus.bap.payments.application.port.out.RegisteredNameReadAudit;
 import com.horus.bap.payments.application.port.in.BillerUseCase;
 import com.horus.bap.payments.application.port.in.BankLimitUseCase;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
@@ -110,6 +112,11 @@ class PaymentsConfig {
                               com.horus.bap.payments.application.port.out.CustomerLimitStore customerLimits, EventPublisher events,
                               Clock clock, PaymentsProperties props, com.horus.bap.payments.application.service.LimitChannels channels) {
         return new LimitService(store, bankCaps, customerLimits, events, clock, ZoneId.of(props.businessZone()), Ulid::next, channels);
+    }
+
+    @Bean
+    RegisteredNameReadAudit registeredNameReadAudit(JdbcClient jdbc) {
+        return new JdbcRegisteredNameReadAudit(jdbc);
     }
 
     @Bean

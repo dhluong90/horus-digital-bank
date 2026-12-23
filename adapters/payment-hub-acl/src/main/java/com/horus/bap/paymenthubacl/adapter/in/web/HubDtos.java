@@ -300,6 +300,12 @@ final class HubDtos {
         static ProxyLookupDto of(ProxyResolved r) {
             return new ProxyLookupDto(r.lookupId(), r.maskedName(), r.bankCode(), r.expiresAt(), r.registeredName());
         }
+
+        /** Never prints the registered name: a record's default text would put it in a log line. */
+        @Override
+        public String toString() {
+            return "ProxyLookupDto[lookupId=" + lookupId + ", bankCode=" + bankCode + ", expiresAt=" + expiresAt + "]";
+        }
     }
 
     /** Proxy formats a customer can register: E.164 mobile, NRIC/FIN, UEN. */

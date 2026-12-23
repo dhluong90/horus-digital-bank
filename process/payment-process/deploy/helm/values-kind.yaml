@@ -1,0 +1,3 @@
+# Local kind cluster only: node network and pod network defaults. Real clusters set their own CIDRs.
+mtls:
+  plainAllowedSources: [172.18.0.0/16, 10.244.0.0/16]

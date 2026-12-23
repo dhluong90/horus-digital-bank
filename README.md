@@ -64,7 +64,7 @@ The scripted demo is in [docs/demo/POC-DEMO.md](docs/demo/POC-DEMO.md).
 make demo-up
 ```
 
-`make demo-up` builds the jars and the PWA bundle, writes the dev creditor keys, runs `docker compose up --build --wait` and publishes the payments operator API on `127.0.0.1:8082` (`deploy/compose.operator-port.yml`, demo only). It does not run the smoke calls; `make demo` does. Then run a milestone script, each of which prints one PASS or FAIL line per check and exits non-zero on a failure:
+`make demo-up` builds the jars and the PWA bundle, writes the dev creditor keys and the dev mTLS certificates (needs `openssl` and `keytool` on the PATH; `keytool` comes with the JDK; the target stops with a message when one is missing), runs `docker compose up --build --wait` and publishes the payments operator API on `127.0.0.1:8082` (`deploy/compose.operator-port.yml`, demo only). It does not run the smoke calls; `make demo` does. Then run a milestone script, each of which prints one PASS or FAIL line per check and exits non-zero on a failure:
 
 | Script | Shows | Needs |
 |---|---|---|
@@ -90,6 +90,8 @@ A fresh run needs no secret beyond the dev creditor keys that `tools/gen-dev-cre
 The scripts share `tools/demo-lib.sh`. They call the edge as Satish, wait out the edge's 10 commands a minute, call the operators on port 8082, and move the hub's clock or window through the simulator control API rather than waiting. `DEMO_STRICT=1` turns a SKIP into a failure. CI runs the three in `DEMO_SCRIPTS` of `.github/workflows/demo.yml`.
 
 The demo credentials (Satish's password, the service client secrets), Keycloak in `start-dev` mode and the payment-hub-acl simulator control API (`/hub/v1/simulator/*`) exist for the compose stack only. They are not production settings and must not be reused in a customer environment.
+
+A service started without a `dev`, `demo` or `simulator` profile refuses to start while any secret holds a demo value or is empty, including an optional client secret it does not use; the list of settings to set is in [`libs/horus-commons/common-web/README.md`](libs/horus-commons/common-web/README.md#production-guard). That guard covers only the services' own copies of a secret. A production deployment must not import `deploy/keycloak/horus-bank-realm.json` and must take the Keycloak admin password from a secret ([THREAT-MODEL](docs/THREAT-MODEL.md), R-06).
 
 | Command | What it does |
 |---|---|

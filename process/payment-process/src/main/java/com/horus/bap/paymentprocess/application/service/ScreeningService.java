@@ -42,6 +42,7 @@ public class ScreeningService implements ScreeningSteps {
     private final Set<String> exemptPaymentTypes;
 
     private final PaymentsGateway billers;
+    private final java.time.Clock clock;
 
     public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
                             Set<String> exemptProducts, Set<String> exemptPaymentTypes) {
@@ -50,6 +51,12 @@ public class ScreeningService implements ScreeningSteps {
 
     public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
                             Set<String> exemptProducts, Set<String> exemptPaymentTypes, PaymentsGateway billers) {
+        this(screening, accounts, customers, audit, exemptProducts, exemptPaymentTypes, billers, java.time.Clock.systemUTC());
+    }
+
+    public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
+                            Set<String> exemptProducts, Set<String> exemptPaymentTypes, PaymentsGateway billers, java.time.Clock clock) {
+        this.clock = clock;
         this.billers = billers;
         this.screening = screening;
         this.accounts = accounts;
@@ -98,16 +105,29 @@ public class ScreeningService implements ScreeningSteps {
 
     @Override
     public Answer screenProxy(String tenantId, String paymentId, String customerId, String proxyLookupId, Money amount) {
-        java.util.Optional<String> name;
+        java.util.Optional<PaymentsGateway.ProxyRegisteredName> found;
         try {
-            name = billers == null || blank(proxyLookupId) ? java.util.Optional.empty() : billers.proxyRegisteredName(tenantId, proxyLookupId.trim());
+            found = billers == null || blank(proxyLookupId) ? java.util.Optional.empty() : billers.proxyRegisteredName(tenantId, proxyLookupId.trim());
         } catch (RuntimeException e) {
             return new Answer(ScreeningStatus.ERROR.name(), ""); // a lookup that fails is not a clear answer
         }
-        if (name.isEmpty() || blank(name.get())) {
+        if (found.isPresent() && !usable(found.get(), tenantId, customerId)) {
+            // Someone else's, unconfirmed or stale lookup: its name proves nothing about this order's payee. Fail closed.
+            return new Answer(ScreeningStatus.ERROR.name(), "");
+        }
+        String name = found.map(PaymentsGateway.ProxyRegisteredName::registeredName).orElse(null);
+        if (blank(name)) {
             return new Answer(NAME_UNAVAILABLE, ""); // nothing to screen: fail closed with a reason of its own
         }
-        return ask(tenantId, "screen:" + paymentId, customerId, name.get().trim(), null, amount);
+        return ask(tenantId, "screen:" + paymentId, customerId, name.trim(), null, amount);
+    }
+
+    /** The lookup is the order's own: same tenant, same customer, confirmed, and not past its expiry. Anything missing counts as not usable. */
+    private boolean usable(PaymentsGateway.ProxyRegisteredName l, String tenantId, String customerId) {
+        return !blank(tenantId) && tenantId.equals(l.tenantId())
+                && !blank(customerId) && customerId.equals(l.partyId())
+                && "CONFIRMED".equals(l.status())
+                && l.expiresAt() != null && clock.instant().isBefore(l.expiresAt());
     }
 
     /**
