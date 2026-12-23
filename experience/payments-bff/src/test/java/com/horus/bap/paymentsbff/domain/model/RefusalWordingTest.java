@@ -48,6 +48,12 @@ class RefusalWordingTest {
                 .isEqualTo("This payment is over your limit. No money moved. Lower the amount or change your limit in Settings.");
     }
 
+    /** #564: a payment over the per-payment limit is told apart from the daily limit, and the wording names the per-payment limit. */
+    @Test
+    void aPerPaymentLimitRefusalKeepsItsCodeAndNamesThePerPaymentLimit() {
+        assertThat(RefusalWording.publicCode("PER_PAYMENT_LIMIT_EXCEEDED")).isEqualTo("PER_PAYMENT_LIMIT_EXCEEDED");
+        assertThat(RefusalWording.forCustomer("PER_PAYMENT_LIMIT_EXCEEDED")).contains("per-payment limit").contains("No money moved");
+    }
 
     /** AT-22: a refusal on a configured type names the daily limit that applied, from the figures the process recorded. */
     @Test

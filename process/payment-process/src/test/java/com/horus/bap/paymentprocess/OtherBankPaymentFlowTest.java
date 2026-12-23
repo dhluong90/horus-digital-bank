@@ -303,6 +303,22 @@ class OtherBankPaymentFlowTest {
         assertThat(unknown.getResponse().getContentAsString()).contains("PAYMENT_TYPE_INACTIVE");
     }
 
+    /**
+     * #564: one family allowance payment of S$600 is over the S$500 per-payment limit of its pay-limits row although the day total (S$600
+     * of S$2,000) is far from the daily limit. It ends rejected with its own code, and nothing is reserved or sent. S$400 is paid.
+     */
+    @Test
+    void aFamilyAllowanceOverThePerPaymentLimitIsRefusedAndOneWithinItIsPaid() throws Exception {
+        String over = paymentId(start("k-family-600", toProxy(60_000, null).replace("SG_P2P", "SG_FAMILY_ALLOWANCE")));
+        JsonNode refused = awaitFinished(over);
+        assertThat(refused.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(refused.get("reasonCode").asString()).isEqualTo("PER_PAYMENT_LIMIT_EXCEEDED");
+        assertThat(downstream.calls).doesNotContain("reserveLimit", "submitToHub");
+
+        String within = paymentId(start("k-family-400", toProxy(40_000, null).replace("SG_P2P", "SG_FAMILY_ALLOWANCE")));
+        assertThat(awaitFinished(within).get("status").asString()).isEqualTo("COMPLETED");
+    }
+
     @Test
     void aQrOrderPaymentsRefusesEndsRejectedWithItsCodeAndNothingIsHeld() throws Exception {
         downstream.refuseCreateWith = "QR_AMOUNT_MISMATCH";

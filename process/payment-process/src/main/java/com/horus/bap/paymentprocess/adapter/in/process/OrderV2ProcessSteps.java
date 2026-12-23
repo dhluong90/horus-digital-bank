@@ -237,8 +237,14 @@ public final class OrderV2ProcessSteps {
                 throw new IllegalArgumentException("dailyLimit is missing: the limit rule set gave no daily limit");
             }
             String limitType = text(in, "limitType") == null ? text(in, "paymentType") : text(in, "limitType");
+            Money perPayment = money(in, "perTxnLimit");
+            if (in.get("perTxnLimit") != null && perPayment == null) {
+                // Fail closed: a cap that is there but cannot be read must not become "no cap".
+                throw new IllegalArgumentException("perTxnLimit cannot be read as money");
+            }
             return AdapterResult.completed(steps.reserveLimit(tenantId(call), key(call, "reserve-limit", paymentId), text(in, "customerId"),
-                    limitType, paymentId, Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), limit, text(in, "limitChannel")));
+                    limitType, paymentId, Money.ofMinor(text(in, "currency"), number(in, "amountMinor")), limit, perPayment,
+                    text(in, "limitChannel")));
         });
     }
 
