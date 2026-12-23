@@ -1,0 +1,248 @@
+import { useQuery } from '@tanstack/react-query';
+import { fetchPayment } from '../../api/queries';
+import { HarbourScene } from '../../components/Harbour';
+import { Icon } from '../../components/Icon';
+import { t, type MessageKey } from '../../i18n';
+import { formatMoneyShort, sharePercent, toAmountInput, type Money } from '../../money';
+import { LockedRefusal } from '../moneylock/LockedRefusal';
+import { formatInstant, now, untilParts } from '../../clock';
+import type { DailyLimit } from '../../api/types';
+import { NothingSent } from './NothingSent';
+import { refusalFor, type PayRoute, type RefusalAction, type RefusalPlan, type Rejection } from './refusal';
+
+export interface RefusalProps {
+  route: PayRoute;
+  rejection: Rejection | null;
+  amount: Money | null;
+  /** Name of the account or payee the money was going to. */
+  toName: string;
+  /** The payment, for the time a cooling-off ends. */
+  paymentId?: string | null | undefined;
+  /** False when the amount cannot change (a QR that fixes it). */
+  amountEditable?: boolean | undefined;
+  /** The name the customer typed, shown when the receiving bank's name did not match. */
+  enteredName?: string | undefined;
+  /** Start the amount step again with this amount, as a new intent. */
+  onSend?: ((amountText: string) => void) | undefined;
+  /** Back to the amount, as a new intent. */
+  onChange: () => void;
+  /** Start the payment again; defaults to `onChange`. */
+  onAgain?: (() => void) | undefined;
+  onExit: () => void;
+  /** Opens Money Lock from the refusal about locked money. */
+  onOpenMoneyLock?: (() => void) | undefined;
+}
+
+/** A payment the bank refused, the same screen on every payment route. Calm, specific, and always with a next step. */
+export function HarbourRefusal(props: RefusalProps) {
+  const plan = refusalFor(props.rejection?.code ?? null, props.route, {
+    amountEditable: props.amountEditable ?? true,
+    canOpenMoneyLock: !!props.onOpenMoneyLock,
+  });
+  return (
+    <div className="view result">
+      <HarbourScene className="scene" viewBox="140 150 250 160" align="xMidYMid slice" />
+      <button type="button" className="back" onClick={props.onExit} aria-label={t('common.back')}>
+        <Icon name="back" />
+      </button>
+      <div className="lsheet">
+        {plan.kind === 'dailyLimit' ? (
+          <OverLimit plan={plan} {...props} />
+        ) : plan.kind === 'locked' ? (
+          <LockedRefusal message={props.rejection?.message ?? null}>
+            <Actions plan={plan} props={props} />
+          </LockedRefusal>
+        ) : plan.kind === 'coolingOff' ? (
+          <CoolingOff plan={plan} {...props} />
+        ) : (
+          <Refused plan={plan} {...props} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+type Step = Exclude<RefusalAction, 'sendLeft'>;
+
+const LABEL: Record<Step, MessageKey> = {
+  change: 'reject.change',
+  again: 'reject.again',
+  checkAgain: 'reject.checkAgain',
+  scanAgain: 'reject.scanAgain',
+  payAgain: 'reject.holdAgain',
+  moneyLock: 'ml.refusal.open',
+  home: 'reject.close',
+  done: 'common.done',
+};
+
+function handlerOf(action: Step, p: RefusalProps): () => void {
+  switch (action) {
+    case 'change':
+      return p.onChange;
+    case 'again':
+    case 'checkAgain':
+    case 'scanAgain':
+    case 'payAgain':
+      return p.onAgain ?? p.onChange;
+    case 'moneyLock':
+      return p.onOpenMoneyLock ?? p.onExit;
+    case 'home':
+    case 'done':
+      return p.onExit;
+  }
+}
+
+/** The next steps: the first as the primary button, the rest quiet. Sending what is left leads when the limit leaves some. */
+function Actions({ plan, props, remaining = null }: { plan: RefusalPlan; props: RefusalProps; remaining?: Money | null }) {
+  const steps = plan.actions.filter((a): a is Step => a !== 'sendLeft');
+  const onSend = props.onSend;
+  if (plan.actions.includes('sendLeft') && remaining && onSend) {
+    return (
+      <div className="opts">
+        <button type="button" className="btn primary" onClick={() => onSend(toAmountInput(remaining))}>
+          {t('limit.sendNow', { amount: formatMoneyShort(remaining) })}
+        </button>
+        <div className="foot">
+          {steps.map((a) => (
+            <button type="button" className="link" key={a} onClick={handlerOf(a, props)}>
+              {t(LABEL[a])}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="opts">
+      {steps.map((a, i) => (
+        <button type="button" className={i === 0 ? 'btn primary' : 'btn quiet'} key={a} onClick={handlerOf(a, props)}>
+          {t(LABEL[a])}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const titleKey = (plan: RefusalPlan): MessageKey => (plan.wording === 'default' ? 'reject.default.title' : (`reject.${plan.wording}.title` as MessageKey));
+const bodyKey = (plan: RefusalPlan): MessageKey => (plan.wording === 'default' ? 'reject.default.body' : (`reject.${plan.wording}.body` as MessageKey));
+
+function Refused(props: RefusalProps & { plan: RefusalPlan }) {
+  const { plan, rejection, amount, enteredName } = props;
+  const title = plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{title}</h1>
+        <p>{rejection?.message ?? t(bodyKey(plan))}</p>
+        {plan.showsEnteredName && enteredName ? <p>{t('reject.NAME_MISMATCH.entered', { name: enteredName })}</p> : null}
+      </div>
+      <Actions plan={plan} props={props} />
+    </>
+  );
+}
+
+/** A new device is cooling off: only the time payments open again, as the payment read gives it. */
+function CoolingOff(props: RefusalProps & { plan: RefusalPlan }) {
+  const { plan, paymentId } = props;
+  const read = useQuery({
+    queryKey: ['payment', paymentId, 'opens-at'],
+    gcTime: 0,
+    enabled: !!paymentId,
+    queryFn: () => fetchPayment(paymentId ?? '').then((r) => r.payment.opensAt ?? null),
+  });
+  const at = read.data ? formatInstant(read.data) : null;
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{t('cool.title')}</h1>
+        <p className="reset">
+          <Icon name="clock" />
+          <span>{at ? t('cool.body', { at }) : t('cool.bodyNoTime')}</span>
+        </p>
+      </div>
+      <Actions plan={plan} props={props} />
+    </>
+  );
+}
+
+function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
+  const { rejection, amount, toName, plan } = props;
+  const limit = rejection?.limit ?? null;
+  const asked = amount ? formatMoneyShort(amount) : null;
+  const remaining = limit && limit.remaining.amountMinor > 0 ? limit.remaining : null;
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{asked ? t('limit.title', { amount: asked }) : t('limit.titleNoAmount')}</h1>
+        <p>{lead(limit, remaining, toName, rejection?.message ?? null)}</p>
+      </div>
+      {limit && asked ? <Gauge limit={limit} asked={asked} /> : null}
+      <p className="reset">
+        <Icon name="clock" />
+        <span>{limit ? resetLine(limit) : t('limit.reset')}</span>
+      </p>
+      <Actions plan={plan} props={props} remaining={remaining} />
+    </>
+  );
+}
+
+function lead(limit: DailyLimit | null, remaining: Money | null, toName: string, serverMessage: string | null) {
+  if (remaining) {
+    return (
+      <>
+        {t('limit.canStill.before')}
+        <b>{formatMoneyShort(remaining)}</b>
+        {t('limit.canStill.after', { name: toName })}
+      </>
+    );
+  }
+  if (limit) return t('limit.usedUp');
+  return serverMessage ?? t('reject.LIMIT_EXCEEDED.body');
+}
+
+function resetLine(limit: DailyLimit) {
+  const { hours, minutes } = untilParts(new Date(limit.resetsAt), now());
+  const span = hours === 0 ? t('limit.in.m', { m: String(minutes) }) : minutes === 0 ? t('limit.in.h', { h: String(hours) }) : t('limit.in.hm', { h: String(hours), m: String(minutes) });
+  return (
+    <>
+      {t('limit.resetIn')}
+      <b>{span}</b>.
+    </>
+  );
+}
+
+/** Sent today, what is left, and the asked amount running past the limit. Numbers are in the labels; the bar is a picture of them. */
+function Gauge({ limit, asked }: { limit: DailyLimit; asked: string }) {
+  const used = sharePercent(limit.usedToday, limit.daily);
+  const left = sharePercent(limit.remaining, limit.daily);
+  return (
+    <div className="gauge">
+      <div className="gwrap" aria-hidden="true">
+        <div className="gbar">
+          <span className="gsent" style={{ width: `${used}%` }} />
+          <span className="gleft" style={{ width: `${left}%` }} />
+          <span className="gtick" />
+          <span className="gover" />
+          <span className="gask">{t('limit.asked', { amount: asked })}</span>
+        </div>
+      </div>
+      <dl className="glabels gwrap">
+        <div>
+          <dt>{t('limit.sentToday')}</dt>
+          <dd>{formatMoneyShort(limit.usedToday)}</dd>
+        </div>
+        <div>
+          <dt>{t('limit.left')}</dt>
+          <dd>{formatMoneyShort(limit.remaining)}</dd>
+        </div>
+        <div className="r">
+          <dt>{t('limit.daily')}</dt>
+          <dd>{formatMoneyShort(limit.daily)}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}

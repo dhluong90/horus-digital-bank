@@ -155,7 +155,8 @@ async function payDbs(page: Page, account: string, amount: string) {
 test('the other bank says the name does not match', async ({ page }) => {
   await payDbs(page, '8888888888', '40');
   await expect(page.getByRole('heading', { name: 'The name does not match' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Nothing left your account. Check with the person you are paying.')).toBeVisible();
+  await expect(page.getByText('Nothing was sent', { exact: true })).toBeVisible();
+  await expect(page.getByText('Name does not match.')).toBeVisible();
   await expect(page.getByText('You entered Lim Mei Ling.')).toBeVisible();
   await snap(page, 'acct-09-name-mismatch');
   await page.getByRole('button', { name: 'Start again' }).click();

@@ -1,5 +1,8 @@
 import type { Account, DailyLimit } from '../../api/types';
 import { parseAmountInput, pressKey, type Money } from '../../money';
+import type { Rejection } from '../refusal/refusal';
+
+export type { Rejection };
 
 export type Screen = 'accounts' | 'pick-from' | 'pick-to' | 'amount' | 'review' | 'sending' | 'receipt' | 'rejected';
 
@@ -14,12 +17,6 @@ export interface FlowState {
   rejection: Rejection | null;
 }
 
-export interface Rejection {
-  code: string | null;
-  message: string | null;
-  /** Today's limit position, sent with LIMIT_EXCEEDED when the server knows it. */
-  limit: DailyLimit | null;
-}
 
 export type Action =
   | { type: 'goto'; screen: Screen }

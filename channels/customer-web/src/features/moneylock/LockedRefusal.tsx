@@ -1,13 +1,15 @@
+import type { ReactNode } from 'react';
 import { useMoneyLockAvailability, useMoneyLocks } from '../../api/moneyLockApi';
 import { useHome } from '../../api/queries';
 import { t } from '../../i18n';
 import { formatMoney } from '../../money';
+import { NothingSent } from '../refusal/NothingSent';
 
 interface Props {
   /** The BFF's sentence for the refusal, shown as given. */
   message: string | null;
-  onChange: () => void;
-  onOpenMoneyLock: () => void;
+  /** The next steps, from the shared refusal mapping. */
+  children: ReactNode;
 }
 
 /**
@@ -15,7 +17,7 @@ interface Props {
  * The figures are the customer's own, as the Money Lock reads give them; nothing is added or subtracted here.
  * Available comes from the availability read of the account, not from the refusal.
  */
-export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
+export function LockedRefusal({ message, children }: Props) {
   const lock = useMoneyLocks().data?.[0];
   const home = useHome().data;
   const account = home?.accounts.find((a) => a.accountId === lock?.accountId) ?? home?.accounts[0];
@@ -28,10 +30,7 @@ export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
   return (
     <>
       <div role="alert">
-        <p className="notmoved">
-          <span className="dot" aria-hidden="true" />
-          {t('reject.kicker')}
-        </p>
+        <NothingSent />
         <h1>{t('ml.refusal.title')}</h1>
         {message ? <p>{message}</p> : null}
       </div>
@@ -45,14 +44,7 @@ export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
           ))}
         </dl>
       ) : null}
-      <div className="opts">
-        <button type="button" className="btn primary" onClick={onChange}>
-          {t('reject.change')}
-        </button>
-        <button type="button" className="btn quiet" onClick={onOpenMoneyLock}>
-          {t('ml.refusal.open')}
-        </button>
-      </div>
+      {children}
     </>
   );
 }
