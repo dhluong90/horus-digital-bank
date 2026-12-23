@@ -266,6 +266,31 @@ class OrderV2SignApiTest {
         assertThat(jdbc.sql("SELECT count(*) FROM pay_step_up_use").query(Integer.class).single()).isZero();
     }
 
+    /**
+     * AT-09, domestic: a payment order has no amend operation, so its amount is the one stored at creation, and payments hands that
+     * amount to iam as the binding of the sign. A token signed for S$1,000.00 (order A) is refused for an order of S$3,100.00
+     * (order B): iam is replaced by a fake that, like the real one, accepts a token only for the amount it was signed for.
+     */
+    @Test
+    void aTokenSignedForOneAmountIsRefusedForAnOrderOfAnotherAmount() throws Exception {
+        long signedForMinor = 100000;
+        long orderBMinor = 310000;
+        validated(S2, "E2E-S2", orderBMinor);
+        call(S2, ":request-authorisation", "r-" + S2, null).andExpect(jsonPath("$.status").value("PENDING_AUTH"));
+        when(iam.consume(anyString(), anyString(), anyString(), eq(TOKEN), anyString(), anyMap())).thenAnswer(inv -> {
+            Map<String, String> binding = inv.getArgument(5);
+            return Long.toString(signedForMinor).equals(binding.get("amountMinor")) ? CONSUMED : new Refused("STEP_UP_INVALID");
+        });
+
+        sign(S2, "s-b").andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("STEP_UP_INVALID"));
+
+        ArgumentCaptor<Map<String, String>> binding = ArgumentCaptor.captor();
+        verify(iam).consume(anyString(), anyString(), anyString(), eq(TOKEN), eq("PAYMENT_ORDER_SIGN"), binding.capture());
+        assertThat(binding.getValue()).containsEntry("amountMinor", Long.toString(orderBMinor));
+        assertThat(orderStatus(S2)).isEqualTo("PENDING_AUTH");
+        assertThat(signedEvents()).isZero();
+    }
+
     @Test
     void whenIamIsDownNothingIsSignedAndTheSameKeyWorksOnceIamIsBack() throws Exception {
         pendingAuth(S1, "E2E-S1");

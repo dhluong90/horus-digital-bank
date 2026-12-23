@@ -1,5 +1,6 @@
 package com.horus.bap.commons.web;
 
+import jakarta.servlet.DispatcherType;
 import java.io.IOException;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
@@ -67,9 +68,12 @@ public class HorusWebAutoConfiguration {
         var entryPoint = new TokenAuthenticationEntryPoint(json);
         http.csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                // The error dispatch keeps the status the request already has; refusing it would turn any failure into 401 (#131).
+                .authorizeHttpRequests(a -> a.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults())
+                        .withObjectPostProcessor(entryPoint.onBearerFilter())
                         .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())))
