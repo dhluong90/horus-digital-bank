@@ -50,6 +50,11 @@ public class RestPaymentHub implements PaymentHub {
     }
 
     record ProxyReply(String lookupId, String maskedName, String bankCode, Instant expiresAt, String registeredName) {
+        /** Never prints the registered name: a record's default text would put it in a log line. */
+        @Override
+        public String toString() {
+            return "ProxyReply[lookupId=" + lookupId + ", bankCode=" + bankCode + ", expiresAt=" + expiresAt + "]";
+        }
     }
 
     @Override

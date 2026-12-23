@@ -66,6 +66,8 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
         screeningAnswer = ScreeningStatus.CLEAR;
         screeningDown = false;
         proxyRegisteredName = "Tan Wei Ming";
+        proxyLookupParty = "C-1001";
+        proxyLookupStatus = "CONFIRMED";
         exemptionAuditDown = false;
         exemptionAudits.clear();
         segment = "PRESTIGE";
@@ -178,10 +180,15 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
     /** The registered name payments holds for any proxy or QR lookup; null means the hub gave none. */
     volatile String proxyRegisteredName = "Tan Wei Ming";
 
+    /** The customer, state and life of the lookup payments holds; the default is a confirmed lookup of the paying customer. */
+    volatile String proxyLookupParty = "C-1001";
+    volatile String proxyLookupStatus = "CONFIRMED";
+    volatile java.time.Instant proxyLookupExpiresAt = java.time.Instant.now().plus(java.time.Duration.ofDays(1));
+
     @Override
-    public synchronized Optional<String> proxyRegisteredName(String tenantId, String lookupId) {
+    public synchronized Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId) {
         calls.add("proxyRegisteredName");
-        return Optional.ofNullable(proxyRegisteredName);
+        return Optional.of(new ProxyRegisteredName(lookupId, tenantId, proxyLookupParty, proxyLookupStatus, proxyLookupExpiresAt, proxyRegisteredName));
     }
 
     // ---- Payment Order v2 and the simulated hub --------------------------------------------------------------------
@@ -280,11 +287,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     @Override
     public void record(String tenantId, String idempotencyKey, String paymentId, String customerId, String debtorAccountId,
-                       String creditorAccountId, String ruleId, List<String> ownAccountProducts) {
+                       String creditorAccountId) {
         if (exemptionAuditDown) {
             throw new IllegalStateException("payments is down");
         }
-        exemptionAudits.putIfAbsent(paymentId, List.of(customerId, debtorAccountId, creditorAccountId, ruleId, String.join(",", ownAccountProducts)));
+        exemptionAudits.putIfAbsent(paymentId, List.of(customerId, debtorAccountId, creditorAccountId));
     }
     final List<String> screened = new ArrayList<>();
 

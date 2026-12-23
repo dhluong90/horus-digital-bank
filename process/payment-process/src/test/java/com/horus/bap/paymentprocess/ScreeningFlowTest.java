@@ -124,9 +124,8 @@ class ScreeningFlowTest {
         assertThat(awaitFinished(id).get("status").asString()).isEqualTo("COMPLETED");
         assertThat(downstream.screened).isEmpty();
         assertThat(downstream.calls).contains("reserveLimit");
-        // And payments holds the record of the exemption: the customer, both accounts, the rule and the product list (D-110)
-        assertThat(downstream.exemptionAudits.get(id)).containsExactly("C-1001", FakeDownstreams.EVERYDAY, FakeDownstreams.SAVINGS,
-                "SCR-OWN-ACCOUNT-EXEMPT", "EVERYDAY,SAVINGS");
+        // And payments holds the record of the exemption: the customer and both accounts; payments adds the rule and the product list from its own config (D-110)
+        assertThat(downstream.exemptionAudits.get(id)).containsExactly("C-1001", FakeDownstreams.EVERYDAY, FakeDownstreams.SAVINGS);
     }
 
     @Test
@@ -210,6 +209,17 @@ class ScreeningFlowTest {
         JsonNode c = awaitFinished(id);
         assertThat(c.get("status").asString()).isEqualTo("REJECTED");
         assertThat(c.get("reasonCode").asString()).isEqualTo("SCREENING_NAME_UNAVAILABLE");
+        assertThat(downstream.screened).isEmpty();
+        assertThat(downstream.calls).doesNotContain("submitToHub");
+    }
+
+    /** #549: a lookup that belongs to another customer is never screened; the order is rejected fail closed. */
+    @Test
+    void aProxyPaymentOnAnotherCustomersLookupIsRejectedAndNothingIsScreened() throws Exception {
+        downstream.proxyLookupParty = "C-9999";
+        JsonNode c = awaitFinished(startProxyPayment("k-scr-proxy-other"));
+        assertThat(c.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(c.get("reasonCode").asString()).isEqualTo("SCREENING_UNAVAILABLE");
         assertThat(downstream.screened).isEmpty();
         assertThat(downstream.calls).doesNotContain("submitToHub");
     }

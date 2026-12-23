@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.26.0
+  version: 0.28.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -2390,12 +2390,12 @@ paths:
       tags:
       - payment-orders-v2
       summary: Record that an own-account payment skipped name screening
-      description: 'Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
+      description: 'Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. The rule id and the product allow-list in the record are the own configuration of payments (`payments.screening-exemption`); the caller cannot set them. Needs the scope `svc:payments.screening-exempt`, held by payment-process only; a token with `svc:payments.write` alone is refused with `403`. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
 
         '
       security:
       - oidc:
-        - payments:write
+        - svc:payments.screening-exempt
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -3351,10 +3351,12 @@ paths:
       - proxy-lookups
       summary: Read the registered name of a resolved proxy lookup (service use)
       description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
-        full name. The customer is only ever shown the masked name; this operation needs a service scope, and a customer token is refused
+        full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused
         (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
-        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant.
+        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
       security:
+      - oidc:
+        - payments:read
       - oidc:
         - payments:write
       parameters:
@@ -3363,6 +3365,11 @@ paths:
       responses:
         '200':
           description: The registered name, or null when the hub gave none.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -3372,6 +3379,21 @@ paths:
                 properties:
                   lookupId:
                     type: string
+                  tenantId:
+                    type: string
+                  partyId:
+                    type:
+                    - string
+                    - 'null'
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - CONFIRMED
+                    - EXPIRED
+                  expiresAt:
+                    type: string
+                    format: date-time
                   registeredName:
                     type:
                     - string
@@ -5174,7 +5196,7 @@ paths:
       description: >-
         Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
         (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
-        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response is `Cache-Control: no-store`.
+        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
       security:
       - oidc:
         - payments:read
@@ -6515,6 +6537,7 @@ components:
             payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
+            svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
             svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
@@ -8523,8 +8546,6 @@ components:
       - customerId
       - debtorAccountId
       - creditorAccountId
-      - ruleId
-      - ownAccountProducts
       properties:
         paymentId:
           type: string
@@ -8535,16 +8556,6 @@ components:
           type: string
         creditorAccountId:
           type: string
-        ruleId:
-          type: string
-          description: The rule that allowed the exemption, for example SCR-OWN-ACCOUNT-EXEMPT.
-        ownAccountProducts:
-          type: array
-          minItems: 1
-          maxItems: 50
-          description: The product allow-list in force when the exemption was decided.
-          items:
-            type: string
     ScreeningExemptionState:
       type: object
       required:

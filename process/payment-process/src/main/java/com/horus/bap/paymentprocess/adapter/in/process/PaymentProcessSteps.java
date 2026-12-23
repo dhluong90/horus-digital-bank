@@ -99,7 +99,12 @@ public final class PaymentProcessSteps {
             Money amount = Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue());
             // An overseas payment is screened by name, bank and country whatever creditorAccountId holds; a payment of an overseas type with no
             // country (or no name) is not skipped but answered ERROR, which the rule set rejects (M6, #334).
-            var a = text(in, "creditorCountry") != null || "OVERSEAS".equals(text(in, "creditorKind"))
+            boolean overseas = text(in, "creditorCountry") != null || "OVERSEAS".equals(text(in, "creditorKind"));
+            // An order that is overseas and proxy at once has two creditors and no way to know which one the client meant. Neither the client's
+            // creditorName nor the lookup's name may stand for the other, so nothing is screened and the answer is ERROR, which rejects (fail closed).
+            var a = overseas && text(in, "proxyLookupId") != null
+                    ? new com.horus.bap.paymentprocess.application.port.in.ScreeningSteps.Answer("ERROR", "")
+                    : overseas
                     ? steps.screenOverseas(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
                             bankIds(in.get("creditorBankIds"), text(in, "creditorBank")), text(in, "creditorCountry"), amount)
                     : text(in, "proxyLookupId") != null
@@ -120,7 +125,7 @@ public final class PaymentProcessSteps {
                 out.put("exemptDebtorAccountId", text(in, "debtorAccountId"));
                 out.put("exemptCreditorAccountId", text(in, "creditorAccountId"));
                 out.put("exemptCustomerId", text(in, "customerId"));
-                org.slf4j.LoggerFactory.getLogger(PaymentProcessSteps.class).info(
+                org.slf4j.LoggerFactory.getLogger(PaymentProcessSteps.class).debug(
                         "screening exempt EXEMPT_OWN_ACCOUNT payment={} customer={} debtorAccount={} creditorAccount={}",
                         text(in, "paymentId"), text(in, "customerId"), text(in, "debtorAccountId"), text(in, "creditorAccountId"));
             }
