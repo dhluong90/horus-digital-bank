@@ -12,8 +12,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * On the mTLS port: the client certificate (already checked against the CA in the handshake) must name a service in
- * {@code horus.mtls.allowed-callers}; an empty list refuses every call. On the main port: when {@code plain-allowed-sources} is set,
- * only loopback and those networks may use it, so a peer cannot go round the mTLS port.
+ * {@code horus.mtls.allowed-callers}; an empty list refuses every call. On the main port: only loopback and the networks in
+ * {@code plain-allowed-sources} may use it, so a peer cannot go round the mTLS port. An empty list means loopback only (fail closed).
  */
 class MtlsPeerFilter extends OncePerRequestFilter {
 
@@ -35,7 +35,7 @@ class MtlsPeerFilter extends OncePerRequestFilter {
                 refuse(response, "PEER_NOT_ALLOWED", "This service certificate may not call here.");
                 return;
             }
-        } else if (!props.plainAllowedSources().isEmpty() && !PeerPolicy.sourceAllowed(request.getRemoteAddr(), props.plainAllowedSources())) {
+        } else if (!PeerPolicy.sourceAllowed(request.getRemoteAddr(), props.plainAllowedSources())) {
             LOG.warn("plain port refused for source {}", request.getRemoteAddr());
             refuse(response, "PLAIN_PORT_RESTRICTED", "Service calls use the mTLS port.");
             return;

@@ -19,8 +19,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param keyStorePassword   password given directly; for tests only, use {@code passwordFile}
  * @param trustStorePassword same, for the trust store
  * @param allowedCallers     service names (certificate SAN or CN) that may call the listener; empty or missing refuses every call
- * @param plainAllowedSources CIDRs that may use the main (plain) port besides this host's loopback; empty means no restriction here
- *                           (Kubernetes restricts it with a network policy)
+ * @param plainAllowedSources CIDRs that may use the main (plain) port besides this host's loopback, when the listener is on; empty
+ *                           or missing means loopback only (fail closed). Kubernetes sets the node and operator networks here so
+ *                           kubelet probes keep working, and the network policy restricts the port as well.
  */
 @ConfigurationProperties("horus.mtls")
 public record MtlsProperties(boolean enabled, int port, String keyStore, String trustStore, String passwordFile, String keyStorePassword,

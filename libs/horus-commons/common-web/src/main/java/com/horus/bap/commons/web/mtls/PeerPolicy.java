@@ -8,6 +8,9 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import javax.naming.InvalidNameException;
+import javax.naming.ldap.LdapName;
+import javax.naming.ldap.Rdn;
 import javax.security.auth.x500.X500Principal;
 
 /** The two decisions of the mTLS filter, kept free of the servlet API so they can be tested with plain certificates. */
@@ -16,7 +19,11 @@ final class PeerPolicy {
     private PeerPolicy() {
     }
 
-    /** DNS subject alternative names and the common name of the certificate. */
+    /**
+     * The names that identify the peer: its DNS subject alternative names, or, only when it has none, the common name(s) of its
+     * subject. The subject is parsed as an RFC 2253 distinguished name, so an escaped comma inside a value ({@code CN=evil\,CN=x})
+     * stays part of that value and cannot add a second CN.
+     */
     static Set<String> names(X509Certificate cert) {
         Set<String> names = new LinkedHashSet<>();
         try {
@@ -29,13 +36,22 @@ final class PeerPolicy {
                 }
             }
         } catch (CertificateParsingException e) {
-            // a certificate that cannot be read has no names, so the caller is refused
+            // a certificate whose extensions cannot be read has no names, so the caller is refused
+            return Set.of();
         }
-        X500Principal subject = cert.getSubjectX500Principal();
-        for (String rdn : subject.getName(X500Principal.RFC2253).split(",")) {
-            if (rdn.startsWith("CN=")) {
-                names.add(rdn.substring(3));
+        if (!names.isEmpty()) {
+            return names;
+        }
+        try {
+            LdapName dn = new LdapName(cert.getSubjectX500Principal().getName(X500Principal.RFC2253));
+            for (Rdn rdn : dn.getRdns()) {
+                if ("CN".equalsIgnoreCase(rdn.getType()) && rdn.getValue() instanceof String cn) {
+                    names.add(cn);
+                }
             }
+        } catch (InvalidNameException e) {
+            // a subject that cannot be parsed gives no name, so the caller is refused
+            return Set.of();
         }
         return names;
     }
@@ -49,7 +65,10 @@ final class PeerPolicy {
         return allowed.stream().anyMatch(names::contains);
     }
 
-    /** True for loopback (the container's own health check) and for an address inside one of the CIDRs. */
+    /**
+     * True for loopback (the container's own health check) and for an address inside one of the CIDRs. An empty list allows
+     * loopback only: it fails closed.
+     */
     static boolean sourceAllowed(String remoteAddress, List<String> cidrs) {
         try {
             InetAddress addr = InetAddress.getByName(remoteAddress);
