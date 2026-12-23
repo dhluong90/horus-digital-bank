@@ -3,6 +3,7 @@
 # Output is git-ignored (deploy/compose/tls/): <service>/keystore.p12 (key + certificate), <service>/password, <service>/truststore.p12 (the CA, and the
 # previous CA while one is being replaced). The CA keys stay in deploy/compose/tls/ca/ and are never mounted into a container.
 # A bank issues its own certificates from its PKI or cert-manager; never use these outside a laptop. Needs openssl and keytool.
+# Every subject carries OU=DEV-ONLY: a service outside a dev, demo or simulator profile refuses a store holding one (#575).
 #   tools/gen-dev-mtls-certs.sh                  create what is missing (idempotent)
 #   tools/gen-dev-mtls-certs.sh --force          remake the CA and every certificate
 #   tools/gen-dev-mtls-certs.sh --renew [svc..]  new certificate under the same CA for the named services (all when none named)
@@ -22,7 +23,7 @@ mode=${1:-}
 for t in openssl keytool; do command -v "$t" >/dev/null || { echo "gen-dev-mtls-certs: $t not found on the PATH (keytool is part of the JDK)" >&2; exit 1; }; done
 
 make_ca() { # <name>
-  openssl req -x509 -newkey rsa:3072 -nodes -days "$days" -subj "/O=HORUS dev/CN=HORUS dev mTLS CA $(date +%Y%m%d%H%M%S)" \
+  openssl req -x509 -newkey rsa:3072 -nodes -days "$days" -subj "/O=HORUS dev/OU=DEV-ONLY/CN=HORUS DEV-ONLY mTLS CA $(date +%Y%m%d%H%M%S)" \
     -keyout "$ca/$1.key" -out "$ca/$1.crt" 2>/dev/null
   chmod 600 "$ca/$1.key"
 }
@@ -43,7 +44,7 @@ issue() {
   local s=$1 signer=$2 d=$root/$1 tmp
   mkdir -p "$d"; tmp=$(mktemp -d)
   printf 'subjectAltName=DNS:%s,DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=digitalSignature,keyEncipherment\n' "$s" > "$tmp/ext"
-  openssl req -newkey rsa:3072 -nodes -subj "/O=HORUS dev/CN=$s" -keyout "$tmp/k.key" -out "$tmp/k.csr" 2>/dev/null
+  openssl req -newkey rsa:3072 -nodes -subj "/O=HORUS dev/OU=DEV-ONLY/CN=$s" -keyout "$tmp/k.key" -out "$tmp/k.csr" 2>/dev/null
   openssl x509 -req -in "$tmp/k.csr" -CA "$ca/$signer.crt" -CAkey "$ca/$signer.key" -CAcreateserial -CAserial "$tmp/ca.srl" \
     -days "$days" -extfile "$tmp/ext" -out "$tmp/k.crt" 2>/dev/null
   openssl pkcs12 -export -inkey "$tmp/k.key" -in "$tmp/k.crt" -certfile "$ca/$signer.crt" -name "$s" -passout "pass:$pass" -out "$d/keystore.p12"

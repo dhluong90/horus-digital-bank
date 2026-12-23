@@ -82,7 +82,16 @@ Check every chart without a cluster:
 tools/check-helm.sh      # helm dependency build, helm lint and kubeconform -strict for the library, the baseline and every service chart
 ```
 
+## Dev certificates are refused outside the demo
+
+`tools/gen-dev-mtls-certs.sh` puts `OU=DEV-ONLY` in the subject of the CA and of every service certificate. With `horus.mtls.enabled=true`, the production secret guard in `common-web` opens the key store and the trust store when the environment is prepared, before any bean, and refuses to start when a certificate in either has `OU=DEV-ONLY` (or the older CA name `HORUS dev mTLS CA`) in its subject or issuer, or when a store cannot be opened. It runs unless a `dev`, `demo` or `simulator` profile is active, the same rule as for demo secrets, so the compose demo starts as before. The message names `horus.mtls.key-store` or `horus.mtls.trust-store`, never the path or the subject.
+
+Check a store before you mount it (no output means no dev certificate):
+
+```
+keytool -list -v -storetype PKCS12 -keystore truststore.p12 -storepass "$(cat password)" | grep -iE 'DEV-ONLY|HORUS dev mTLS CA'
+```
+
 ## Not in this change
 
-- The guard that refuses dev certificates under a prod profile belongs in `common-web` next to the production secret guard of #568. TODO once #568 is merged: refuse to start when the profile is `prod` and the trust store holds a CA whose subject contains `HORUS dev mTLS CA`.
 - Automatic certificate reload (a restart is needed), and a certificate revocation list (a leaked key is handled by replacing the CA, runbook 2.4).
