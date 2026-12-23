@@ -1,0 +1,62 @@
+# 1. Deny everything for every pod of the namespace, both ways. Service charts then add exactly what each service needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# 2. DNS and Keycloak egress for every pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-and-keycloak-egress
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml .Values.dns.namespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels: {{- toYaml .Values.dns.podLabels | nindent 14 }}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: {{ .Values.keycloak.name }} } }
+      ports:
+        - { protocol: TCP, port: {{ .Values.keycloak.port }} }
+    {{- with .Values.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# 3. Keycloak and the infrastructure pods accept calls from the pods of this namespace on their port only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-ingress
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: {{ .Values.keycloak.name }} } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: {{ .Values.keycloak.port }} }
+{{- range .Values.infrastructure }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-{{ .name }}-ingress
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: {{ .name }} } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - { protocol: TCP, port: {{ .port }} }
+{{- end }}

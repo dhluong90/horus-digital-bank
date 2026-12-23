@@ -1,0 +1,7 @@
+{{ include "horus-service.deployment" . }}
+---
+{{ include "horus-service.service" . }}
+---
+{{ include "horus-service.networkpolicy" . }}
+---
+{{ include "horus-service.pdb" . }}

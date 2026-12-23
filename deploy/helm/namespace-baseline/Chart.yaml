@@ -1,0 +1,6 @@
+apiVersion: v2
+name: namespace-baseline
+description: Namespace-wide default deny for ingress and egress, with DNS, Keycloak and the shared infrastructure allowed explicitly. Install once per namespace, before the service charts.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
