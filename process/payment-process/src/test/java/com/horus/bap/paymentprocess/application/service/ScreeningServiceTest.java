@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway;
 import com.horus.bap.paymentprocess.application.port.out.AccountFactsGateway.AccountFacts;
+import com.horus.bap.paymentprocess.application.port.in.ScreeningSteps;
 import com.horus.bap.paymentprocess.application.port.out.CustomerGateway;
+import com.horus.bap.paymentprocess.application.port.out.PaymentsGateway;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningPort.ScreeningDecision;
 import com.horus.bap.paymentprocess.application.port.out.ScreeningExemptionGateway;
@@ -265,22 +267,36 @@ class ScreeningServiceTest {
         names.add(request.counterpartyName());
         return new ScreeningDecision(ScreeningPort.ScreeningStatus.CLEAR, "scr-9", null, 0, null, null, null);
     };
-    private ScreeningService proxyScreening(java.util.Optional<String> registered, boolean lookupFails) {
-        com.horus.bap.paymentprocess.application.port.out.PaymentsGateway payments =
-                org.mockito.Mockito.mock(com.horus.bap.paymentprocess.application.port.out.PaymentsGateway.class);
+    private static final java.time.Instant NOW = java.time.Instant.parse("2026-12-23T04:00:00Z");
+
+    private static PaymentsGateway.ProxyRegisteredName lookup(String tenant, String party, String status, java.time.Instant expiresAt, String name) {
+        return new PaymentsGateway.ProxyRegisteredName("pxl_1", tenant, party, status, expiresAt, name);
+    }
+
+    private static PaymentsGateway.ProxyRegisteredName goodLookup(String name) {
+        return lookup("bank-a", "C-1001", "CONFIRMED", NOW.plusSeconds(300), name);
+    }
+
+    private ScreeningService proxyScreening(java.util.Optional<PaymentsGateway.ProxyRegisteredName> registered, boolean lookupFails) {
+        PaymentsGateway payments = org.mockito.Mockito.mock(PaymentsGateway.class);
         org.mockito.Mockito.when(payments.proxyRegisteredName("bank-a", "pxl_1")).thenAnswer(i -> {
             if (lookupFails) {
                 throw new IllegalStateException("payments down");
             }
             return registered;
         });
-        return new ScreeningService(strictPort, owner, customers(), audit, Set.of("EVERYDAY"), Set.of("OWN_TRANSFER"), payments);
+        return new ScreeningService(strictPort, owner, customers(), audit, Set.of("EVERYDAY"), Set.of("OWN_TRANSFER"), payments,
+                java.time.Clock.fixed(NOW, java.time.ZoneOffset.UTC));
+    }
+
+    private ScreeningSteps.Answer screenProxy(ScreeningService service) {
+        return service.screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500));
     }
 
     @Test
     void aProxyPaymentSentWithAnEmptyNameReproducesTheFailClosed400() {
         // Given the old path: a proxy order has no creditor name, so "" reaches the screening, which answers 400
-        var answer = proxyScreening(java.util.Optional.of("Tan Wei Ming"), false)
+        var answer = proxyScreening(java.util.Optional.of(goodLookup("Tan Wei Ming")), false)
                 .screen("bank-a", "pmt_1", "SG_P2P", EVERYDAY, null, "", "C-1001", "", Money.ofMinor("SGD", 2500));
         // Then it is an ERROR, which the stage rejects: the bug this change removes
         assertThat(answer.status()).isEqualTo("ERROR");
@@ -289,24 +305,62 @@ class ScreeningServiceTest {
 
     @Test
     void aProxyPaymentIsScreenedOnTheRegisteredFullName() {
-        var answer = proxyScreening(java.util.Optional.of("Tan Wei Ming"), false)
-                .screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500));
+        var answer = screenProxy(proxyScreening(java.util.Optional.of(goodLookup("Tan Wei Ming")), false));
         assertThat(answer.status()).isEqualTo("CLEAR");
         assertThat(names).containsExactly("Tan Wei Ming"); // not "T** W** M***"
     }
 
     @Test
     void aProxyLookupWithNoRegisteredNameIsNameUnavailableAndNothingIsAsked() {
-        assertThat(proxyScreening(java.util.Optional.empty(), false).screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500)).status())
-                .isEqualTo("NAME_UNAVAILABLE");
-        assertThat(proxyScreening(java.util.Optional.of("  "), false).screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500)).status())
-                .isEqualTo("NAME_UNAVAILABLE");
+        assertThat(screenProxy(proxyScreening(java.util.Optional.empty(), false)).status()).isEqualTo("NAME_UNAVAILABLE");
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(goodLookup("  ")), false)).status()).isEqualTo("NAME_UNAVAILABLE");
         assertThat(names).isEmpty();
     }
 
     @Test
     void aProxyLookupThatCannotBeReadIsAnErrorAndFailsClosed() {
-        assertThat(proxyScreening(java.util.Optional.empty(), true).screenProxy("bank-a", "pmt_1", "C-1001", "pxl_1", Money.ofMinor("SGD", 2500)).status())
-                .isEqualTo("ERROR");
+        assertThat(screenProxy(proxyScreening(java.util.Optional.empty(), true)).status()).isEqualTo("ERROR");
+    }
+
+    /** #549 (An F2): a lookup of another customer must not be screened, however clean its name. */
+    @Test
+    void aLookupOfAnotherCustomerIsNotScreenedAndFailsClosed() {
+        var other = lookup("bank-a", "C-2002", "CONFIRMED", NOW.plusSeconds(300), "Lim Mei Ling");
+
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(other), false)).status()).isEqualTo("ERROR");
+        assertThat(names).isEmpty();
+    }
+
+    @Test
+    void aLookupOfAnotherTenantIsNotScreenedAndFailsClosed() {
+        var other = lookup("bank-b", "C-1001", "CONFIRMED", NOW.plusSeconds(300), "Tan Wei Ming");
+
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(other), false)).status()).isEqualTo("ERROR");
+        assertThat(names).isEmpty();
+    }
+
+    @Test
+    void aLookupThatIsNotConfirmedIsNotScreenedAndFailsClosed() {
+        var pending = lookup("bank-a", "C-1001", "PENDING", NOW.plusSeconds(300), "Tan Wei Ming");
+        var expiredState = lookup("bank-a", "C-1001", "EXPIRED", NOW.plusSeconds(300), "Tan Wei Ming");
+
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(pending), false)).status()).isEqualTo("ERROR");
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(expiredState), false)).status()).isEqualTo("ERROR");
+        assertThat(names).isEmpty();
+    }
+
+    @Test
+    void aLookupPastItsExpiryIsNotScreenedAndFailsClosed() {
+        var stale = lookup("bank-a", "C-1001", "CONFIRMED", NOW.minusSeconds(1), "Tan Wei Ming");
+        var noExpiry = lookup("bank-a", "C-1001", "CONFIRMED", null, "Tan Wei Ming");
+
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(stale), false)).status()).isEqualTo("ERROR");
+        assertThat(screenProxy(proxyScreening(java.util.Optional.of(noExpiry), false)).status()).isEqualTo("ERROR");
+        assertThat(names).isEmpty();
+    }
+
+    @Test
+    void theLookupTextNeverPrintsTheRegisteredName() {
+        assertThat(goodLookup("Tan Wei Ming").toString()).doesNotContain("Tan Wei Ming");
     }
 }
