@@ -20,6 +20,9 @@ import org.springframework.web.client.RestClientResponseException;
  */
 public class RestCoreAccounts implements CoreAccounts {
 
+    /** The core-acl restriction that only reports a lien (libs/adapter-sdk/api/core-acl.yaml, CoreAccount.restrictions). */
+    static final String INFORMATIONAL_RESTRICTION = "LIEN_PRESENT";
+
     private final RestClient client;
     private final ServiceTokenProvider tokens;
     private final Clock clock;
@@ -59,7 +62,16 @@ public class RestCoreAccounts implements CoreAccounts {
     @Override
     public Optional<AccountFacts> facts(String tenantId, String accountId) {
         return read(tenantId, accountId).map(a -> new AccountFacts(a.accountId(), a.customerId(), a.productCode(), a.currency(),
-                a.status(), a.restrictions()));
+                a.status(), blocking(a.restrictions())));
+    }
+
+    /**
+     * core-acl sets LIEN_PRESENT while a lien (Money Lock) locks funds. It is a note for internal callers, not a block: the account
+     * still pays what is not locked, and the core and the hub already refuse any amount that needs locked money. Left in, it made
+     * every payment from a locked account read as "account restricted". Any other restriction, known or not, is kept, so this fails closed.
+     */
+    private static List<String> blocking(List<String> restrictions) {
+        return restrictions == null ? List.of() : restrictions.stream().filter(r -> !INFORMATIONAL_RESTRICTION.equals(r)).toList();
     }
 
     @Override

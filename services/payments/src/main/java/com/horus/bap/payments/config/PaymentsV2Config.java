@@ -121,9 +121,12 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    PaymentHub paymentHub(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
-        return new RestPaymentHub(RestClient.builder(), p.hub().url(), p.hub().connectTimeout(), p.hub().readTimeout(),
-                aclTokenProvider, json);
+    PaymentHub paymentHub(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json, CoreAccounts accounts,
+                          com.horus.bap.payments.application.port.out.CoreLiens liens) {
+        return new com.horus.bap.payments.adapter.out.acl.LienAwarePaymentHub(
+                new RestPaymentHub(RestClient.builder(), p.hub().url(), p.hub().connectTimeout(), p.hub().readTimeout(),
+                        aclTokenProvider, json),
+                accounts, liens);
     }
 
     @Bean
