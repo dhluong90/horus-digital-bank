@@ -125,10 +125,7 @@ function Signed() {
     <div className="view">
       {tab === 'home' ? <HomeScreen home={home.data} error={home.error} onAction={onAction} onProfile={() => setTab('profile')} onAlerts={() => setOverlay('alerts')} held={held.data ?? []} onOpenHeld={() => setTab('activity')} /> : null}
       {tab === 'pay' ? (
-        <>
-          <AppBar root title={t('pay.title')} />
-          <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} giro={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
-        </>
+        <PayHub onAction={onHub} methods={methods.data ?? null} loading={methods.isPending} giro={giro} giroWaiting={(directDebits.data ?? []).filter((d) => d.status === 'PENDING_APPROVAL').length} />
       ) : null}
       {tab === 'activity' ? <ActivityHub root="activity" accounts={accounts} held={held.data ?? []} heldLoading={held.isPending} onSubview={setSubview} /> : null}
       {tab === 'payees' ? (

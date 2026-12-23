@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useAddPayee, type AddPayeeInput } from '../../api/payeesApi';
-import { Dock } from '../../components/Chrome';
+import { Dock, JourneyView } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { useCooldown } from '../../components/useCooldown';
@@ -22,7 +22,12 @@ export function Row({ k, v }: { k: string; v: string }) {
   );
 }
 
-const clockTime = (iso: string) => new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+const clockTime = (iso: string) =>
+  new Intl.DateTimeFormat('en-SG', {
+    timeZone: BANK_TIME_ZONE,
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(iso));
 
 export interface SavePayee {
   /** The name on the "Save … as a payee" link. */
@@ -56,7 +61,10 @@ export function Sent({ amount, name, rows, completedAt, save, copy, onDone }: Pr
     aborted.current = false;
     setPhase('working');
     try {
-      await add.mutateAsync({ input: save.input, idempotencyKey: crypto.randomUUID() });
+      await add.mutateAsync({
+        input: save.input,
+        idempotencyKey: crypto.randomUUID(),
+      });
       done();
     } catch (e) {
       if (e instanceof ApiError && e.code === 'PAYEE_EXISTS') return done();
@@ -74,7 +82,11 @@ export function Sent({ amount, name, rows, completedAt, save, copy, onDone }: Pr
         binding={save.binding}
         onToken={async (token) => {
           try {
-            await add.mutateAsync({ input: save.input, idempotencyKey: crypto.randomUUID(), stepUpToken: token });
+            await add.mutateAsync({
+              input: save.input,
+              idempotencyKey: crypto.randomUUID(),
+              stepUpToken: token,
+            });
           } catch (e) {
             if (!(e instanceof ApiError && e.code === 'PAYEE_EXISTS')) throw e;
           }
@@ -86,49 +98,50 @@ export function Sent({ amount, name, rows, completedAt, save, copy, onDone }: Pr
   }
 
   return (
-    <div className="view">
-      <div className="content">
-        <div className="oc">
-          <div className="terminus">
-            <Icon name="check" />
-          </div>
-          <div className="caps accent">{copy?.sent ?? t('acct.sent')}</div>
-          <MoneyDisplay money={amount} className="amt disp" />
-          <div className="to">
-            {t('acct.sentTo')} <b>{name}</b>
-          </div>
+    <JourneyView
+      variant="receipt"
+      sheetClass="rcptsheet"
+      mark={<Icon name="check" />}
+      after={
+        <Dock>
+          {save ? (
+            phase === 'saved' ? (
+              <p className="savepayee done" role="status">
+                <Icon name="check" />
+                {t('save.saved')}
+              </p>
+            ) : (
+              <>
+                {phase === 'error' ? (
+                  <p className="hint error" role="alert" style={{ textAlign: 'center' }}>
+                    {t('save.fail')}
+                  </p>
+                ) : null}
+                <button type="button" className="savepayee" disabled={phase === 'working' || cooldown.active} onClick={() => void trySave()}>
+                  {phase === 'working' ? t('save.saving') : t('save.link', { name: save.label })}
+                </button>
+              </>
+            )
+          ) : null}
+          <button type="button" className="btn primary" onClick={onDone}>
+            {t('receipt.done')}
+          </button>
+        </Dock>
+      }
+    >
+      <div className="rcpthead">
+        <div className="caps accent kicker">{copy?.sent ?? t('acct.sent')}</div>
+        <MoneyDisplay money={amount} className="big disp" />
+        <div className="sendto">
+          {t('acct.sentTo')} <b>{name}</b>
         </div>
-        <dl className="panelcard oc-body" style={{ padding: '4px 16px' }}>
-          {completedAt ? <Row k={t('receipt.time')} v={t('sent.at', { time: clockTime(completedAt) })} /> : null}
-          {rows.map(([k, v]) => (
-            <Row key={k} k={k} v={v} />
-          ))}
-        </dl>
       </div>
-      <Dock>
-        {save ? (
-          phase === 'saved' ? (
-            <p className="savepayee done" role="status">
-              <Icon name="check" />
-              {t('save.saved')}
-            </p>
-          ) : (
-            <>
-              {phase === 'error' ? (
-                <p className="hint error" role="alert" style={{ textAlign: 'center' }}>
-                  {t('save.fail')}
-                </p>
-              ) : null}
-              <button type="button" className="savepayee" disabled={phase === 'working' || cooldown.active} onClick={() => void trySave()}>
-                {phase === 'working' ? t('save.saving') : t('save.link', { name: save.label })}
-              </button>
-            </>
-          )
-        ) : null}
-        <button type="button" className="btn primary" onClick={onDone}>
-          {t('receipt.done')}
-        </button>
-      </Dock>
-    </div>
+      <dl className="jrows">
+        {completedAt ? <Row k={t('receipt.time')} v={t('sent.at', { time: clockTime(completedAt) })} /> : null}
+        {rows.map(([k, v]) => (
+          <Row key={k} k={k} v={v} />
+        ))}
+      </dl>
+    </JourneyView>
   );
 }
