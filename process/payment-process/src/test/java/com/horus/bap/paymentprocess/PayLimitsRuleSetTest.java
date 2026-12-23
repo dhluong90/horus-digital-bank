@@ -7,6 +7,7 @@ import io.github.dhluong90.bpm.rules.api.DecisionResult;
 import io.github.dhluong90.bpm.rules.test.RuleSetTest;
 import io.github.dhluong90.bpm.rules.test.RuleSetUnderTest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -213,10 +214,21 @@ class PayLimitsRuleSetTest {
         assertThat(none.output("outcome", String.class)).isEqualTo("DECLINE");
     }
 
-    /** A null segment gets the lowest tier of the payment type, as an unknown one does. */
+    /**
+     * A null or absent segment gets the lowest tier of the payment type, as an unknown one does: the engine finds a null target in no
+     * list, so {@code segment not in [...]} is true for null.
+     */
     @Test
     void aNullSegmentGetsTheLowestTier(RuleSetUnderTest rules) {
-        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", null, 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-UNKNOWN-SEGMENT");
+        var absent = inputs("SG_P2P", "PWA", null, 5_000);
+        absent.remove("segment");
+        for (Map<String, Object> in : List.of(inputs("SG_P2P", "PWA", null, 5_000), absent)) {
+            DecisionResult r = rules.evaluate(in);
+            assertThat(r.matchedRuleIds()).as("segment key present=" + in.containsKey("segment")).containsExactly("LIM-P2P-UNKNOWN-SEGMENT");
+            assertThat(r.output("outcome", String.class)).isEqualTo("ALLOW");
+            assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 20_000));
+            assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 10_000));
+        }
     }
 
     /** #379: a payment to another bank's account (profile type SG_FAST_ACCOUNT) gets exactly the FAST limits of SG_FAST. */
