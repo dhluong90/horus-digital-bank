@@ -81,3 +81,14 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Residual risk (to accept in writing) | The step-up proves the customer confirmed what the app showed, not that the beneficiary is the one they meant. A fraudster who controls the entry on the device is not stopped by the binding. |
 | Closes with | Not closed. Reduced by screening and the scam controls. |
 | Decision | Luong to accept in writing before the M6 demo (An's review of #338). |
+
+## R-05: Service to service traffic, mTLS and network policy (#129, #48 item 4)
+
+| | |
+|---|---|
+| Asset | The money services (`payments`, `payment-process`, `ledger`) and the calls between them. |
+| Exploit scenario | A pod that is not a caller (a compromised container, a rogue workload in the cluster) connects to a money service directly and replays or forges service calls, or listens to the traffic of the real callers. |
+| Control in place | The money services open an HTTPS port that requires a client certificate signed by the bank's CA; a connection without one fails in the handshake. In Kubernetes a default-deny ingress policy per service lets only the named callers reach that port (`deploy/helm/values/*.yaml`). The caller still presents a service token, so the certificate adds to the token and does not replace it. Procedure and proof: [mTLS and network policy](how-to/mtls-and-network-policy.md). |
+| Residual risk (to accept in writing) | (1) The plain port of each service stays open to the compose network and, in Kubernetes, to its listed plain callers (probes, the edge gateway, the operator console); it is the port of user and operator traffic. (2) Egress is not restricted yet. (3) The dev certificates of `tools/gen-dev-mtls-certs.sh` must never reach a bank; the production guard that refuses them in a prod profile waits for #568 (see the how-to). (4) Certificate rotation is a restart of the service with new secrets; automatic reload is not built. |
+| Closes with | A guard in `common-web` that refuses the dev CA under a prod profile once #568 is merged; egress policies per chart. |
+| Decision | Luong to accept the residual risk in writing before a bank pilot. |

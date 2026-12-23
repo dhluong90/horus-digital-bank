@@ -1,0 +1,6 @@
+apiVersion: v2
+name: horus-service
+description: One Spring Boot service of the HORUS digital bank, with mTLS between services and a default-deny network policy.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

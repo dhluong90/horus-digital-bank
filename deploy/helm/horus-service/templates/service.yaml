@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "horus-service.name" . }}
+  labels: {{- include "horus-service.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "horus-service.selector" . | nindent 4 }}
+  ports:
+    - { name: http, port: {{ .Values.port }}, targetPort: http }
+    {{- if and .Values.mtls.enabled .Values.mtls.listener }}
+    - { name: mtls, port: {{ .Values.mtls.port }}, targetPort: mtls }
+    {{- end }}

@@ -1,0 +1,60 @@
+# One chart, one release per service. Per-service values are in deploy/helm/values/<service>.yaml.
+# helm install payments deploy/helm/horus-service -f deploy/helm/values/payments.yaml
+
+# Name of the service. Pods are labelled app.kubernetes.io/name=<name>; the network policy selects callers by this label.
+name: ""
+
+image:
+  repository: ""            # for example registry.example.com/horus/payments
+  tag: ""                   # an immutable version tag, never latest
+  pullPolicy: IfNotPresent
+
+replicas: 2
+
+# The service's own port (plain HTTP). Probes and operator traffic use it; it is NOT opened to service callers by the network policy.
+port: 8080
+
+# Environment of the service. Values here are not secrets; use envFromSecrets for those.
+env: {}
+# Secret names whose keys become environment variables (database password, client secrets).
+envFromSecrets: []
+
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  limits: { cpu: "1", memory: 1Gi }
+
+probes:
+  readiness: { path: /actuator/health/readiness, initialDelaySeconds: 20, periodSeconds: 10, failureThreshold: 6 }
+  liveness: { path: /actuator/health/liveness, initialDelaySeconds: 40, periodSeconds: 10, failureThreshold: 6 }
+
+# Mutual TLS between services (#129). The listener needs a client certificate signed by the CA in the trust store.
+mtls:
+  enabled: true
+  # true for a service that receives calls. A caller only (a BFF) sets false: it presents its certificate but opens no listener.
+  listener: true
+  # The HTTPS port a caller connects to. Set it for a service that receives calls.
+  port: 8443
+  # A Secret of type Opaque with keystore.p12 (this service's key and certificate), truststore.p12 (the CA) and password.
+  # Issue it from the bank's PKI or cert-manager. Never create it from the dev certificates of tools/gen-dev-mtls-certs.sh.
+  secretName: ""
+
+# Ingress policy. Default deny: only the pods named below reach the pod, and only on the port named.
+networkPolicy:
+  enabled: true
+  # Services allowed to call the mTLS port. Each is the app.kubernetes.io/name of a pod in the same namespace.
+  allowedCallers: []
+  # Services allowed to reach the plain port, for example the operator console. Keep this short.
+  allowedPlainCallers: []
+  # Extra ingress rules, copied as they are (for example a monitoring namespace on the metrics port).
+  extraIngress: []
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# The same image runs in every environment; the profile of a bank is set here.
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }

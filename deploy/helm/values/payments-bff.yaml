@@ -1,0 +1,6 @@
+name: payments-bff
+port: 8085
+mtls: { listener: false, secretName: payments-bff-mtls }
+networkPolicy:
+  # The edge gateway forwards the channel traffic (plain port, user session).
+  allowedPlainCallers: [edge-gateway]

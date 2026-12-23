@@ -28,6 +28,7 @@ jars: engines
 
 demo: jars web     ## build, start every container, wait until all are healthy, run the smoke calls
 	tools/gen-dev-creditor-keys.sh
+	tools/gen-dev-mtls-certs.sh
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
 	$(COMPOSE) ps
 	tools/smoke.sh
@@ -35,6 +36,7 @@ demo: jars web     ## build, start every container, wait until all are healthy, 
 demo-up:           ## fresh clone to a running stack for the milestone scripts: jars, PWA, dev keys, compose up --build --wait, operator port, no smoke
 	$(MAKE) jars web
 	tools/gen-dev-creditor-keys.sh
+	tools/gen-dev-mtls-certs.sh
 	$(COMPOSE) -f deploy/compose.operator-port.yml up -d --build --wait --wait-timeout 300
 	$(COMPOSE) -f deploy/compose.operator-port.yml ps
 
