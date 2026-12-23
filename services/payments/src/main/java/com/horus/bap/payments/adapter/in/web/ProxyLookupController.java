@@ -11,6 +11,8 @@ import com.horus.bap.payments.application.port.in.ProxyLookupUseCase;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Create;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.QrResolution;
 import com.horus.bap.payments.application.port.in.ProxyLookupUseCase.Resolution;
+import com.horus.bap.payments.application.port.out.RegisteredNameReadAudit;
+import com.horus.bap.payments.application.service.ProxyLookupNotFound;
 import com.horus.bap.payments.application.service.ProxyLookupPolicy;
 import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Clock;
@@ -53,9 +55,11 @@ class ProxyLookupController {
     private final TransactionTemplate tx;
     private final ObjectMapper json;
     private final Clock clock;
+    private final RegisteredNameReadAudit nameReads;
 
     ProxyLookupController(ProxyLookupUseCase lookups, IdempotentExecutor idempotent, Idempotency idempotency,
-                          TransactionTemplate tx, ObjectMapper json, Clock clock) {
+                          TransactionTemplate tx, ObjectMapper json, Clock clock, RegisteredNameReadAudit nameReads) {
+        this.nameReads = nameReads;
         this.lookups = lookups;
         this.idempotent = idempotent;
         this.idempotency = idempotency;
@@ -201,7 +205,15 @@ class ProxyLookupController {
     @GetMapping("/{lookupId}/registered-name")
     @PreAuthorize("hasAnyAuthority('SCOPE_svc:payments.read', 'SCOPE_svc:payments.write')")
     ResponseEntity<RegisteredNameDto> registeredName(@PathVariable String lookupId) {
-        ProxyLookup l = lookups.get(Caller.current().tenantId(), lookupId);
+        Caller caller = Caller.current();
+        ProxyLookup l;
+        try {
+            l = lookups.get(caller.tenantId(), lookupId);
+        } catch (ProxyLookupNotFound e) {
+            nameReads.record(caller.tenantId(), lookupId, caller.subject(), false, clock.instant()); // a probe for an unknown lookup is on the trail too
+            throw e;
+        }
+        nameReads.record(caller.tenantId(), lookupId, caller.subject(), true, clock.instant()); // who, tenant, lookup, time; never the name
         // Never cached by a client or an intermediary: the body is personal data.
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new RegisteredNameDto(l.lookupId(), l.tenantId(), l.partyId(), l.status().name(), l.expiresAt(), l.payeeNameRegistered()));

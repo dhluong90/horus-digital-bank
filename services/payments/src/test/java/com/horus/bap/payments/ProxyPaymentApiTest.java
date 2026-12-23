@@ -198,6 +198,30 @@ class ProxyPaymentApiTest {
                 .andExpect(jsonPath("$.expiresAt").exists());
     }
 
+    /** #548: every read of the registered name is audited with the caller, tenant, lookup and time, and never the name; an unknown lookup too. */
+    @Test
+    void everyRegisteredNameReadIsAuditedWithoutTheName() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        String id = lookupId(resolve("rn4", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payment-process")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name").with(reader)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/proxy-lookups/pxl_unknown/registered-name").with(reader)).andExpect(status().isNotFound());
+
+        var rows = jdbc.sql("SELECT tenant_id, caller, found, at FROM pay_registered_name_read_audit WHERE lookup_id = :l")
+                .param("l", id).query().listOfRows();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0)).containsEntry("tenant_id", "bank-a").containsEntry("caller", "payment-process").containsEntry("found", true);
+        assertThat(rows.get(0).get("at")).isNotNull();
+        assertThat(rows.get(0).toString()).doesNotContain("Tan Wei Ming");
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = 'pxl_unknown' AND NOT found")
+                .query(Integer.class).single()).isEqualTo(1);
+        // the audit table has no column that could hold the name
+        assertThat(jdbc.sql("SELECT string_agg(column_name, ',') FROM information_schema.columns WHERE table_name = 'pay_registered_name_read_audit'")
+                .query(String.class).single()).doesNotContain("name_registered").doesNotContain("registered_name");
+    }
+
     /** A hub that returns no name leaves none: the read says null and the caller fails closed. */
     @Test
     void aHubThatGivesNoRegisteredNameLeavesNone() throws Exception {
