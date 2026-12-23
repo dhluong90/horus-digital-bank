@@ -60,19 +60,12 @@ flowchart LR
 
 The edge allows 10 commands a minute per caller. Leave about 90 seconds between two scripts that sign in as Satish (for example `demo-pay-proxy-qr.sh` and `demo-step-up.sh`). A `429 RATE_LIMITED` names the seconds to wait.
 
-### Pending merges
-
-Some steps wait for a pull request that is not yet merged. They carry the tag "pending #563" or "pending #566". Confirm them on the merged code before recording, then delete the line here and the tags.
-
-- **#563** (limit named in the refusal, `channelType` read-back): AT-22 steps 4 and 5, and the AT-09 changed-amount test. To be confirmed after #563 merges.
-- **#566** (per-payment limit): AT-22 step 6. To be confirmed after #566 merges.
-
 ### Evidence
 
 - On `main`, clean stack: scenes 20 of 20 PASS; `demo-m3` 31 of 31; `demo-m4` 17 of 17; `demo-m5` 25 of 25; `demo-m6` PASS; `tools/demo-m2.sh` 55 PASS, 0 FAIL (https://github.com/dhluong90/horus-digital-bank/pull/544#issuecomment-7965276703). `demo-pay-proxy-qr.sh` and `demo-step-up.sh` pass (#545, #546, and the dry run https://github.com/dhluong90/horus-digital-bank/pull/556#issuecomment-7965930780).
 - AT-12: `tools/demo-payments.sh reset`, then `tools/demo-money-lock.sh`: 10 of 10 PASS, `RESULT: PASS` (#565).
 - mTLS: `tools/prove-mtls.sh` 8 of 8 PASS (#570).
-- On the open branches: #563 shows `channelType: FAMILY_ALLOWANCE` and the limit named in the refusal; #566 shows S$600.00 `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`, S$400.00 `COMPLETED`, and `tools/demo-payments.sh full` still PASS.
+- AT-22 (#563, #566), on merged `main`: steps 4 to 6 give the results in the expected lines below; the refusal names the limit and `channelType` reads back `FAMILY_ALLOWANCE`.
 
 ## Scene types
 
@@ -166,7 +159,7 @@ Expected (UI): the order ends "Sent". The sheet shows no reason for the check (n
 
 Sign step, terminal: `tools/demo-step-up.sh` (see AT-05) shows the sign step on a S$1,000.00 order.
 
-Changed amount (pending #563, see [Pending merges](#pending-merges)): a domestic order has no amend operation and the sign step uses the amount stored on the order. The proof is one test:
+Changed amount: a domestic order has no amend operation and the sign step uses the amount stored on the order. The proof is one test:
 
 ```
 mvn -q -pl services/payments test -Dtest='OrderV2SignApiTest#aTokenSignedForOneAmountIsRefusedForAnOrderOfAnotherAmount'
@@ -209,14 +202,21 @@ Steps:
    }
    fa 50000
    ```
-5. `fa 160000` (S$1,600.00; S$500.00 is already paid, so the day would pass S$2,000.00).
-6. `fa 60000`, then `fa 40000`.
+5. Over the per-payment limit, then under it. Each call makes two requests and the edge allows 10 a minute, so wait between them:
+   ```
+   sleep 20; fa 60000; fa 40000
+   ```
+6. Over the daily limit. Use a different amount each time (the same amount twice to one payee is held for confirmation). S$500.00 and S$400.00 are paid; two more bring the day to S$1,870.00; the third is refused:
+   ```
+   sleep 30; fa 49000; fa 48000; sleep 30; fa 47000
+   ```
 
 Expected:
 - Step 1 prints `201`, then five lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.
 - Step 2: `--check` passes; `--emit-audit` prints one `profile.applied.v1` event with the profile version, the SHA-256 of the file and the payment types.
-- Steps 4 and 5 (pending #563): step 4 is `COMPLETED` with `type: PAYNOW_PROXY` and `channelType: FAMILY_ALLOWANCE`. Step 5 is `REJECTED LIMIT_EXCEEDED` with "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 1,500.00 left today. No money moved."
-- Step 6 (pending #566): S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` ("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."); S$400.00 is `COMPLETED`.
+- Step 4: `COMPLETED` with `type: PAYNOW_PROXY` and `channelType: FAMILY_ALLOWANCE`.
+- Step 5: S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` ("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."); S$400.00 is `COMPLETED`.
+- Step 6: S$490.00 and S$480.00 are `COMPLETED`. S$470.00 is `REJECTED LIMIT_EXCEEDED` with "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 130.00 left today. No money moved."
 
 The type runs through the same process as every other PayNow payment.
 
