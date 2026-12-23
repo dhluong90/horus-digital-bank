@@ -85,6 +85,35 @@ class EdgeTokenValidatorTest {
     }
 
     @Test
+    void aTokenWithNoAuthorizedPartyIsRefusedWithoutThrowing() {
+        var validator = SecurityConfig.tokenValidator(ISSUER, "customer-bff", List.of("customer-pwa", "customer-bff"));
+        var noAzp = Jwt.withTokenValue("t").header("alg", "RS256").issuer(ISSUER).subject("u").audience(List.of("customer-bff"))
+                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
+        var errors = validator.validate(noAzp).getErrors();
+        assertEquals(1, errors.size());
+        assertEquals(SecurityConfig.GENERIC_DESCRIPTION, errors.iterator().next().getDescription());
+    }
+
+    @Test
+    void aKeySetOutageThroughTheFilterChainAnswers503WithRetryAfter() {
+        org.springframework.security.oauth2.jwt.ReactiveJwtDecoder down = SecurityConfig.generic(
+                t -> reactor.core.publisher.Mono.error(new org.springframework.security.oauth2.jwt.JwtException("Couldn't retrieve remote JWK set")));
+        var chain = new SecurityConfig().edgeSecurity(org.springframework.security.config.web.server.ServerHttpSecurity.http(), "hb_session", down);
+        var client = org.springframework.test.web.reactive.server.WebTestClient
+                .bindToWebHandler(exchange -> exchange.getResponse().setComplete())
+                .webFilter(new org.springframework.security.web.server.WebFilterChainProxy(chain)).build();
+        client.get().uri("/v1/accounts").header("Authorization", "Bearer a.b.c").exchange()
+                .expectStatus().isEqualTo(503)
+                .expectHeader().valueEquals("Retry-After", "5");
+        var bad = SecurityConfig.generic(t -> reactor.core.publisher.Mono.error(new org.springframework.security.oauth2.jwt.BadJwtException("Signed JWT rejected")));
+        var badChain = new SecurityConfig().edgeSecurity(org.springframework.security.config.web.server.ServerHttpSecurity.http(), "hb_session", bad);
+        org.springframework.test.web.reactive.server.WebTestClient.bindToWebHandler(exchange -> exchange.getResponse().setComplete())
+                .webFilter(new org.springframework.security.web.server.WebFilterChainProxy(badChain)).build()
+                .get().uri("/v1/accounts").header("Authorization", "Bearer a.b.c").exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
     void logTextHasNoControlCharacters() {
         assertEquals("a b", SecurityConfig.logSafe("a\nb"));
     }
