@@ -10,9 +10,10 @@ mtls:
   secretName: ledger-mtls
   port: 8445
   # Who may use the plain port at the application, besides loopback; empty would mean loopback only and refuse the probes.
-  # These are kind's defaults (node network 172.18.0.0/16, pod network 10.244.0.0/16); set your cluster's at install, for example
-  # --set 'mtls.plainAllowedSources={10.20.0.0/24,10.244.0.0/16}'. The network policy opens the plain port to no pod; probes come from the node.
-  plainAllowedSources: [172.18.0.0/16, 10.244.0.0/16]
+  # Left empty on purpose: the chart refuses to render until the installer sets the node and pod networks of the cluster, for example
+  # --set 'mtls.plainAllowedSources={10.20.0.0/24,10.244.0.0/16}'. For kind use -f values-kind.yaml. The network policy opens the plain port
+  # to no pod; probes come from the node.
+  plainAllowedSources: []
 networkPolicy:
   # Empty: no service may call the ledger (fail closed). To add a client, add the app.kubernetes.io/name of its pods, which is also
   # the name in its certificate, for example `allowedCallers: [payment-process]`, and add the ledger (port 8445) to that client's

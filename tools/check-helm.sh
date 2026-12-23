@@ -12,6 +12,15 @@ for chart in $(find . -path ./node_modules -prune -o -path '*/deploy/helm/Chart.
   dir=$(dirname "$chart")
   echo "== $dir"
   helm dependency build "$dir" >/dev/null
-  helm lint "$dir" "${set_args[@]}"
-  helm template "$(grep '^name:' "$chart" | cut -d' ' -f2)" "$dir" "${set_args[@]}" | kubeconform -strict -summary
+  name=$(grep '^name:' "$chart" | cut -d' ' -f2)
+  kind_args=()
+  [ -f "$dir/values-kind.yaml" ] && kind_args=(-f "$dir/values-kind.yaml")
+  helm lint "$dir" "${set_args[@]}" ${kind_args[@]+"${kind_args[@]}"}
+  helm template "$name" "$dir" "${set_args[@]}" ${kind_args[@]+"${kind_args[@]}"} | kubeconform -strict -summary
+  if [ -f "$dir/values-kind.yaml" ]; then
+    if helm template "$name" "$dir" "${set_args[@]}" >/dev/null 2>&1; then
+      echo "check-helm: $dir rendered without plainAllowedSources; the guard must refuse" >&2; exit 1
+    fi
+    echo "negative test ok: $name refuses to render without values-kind.yaml"
+  fi
 done

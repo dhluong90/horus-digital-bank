@@ -54,8 +54,9 @@ The 401 in the third line is the service asking for a token: the handshake succe
 
 1. Issue one certificate per service from the bank's PKI or cert-manager, with the service name as SAN and both `serverAuth` and `clientAuth` usage.
 2. Create a Secret per service named in `mtls.secretName` with `keystore.p12`, `truststore.p12` and `password` (a file in the mount). Never create it from the dev certificates.
-3. Install the baseline once, then the services: `helm install baseline deploy/helm/namespace-baseline`, then for each service `helm dependency build services/payments/deploy/helm` and `helm install payments services/payments/deploy/helm --set image.repository=... --set image.tag=...`.
-4. The cluster's network plugin must enforce `NetworkPolicy` (Calico, Cilium, and kindnet of recent kind). Without it the policies are accepted and ignored.
+3. Install the baseline once, then the services: `helm install baseline deploy/helm/namespace-baseline`, then for each service `helm dependency build services/payments/deploy/helm` and `helm install payments services/payments/deploy/helm --set image.repository=... --set image.tag=... --set 'mtls.plainAllowedSources={<node CIDR>,<pod CIDR>}'`. The charts ship with this list empty and refuse to render until it is set; on kind add `-f values-kind.yaml` (172.18.0.0/16, 10.244.0.0/16) instead.
+4. A monitoring scraper (Prometheus) is not in any `allowedCallers` list, so the policy refuses it. Add its namespace or pod selector to `networkPolicy.extraIngress` of each chart it scrapes, or the metrics endpoint stays dark.
+5. The cluster's network plugin must enforce `NetworkPolicy` (Calico, Cilium, and kindnet of recent kind). Without it the policies are accepted and ignored.
 
 The baseline denies all ingress and egress in the namespace, then allows DNS and Keycloak egress, and ingress to Keycloak and to the infrastructure pods it lists (`postgres`, `kafka`, `redis`; delete those that run outside the namespace). Each service chart then allows its callers (ingress) and its destinations (`networkPolicy.egress`). The pod label `app.kubernetes.io/name` is the contract: the edge gateway and the back-office console must carry it. The screening and fraud systems of a bank go in `networkPolicy.extraEgress`.
 
