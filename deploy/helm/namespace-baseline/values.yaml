@@ -1,0 +1,14 @@
+# Namespace and cluster DNS. The default matches kube-dns and CoreDNS in kube-system.
+dns:
+  namespaceLabels: { kubernetes.io/metadata.name: kube-system }
+  podLabels: { k8s-app: kube-dns }
+# Keycloak: every pod of the namespace may call it (token endpoint and JWKS). Delete the block if Keycloak runs outside the namespace and
+# put its address range in extraEgress.
+keycloak: { name: keycloak, port: 8080 }
+# Infrastructure pods that accept calls from the services of this namespace, by port. Delete the ones that run outside the namespace
+# (a managed database) and allow their addresses in extraEgress.
+infrastructure:
+  - { name: postgres, port: 5432 }
+  - { name: kafka, port: 9092 }
+  - { name: redis, port: 6379 }
+extraEgress: []

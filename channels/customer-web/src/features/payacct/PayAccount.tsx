@@ -7,8 +7,8 @@ import { duplicateOf, holdOf } from '../../api/types';
 import { DuplicateWarning } from '../duplicate/DuplicateWarning';
 import { HoldView } from '../hold/HoldView';
 import type { Account, Participant, Payee } from '../../api/types';
-import { AmountPad } from '../../components/AmountPad';
-import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { AmountFigure, AmountKeys } from '../../components/AmountPad';
+import { AppBar, Dock, ErrorBanner, JRow, JourneyView } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
@@ -116,26 +116,20 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
       );
     case 'amount':
       return (
-        <div className="view">
-          <AppBar title={t('acct.amount')} onBack={payee ? onExit : () => setStep('name')} />
-          <div className="content amountwrap">
-            <Who name={name} sub={`${bankName} ••• ${accountNumber.slice(-4)}`} />
-            <AmountPad
-              text={text}
-              currency={currency}
-              onChange={(v) => {
-                setText(v);
-                setIntentKey(null);
-              }}
-            />
-            <p className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</p>
-          </div>
-          <Dock>
-            <button type="button" className="btn primary" disabled={!amount} onClick={() => setStep('review')}>
-              {t('acct.review')}
-            </button>
-          </Dock>
-        </div>
+        <PayAmount
+          name={name}
+          sub={`${bankName} ••• ${accountNumber.slice(-4)}`}
+          from={from}
+          text={text}
+          currency={currency}
+          canReview={!!amount}
+          onText={(v) => {
+            setText(v);
+            setIntentKey(null);
+          }}
+          onBack={payee ? onExit : () => setStep('name')}
+          onReview={() => setStep('review')}
+        />
       );
     case 'source':
       return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFromId(a.accountId); setIntentKey(null); setStep('review'); }} />;
@@ -211,13 +205,44 @@ export function PayAccount({ accounts, payee, onExit }: Props) {
   }
 }
 
-export function Who({ name, sub }: { name: string; sub: string }) {
+/** How much: the payee on the sheet, the figure, and the keypad pinned above the dock (the frame of the transfer amount). */
+export function PayAmount(props: {
+  name: string;
+  sub: string;
+  from: Account;
+  text: string;
+  currency: string;
+  canReview: boolean;
+  onText: (next: string) => void;
+  onBack: () => void;
+  onReview: () => void;
+}) {
+  const { from } = props;
   return (
-    <div className="who">
-      <div className="caps">{t('acct.rowTo')}</div>
-      <div className="n">{name}</div>
-      <div className="s">{sub}</div>
-    </div>
+    <JourneyView
+      title={t('acct.amount')}
+      onBack={props.onBack}
+      sheetClass="amountsheet"
+      after={
+        <>
+          <AmountKeys text={props.text} currency={props.currency} onChange={props.onText} />
+          <Dock>
+            <button type="button" className="btn primary" disabled={!props.canReview} onClick={props.onReview}>
+              {t('acct.review')}
+            </button>
+          </Dock>
+        </>
+      }
+    >
+      <dl className="jrows compact">
+        <JRow label={t('acct.rowTo')} sub={props.sub}>
+          {props.name}
+        </JRow>
+      </dl>
+      <div className="caps amtlabel">{t('transfer.amount')}</div>
+      <AmountFigure text={props.text} currency={props.currency} />
+      <div className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</div>
+    </JourneyView>
   );
 }
 
@@ -447,27 +472,29 @@ function ReviewStep(props: {
   };
 
   return (
-    <div className="view">
-      <AppBar title={t('acct.review')} onBack={props.onBack} />
-      <div className="content">
-        <div className="caps">{t('acct.paying')}</div>
-        <MoneyDisplay money={amount} className="big disp" />
-        <dl className="panelcard oc-body" style={{ padding: '4px 16px', marginTop: 20 }}>
-          <Row k={t('acct.rowTo')} v={props.name} />
-          <Row k={t('acct.rowBank')} v={props.bankName} />
-          <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
-          <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
-          <Row k={t('acct.arrives')} v={t('acct.instantly')} />
-        </dl>
-        {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
-        {notice ? <ErrorBanner>{notice.title}. {notice.body}</ErrorBanner> : null}
-      </div>
-      <Dock>
-        <button type="button" className="btn primary" disabled={create.isPending || cooldown.active} onClick={send}>
-          {create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
-        </button>
-      </Dock>
-    </div>
+    <JourneyView
+      title={t('acct.review')}
+      onBack={props.onBack}
+      after={
+        <Dock>
+          <button type="button" className="btn primary" disabled={create.isPending || cooldown.active} onClick={send}>
+            {create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
+          </button>
+        </Dock>
+      }
+    >
+      <div className="caps">{t('acct.paying')}</div>
+      <MoneyDisplay money={amount} className="big disp" />
+      <dl className="jrows">
+        <Row k={t('acct.rowTo')} v={props.name} />
+        <Row k={t('acct.rowBank')} v={props.bankName} />
+        <Row k={t('acct.rowAccount')} v={maskAccount(props.accountNumber)} />
+        <SourceRow account={from} many={props.many} onPick={props.onPickSource} />
+        <Row k={t('acct.arrives')} v={t('acct.instantly')} />
+      </dl>
+      {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
+      {notice ? <ErrorBanner>{notice.title}. {notice.body}</ErrorBanner> : null}
+    </JourneyView>
   );
 }
 
@@ -537,28 +564,19 @@ export function Sending(props: {
   }
 
   return (
-    <div className="view">
-      <div className="proc" role="status" aria-live="polite">
-        <div className="caps accent">{t('transfer.sendingKicker')}</div>
-        <h2>{props.copy?.sending ?? t('transfer.sending', { amount: formatMoney(amount) })}</h2>
-        <p>{t('acct.sendingTo', { name })}</p>
-        <div className="route">
-          <div className="leg done">
-            <div className="stop" />
-            <div className="v">{t('transfer.step.checked')}</div>
-          </div>
-          <div className="leg here live">
-            <div className="stop" />
-            <div className="v">{t('transfer.step.sent')}</div>
-          </div>
-          <div className="leg end todo">
-            <div className="stop" />
-            <div className="v">{t('transfer.step.arrived')}</div>
-          </div>
-        </div>
-        <p className="small muted">{t(channel === 'push' ? 'transfer.status.live' : 'transfer.status.polling')}</p>
+    <JourneyView variant="sending" sheetClass="sendsheet">
+      <div role="status" aria-live="polite">
+        <div className="caps accent kicker">{t('transfer.sendingKicker')}</div>
+        <h2 className="sendhead">{props.copy?.sending ?? t('transfer.sending', { amount: formatMoney(amount) })}</h2>
+        <p className="sendto">{t('acct.sendingTo', { name })}</p>
+        <ol className="steps">
+          <li className="done">{t('transfer.step.checked')}</li>
+          <li className="here">{t('transfer.step.sent')}</li>
+          <li>{t('transfer.step.arrived')}</li>
+        </ol>
+        <p className="caps live">{t(channel === 'push' ? 'transfer.status.live' : 'transfer.status.polling')}</p>
       </div>
-    </div>
+    </JourneyView>
   );
 }
 
