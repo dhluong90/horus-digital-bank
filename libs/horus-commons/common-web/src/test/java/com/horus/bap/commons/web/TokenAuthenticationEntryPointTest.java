@@ -34,4 +34,25 @@ class TokenAuthenticationEntryPointTest {
         assertTrue(res.getContentAsString().contains("IDENTITY_UNAVAILABLE"));
         assertFalse(res.getContentAsString().contains("JWK"));
     }
+
+    @Test
+    void anOutageInsideTheBearerFilterAnswers503InsteadOfEscapingToTheContainer() throws Exception {
+        org.springframework.security.authentication.AuthenticationManager down = auth -> {
+            throw new AuthenticationServiceException("Couldn't retrieve remote JWK set: Connection refused");
+        };
+        var filter = new org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter(down);
+        filter.setAuthenticationEntryPoint(entryPoint);
+        filter = entryPoint.onBearerFilter().postProcess(filter);
+        var req = new MockHttpServletRequest("GET", "/api/v1/accounts");
+        req.addHeader("Authorization", "Bearer a.b.c");
+        var res = new MockHttpServletResponse();
+        var chain = new org.springframework.mock.web.MockFilterChain();
+        filter.doFilter(req, res, chain);
+        assertEquals(503, res.getStatus());
+        assertEquals("5", res.getHeader("Retry-After"));
+        assertTrue(res.getContentAsString().contains("IDENTITY_UNAVAILABLE"));
+        assertTrue(res.getContentAsString().contains("/api/v1/accounts"));
+        assertFalse(res.getContentAsString().contains("JWK"));
+        assertEquals(null, chain.getRequest(), "the request must not go on to the application");
+    }
 }

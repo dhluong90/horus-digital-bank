@@ -101,4 +101,15 @@ class TokenHardeningTest {
         assertTrue(LogSafe.clean("x".repeat(1000)).length() <= 300);
         assertEquals("", LogSafe.clean(null));
     }
+
+    @Test
+    void aTokenWithNoAuthorizedPartyIsRefusedWithTheGenericTextAndDoesNotThrow() {
+        var noAzp = Jwt.withTokenValue("t").header("alg", "RS256").subject("service-account-x").audience(List.of("ledger"))
+                .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
+        OAuth2TokenValidatorResult direct = TokenValidators.authorizedParty(List.of("customer-bff-svc")).validate(noAzp);
+        assertTrue(direct.hasErrors());
+        OAuth2TokenValidatorResult result = TokenValidators.of(null, "ledger", List.of("customer-bff-svc")).validate(noAzp);
+        assertEquals(1, result.getErrors().size());
+        assertEquals(TokenValidators.GENERIC_DESCRIPTION, result.getErrors().iterator().next().getDescription());
+    }
 }

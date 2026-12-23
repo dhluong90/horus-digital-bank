@@ -4,6 +4,7 @@ import com.horus.bap.commons.session.SessionProperties;
 import com.horus.bap.commons.session.SessionStore;
 import com.horus.bap.commons.session.SessionTokenFilter;
 import com.horus.bap.commons.web.ProblemBody;
+import com.horus.bap.commons.web.TokenAuthenticationEntryPoint;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import org.springframework.context.annotation.Bean;
@@ -29,21 +30,25 @@ class SecurityConfig {
 
     @Bean
     SecurityFilterChain security(HttpSecurity http, SessionStore sessions, SessionProperties props, ObjectMapper json) throws Exception {
+        // 401 with the sign-in text for a bad token; 503 with Retry-After when the identity provider cannot be reached (#131).
+        var tokens = new TokenAuthenticationEntryPoint(json, (req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
+                "Sign in to continue.", req.getRequestURI()));
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(new SessionTokenFilter(sessions, props), BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(x -> x
+                        // The error dispatch keeps the status the request already has; refusing it would turn any failure into 401 (#131).
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults())
-                        .authenticationEntryPoint((req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
-                                "Sign in to continue.", req.getRequestURI()))
+                        .withObjectPostProcessor(tokens.onBearerFilter())
+                        .authenticationEntryPoint(tokens)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())))
                 .exceptionHandling(e -> e
-                        .authenticationEntryPoint((req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
-                                "Sign in to continue.", req.getRequestURI()))
+                        .authenticationEntryPoint(tokens)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())))
                 .build();
