@@ -20,7 +20,9 @@ describe.each(PAY_ROUTES)('the refusal mapping on the %s route', (route: PayRout
   });
 
   it('every mapped reason uses our sentence; the bank sentence only for an unknown reason and the limit for one payment', () => {
-    const mapped = Object.entries(BFF_CODE_DECISIONS).filter(([, d]) => d === 'mapped').map(([c]) => c);
+    const mapped = Object.entries(BFF_CODE_DECISIONS)
+      .filter(([c, d]) => d === 'mapped' && c !== 'PER_PAYMENT_LIMIT_EXCEEDED')
+      .map(([c]) => c);
     for (const code of mapped) {
       const p = refusalFor(code, route, open);
       if (p.kind === 'plain' && p.wording !== 'default') expect([code, p.body]).not.toEqual([code, 'bank']);

@@ -160,6 +160,8 @@ export const BFF_CODE_DECISIONS: Readonly<Record<string, 'mapped' | 'bank' | 'ov
   QR_EXPIRED: 'mapped',
   NAME_MISMATCH: 'mapped',
   LIMIT_EXCEEDED: 'mapped',
+  // Mapped, but keeps the bank's sentence: it names the cap, which the contract does not carry as a field yet.
+  PER_PAYMENT_LIMIT_EXCEEDED: 'mapped',
   INSUFFICIENT_FUNDS: 'mapped',
   FUNDS_LOCKED: 'mapped',
   NEW_PAYEE_CAP_EXCEEDED: 'mapped',
