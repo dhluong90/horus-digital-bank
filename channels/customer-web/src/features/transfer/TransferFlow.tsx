@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
-import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { Dock, ErrorBanner, JRow, JourneyView } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { t } from '../../i18n';
@@ -17,6 +17,9 @@ interface Props {
   onOpenMoneyLock?: () => void;
 }
 
+/** After this long without a result, the screen says it is taking longer. */
+const SLOW_MS = 10_000;
+
 const label = (a: Account) => `${a.name} ••• ${a.maskedNumber}`;
 
 export function TransferFlow({ accounts, onExit, onOpenMoneyLock }: Props) {
@@ -28,12 +31,9 @@ export function TransferFlow({ accounts, onExit, onOpenMoneyLock }: Props) {
 
   if (!from || !to) {
     return (
-      <div className="view">
-        <AppBar title={t('transfer.title')} onBack={onExit} />
-        <div className="content">
-          <ErrorBanner>{t('transfer.sameAccount')}</ErrorBanner>
-        </div>
-      </div>
+      <JourneyView title={t('transfer.title')} onBack={onExit}>
+        <ErrorBanner>{t('transfer.sameAccount')}</ErrorBanner>
+      </JourneyView>
     );
   }
 
@@ -82,39 +82,36 @@ type Dispatch = React.Dispatch<Parameters<typeof flowReducer>[1]>;
 
 function AccountsStep({ from, to, dispatch, onExit }: { from: Account; to: Account; dispatch: Dispatch; onExit: () => void }) {
   return (
-    <div className="view">
-      <AppBar title={t('transfer.title')} onBack={onExit} />
-      <div className="content">
-        <div className="route">
-          <div className="leg done">
-            <div className="stop" />
+    <JourneyView
+      title={t('transfer.title')}
+      onBack={onExit}
+      after={
+        <Dock>
+          <button type="button" className="btn primary" onClick={() => dispatch({ type: 'goto', screen: 'amount' })}>
+            {t('common.continue')}
+          </button>
+        </Dock>
+      }
+    >
+      <div className="jrows">
+        <div className="acctrow">
+          <div className="legrow">
             <div className="caps">{t('transfer.from')}</div>
-            <AccountButton account={from} onClick={() => dispatch({ type: 'goto', screen: 'pick-from' })} />
           </div>
-          <div className="leg here">
-            <div className="stop" />
-            <div className="legrow">
-              <div className="caps">{t('transfer.to')}</div>
-              <button type="button" className="swapbtn" onClick={() => dispatch({ type: 'swap' })}>
-                <Icon name="updown" />
-                {t('transfer.swap')}
-              </button>
-            </div>
-            <AccountButton account={to} onClick={() => dispatch({ type: 'goto', screen: 'pick-to' })} />
+          <AccountButton account={from} onClick={() => dispatch({ type: 'goto', screen: 'pick-from' })} />
+        </div>
+        <div className="acctrow">
+          <div className="legrow">
+            <div className="caps">{t('transfer.to')}</div>
+            <button type="button" className="swapbtn" onClick={() => dispatch({ type: 'swap' })}>
+              <Icon name="updown" />
+              {t('transfer.swap')}
+            </button>
           </div>
-          <div className="leg end todo">
-            <div className="stop" />
-            <div className="caps">{t('transfer.amount')}</div>
-            <div className="s">{t('transfer.next')}</div>
-          </div>
+          <AccountButton account={to} onClick={() => dispatch({ type: 'goto', screen: 'pick-to' })} />
         </div>
       </div>
-      <Dock>
-        <button type="button" className="btn primary" onClick={() => dispatch({ type: 'goto', screen: 'amount' })}>
-          {t('common.continue')}
-        </button>
-      </Dock>
-    </div>
+    </JourneyView>
   );
 }
 
@@ -138,27 +135,24 @@ function PickStep(props: {
   onChoose: (id: string) => void;
 }) {
   return (
-    <div className="view">
-      <AppBar title={props.title} onBack={props.onBack} />
-      <div className="content">
-        <ul className="panelcard" aria-label={t('transfer.choose')}>
-          {props.accounts.map((a) => {
-            const on = a.accountId === props.selectedId;
-            return (
-              <li key={a.accountId}>
-                <button type="button" className="lrow" aria-pressed={on} onClick={() => props.onChoose(a.accountId)}>
-                  <span className="tx">
-                    <b>{label(a)}</b>
-                    <span>{t('transfer.available', { amount: formatMoney(a.availableBalance) })}</span>
-                  </span>
-                  <span className={on ? 'radio on' : 'radio'}>{on ? <Icon name="check" /> : null}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    </div>
+    <JourneyView title={props.title} onBack={props.onBack}>
+      <ul className="jlist" aria-label={t('transfer.choose')}>
+        {props.accounts.map((a) => {
+          const on = a.accountId === props.selectedId;
+          return (
+            <li key={a.accountId}>
+              <button type="button" className="lrow" aria-pressed={on} onClick={() => props.onChoose(a.accountId)}>
+                <span className="tx">
+                  <b>{label(a)}</b>
+                  <span>{t('transfer.available', { amount: formatMoney(a.availableBalance) })}</span>
+                </span>
+                <span className={on ? 'radio on' : 'radio'}>{on ? <Icon name="check" /> : null}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </JourneyView>
   );
 }
 
@@ -177,53 +171,49 @@ function AmountStep(props: { from: Account; to: Account; state: FlowState; amoun
   }, [dispatch, currency]);
 
   const symbol = formatMoney({ currency, amountMinor: 0 }).replace(/[\d.,]/g, '');
+  const shown = state.text ? groupTyped(state.text) : '0';
+  const long = symbol.length + shown.length > 9;
   return (
-    <div className="view">
-      <AppBar title={t('transfer.title')} onBack={() => dispatch({ type: 'goto', screen: 'accounts' })} />
-      <div className="content">
-        <div className="route">
-          <div className="leg done">
-            <div className="stop" />
-            <div className="caps">{t('transfer.from')}</div>
-            <div className="v">{label(from)}</div>
+    <JourneyView
+      title={t('transfer.title')}
+      onBack={() => dispatch({ type: 'goto', screen: 'accounts' })}
+      sheetClass="amountsheet"
+      after={
+        <>
+          <div className="keypad" role="group" aria-label={t('transfer.amount')}>
+            {KEYS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className="key"
+                disabled={k === '.' && !decimals}
+                aria-label={k === 'back' ? t('common.back') : k === '.' ? t('keypad.point') : k}
+                onClick={() => dispatch({ type: 'key', key: k, currency })}
+              >
+                {k === 'back' ? <Icon name="del" /> : k}
+              </button>
+            ))}
           </div>
-          <div className="leg done">
-            <div className="stop" />
-            <div className="caps">{t('transfer.to')}</div>
-            <div className="v">{label(to)}</div>
-          </div>
-          <div className="leg here end">
-            <div className="stop" />
-            <div className="caps">{t('transfer.amount')}</div>
-            <div className="amount disp" role="status" aria-label={`${t('transfer.amount')} ${state.text || '0'}`}>
-              <small>{symbol}</small>
-              {state.text ? <span>{groupTyped(state.text)}</span> : <span className="zero">0</span>}
-              <span className="caret" aria-hidden="true" />
-            </div>
-            <div className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</div>
-          </div>
-        </div>
+          <Dock>
+            <button type="button" className="btn primary" disabled={!amount} onClick={() => dispatch({ type: 'goto', screen: 'review' })}>
+              {t('transfer.review')}
+            </button>
+          </Dock>
+        </>
+      }
+    >
+      <dl className="jrows compact">
+        <JRow label={t('transfer.from')}>{label(from)}</JRow>
+        <JRow label={t('transfer.to')}>{label(to)}</JRow>
+      </dl>
+      <div className="caps amtlabel">{t('transfer.amount')}</div>
+      <div className={long ? 'amount disp long' : 'amount disp'} role="status" aria-label={`${t('transfer.amount')} ${state.text || '0'}`}>
+        <small>{symbol}</small>
+        {state.text ? <span>{shown}</span> : <span className="zero">0</span>}
+        <span className="caret" aria-hidden="true" />
       </div>
-      <div className="keypad" role="group" aria-label={t('transfer.amount')} style={{ padding: '0 20px' }}>
-        {KEYS.map((k) => (
-          <button
-            key={k}
-            type="button"
-            className="key"
-            disabled={k === '.' && !decimals}
-            aria-label={k === 'back' ? t('common.back') : k === '.' ? t('keypad.point') : k}
-            onClick={() => dispatch({ type: 'key', key: k, currency })}
-          >
-            {k === 'back' ? <Icon name="del" /> : k}
-          </button>
-        ))}
-      </div>
-      <Dock>
-        <button type="button" className="btn primary" disabled={!amount} onClick={() => dispatch({ type: 'goto', screen: 'review' })}>
-          {t('transfer.review')}
-        </button>
-      </Dock>
-    </div>
+      <div className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</div>
+    </JourneyView>
   );
 }
 
@@ -260,39 +250,42 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
   };
 
   return (
-    <div className="view">
-      <AppBar title={t('transfer.review')} onBack={() => dispatch({ type: 'goto', screen: 'amount' })} />
-      <div className="content">
-        <div className="caps">{t('transfer.moving')}</div>
-        <MoneyDisplay money={amount} className="big disp" />
-        <div className="route" style={{ marginTop: 20 }}>
-          <div className="leg done">
-            <div className="stop" />
-            <div className="v">{label(from)}</div>
-            <div className="s">{t('transfer.fromYour')}</div>
-          </div>
-          <div className="leg end">
-            <div className="stop" />
-            <div className="v">{label(to)}</div>
-            <div className="s">{t('transfer.toYour')}</div>
-          </div>
-        </div>
-        <div className="facts">
-          <span>
-            {t('transfer.arrives')} <b>{t('transfer.instantly')}</b>
-          </span>
-          <span>
-            {t('transfer.fee')} <b>{t('transfer.none')}</b>
-          </span>
-        </div>
-        {failed ? <ErrorBanner>{t('transfer.submitError')}</ErrorBanner> : null}
-      </div>
-      <Dock>
-        <button type="button" className="btn primary" disabled={create.isPending} onClick={confirm}>
-          {create.isPending ? t('transfer.working') : t('transfer.move', { amount: formatMoney(amount) })}
-        </button>
-      </Dock>
-    </div>
+    <JourneyView
+      title={t('transfer.review')}
+      onBack={() => dispatch({ type: 'goto', screen: 'amount' })}
+      after={
+        <Dock>
+          <button type="button" className="btn primary" disabled={create.isPending} onClick={confirm}>
+            {create.isPending ? (
+              <>
+                <span className="spin" aria-hidden="true" />
+                {t('transfer.working')}
+              </>
+            ) : (
+              t('transfer.move', { amount: formatMoney(amount) })
+            )}
+          </button>
+        </Dock>
+      }
+    >
+      <div className="caps">{t('transfer.moving')}</div>
+      <MoneyDisplay money={amount} className="big disp" />
+      <dl className="jrows">
+        <JRow label={t('transfer.from')} sub={t('transfer.fromYour')}>
+          {label(from)}
+        </JRow>
+        <JRow label={t('transfer.to')} sub={t('transfer.toYour')}>
+          {label(to)}
+        </JRow>
+        <JRow label={t('transfer.arrives')}>
+          <span className="cap1">{t('transfer.instantly')}</span>
+        </JRow>
+        <JRow label={t('transfer.fee')}>
+          <span className="cap1">{t('transfer.none')}</span>
+        </JRow>
+      </dl>
+      {failed ? <ErrorBanner>{t('transfer.submitError')}</ErrorBanner> : null}
+    </JourneyView>
   );
 }
 
@@ -301,7 +294,13 @@ function SendingStep(props: { paymentId: string; from: Account; to: Account; amo
   const { status, channel } = usePaymentOutcome(paymentId);
   const refresh = useRefreshBalances();
   const [fresh, setFresh] = useState(false);
+  const [slow, setSlow] = useState(false);
   const state = status?.status;
+
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     if (state === 'REJECTED') {
@@ -328,28 +327,20 @@ function SendingStep(props: { paymentId: string; from: Account; to: Account; amo
   }
 
   return (
-    <div className="view">
-      <div className="proc" role="status" aria-live="polite">
-        <div className="caps accent">{t('transfer.sendingKicker')}</div>
-        <h2>{t('transfer.sending', { amount: formatMoney(amount) })}</h2>
-        <p>{t('transfer.sendingTo', { name: label(to) })}</p>
-        <div className="route">
-          <div className="leg done">
-            <div className="stop" />
-            <div className="v">{t('transfer.step.checked')}</div>
-          </div>
-          <div className="leg here live">
-            <div className="stop" />
-            <div className="v">{t('transfer.step.sent')}</div>
-          </div>
-          <div className="leg end todo">
-            <div className="stop" />
-            <div className="v">{t('transfer.step.arrived')}</div>
-          </div>
-        </div>
-        <p className="small muted">{t(channel === 'push' ? 'transfer.status.live' : 'transfer.status.polling')}</p>
+    <JourneyView variant="sending" sheetClass="sendsheet">
+      <div role="status" aria-live="polite">
+        <div className="caps accent kicker">{t('transfer.sendingKicker')}</div>
+        <h2 className="sendhead">{t('transfer.sending', { amount: formatMoney(amount) })}</h2>
+        <p className="sendto">{t('transfer.sendingTo', { name: label(to) })}</p>
+        <ol className="steps">
+          <li className="done">{t('transfer.step.checked')}</li>
+          <li className="here">{t('transfer.step.sent')}</li>
+          <li>{t('transfer.step.arrived')}</li>
+        </ol>
+        <p className="caps live">{t(channel === 'push' ? 'transfer.status.live' : 'transfer.status.polling')}</p>
+        {slow ? <p className="slow">{t('transfer.slow')}</p> : null}
       </div>
-    </div>
+    </JourneyView>
   );
 }
 
@@ -358,41 +349,33 @@ function Receipt(props: { status: PaymentStatus; from: Account; to: Account; amo
   // After the refresh the balances come from the accounts the host reports, never from local arithmetic.
   const time = status.completedAt ? new Intl.DateTimeFormat('en-SG', { hour: 'numeric', minute: '2-digit' }).format(new Date(status.completedAt)) : null;
   return (
-    <div className="view">
-      <div className="content">
-        <div className="oc">
-          <div className="terminus">
-            <Icon name="check" />
-          </div>
-          <div className="caps accent">{t('receipt.moved')}</div>
-          <MoneyDisplay money={amount} className="amt disp" />
-          <div className="to">
-            {t('receipt.to')} <b>{label(to)}</b>
-          </div>
+    <JourneyView
+      variant="receipt"
+      sheetClass="rcptsheet"
+      mark={<Icon name="check" />}
+      after={
+        <Dock>
+          <button type="button" className="btn primary" onClick={onDone}>
+            {t('receipt.done')}
+          </button>
+        </Dock>
+      }
+    >
+      <div className="rcpthead">
+        <div className="caps accent kicker">{t('receipt.moved')}</div>
+        <MoneyDisplay money={amount} className="big disp" />
+        <div className="sendto">
+          {t('receipt.to')} <b>{label(to)}</b>
         </div>
-        <dl className="panelcard oc-body" style={{ padding: '4px 16px' }}>
-          {time ? <Row k={t('receipt.time')} v={time} /> : null}
-          <Row k={t('receipt.from')} v={label(from)} />
-          <Row k={t('receipt.toRow')} v={label(to)} />
-          {fresh ? <Row k={t('receipt.now', { name: from.name })} v={formatMoney(from.balance)} /> : null}
-          {fresh ? <Row k={t('receipt.now', { name: to.name })} v={formatMoney(to.balance)} /> : null}
-          {status.reference ? <Row k={t('receipt.reference')} v={status.reference} /> : null}
-        </dl>
       </div>
-      <Dock>
-        <button type="button" className="btn primary" onClick={onDone}>
-          {t('receipt.done')}
-        </button>
-      </Dock>
-    </div>
-  );
-}
-
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="kv">
-      <dt>{k}</dt>
-      <dd>{v}</dd>
-    </div>
+      <dl className="jrows">
+        {time ? <JRow label={t('receipt.time')}>{time}</JRow> : null}
+        <JRow label={t('receipt.from')}>{label(from)}</JRow>
+        <JRow label={t('receipt.toRow')}>{label(to)}</JRow>
+        {status.reference ? <JRow label={t('receipt.reference')}>{status.reference}</JRow> : null}
+        {fresh ? <JRow label={t('receipt.now', { name: from.name })}>{formatMoney(from.balance)}</JRow> : null}
+        {fresh ? <JRow label={t('receipt.now', { name: to.name })}>{formatMoney(to.balance)}</JRow> : null}
+      </dl>
+    </JourneyView>
   );
 }
