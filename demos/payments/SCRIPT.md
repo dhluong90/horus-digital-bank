@@ -6,7 +6,7 @@ The step-by-step run of the 26 acceptance cases of the payments goal (the list i
 
 | Item | Value |
 |---|---|
-| Tools | JDK 25, Maven 3.9, Node 22, Docker with Compose v2, `curl`, `jq`, `openssl`, `python3` |
+| Tools | JDK 25 (it brings `keytool`), Maven 3.9, Node 22, Docker with Compose v2, `curl`, `jq`, `openssl`, `python3` |
 | Clone | `git clone https://github.com/dhluong90/horus-digital-bank && cd horus-digital-bank` |
 | Customer app | http://localhost:8080 (one origin: app and API through the edge) |
 | Customer | `satish`, password `Satish-demo-1`. Accounts: Everyday `100-200001-1` S$5,000.00, Savings S$10,000.00. Second customer: `rohan`, `Rohan-demo-1` |
@@ -14,6 +14,17 @@ The step-by-step run of the 26 acceptance cases of the payments goal (the list i
 | Back office | http://localhost:8083. Operators `op-maker` / `Maker-demo-1` (maker) and `op-checker` / `Checker-demo-1` (checker). The scripts call the same operator API on `127.0.0.1:8082` (published for the demo only) |
 | Simulated bank | Payment hub control API on `127.0.0.1:8092` (client `acl-demo`). Seeded payees: PayNow mobile `+6591112222` (registered name shown masked as `T** W** M***`); SGQR of Kopi Corner Pte Ltd, S$12.50 fixed |
 | Edge rate limit | 10 commands (POST) a minute per caller. A `429 RATE_LIMITED` means wait the seconds it names and repeat |
+
+Check the two tools the mTLS certificates need:
+
+```
+openssl version     # any OpenSSL or LibreSSL version line
+keytool -help 2>&1 | head -1    # "Key and Certificate Management Tool"
+```
+
+If one is missing, `make demo-up` stops with: `make demo needs openssl and keytool on the PATH to make the dev mTLS certificates.` Install OpenSSL with your package manager (`brew install openssl`, `apt install openssl`); `keytool` comes with the JDK.
+
+mTLS note. Services call each other over mutual TLS. `make demo-up` (which `tools/demo-payments.sh reset` calls) writes a throwaway CA and one certificate per service to `deploy/compose/tls/` (git-ignored) with `tools/gen-dev-mtls-certs.sh`. You do nothing else. The compose services run with `SPRING_PROFILES_ACTIVE=demo`, the profile that accepts these dev certificates; outside the demo profiles a service refuses to start with them. Optional proof: `tools/prove-mtls.sh` prints 8 `PASS` lines. Details: `docs/how-to/mtls-and-network-policy.md`.
 
 Every run starts from a known state. The one command is:
 
@@ -25,25 +36,51 @@ Expected last lines: `PASS` lines for "Satish is signed in and holds his Everyda
 
 ## Runs and order
 
-Three runs, in this order. Some cases change state that later cases cannot share. The video is cut back into AT order. Never reorder inside a run.
+Four runs, in this order. Some cases leave state that later cases cannot share. The video is cut back into AT order. Never reorder inside a run.
+
+```mermaid
+flowchart LR
+  R1["R1 reset<br/>customer app, customer scripts,<br/>back-office screens"]:::client
+  R2["R2 reset<br/>Money Lock: script, then app"]:::host
+  R3["R3 tools/demo-m2.sh<br/>controls, own fresh stack"]:::host
+  R4["R4 tools/demo-payments.sh full<br/>scenes, then m3, m4, m5, m6"]:::host
+  R1 -- "1. reset: R1 left Everyday below S$5,000" --> R2
+  R2 -- "2. the lock stays on Everyday" --> R3
+  R3 -- "3. lowered limit and cooling-off left behind" --> R4
+  classDef client fill:#E3F2FD,stroke:#1565C0,color:#16231F
+  classDef host fill:#E8F5E9,stroke:#2E7D32,color:#16231F
+```
 
 | Run | Start with | Cases | Why this place |
 |---|---|---|---|
-| R1 | `tools/demo-payments.sh reset` | AT-01 to AT-06, AT-09, AT-12, AT-22, AT-19, AT-20 (screens) | Customer app, then the customer scripts, then the back-office screens on the same stack. The repair seed case is still unresolved here |
-| R2 | `tools/demo-m2.sh` | AT-07, AT-08, AT-10, AT-11 | It builds its own fresh stack (`down -v`), takes 10 to 20 minutes, and leaves a lowered customer limit that holds for 24 hours |
-| R3 | `tools/demo-payments.sh full` | AT-13 to AT-18, AT-20 (match), AT-21, AT-23 to AT-26 | Resets, plays seven scenes (AT-23 is one of them), then `demo-m3`, `demo-m4`, `demo-m5`, `demo-m6`. `demo-m6` moves the hub clock for good, so it runs last |
+| R1 | `tools/demo-payments.sh reset` | AT-01 to AT-06, AT-09, AT-22, AT-19, AT-20 (screens) | Customer app, then the customer scripts, then the back-office screens on the same stack. The repair seed case is still unresolved here |
+| R2 | `tools/demo-payments.sh reset` | AT-12 | `tools/demo-money-lock.sh` needs Everyday at S$5,000.00 with no lock (a second lock is `409 MONEY_LOCK_ALREADY_ON`). The lock it leaves would refuse later R1 payments, so it gets its own stack |
+| R3 | `tools/demo-m2.sh` | AT-07, AT-08, AT-10, AT-11 | It builds its own fresh stack (`down -v`), takes 10 to 20 minutes, and leaves a lowered customer limit that holds for 24 hours |
+| R4 | `tools/demo-payments.sh full` | AT-13 to AT-18, AT-20 (match), AT-21, AT-23 to AT-26 | Resets, plays seven scenes (AT-23 is one of them), then `demo-m3`, `demo-m4`, `demo-m5`, `demo-m6`. `demo-m6` moves the hub clock for good, so it runs last |
 
-Order of the whole recording: R1, R2, R3. The edge allows 10 commands a minute per caller. Leave about 90 seconds between two scripts that sign in as Satish (for example `demo-pay-proxy-qr.sh` and `demo-step-up.sh`). A `429 RATE_LIMITED` names the seconds to wait.
+The edge allows 10 commands a minute per caller. Leave about 90 seconds between two scripts that sign in as Satish (for example `demo-pay-proxy-qr.sh` and `demo-step-up.sh`). A `429 RATE_LIMITED` names the seconds to wait.
 
-A step marked "after #563", "after #565" or "after #566" depends on a pull request that is approved and not yet merged. Remove the mark when it merges.
+### Pending merges
 
-Evidence on `main` (clean stack): scenes 20 of 20 PASS; `demo-m3` 31 of 31; `demo-m4` 17 of 17; `demo-m5` 25 of 25; `demo-m6` PASS; `tools/demo-m2.sh` 55 PASS, 0 FAIL. See https://github.com/dhluong90/horus-digital-bank/pull/544#issuecomment-7965276703. The `config-change` scene (#561) and the back office at port 8083 (#562) were added later; `demo-pay-proxy-qr.sh` and `demo-step-up.sh` pass on `main` (#545, #546).
+Some steps wait for a pull request that is not yet merged. They carry the tag "pending #563" or "pending #566". Confirm them on the merged code before recording, then delete the line here and the tags.
+
+- **#563** (limit named in the refusal, `channelType` read-back): AT-22 steps 4 and 5, and the AT-09 changed-amount test. To be confirmed after #563 merges.
+- **#566** (per-payment limit): AT-22 step 6. To be confirmed after #566 merges.
+
+### Evidence
+
+- On `main`, clean stack: scenes 20 of 20 PASS; `demo-m3` 31 of 31; `demo-m4` 17 of 17; `demo-m5` 25 of 25; `demo-m6` PASS; `tools/demo-m2.sh` 55 PASS, 0 FAIL (https://github.com/dhluong90/horus-digital-bank/pull/544#issuecomment-7965276703). `demo-pay-proxy-qr.sh` and `demo-step-up.sh` pass (#545, #546, and the dry run https://github.com/dhluong90/horus-digital-bank/pull/556#issuecomment-7965930780).
+- AT-12: `tools/demo-payments.sh reset`, then `tools/demo-money-lock.sh`: 10 of 10 PASS, `RESULT: PASS` (#565).
+- mTLS: `tools/prove-mtls.sh` 8 of 8 PASS (#570).
+- On the open branches: #563 shows `channelType: FAMILY_ALLOWANCE` and the limit named in the refusal; #566 shows S$600.00 `REJECTED PER_PAYMENT_LIMIT_EXCEEDED`, S$400.00 `COMPLETED`, and `tools/demo-payments.sh full` still PASS.
 
 ## Scene types
 
-- **Customer UI.** Browser at 1440x900 on http://localhost:8080.
+- **Customer UI.** Browser at 1440x900 on http://localhost:8080. The payment screens are the Harbour design; reference shots are in `channels/customer-web/design/57-shots/` (for example `morning/1440x900-14-receipt.jpg`).
 - **Back-office UI.** Browser at 1440x900 on http://localhost:8083. Sign in at Keycloak as `op-maker` or `op-checker` (use a private window for the second user). Screens: Repair `/repair`, Approvals `/approvals`, Limits `/limits`, Search `/search`, Match `/match`.
 - **Terminal.** A shell in the repository root.
+
+Every refusal in the app opens with the line "Nothing was sent", then a title in words, then the next step.
 
 ---
 
@@ -56,32 +93,32 @@ Capability: the customer moves money between his own accounts and both balances 
 Scene: customer UI.
 Steps:
 1. Home shows Everyday S$5,000.00 and Savings S$10,000.00.
-2. Tap Transfer. From Everyday, to Savings, amount `100.00`, Review, Confirm.
-3. Wait about a second. Go back to Home.
+2. Pay, then "Between my accounts". Check From Everyday and To Savings. Continue.
+3. Type `100` on the keypad. Review. The review reads "You are moving" S$100.00, Arrives instantly, Fee none. Tap "Move S$100.00".
 
-Expected: the receipt appears without a refresh and carries the payment reference. Everyday S$4,900.00, Savings S$10,100.00. The hub settled the order and the balances are read from the core.
+Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, a Note row with the payment reference, "Everyday now S$4,900.00" and "Savings now S$10,100.00". Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
 
 ### AT-02 Pay another bank's account
 Capability: the customer pays an account at another bank and the receipt shows the hub's reference.
 Scene: customer UI.
 Steps:
-1. Pay, then "To an account number". Choose a bank: "DBS Bank Ltd". Account number `0123456789`. Name on the account `Lim Mei Ling`. Continue.
-2. Amount `120`. Review. Send S$120.00.
+1. Pay, then "To an account number". "Choose a bank": "DBS Bank Ltd". Account number `0123456789`. Continue. "Name on the account" `Lim Mei Ling`. Continue.
+2. Type `120`. Review. "Send S$120.00".
 3. This is a new payee, so "Confirm it's you" opens. Enter Code `246810`, Confirm.
 
-Expected: the screen reads "Sent". The receipt shows the hub reference. Everyday falls by S$120.00.
+Expected: the screen reads "Sent" to Lim Mei Ling with the hub reference and "Save Lim Mei Ling as a payee". Everyday falls by S$120.00.
 
 ### AT-03 PayNow proxy with name check
 Capability: the customer sees the registered name, masked, before he confirms; an unknown mobile is refused in words.
 Scene: customer UI.
 Steps:
-1. Pay, then PayNow. Mobile `91112222`. Check the name.
-2. Read the name. Continue, amount `25`, Review, Send S$25.00. Confirm the step-up with `246810` if asked.
-3. Back to PayNow. Mobile `80000000` (not in the directory). Check the name.
+1. Pay, then PayNow. Mobile `91112222`. "Check the name".
+2. Read the name. Continue, type `25`, Review, "Send S$25.00". Confirm with `246810` if asked.
+3. Back to PayNow. Mobile `80000000` (not in the directory). "Check the name".
 
 Expected: step 1 shows `T** W** M***` and the masked number. The payment settles ("Sent"). Step 3 shows a plain-words message that the number is not registered, with no name and no way to continue.
 
-Terminal proof (after the UI steps of AT-05, below): `tools/demo-pay-proxy-qr.sh`. It checks the PayNow name and pays S$25.00 to `+6591112222`. Then it checks the SGQR, pays S$12.50, reads back type `SGQR`, and shows a different amount `REJECTED QR_AMOUNT_MISMATCH`.
+Terminal proof (in R1 part 2): `tools/demo-pay-proxy-qr.sh`. It checks the PayNow name and pays S$25.00 to `+6591112222`. Then it checks the SGQR, pays S$12.50, reads back type `SGQR`, and shows a different amount `REJECTED QR_AMOUNT_MISMATCH`.
 
 ### AT-04 SGQR
 Capability: a merchant QR fixes the payee and the amount.
@@ -89,10 +126,10 @@ Scene: customer UI.
 Steps:
 1. Pay, then "Scan or paste a QR". Paste into "QR code text":
    `00020101021226370009SG.PAYNOW010120210201912345K03010520400005303702540512.505802SG5919KOPI CORNER PTE LTD6009Singapore63044A40`
-2. Read the code.
-3. Continue. Send S$12.50.
+2. "Read the code".
+3. Continue. "Send S$12.50".
 
-Expected: the merchant name Kopi Corner Pte Ltd is shown, with "The code sets this amount." The amount cannot be edited. The payment settles ("Sent"). No "Save as payee" button appears. The terminal run (AT-03) also shows a different amount refused with `QR_AMOUNT_MISMATCH`.
+Expected: the merchant name Kopi Corner Pte Ltd is shown, with "The code sets this amount." The amount cannot be edited. The payment settles ("Sent"). No "Save as payee" link appears. The terminal run (AT-03) also shows a different amount refused with `QR_AMOUNT_MISMATCH`.
 
 ### AT-05 Payees and first-payment step-up
 Capability: the first payment to a new payee asks "Confirm it's you"; the second does not.
@@ -104,7 +141,7 @@ Steps:
 
 Expected: the first payment asks for the code and ends "Sent". The second ends "Sent" with no code step. (Use a different amount in step 3 so the repeat-payment warning does not interrupt.)
 
-Terminal proof: wait about 90 seconds after `demo-pay-proxy-qr.sh`, then run `tools/demo-step-up.sh`. A S$1,000.00 payment to Lim Mei Ling waits in `PENDING_AUTH`, is confirmed with the demo code and is sent. The same payment left unconfirmed ends `REJECTED STEP_UP_EXPIRED` and releases the daily limit (set `STEP_UP_TIMEOUT=PT20S` and `STEP_UP_WAIT=60` to see it quickly; see the header of the script).
+Terminal proof (in R1 part 2): `tools/demo-step-up.sh`. A S$1,000.00 payment to Lim Mei Ling waits in `PENDING_AUTH`, is confirmed with the demo code and is sent. The same payment left unconfirmed ends `REJECTED STEP_UP_EXPIRED` and releases the daily limit (set `STEP_UP_TIMEOUT=PT20S` and `STEP_UP_WAIT=60` to see it quickly; see the header of the script).
 
 ### AT-06 PayNow registration
 Capability: the customer links his mobile so others can pay him, and removes it again.
@@ -112,8 +149,8 @@ Scene: customer UI, two sessions.
 Steps:
 1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `81110001` in "Your mobile number or NRIC", "Link it", code `246810`.
 2. See "PayNow is linked". Done. The page shows `Mobile ****0001`.
-3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `81110001`, Check the name.
-4. As satish: Remove link, confirm with `246810`.
+3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `81110001`, "Check the name".
+4. As satish: "Remove link", confirm with `246810`.
 5. As rohan: check the same number again.
 
 Expected: step 3 shows Satish's masked name. After step 4 the page reads "Nothing linked yet." Step 5 finds no registered name.
@@ -122,78 +159,107 @@ Expected: step 3 shows Satish's masked name. After step 4 the page reads "Nothin
 Capability: a large payment is signed by the customer; a token signed for one amount is refused for another.
 Scene: customer UI, then terminal.
 Steps (UI):
-1. Pay, "To an account number", DBS Bank Ltd, `0123456789`, `Lim Mei Ling`, amount `3000`, Review, Send S$3,000.00.
+1. Pay, "To an account number", DBS Bank Ltd, `0123456789`, `Lim Mei Ling`, type `3000`, Review, "Send S$3,000.00".
 2. The sheet "Approve this payment" shows Amount S$3,000.00 and To Lim Mei Ling, and the text "Your approval covers these details." Code `246810`, Confirm.
 
 Expected (UI): the order ends "Sent". The sheet shows no reason for the check (no word about scam or risk).
 
-Steps (sign step, terminal): `tools/demo-step-up.sh` (see AT-05). It shows the sign step on a S$1,000.00 order.
+Sign step, terminal: `tools/demo-step-up.sh` (see AT-05) shows the sign step on a S$1,000.00 order.
 
-Steps (changed amount, after #563): run the test #563 adds for a domestic payment (named in that pull request). It signs for one amount and submits another.
+Changed amount (pending #563, see [Pending merges](#pending-merges)): a domestic order has no amend operation and the sign step uses the amount stored on the order. The proof is one test:
 
-Expected (changed amount, after #563): the token signed for one amount is refused for another and nothing is sent. The overseas version, `409 CASE_CHANGED`, is in `tools/demo-m6.sh` step 4 (R3, AT-21).
+```
+mvn -q -pl services/payments test -Dtest='OrderV2SignApiTest#aTokenSignedForOneAmountIsRefusedForAnOrderOfAnotherAmount'
+```
 
-### AT-12 Money Lock
-Capability: locked funds cannot be sent; unlocking needs step-up and a wait.
-Scene: customer UI, then terminal.
-Steps (UI):
-1. Profile, "Money Lock". Read "Unlocking needs an extra check and takes 48 hours."
-2. "Lock money", amount `3000`, "Lock S$3,000.00". Screen "This money is locked", Everyday ••• 0001. Done.
-3. Pay S$4,000.00 to a saved payee or an account at another bank.
-4. Profile, Money Lock, ask to unlock. Enter `246810`.
-
-Steps (terminal, after #565): wait about 90 seconds after the last script, then run `tools/demo-money-lock.sh` (10 checks). Both routes use Satish's Everyday account. After #565 merges, run them in turn once and fix the order here.
-
-Expected: locking S$3,000 leaves S$2,000 free in the availability read. A S$10 payment completes. A payment above the free amount is `REJECTED FUNDS_LOCKED` with the locked-money wording and nothing is sent. Unlock needs step-up and shows a 48-hour wait; the money stays locked. The wait itself is not shown running. The UI steps work today; the script is after #565.
+Expected (changed amount): the test passes. A token signed for S$1,000.00 is refused `422 STEP_UP_INVALID` for an order of S$3,100.00, the order stays `PENDING_AUTH` and nothing is sent. The overseas version, `409 CASE_CHANGED`, is in `tools/demo-m6.sh` step 4 (R4, AT-21).
 
 ---
 
 ## R1, part 2. Terminal checks and back-office screens
 
-Run in this order, with about 90 seconds between scripts: `tools/demo-pay-proxy-qr.sh` (AT-03, AT-04), `tools/demo-step-up.sh` (AT-05, AT-09), `tools/demo-money-lock.sh` (AT-12, after #565). They are described under their cases. Then the back-office screens (AT-19, AT-20) and the AT-22 steps.
+Run in this order, with about 90 seconds between scripts: `tools/demo-pay-proxy-qr.sh` (AT-03, AT-04), then `tools/demo-step-up.sh` (AT-05, AT-09). They are described under their cases. Then the AT-22 steps and the back-office screens (AT-19, AT-20).
 
 ### AT-22 New type by configuration
 Capability: a payment type that exists only as configuration is offered and paid like any other, with its own limits and wording.
-Scene: terminal, then customer UI.
+Scene: terminal.
 Steps:
-1. Terminal:
+1. Sign in and list the methods:
    ```
    curl -s -c /tmp/jar -H 'Content-Type: application/json' \
      -d '{"username":"satish","password":"Satish-demo-1"}' localhost:8080/v1/sessions -o /dev/null -w '%{http_code}\n'
    curl -s -b /tmp/jar localhost:8080/v1/payments/methods | jq -c '.data[] | {type, available}'
    ```
-2. Terminal, the change itself (the six lines of `docs/how-to/add-a-payment-type.md`) and its checks:
+2. The change itself (the six lines of `docs/how-to/add-a-payment-type.md`) and its checks:
    ```
    tools/apply-profile.sh --check profiles/bank-a/profile.yaml
    tools/apply-profile.sh --emit-audit profiles/bank-a/profile.yaml
    ```
-3. Show `SG_FAMILY_ALLOWANCE` in `profiles/bank-a/profile.yaml` and the row `LIM-FAMILY-ALLOWANCE` in `process/payment-process/src/main/resources/rules/pay-limits.yaml`.
-4. After #563: pay a PayNow mobile with the family allowance method (AT-03 route) and read the payment back.
-5. After #563: a payment past the daily limit is refused.
-6. After #566: pay S$600.00, then S$400.00.
+3. Show `SG_FAMILY_ALLOWANCE` in `profiles/bank-a/profile.yaml` and the row `LIM-FAMILY-ALLOWANCE` in `process/payment-process/src/main/resources/rules/pay-limits.yaml` (S$500.00 a payment, S$2,000.00 a day).
+4. Wait about 90 seconds after `demo-step-up.sh`. Define a helper that name-checks `+6591112222` and pays it with the family allowance type (the same calls as `tools/demo-pay-proxy-qr.sh`, step 1, with the type changed), then reads the payment back:
+   ```
+   from=$(curl -s -b /tmp/jar localhost:8080/v1/accounts | jq -r '.data[] | select(.name=="Everyday") | .accountId')
+   fa() { # amount in cents -> the payment read back after 5 seconds
+     lk=$(curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-lk-$1-$RANDOM" \
+       -d '{"method":"PAYNOW_MOBILE","value":"+6591112222"}' localhost:8080/v1/payments/proxy-lookups | jq -r .lookupId)
+     id=$(curl -s -b /tmp/jar -H 'Content-Type: application/json' -H "Idempotency-Key: fa-$1-$RANDOM" \
+       -d "{\"type\":\"FAMILY_ALLOWANCE\",\"fromAccountId\":\"$from\",\"lookupId\":\"$lk\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":$1}}" \
+       localhost:8080/v1/payments | jq -r .paymentId)
+     sleep 5; curl -s -b /tmp/jar localhost:8080/v1/payments/$id | jq -c '{status,type,channelType,reasonCode,reasonMessage}'
+   }
+   fa 50000
+   ```
+5. `fa 160000` (S$1,600.00; S$500.00 is already paid, so the day would pass S$2,000.00).
+6. `fa 60000`, then `fa 40000`.
 
-Expected: step 1 prints `201`, then five lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`. Step 2 `--check` passes; `--emit-audit` prints one `profile.applied.v1` event with the profile version, the SHA-256 of the file and the payment types. Step 4 (after #563): the read-back shows `channelType: FAMILY_ALLOWANCE`. Step 5 (after #563): the refusal names the limit and what is left. Step 6 (after #566): S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` and S$400.00 completes. The type has its own limits and wording (S$500 a payment, S$2,000 a day in the profile) and runs through the same process.
+Expected:
+- Step 1 prints `201`, then five lines ending with `{"type":"FAMILY_ALLOWANCE","available":true}`.
+- Step 2: `--check` passes; `--emit-audit` prints one `profile.applied.v1` event with the profile version, the SHA-256 of the file and the payment types.
+- Steps 4 and 5 (pending #563): step 4 is `COMPLETED` with `type: PAYNOW_PROXY` and `channelType: FAMILY_ALLOWANCE`. Step 5 is `REJECTED LIMIT_EXCEEDED` with "This payment is over your daily limit of SGD 2,000.00 for this type of payment. You have SGD 1,500.00 left today. No money moved."
+- Step 6 (pending #566): S$600.00 is `REJECTED PER_PAYMENT_LIMIT_EXCEEDED` ("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount."); S$400.00 is `COMPLETED`.
+
+The type runs through the same process as every other PayNow payment.
 
 ### AT-19 Repair with four eyes (back-office screens, same stack)
 Capability: an UNKNOWN payment is resolved with hub evidence by one operator and approved by a second.
-Scene: back-office UI at http://localhost:8083. The terminal version is `tools/demo-m5.sh` checks 1 to 8 in R3.
+Scene: back-office UI at http://localhost:8083. The terminal version is `tools/demo-m5.sh` checks 1 to 8 in R4.
 Steps:
 1. Sign in as `op-checker` and open Repair. The seed case `rpr_01JD0000000000000000SEED01` (payment `pmt_01JD0000000000000000SEED01`, S$250.00) is listed with reason, age and amount. Try to claim it: the checker has no claim button.
 2. Sign in as `op-maker` (private window). Claim the case, store a hub status check as evidence, prepare RELEASE.
 3. Open Approvals. As `op-maker` there is no approve button for the case.
 4. As `op-checker` open Approvals, read the diff, approve.
 
-Expected: the case is `DONE`, the order `FAILED NOT_RECEIVED_BY_HUB`, nothing is sent to the hub. The audit holds both users. The seed case resolves once. Do not run `demo-m5.sh` on this stack; R3 resets first.
+Expected: the case is `DONE`, the order `FAILED NOT_RECEIVED_BY_HUB`, nothing is sent to the hub. The audit holds both users. The seed case resolves once. Do not run `demo-m5.sh` on this stack; R4 resets first.
 
 ### AT-20 Search and trace (back-office screens, same stack)
 Capability: an operator finds a payment and reads each step with rule versions, and exports evidence with a reason and masked names.
-Scene: back-office UI. The match view is in R3.
+Scene: back-office UI. The match view is in R4.
 Steps: as `op-maker` open Search, filter on the S$120.00 payment of AT-02 or a Reference of the seed order, open its trace, export evidence with a reason.
 Expected: the trace lists process, hub and audit steps in time order with rule set and version on each decision. The evidence file shows masked names and the reason.
 
 ---
 
-## R2. Controls (run `tools/demo-m2.sh`)
+## R2. Money Lock (run after a second `tools/demo-payments.sh reset`)
+
+### AT-12 Money Lock
+Capability: locked funds cannot be sent; unlocking needs step-up and a wait.
+Scene: terminal, then customer UI.
+Steps:
+1. Terminal, straight after the reset: `tools/demo-money-lock.sh`.
+2. Customer UI: sign in as `satish`. Home shows Everyday S$4,990.00 (the script paid S$10.00).
+3. Profile, "Money Lock". Read the page.
+4. Pay, then "Between my accounts". From Everyday, To Savings, Continue. Type `2500`. Review. "Move S$2,500.00".
+
+Expected:
+- Step 1 prints 10 `PASS` lines and `RESULT: PASS`: the lock is `201 LOCKED` for S$3,000.00; availability reads balance S$5,000.00 and available S$2,000.00; S$10.00 completes; a payment above what is left is `REJECTED FUNDS_LOCKED` with "This payment needs money you have locked. No money moved. Lower the amount or unlock the money first."; unlock without step-up is `422 STEP_UP_REQUIRED`; with step-up it is `200 UNLOCKING`, 48 hours away, and the money stays locked.
+- Step 3: "Unlock requested", "It unlocks on" a date 48 hours away, "Until then it stays locked." The wait itself is not shown running.
+- Step 4: the refusal reads "Nothing was sent", then "Some of your money is locked" and the sentence that the payment needs money you have locked, with rows Everyday S$4,990.00, Locked S$3,000.00, Available S$1,990.00, and two buttons: "Change amount" and "Open Money Lock". No money moves.
+
+Do not lock money in the app before step 1: the script would stop at `409 MONEY_LOCK_ALREADY_ON`. The script shows the lock; the app shows its result.
+
+---
+
+## R3. Controls (run `tools/demo-m2.sh`)
 
 One command runs every control and prints one PASS or FAIL line per check. The summary reads 55 PASS, 0 FAIL. The section numbers below are the script's own (see the header of `tools/demo-m2.sh`).
 
@@ -219,13 +285,13 @@ Expected: with cooling-off on, a payment to a new payee is `REJECTED COOLING_OFF
 Capability: an operator switches a payment type off with a second person; a screening hit holds the order.
 Scene: terminal.
 Steps: read section 6 (kill switch and operator block) and section 5 (screening).
-Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_BLOCKED` with no reason shown; a possible hit stays `PENDING`, held for review.
+Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_BLOCKED` with no reason shown; a possible hit stays `PENDING`, held for review. In the app, a `PAYMENT_BLOCKED` refusal on a transfer reads "Nothing was sent", then "This payment is paused", and offers one button only: "Back to home" (shot `channels/customer-web/design/57-shots/morning/1440x900-25-refusal-paused.jpg`).
 
-R3 resets the stack itself.
+R4 resets the stack itself.
 
 ---
 
-## R3. Status, repair, overseas, faults (run `tools/demo-payments.sh full`)
+## R4. Status, repair, overseas, faults (run `tools/demo-payments.sh full`)
 
 One command: reset, seven scenes, then the suite. To record cases one at a time, run `tools/demo-payments.sh reset`, then `tools/demo-payments.sh scene <name>` for a scene. For the recording run the four scripts one at a time (`tools/demo-m3.sh`, `demo-m4`, `demo-m5`, then the back-office match screen, then `demo-m6` last) in place of `suite`. `tools/demo-payments.sh scene list` prints the scene names. Expected end of a full run:
 
@@ -318,6 +384,8 @@ Expected: PASS lines for: a payment before the change completes; the maker impor
 2. `demo-m2.sh` writes `deploy/.env` with cooling-off on. `tools/demo-payments.sh reset` backs it up and starts from the defaults.
 3. `fx-expiry` and `edda-request` wait up to about 2 minutes. Cut the wait in the video.
 4. AT-15: the "approved with a limit" screen is only in the customer UI; `demo-m3.sh` checks 9 to 11 cover approval, alert and refusal after cancel.
+5. Right after a reset, Keycloak may still be starting. A call then answers `503 IDENTITY_UNAVAILABLE` with `Retry-After`; wait that many seconds and repeat. A bad token is still `401`.
+6. Money Lock: never run `tools/demo-money-lock.sh` twice on one stack. The second run stops at `409 MONEY_LOCK_ALREADY_ON`; reset first.
 
 ---
 
@@ -330,7 +398,7 @@ Phase 2 of #342. One MP4, `demos/payments/review.mp4`, at most 40 MB, in the rep
 | Cards | `cards.md` gives the text. Render each card as an HTML page, then to PNG at 1440x900 with Playwright, 4 seconds each |
 | UI scenes | Playwright at a viewport of 1440x900 with `recordVideo` at `{ width: 1440, height: 900 }`, one test per case, a caption banner naming the AT id. The app is http://localhost:8080 |
 | Terminal scenes | Terminal capture (`asciinema rec`, then `agg` to GIF and `ffmpeg` to MP4) of the commands above. Show the expected PASS lines; cut waiting time (the scenes `fx-expiry` and `edda-request` wait up to about 2 minutes) |
-| Order | Cut the clips back into AT-01 to AT-26 order from the three runs |
+| Order | Cut the clips back into AT-01 to AT-26 order from the four runs |
 | Assembly | `ffmpeg` per clip: `-vf "fps=15,scale=1440:900:flags=lanczos,format=yuv420p" -c:v libx264 -preset slow -crf 30 -an`, then the concat demuxer with `-c copy -movflags +faststart` |
 | Size check | `du -m demos/payments/review.mp4` must print 40 or less. If not, re-encode with `-crf 34` or `fps=10` |
 | Commit | `review.mp4` and the small files under `demos/payments/recording/` only. Never the raw clips |
