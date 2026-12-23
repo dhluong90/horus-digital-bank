@@ -34,7 +34,7 @@ import org.springframework.core.env.PropertySource;
  *
  * <p>This is a safety net, not a secret policy: a weak secret of 12 characters or more that is not on the list passes. Keycloak's
  * own admin password and the client secrets of the demo realm are not settings of a service, so the guard does not see them; it
- * covers only the service's own copy of a secret (docs/THREAT-MODEL.md, R-05). {@link ProductionSecretGuardListener} runs it when
+ * covers only the service's own copy of a secret (docs/THREAT-MODEL.md, R-06). {@link ProductionSecretGuardListener} runs it when
  * the environment is prepared, before any bean is created and before Flyway or a datasource connects.
  */
 public final class ProductionSecretGuard {

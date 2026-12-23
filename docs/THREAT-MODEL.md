@@ -83,7 +83,7 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Closes with | Not closed. Reduced by screening and the scam controls. |
 | Decision | Luong to accept in writing before the M6 demo (An's review of #338). |
 
-## R-05: Demo Keycloak realm and admin password (#130, #132)
+## R-06: Demo Keycloak realm and admin password (#130, #132)
 
 Status: **Proposed.** Raised in the security review of #130 and #132. Not accepted; the product owner accepts or rejects it in writing.
 
