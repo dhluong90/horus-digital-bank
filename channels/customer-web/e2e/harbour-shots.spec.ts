@@ -219,7 +219,7 @@ async function payJourneys(page: Page) {
   await page.getByText('Moving S$120.00').waitFor();
   await snap(page, '42-acct-sending');
   await page.unroute(/\/v1\/payments\/pmt_\w+$/);
-  await page.getByText('Sent', { exact: true }).waitFor({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Done' }).waitFor({ timeout: 15_000 });
   await snap(page, '43-acct-sent');
   await page.unroute('**/v1/payments/stream');
   await page.getByRole('button', { name: 'Done' }).click();
@@ -234,8 +234,29 @@ async function payJourneys(page: Page) {
   await page.getByRole('button', { name: 'Review' }).click();
   await snap(page, '45-pn-review');
   await page.getByRole('button', { name: /^Send S\$/ }).click();
-  await page.getByText('Sent', { exact: true }).waitFor({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Done' }).waitFor({ timeout: 15_000 });
   await snap(page, '46-pn-sent');
+  await page.getByRole('button', { name: 'Done' }).click();
+}
+
+/** Pay a bill: the sending screen and the paid screen are the same frame as the account payment's. */
+async function billJourney(page: Page) {
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /^Pay a bill/ }).click();
+  await page.getByRole('button', { name: /Sunrise Utilities/ }).click();
+  await page.getByLabel('Account number').fill('4821 0093 17');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await type(page, '85');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await page.route('**/v1/payments/stream', (r) => r.abort());
+  await page.route(/\/v1\/payments\/pmt_\w+$/, (r) => r.fulfill({ json: { paymentId: r.request().url().split('/').pop(), status: 'PENDING', type: 'BILL_PAYMENT' } }));
+  await page.getByRole('button', { name: 'Pay S$85.00' }).click();
+  await page.getByText('Paying S$85.00').waitFor();
+  await snap(page, '47-bill-sending');
+  await page.unroute(/\/v1\/payments\/pmt_\w+$/);
+  await page.getByRole('button', { name: 'Done' }).waitFor({ timeout: 15_000 });
+  await snap(page, '48-bill-paid');
+  await page.unroute('**/v1/payments/stream');
   await page.getByRole('button', { name: 'Done' }).click();
 }
 
@@ -282,5 +303,15 @@ for (const [hour, name, set, shots] of [
     only = null;
     await signIn(page, hour);
     await payJourneys(page);
+  });
+}
+
+for (const [hour, name] of [[8, 'morning'], [21, 'night']] as const) {
+  test(`harbour pay a bill, ${name} sky`, async ({ page }) => {
+    sizes = [[390, 844], [1440, 900]];
+    sky = name;
+    only = null;
+    await signIn(page, hour);
+    await billJourney(page);
   });
 }
