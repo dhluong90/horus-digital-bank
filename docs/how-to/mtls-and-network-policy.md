@@ -1,70 +1,73 @@
 # mTLS between services and network policy
 
-Calls between services use mutual TLS: the caller proves who it is with a certificate, and the callee proves the same to the caller. A service token is still required on every call.
+Calls between services use mutual TLS: the caller proves who it is with a certificate, and the callee proves the same to the caller. A service token is still required on every call. Changing secrets and certificates: [runbook](../runbooks/rotate-service-secrets-and-certificates.md).
+
+Prerequisites for `make demo` and `make demo-up`: `openssl` and `keytool` (part of the JDK) on the PATH, next to the tools the README lists. The make target stops with a message when one is missing.
 
 ## Design
 
 | Choice | Decision |
 |---|---|
-| Where TLS ends | In the service. The JVM does it, with no sidecar and no mesh. Fewer moving parts to install on a customer's cluster, and the same image runs in every environment. |
-| Server side | `common-web` adds a second Tomcat port when `horus.mtls.enabled` is true (`HORUS_MTLS_*`). It requires a client certificate signed by the CA in the trust store. The main port is unchanged: probes, the operator API and the PWA keep using it. |
-| Client side | No code. The JDK HTTP client reads the JVM default key store and trust store, which `JAVA_TOOL_OPTIONS` sets (`javax.net.ssl.*`). Every outgoing HTTPS call from that JVM presents the service's own certificate and trusts only the bank's CA. Because the trust store holds only that CA, a service with this setting does not trust public certificate authorities; add them to the trust store if a service must call a public HTTPS endpoint. |
-| Names | Each certificate has the service name as subject alternative name (`payments`, `payment-process`, ...), so the caller checks it is talking to the right service. |
-| Kubernetes | `deploy/helm/horus-service` is one chart, one release per service, values in `deploy/helm/values/<service>.yaml`. Each release has a default-deny ingress `NetworkPolicy`; `networkPolicy.allowedCallers` may reach the mTLS port, `networkPolicy.allowedPlainCallers` the plain port. |
+| Where TLS ends | In the service. The JVM does it, with no sidecar and no mesh: fewer moving parts to install on a customer's cluster, and the same image runs in every environment. |
+| Server side | `common-web` adds a second Tomcat port when `horus.mtls.port` is set (`HORUS_MTLS_*`). The handshake requires a client certificate signed by the CA in the trust store. A filter then checks the certificate's name (SAN or CN) against `horus.mtls.allowed-callers`; an empty or missing list refuses every call (403 `PEER_NOT_ALLOWED`). Holding a certificate of the same CA is not enough. |
+| Client side | No change in the adapters. When `horus.mtls.enabled` is true, `common-web` sets the JVM default SSL context before any HTTP client is built: this service's key store for its own certificate, and a trust store that merges the JVM's CAs with the service CA. So the JDK HTTP client presents the certificate to the services, and an HTTPS Keycloak or bank endpoint with a public CA keeps working. |
+| Secrets | The store password is a file (`HORUS_MTLS_PASSWORD_FILE`) in the mounted secret. It is in no environment variable and no JVM option, so neither the JVM nor the container runtime echoes it to the logs. |
+| Plain port | The main port stays for probes, the operator console and the laptop's published ports. In compose, `HORUS_MTLS_PLAIN_ALLOWED_SOURCES` lets only loopback (the health check) and the `ops` network (`10.250.77.0/24`: back-office and the host's published ports) use it; a peer on the default network gets 403 `PLAIN_PORT_RESTRICTED` and must use the mTLS port. In Kubernetes the network policy does this. |
+| Kubernetes | One library chart, `deploy/helm/horus-service` (own semver, no release of its own), and a thin chart per service next to the service (`services/payments/deploy/helm`, ...). Each has its own name, version, appVersion, pinned dependency on the library and its values. `deploy/helm/namespace-baseline` is installed once per namespace. |
 
 Ports: `payments` 8443 (plain 8082), `payment-process` 8444 (plain 8081), `ledger` 8445 (plain 8083).
 
-Who may call (taken from `deploy/compose.yml`):
+Who may call (taken from `deploy/compose.yml`; the Helm values and the compose `HORUS_MTLS_ALLOWED_CALLERS` use the same lists):
 
 | Service | mTLS port, callers | Plain port, callers |
 |---|---|---|
 | payments | customer-bff, payments-bff, payment-process | back-office (operator API) |
-| payment-process | payments-bff | none |
+| payment-process | payments-bff | none, only the laptop's published port in the demo |
 | ledger | customer-bff, payments-bff, payment-process (the list of the issue; no service calls the ledger yet) | none |
 
 ## Compose demo
 
-`make demo` and `make demo-up` run `tools/gen-dev-mtls-certs.sh`. It writes a throwaway CA and one certificate per service to `deploy/compose/tls/` (git-ignored). Each container mounts only its own folder, read-only. The CA key stays outside every container.
+`make demo` and `make demo-up` run `tools/gen-dev-mtls-certs.sh`. It writes a throwaway CA and one certificate per service to `deploy/compose/tls/` (git-ignored). Each container mounts only its own folder, read-only. The CA keys stay outside every container.
 
 ```
 tools/gen-dev-mtls-certs.sh           # create what is missing
-tools/gen-dev-mtls-certs.sh --force   # new CA and certificates; then `docker compose ... up -d --force-recreate`
+tools/gen-dev-mtls-certs.sh --force   # new CA and certificates; then recreate the services
+tools/prove-mtls.sh                   # the proof below, from inside the containers
 ```
 
-Prove it from inside a container (`customer-bff` is an allowed caller; the image has `openssl`). The PEM files are made from the mounted stores:
+`tools/prove-mtls.sh` prints one line per check:
 
 ```
-docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml exec -T customer-bff sh -c '
-cd /tmp; P=horus-dev-mtls
-openssl pkcs12 -in /run/horus/tls/truststore.p12 -nokeys -passin pass:$P -out ca.pem
-openssl pkcs12 -in /run/horus/tls/keystore.p12 -clcerts -nokeys -passin pass:$P -out c.pem
-openssl pkcs12 -in /run/horus/tls/keystore.p12 -nocerts -nodes -passin pass:$P -out c.key
-REQ="GET /api/v1/ping HTTP/1.1\r\nHost: payments\r\nConnection: close\r\n\r\n"
-S="openssl s_client -connect payments:8443 -servername payments -CAfile ca.pem -verify_return_error -quiet"
-printf "$REQ" | $S 2>&1 | grep -E "HTTP/|alert"                         # no certificate: refused
-printf "$REQ" | $S -cert c.pem -key c.key 2>&1 | grep -E "HTTP/|alert"   # own certificate: answered
-rm -f c.key'
+PASS  no client certificate is refused in the handshake
+PASS  a self-signed certificate is refused in the handshake
+PASS  payments-bff's own certificate reaches payments (401: token asked)
+PASS  customer-bff's certificate is CA-signed but not on payment-process's list (403)
+PASS  plain HTTP from a peer to the plain port of payments is refused (403)
+PASS  plain HTTP from a peer to the plain port of payment-process is refused (403)
+PASS  the container's own health check on loopback still works
+PASS  no store password in the container logs (matches: 0)
 ```
 
-Expected: the first call prints `tlsv13 alert certificate required` and no HTTP line. The second prints `HTTP/1.1 401` with the problem body `A valid token is required.`: the TLS layer let the caller in, and the service then asks for the token, as it does for every call. A self-signed certificate gets `alert certificate unknown`.
+The 401 in the third line is the service asking for a token: the handshake succeeded.
 
 ## Kubernetes
 
 1. Issue one certificate per service from the bank's PKI or cert-manager, with the service name as SAN and both `serverAuth` and `clientAuth` usage.
-2. Create a Secret per service named in `mtls.secretName` with `keystore.p12`, `truststore.p12` and `password`. Do not create it from the dev certificates.
-3. `helm install payments deploy/helm/horus-service -f deploy/helm/values/payments.yaml --set image.repository=... --set image.tag=...`
-4. The cluster's network plugin must enforce `NetworkPolicy` (Calico, Cilium and most managed offerings do). Without it the policy is accepted and ignored.
+2. Create a Secret per service named in `mtls.secretName` with `keystore.p12`, `truststore.p12` and `password` (a file in the mount). Never create it from the dev certificates.
+3. Install the baseline once, then the services: `helm install baseline deploy/helm/namespace-baseline`, then for each service `helm dependency build services/payments/deploy/helm` and `helm install payments services/payments/deploy/helm --set image.repository=... --set image.tag=...`.
+4. The cluster's network plugin must enforce `NetworkPolicy` (Calico, Cilium, and kindnet of recent kind). Without it the policies are accepted and ignored.
 
-Check the charts without a cluster:
+The baseline denies all ingress and egress in the namespace, then allows DNS and Keycloak egress, and ingress to Keycloak and to the infrastructure pods it lists (`postgres`, `kafka`, `redis`; delete those that run outside the namespace). Each service chart then allows its callers (ingress) and its destinations (`networkPolicy.egress`). The pod label `app.kubernetes.io/name` is the contract: the edge gateway and the back-office console must carry it. The screening and fraud systems of a bank go in `networkPolicy.extraEgress`.
+
+The library chart is consumed by a `file://` dependency until it is published to the chart registry; then change the `repository` line of each service chart, and keep the pinned version.
+
+Check every chart without a cluster:
 
 ```
-helm lint deploy/helm/horus-service -f deploy/helm/values/payments.yaml --set image.repository=r/payments --set image.tag=1.0.0
-helm template payments deploy/helm/horus-service -f deploy/helm/values/payments.yaml --set image.repository=r/payments --set image.tag=1.0.0 | kubeconform -strict -summary
+tools/check-helm.sh      # helm dependency build, helm lint and kubeconform -strict for the library, the baseline and every service chart
 ```
-
-To show the refusal in a cluster: run a pod that is not on the list (`kubectl run probe --image=busybox -it --rm -- wget -T 3 -O - http://payments:8443`); it times out, and the same command from a `customer-bff` pod reaches the handshake.
 
 ## Not in this change
 
-- The guard that refuses dev certificates under a prod profile belongs in `common-web` next to the production secret guard of #568, which is not merged. Add it there: refuse to start when the profile is `prod` and the CA in the trust store has the subject `HORUS dev mTLS CA`.
-- Egress policies, automatic certificate reload, and the client secret rotation runbook of #129 acceptance item 3.
+- The guard that refuses dev certificates under a prod profile belongs in `common-web` next to the production secret guard of #568. TODO once #568 is merged: refuse to start when the profile is `prod` and the trust store holds a CA whose subject contains `HORUS dev mTLS CA`.
+- Automatic certificate reload (a restart is needed), and a certificate revocation list (a leaked key is handled by replacing the CA, runbook 2.4).

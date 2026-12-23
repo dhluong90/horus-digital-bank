@@ -61,7 +61,7 @@ case $mode in
   ""|--force)
     if [[ ! -f $ca/ca.crt ]]; then make_ca ca; echo "created dev CA $ca/ca.crt"; fi
     for s in $services; do
-      [[ -f $root/$s/keystore.p12 && -f $root/$s/truststore.p12 ]] && { echo "$s: certificate exists, left as it is"; continue; }
+      [[ -f $root/$s/keystore.p12 && -f $root/$s/truststore.p12 && -f $root/$s/password ]] && { echo "$s: certificate exists, left as it is"; continue; }
       issue "$s" ca; trust_store "$root/$s" "$ca/ca.crt"; echo "created $root/$s (certificate for $s, valid $days days)"
     done ;;
   --renew)

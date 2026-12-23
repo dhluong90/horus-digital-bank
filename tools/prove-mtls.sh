@@ -20,7 +20,7 @@ tls_call() {
     openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=rogue -keyout rogue.key -out rogue.pem -days 1 2>/dev/null
     case "'"$3"'" in own) A="-cert own.pem -key own.key";; rogue) A="-cert rogue.pem -key rogue.key";; *) A="";; esac
     printf "GET /api/v1/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" |
-      openssl s_client -connect '"$2"' -servername "${2%%:*}" -CAfile ca.pem -verify_return_error -quiet $A 2>&1 | grep -E "HTTP/1|alert|PEER_NOT_ALLOWED" | head -3
+      openssl s_client -connect '"$2"' -servername '"${2%%:*}"' -CAfile ca.pem -verify_return_error -quiet $A 2>&1 | grep -E "HTTP/1|alert|PEER_NOT_ALLOWED" | head -3
     rm -f own.key rogue.key' 2>&1
 }
 check "no client certificate is refused in the handshake"            "alert.*certificate required"  "$(tls_call payments-bff payments:8443 none)"
