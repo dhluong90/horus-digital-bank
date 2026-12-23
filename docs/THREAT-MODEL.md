@@ -82,3 +82,19 @@ Proxy and QR lookups, and own-bank name checks, are capped per party and now per
 | Residual risk (to accept in writing) | The step-up proves the customer confirmed what the app showed, not that the beneficiary is the one they meant. A fraudster who controls the entry on the device is not stopped by the binding. |
 | Closes with | Not closed. Reduced by screening and the scam controls. |
 | Decision | Luong to accept in writing before the M6 demo (An's review of #338). |
+
+## R-05: Demo Keycloak realm and admin password (#130, #132)
+
+Status: **Proposed.** Raised in the security review of #130 and #132. Not accepted; the product owner accepts or rejects it in writing.
+
+| | |
+|---|---|
+| Asset | Every token the bank's Keycloak issues: the service clients (`services`, the BFF and ACL clients), the customer and operator sign-ins, and the realm itself. |
+| Exploit scenario | `deploy/keycloak/horus-bank-realm.json` falls back to the demo client secrets (`${SERVICES_CLIENT_SECRET:horus-services-demo}` and the like) and carries demo users with demo passwords (`Satish-demo-1`, `Maker-demo-1`, `Checker-demo-1` and others). Compose imports it with `--import-realm` and sets the Keycloak admin password to `admin-demo` unless `KEYCLOAK_ADMIN_PASSWORD` is set. The repository is public. Anyone who reaches a Keycloak started from that file without overrides can mint tokens as the `services` client, sign in as a demo customer or operator, or take over the realm as admin. |
+| Control in place | Each service refuses to start with a demo or empty secret outside a `dev`, `demo` or `simulator` profile (`ProductionSecretGuard`, before any bean is created). That covers only the service's own copy of a secret. Keycloak is outside it: a Keycloak with the demo secrets still accepts them while every service holds a real one. |
+| Deploy-time control (required) | The production Helm chart and the production runbook must not import `horus-bank-realm.json` and must not start Keycloak in `start-dev` mode. The bank's realm is created from its own export with no demo users and with client secrets from the secret store. The Keycloak admin password comes from a secret (`KC_BOOTSTRAP_ADMIN_PASSWORD` from a Kubernetes secret), never from a default. The release checklist of the chart carries both checks. |
+| Owner | DevOps lead, owner of `deploy/` and the production chart. |
+| Verification | At the chart: a check that fails when the chart mounts or imports `horus-bank-realm.json` or when the admin password is a literal value. Today: no production chart exists; compose is for a laptop demo only (README, "demo credentials"). |
+| Residual risk (to accept in writing) | Until the chart and its check exist, nothing stops an operator from starting Keycloak from the demo realm in a shared environment. |
+| Closes with | The production chart with the check above. Must be in place before any bank pilot. |
+| Decision | Luong to accept or reject in writing. |

@@ -91,6 +91,8 @@ The scripts share `tools/demo-lib.sh`. They call the edge as Satish, wait out th
 
 The demo credentials (Satish's password, the service client secrets), Keycloak in `start-dev` mode and the payment-hub-acl simulator control API (`/hub/v1/simulator/*`) exist for the compose stack only. They are not production settings and must not be reused in a customer environment.
 
+A service started without a `dev`, `demo` or `simulator` profile refuses to start while any secret holds a demo value or is empty, including an optional client secret it does not use; the list of settings to set is in [`libs/horus-commons/common-web/README.md`](libs/horus-commons/common-web/README.md#production-guard). That guard covers only the services' own copies of a secret. A production deployment must not import `deploy/keycloak/horus-bank-realm.json` and must take the Keycloak admin password from a secret ([THREAT-MODEL](docs/THREAT-MODEL.md), R-05).
+
 | Command | What it does |
 |---|---|
 | `make build` | Compiles and runs every unit test (`mvn verify`) |
