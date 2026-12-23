@@ -69,6 +69,18 @@ public final class RestSimulatedCoreLink implements SimulatedCoreLink {
     }
 
     @Override
+    public AccountCheck checkAccount(String tenantId, String accountId) {
+        try {
+            client.get().uri("/core/v1/simulator/accounts/{id}", accountId).headers(h -> headers(h, tenantId)).retrieve().toBodilessEntity();
+            return AccountCheck.KNOWN;
+        } catch (RestClientResponseException e) {
+            return e.getStatusCode().value() == 404 ? AccountCheck.UNKNOWN : AccountCheck.UNREACHABLE;
+        } catch (RestClientException e) {
+            return AccountCheck.UNREACHABLE;
+        }
+    }
+
+    @Override
     public void debit(String tenantId, String accountId, Money amount, String reference, String holdId) {
         book(tenantId, accountId, amount, reference, "DEBIT", holdId, null);
     }
