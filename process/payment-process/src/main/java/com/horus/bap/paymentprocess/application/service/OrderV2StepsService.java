@@ -75,6 +75,7 @@ public class OrderV2StepsService implements OrderV2Steps {
         HubWaitPolicy forTenant(String tenantId);
     }
 
+    public static final String PER_PAYMENT_LIMIT_EXCEEDED = "PER_PAYMENT_LIMIT_EXCEEDED";
     public static final String STATUS_UNKNOWN = "STATUS_UNKNOWN";
     public static final String HUB_PENDING_TOO_LONG = "HUB_PENDING_TOO_LONG";
     public static final String HUB_NOT_SUBMITTED = "HUB_NOT_SUBMITTED";
@@ -135,7 +136,18 @@ public class OrderV2StepsService implements OrderV2Steps {
 
     @Override
     public Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId,
-                                            Money amount, Money dailyLimit, String channel) {
+                                            Money amount, Money dailyLimit, Money perPaymentLimit, String channel) {
+        if (perPaymentLimit != null) {
+            // Fail closed: a cap in another currency than the payment cannot be compared, so the step fails and nothing is reserved.
+            if (!perPaymentLimit.currency().equals(amount.currency())) {
+                throw new IllegalArgumentException("the per-payment limit is in " + perPaymentLimit.currency() + ", not " + amount.currency());
+            }
+            if (amount.compareTo(perPaymentLimit) > 0) {
+                return result("EXCEEDED", PER_PAYMENT_LIMIT_EXCEEDED, "This payment is over the per-payment limit of "
+                        + String.format(java.util.Locale.ROOT, "%s %,.2f", perPaymentLimit.currency().getCurrencyCode(), perPaymentLimit.amount())
+                        + " for this type of payment.", Map.of("reservationId", ""));
+            }
+        }
         return switch (orders.reserveLimit(tenantId, key, partyId, paymentType, paymentId, amount, dailyLimit, channel)) {
             case Reserved r -> result("RESERVED", "", "", Map.of("reservationId", r.reservationId()));
             case Exceeded e -> result("EXCEEDED", e.reasonCode(), e.reasonMessage(), Map.of("reservationId", ""));

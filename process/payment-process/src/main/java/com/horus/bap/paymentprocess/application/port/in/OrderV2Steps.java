@@ -28,9 +28,14 @@ public interface OrderV2Steps {
     /** Blocks the order after a true screening hit (#305). */
     Order block(String tenantId, String key, String paymentId, String reasonCode, String reviewCaseId);
 
-    /** @return outcome RESERVED with reservationId, or EXCEEDED with reasonCode and reasonMessage */
+    /**
+     * Refuses a payment above the per-payment limit of its pay-limits row before anything is sent to payments, else reserves the daily limit.
+     *
+     * @param perPaymentLimit the perTxnLimit the rule set gave, or null when its row sets none (then no per-payment check is made)
+     * @return outcome RESERVED with reservationId, or EXCEEDED with reasonCode and reasonMessage
+     */
     Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId, Money amount,
-                                     Money dailyLimit, String channel);
+                                     Money dailyLimit, Money perPaymentLimit, String channel);
 
     void releaseLimit(String tenantId, String key, String paymentId);
 
