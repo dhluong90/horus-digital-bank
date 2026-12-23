@@ -61,6 +61,20 @@ The baseline denies all ingress and egress in the namespace, then allows DNS and
 
 The library chart is consumed by a `file://` dependency until it is published to the chart registry; then change the `repository` line of each service chart, and keep the pinned version.
 
+Policy refusal on a real cluster: the real `NetworkPolicy` objects of the baseline, `payments`, `customer-bff` and `payment-process` charts were applied to a kind cluster (v0.33, the built-in kindnet enforces policies) with stand-in pods for the services, and `wget` was run between pods. The mTLS port is the one the chart sets; the plain port 8082 is open only to `back-office`:
+
+```
+CONNECTED  customer-bff -> payments:8443
+CONNECTED  payment-process -> payments:8443
+REFUSED    rogue -> payments:8443
+REFUSED    customer-bff -> payments:8082
+REFUSED    rogue -> payments:8082
+CONNECTED  back-office -> payments:8082
+REFUSED    back-office -> payments:8443
+```
+
+This tested the policies, not the services' TLS (the stand-ins speak plain HTTP). TLS between real pods is tested only in compose.
+
 Check every chart without a cluster:
 
 ```
