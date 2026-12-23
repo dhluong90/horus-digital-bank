@@ -12,7 +12,7 @@ Prerequisites for `make demo` and `make demo-up`: `openssl` and `keytool` (part 
 | Server side | `common-web` adds a second Tomcat port when `horus.mtls.port` is set (`HORUS_MTLS_*`). The handshake requires a client certificate signed by the CA in the trust store. A filter then checks the certificate's name (SAN or CN) against `horus.mtls.allowed-callers`; an empty or missing list refuses every call (403 `PEER_NOT_ALLOWED`). Holding a certificate of the same CA is not enough. |
 | Client side | No change in the adapters. When `horus.mtls.enabled` is true, `common-web` sets the JVM default SSL context before any HTTP client is built: this service's key store for its own certificate, and a trust store that merges the JVM's CAs with the service CA. So the JDK HTTP client presents the certificate to the services, and an HTTPS Keycloak or bank endpoint with a public CA keeps working. |
 | Secrets | The store password is a file (`HORUS_MTLS_PASSWORD_FILE`) in the mounted secret. It is in no environment variable and no JVM option, so neither the JVM nor the container runtime echoes it to the logs. |
-| Plain port | The main port stays for probes, the operator console and the laptop's published ports. In compose, `HORUS_MTLS_PLAIN_ALLOWED_SOURCES` lets only loopback (the health check) and the `ops` network (`10.250.77.0/24`: back-office and the host's published ports) use it; a peer on the default network gets 403 `PLAIN_PORT_RESTRICTED` and must use the mTLS port. In Kubernetes the network policy does this. |
+| Plain port | The main port stays for probes, the operator console and the laptop's published ports. In compose, `HORUS_MTLS_PLAIN_ALLOWED_SOURCES` lets only loopback (the health check) and the `ops` network (`10.250.77.0/24`: back-office and the host's published ports) use it; a peer on the default network gets 403 `PLAIN_PORT_RESTRICTED` and must use the mTLS port. An empty or missing list means loopback only (fail closed). In Kubernetes the network policy limits the port, and each chart with an mTLS port must also set `mtls.plainAllowedSources` (the node network the probes come from and, for `payments`, the pods of `back-office`); the chart refuses to render without it. |
 | Kubernetes | One library chart, `deploy/helm/horus-service` (own semver, no release of its own), and a thin chart per service next to the service (`services/payments/deploy/helm`, ...). Each has its own name, version, appVersion, pinned dependency on the library and its values. `deploy/helm/namespace-baseline` is installed once per namespace. |
 
 Ports: `payments` 8443 (plain 8082), `payment-process` 8444 (plain 8081), `ledger` 8445 (plain 8083).
@@ -23,7 +23,7 @@ Who may call (taken from `deploy/compose.yml`; the Helm values and the compose `
 |---|---|---|
 | payments | customer-bff, payments-bff, payment-process | back-office (operator API) |
 | payment-process | payments-bff | none, only the laptop's published port in the demo |
-| ledger | customer-bff, payments-bff, payment-process (the list of the issue; no service calls the ledger yet) | none |
+| ledger | none: no service calls the ledger today, so its mTLS port refuses every call (add a caller as the comment in its `values.yaml` says) | none |
 
 ## Compose demo
 

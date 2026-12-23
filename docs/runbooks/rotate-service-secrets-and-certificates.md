@@ -109,12 +109,15 @@ Dry run recorded on the stack: all three steps, with all four services rolled af
 
 ### 2.4 A service key leaked
 
-A service certificate cannot be revoked on its own: the services check the CA and the name, not a revocation list. The leaked certificate stops working when the CA that signed it is no longer trusted. So:
+A service certificate cannot be revoked on its own: the services check the CA and the name, not a revocation list. The leaked certificate stops working when the CA that signed it is no longer trusted. Until then, the name is the block. So:
 
-1. Keep the network closed: the network policy still limits who can connect (in Kubernetes, restrict the pod's namespace and review who can create pods).
-2. Replace the CA with 2.3, steps 1 to 3 back to back. Step 3 is the revocation.
-3. Rotate the Keycloak secret of the same service (part 1, with step 5 at once): a certificate alone is not enough to call a service, the caller also needs a token, but treat both as exposed.
-4. Prove the leaked key is refused: present the old key store to `payments:8443` from a container. Recorded on the stack after step 3: `alert certificate unknown`, no HTTP answer.
-5. Record the time, the service and the steps in the incident log.
+1. Block the name at once. Remove the leaked service's name from `HORUS_MTLS_ALLOWED_CALLERS` of every service that lists it, and roll those services. Compose: edit `deploy/compose.yml`, then `docker compose -f deploy/compose.yml up -d payments payment-process`. Kubernetes: remove it from `networkPolicy.allowedCallers` of each chart and `helm upgrade`; that closes the network policy and the name list together. Verify: a call with the leaked certificate gets 403 `PEER_NOT_ALLOWED`, and the service log shows `mTLS peer refused`. The real service is refused too, so its features stop until step 6.
+2. Keep the network closed: the network policy still limits who can connect (in Kubernetes, restrict the pod's namespace and review who can create pods).
+3. Replace the CA with 2.3, steps 1 to 3 back to back. Step 3 is the revocation.
+4. Destroy every copy of the old stores, because they hold the leaked key and the old CA key: `rm -rf deploy/compose/tls.backup`, and any other copy taken before or during 2.3. Kubernetes: delete the old Secret manifests and the old Secret versions in the vault. The rollback of 2.3 is no longer possible after this; that is intended.
+5. Rotate the Keycloak secret of the same service (part 1, with step 5 at once): a certificate alone is not enough to call a service, the caller also needs a token, but treat both as exposed.
+6. Put the name back in `HORUS_MTLS_ALLOWED_CALLERS` (Kubernetes: `networkPolicy.allowedCallers`) and roll the same services. Verify: `tools/prove-mtls.sh` all `PASS`.
+7. Prove the leaked key is refused: present the old key store to `payments:8443` from a container. Recorded on the stack after step 3: `alert certificate unknown`, no HTTP answer.
+8. Record the time, the service and the steps in the incident log.
 
 For a bank installation, prefer short-lived certificates from cert-manager (days, not a year), so a leaked key expires soon even before step 3.
