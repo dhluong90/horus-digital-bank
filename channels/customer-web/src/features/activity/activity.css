@@ -1,0 +1,92 @@
+/* M4 screens (#324): activity, status, receipt, ask for it back, alerts. Only tokens from tokens.css; nothing new in colour, size, radius or shadow. */
+.accsel{display:flex;align-items:center;gap:12px;width:100%;padding:13px 16px;border:1.5px solid var(--c-control);border-radius:var(--r-card);background:var(--c-surface);margin:4px 0 0}
+.accsel:active{background:var(--c-mint)}
+.accsel .tx{flex:1;min-width:0}
+.accsel .tx b{display:block;font-size:16px;font-weight:700;line-height:1.4;font-variant-numeric:tabular-nums}
+.accsel .tx span{display:block;font-size:var(--t-small);color:var(--c-ink-3);line-height:1.4}
+.accsel>.ic{color:var(--c-ink-2)}
+.act-one{font-size:var(--t-small);color:var(--c-ink-3);margin:2px 0 0}
+.act-li{padding:0}
+.rowbtn{display:flex;align-items:center;gap:12px;width:100%;padding:10px 0;text-align:left;border-radius:var(--r-tile)}
+button.rowbtn:active{background:var(--c-mint)}
+.row .v.in{color:var(--c-accent)}
+.ic-arch.tone-in{background:var(--c-mint);color:var(--c-accent)}
+.ic-arch.tone-out{background:var(--c-sky);color:var(--c-sky-ink)}
+.ic-arch.tone-bill{background:var(--c-sand);color:var(--c-sand-ink)}
+.ic-arch.tone-bank{background:var(--c-arch);color:var(--c-ink-2)}
+.ic-arch.tone-wait{background:var(--c-mint);color:var(--c-accent)}
+.link.more{display:block;width:100%;text-align:center;padding:18px 0 8px;font-weight:700;color:var(--c-accent)}
+.link.more:disabled{color:var(--c-ink-3)}
+
+/* The account sheet */
+.scrimm{position:absolute;inset:0;background:var(--c-scrim);display:flex;align-items:flex-end;z-index:20}
+.msheet{width:100%;background:var(--c-surface);border-radius:var(--r-sheet) var(--r-sheet) 0 0;box-shadow:var(--e5);padding:12px var(--s-5) var(--s-6)}
+.msheet .grab{display:block;width:40px;height:4px;border-radius:var(--r-round);background:var(--c-mint-2);margin:0 auto 14px}
+.msheet h2{font-size:22px;font-weight:800;letter-spacing:-.01em}
+.msheet .sub{font-size:var(--t-small);color:var(--c-ink-3);margin:2px 0 14px}
+.opts-list{display:grid;gap:10px}
+.optrow{display:flex;align-items:center;gap:12px;width:100%;padding:14px 16px;border:1.5px solid var(--c-opt-line);border-radius:var(--r-card);background:var(--c-surface)}
+.optrow.on{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-mint)}
+.optrow .tx{flex:1;min-width:0}
+.optrow .tx b{display:block;font-size:16px;font-weight:700;line-height:1.4}
+.optrow .tx span{display:block;font-size:var(--t-small);color:var(--c-ink-3)}
+.optrow .amt{font-weight:700;font-variant-numeric:tabular-nums}
+
+/* Status header, amount card, timeline */
+.sthead{display:flex;align-items:center;gap:14px;margin:8px 0 16px}
+.sthead h2{font-size:22px;font-weight:800;line-height:1.25;letter-spacing:-.01em}
+.sthead p{font-size:15px;color:var(--c-ink-2);line-height:1.45;margin-top:2px}
+.sttile{width:52px;height:52px;border-radius:var(--r-tile);background:var(--c-tag);color:var(--c-ink-2);display:grid;place-items:center;flex:none}
+.sttile.moved{background:var(--c-accent);color:var(--c-on-accent)}
+.sttile.soft{background:var(--c-mint);color:var(--c-accent)}
+.sttile .ic{width:24px;height:24px}
+.amtcard{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;background:var(--c-surface);border:1px solid var(--c-hair);border-radius:var(--r-card);box-shadow:var(--e2)}
+.amtcard b{display:block;font-size:16px;font-weight:700}
+.amtcard span{font-size:var(--t-small);color:var(--c-ink-3)}
+.amtcard .amtbig,.amtcard .amtbig span{font-size:26px;font-weight:800;color:var(--c-ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+.amtcard .amtbig .sym{font-size:.6em;margin-right:1px}
+.tline{list-style:none;margin:20px 0 18px;padding-left:2px}
+.tline li{position:relative;padding:0 0 18px 40px;min-height:42px}
+.tline li::before{content:"";position:absolute;left:11px;top:26px;bottom:0;width:2px;background:var(--c-mint-2)}
+.tline li:last-child::before{display:none}
+.tline li::after{content:"";position:absolute;left:0;top:2px;width:24px;height:24px;border-radius:50%;border:2px solid var(--c-mint-2);background:var(--c-surface)}
+.tline li.done::after{background:var(--c-accent);border-color:var(--c-accent);box-shadow:inset 0 0 0 5px var(--c-accent);background-image:none}
+.tline li.done::before{background:var(--c-accent)}
+.tline li.now::after{border-color:var(--c-accent);box-shadow:inset 0 0 0 5px var(--c-surface),inset 0 0 0 12px var(--c-accent)}
+.tline li b{display:block;font-size:16px;font-weight:700;line-height:1.4}
+.tline li.todo b{color:var(--c-ink-3);font-weight:600}
+.tline li span{display:block;font-size:var(--t-small);color:var(--c-ink-3)}
+.hintrow{display:flex;align-items:center;gap:8px;margin-top:14px}
+.hintrow .ic{width:16px;height:16px;flex:none}
+
+/* Receipt */
+.rcpt{background:var(--c-surface);border:1px solid var(--c-hair);border-radius:var(--r-card);box-shadow:var(--e2);overflow:hidden}
+.rcpt header{background:var(--c-mint);text-align:center;padding:20px 16px 18px;border-bottom:2px dashed var(--c-mint-2)}
+.rcpt .brand{display:flex;justify-content:center;align-items:center;gap:8px;font-weight:800;font-size:17px;color:var(--c-accent-deep)}
+.rcpt .brand .ic{width:20px;height:20px}
+.rcpt .cap{font-size:var(--t-small);color:var(--c-ink-2);margin:10px 0 2px}
+.rcpt .disp{display:block;font-size:44px;font-weight:800;line-height:1.15}
+.rcpt .st{display:flex;justify-content:center;align-items:center;gap:6px;font-weight:700;color:var(--c-accent);margin-top:4px}
+.rcpt .st .ic{width:16px;height:16px;stroke-width:3}
+.rcpt dl{padding:4px 16px 8px}
+.rcpt .kv dd .sub{display:block;font-weight:400;font-size:var(--t-small);color:var(--c-ink-3)}
+.btn .ic{width:18px;height:18px;vertical-align:-3px}
+
+/* Money received and entries */
+.oc.recv{padding-top:20px}
+.oc.recv .terminus{margin-bottom:12px}
+.oc.recv .caps.accent{color:var(--c-accent)}
+.facts-card{margin-top:20px}
+
+/* Alerts */
+.alertlist>li+li{border-top:1px solid var(--c-hair)}
+.alertrow{display:flex;align-items:center;gap:12px;width:100%;padding:12px 0}
+.alertrow .m{flex:1;min-width:0}
+.alertrow .m b{display:block;font-size:15px;font-weight:700;line-height:1.4}
+.alertrow .s{display:block;font-size:13px;color:var(--c-ink-3);line-height:1.4}
+.alertrow>.ic{color:var(--c-ink-3)}
+.bellbtn{position:relative}
+
+/* Home: the bell sits beside the avatar */
+.topbtns{display:flex;gap:10px;flex:none}
+.avatar.bell .ic{width:20px;height:20px}

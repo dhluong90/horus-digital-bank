@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-hub-acl simulator control API
-  version: 1.0.0
+  version: 1.4.0
   description: |
     Control API of the `simulated` hub backend, for tests and demos only (acl-contracts section 3). It exists only
     when `acl.payment-hub.simulated.control-enabled=true`; no bank profile turns it on. Every call acts on the
@@ -14,6 +14,10 @@ info:
     Shared balance (#348): with `acl.payment-hub.simulated.core-link.enabled=true` (simulator-only, off by default) the
     simulated hub refuses a submission with AM04 when the simulated core's available balance is short, and books a payment
     that reaches ACSC as a debit and a return as a credit, each once, through the core simulator's control API.
+    Time (#353): the hub's clock can be moved with `clock:advance`. A SWIFT payment that reaches `ACSP` is tracked
+    (`payment-hub.payment.tracked.v1`): `SENT` at once, `AT_INTERMEDIARY` one hub day later and `CREDITED` two hub days
+    later by default; the later steps run, in order, when the clock passes them. The same clock gives a firm FX quote its
+    life (`expiresAt`), so advancing it past `expiresAt` is how a demo expires a quote.
 paths:
   /hub/v1/simulator/scripts:
     post:
@@ -162,6 +166,252 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/mandate-requests:
+    post:
+      operationId: raiseMandateRequest
+      tags: [simulator]
+      summary: A biller asks a customer of the test bank for a direct debit (eDDA)
+      description: |
+        Creates a mandate in `PENDING_APPROVAL` and emits `payment-hub.mandate.requested.v1`. The customer then
+        approves, rejects or cancels through `/hub/v1/mandates`. A request not answered within `requestTtlSeconds`
+        (the organisation's own expiry of the request; default 604800, seven days; use a few seconds to show it lapsing)
+        becomes `EXPIRED` and emits
+        `payment-hub.mandate.changed.v1`.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MandateRequestScript'
+      responses:
+        '201':
+          description: The request was raised; the mandate id is in the body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaisedMandate'
+        '400':
+          description: Missing field, unknown account, or a limit that is not a positive amount.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/mandates/{mandateId}:biller-cancel:
+    post:
+      operationId: cancelMandateAsBiller
+      tags: [simulator]
+      summary: The biller ends an active mandate
+      description: 'Moves an `ACTIVE` mandate to `CANCELLED` with changedBy BILLER and emits `payment-hub.mandate.changed.v1`.'
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      parameters:
+        - name: mandateId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Cancelled.
+        '404':
+          description: No such mandate in this tenant.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The mandate is not ACTIVE.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/orders:
+    post:
+      operationId: injectHubOrder
+      tags: [simulator]
+      summary: Put an order in the hub's log that the ACL never forwarded
+      description: |
+        For the reconciliation demo (#351): the hub holds an order our side never recorded, for example a payment settled
+        at the hub whose answer was lost. It appears in `getHubOrderReport` with `submissionSeen: false`, in the status
+        `hubStatus` given (default `ACSC`) and on the business date given (default today). Orders submitted through
+        `/hub/v1/payment-orders` appear in the report with `submissionSeen: true` without any call here.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InjectedOrder'
+      responses:
+        '201':
+          description: The order is in the hub's log; the hub reference is in the body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InjectedOrderAnswer'
+        '400':
+          description: Missing field, unknown status or service level, or an end-to-end id the hub already holds.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/debits:
+    post:
+      operationId: raiseDebit
+      tags: [simulator]
+      summary: A biller collects an amount under a mandate
+      description: |
+        The hub decides and emits `payment-hub.debit.advised.v1` once per `debitId`; the same answer is returned
+        here. `ACCEPTED` when the mandate is `ACTIVE` (valid until cancelled, D-117) and the amount is within `perDebitLimit`.
+        `REFUSED` with `NO_MANDATE` (`MD01`) when the mandate is not `ACTIVE` (pending, rejected, cancelled or
+        expired); with `LIMIT_EXCEEDED` (`AM14`) above the limit; with `INSUFFICIENT_FUNDS` (`AM04`) when the core
+        link is on and the available balance is short. With the core link on, an accepted debit is booked in the
+        simulated core once, keyed by `debitId`. A repeated `debitId` changes nothing and returns the first advice. A debit
+        accepted and not yet booked when `cancelMandate` arrives is not undone: its advice is re-emitted once with
+        `disputeClaim: true` and a `disputeClaimId`, as the hub contract describes. A mandate whose account the bank
+        froze (`applyAccountStateToMandates`) refuses with `NO_MANDATE`.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebitScript'
+      responses:
+        '200':
+          description: The hub's advice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitOutcome'
+        '400':
+          description: Missing field, or a currency that differs from the mandate's.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: No such mandate in this tenant.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/credits:
+    post:
+      operationId: creditHubAccount
+      tags: [simulator]
+      summary: Announce an incoming credit into one account
+      description: |
+        The hub tells the bank it booked money into one of its accounts (a camt.054 credit advice): the ACL publishes one
+        `payment-hub.credit.received.v1` event keyed `tenantId:accountId`, with no payment order behind it (#275). With
+        `acl.payment-hub.simulated.core-link.enabled=true` the simulated core is credited first, once, keyed by `CR-<hubMessageId>`.
+        The same `hubMessageId` again is a duplicate: one event, one booking. `hubMessageId` is generated when omitted and returned.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountId, amount]
+              properties:
+                hubMessageId:
+                  type: string
+                  pattern: '^[A-Za-z0-9._:-]{1,64}$'
+                accountId:
+                  type: string
+                  maxLength: 64
+                amount:
+                  type: object
+                  required: [currency, amountMinor]
+                  properties:
+                    currency:
+                      type: string
+                      pattern: '^[A-Z]{3}$'
+                    amountMinor:
+                      type: integer
+                      format: int64
+                      minimum: 1
+                counterpartyNameMasked:
+                  type: string
+                  maxLength: 140
+                serviceLevel:
+                  type: string
+                  enum: [INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT]
+            example:
+              accountId: 100-200001-1
+              amount: {currency: SGD, amountMinor: 5000}
+              counterpartyNameMasked: T** W** M***
+              serviceLevel: INSTANT
+      responses:
+        '202':
+          description: The credit was announced.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hubMessageId]
+                properties:
+                  hubMessageId:
+                    type: string
+        '400':
+          description: Missing account, bad amount or currency, unknown service level, or a bad message id.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /hub/v1/simulator/clock:advance:
+    post:
+      operationId: advanceHubClock
+      tags: [simulator]
+      summary: Move the hub's clock forward and run the steps that fall due
+      description: |
+        Moves the simulated bank's clock forward by `durationSeconds` (1 second to 31 days). Real time keeps running on top,
+        so the clock never goes back; only `:reset` of the service restarts it. Every scheduled step that is now due runs
+        before the call returns, in order of its due time and then of its sequence: a SWIFT payment's tracking steps, each
+        with `trackedAt` set to the time it was due, not the time of the jump. With the core link on (#348) the same
+        duration is applied to the simulated core's clock (`/core/v1/simulator/clock:advance`) first, so the core's business
+        date moves with the hub's; if the core cannot be reached the call is `503` and the hub's clock is not moved.
+        The clock is the service's, not the tenant's: the demo runs one bank.
+      security:
+        - oidc: [svc:payment-hub-acl.simulate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [durationSeconds]
+              properties:
+                durationSeconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 2678400
+      responses:
+        '200':
+          description: The clock after the move, and how many steps ran.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClockAfterAdvance'
+        '400':
+          description: Missing, zero, negative or too large a duration.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: The linked core could not be reached; nothing moved.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /hub/v1/simulator:
     get:
       operationId: describeHub
@@ -180,7 +430,7 @@ paths:
     post:
       operationId: resetHub
       tags: [simulator]
-      summary: Forget every order, script and window of the tenant, restore the default mode and the seeded proxy directory
+      summary: Forget every order, script and window of the tenant, restore the default mode, the seeded proxy directory and drop every mandate
       security:
         - oidc: [svc:payment-hub-acl.simulate]
       responses:
@@ -196,6 +446,23 @@ components:
           scopes:
             svc:payment-hub-acl.simulate: Drive the simulated hub
   schemas:
+    ClockAfterAdvance:
+      type: object
+      required: [now, businessDate, stepsRun]
+      properties:
+        now:
+          type: string
+          format: date-time
+          description: The hub's clock after the move.
+        businessDate:
+          type: string
+          format: date
+          description: The hub's business date at `now`, in the bank's time zone.
+        stepsRun:
+          type: integer
+          format: int32
+          minimum: 0
+          description: How many scheduled steps ran because of this move.
     Problem:
       type: object
       description: RFC 9457 problem details, as in the product contract.
@@ -305,6 +572,122 @@ components:
           type: string
           maxLength: 11
           description: The participant that holds the proxy; required for a new entry, unchanged when absent.
+        registeredName:
+          type: string
+          maxLength: 140
+          description: The full name lookups return to the bank's server side, for screening; unchanged when absent.
+    Money:
+      type: object
+      required: [currency, amountMinor]
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        amountMinor:
+          type: integer
+          format: int64
+          minimum: 1
+    MandateRequestScript:
+      type: object
+      required: [customerId, accountId, billerId, billerName, requestedLimit]
+      properties:
+        customerId:
+          type: string
+          maxLength: 64
+        accountId:
+          type: string
+          maxLength: 64
+        billerId:
+          type: string
+          maxLength: 64
+        billerName:
+          type: string
+          maxLength: 140
+        billerReference:
+          type: string
+          maxLength: 64
+        requestedLimit:
+          $ref: '#/components/schemas/Money'
+        requestTtlSeconds:
+          type: integer
+          minimum: 1
+          default: 604800
+      example:
+        customerId: C-1001
+        accountId: 100-200001-1
+        billerId: B-INS-0042
+        billerName: Harbour Life Insurance
+        billerReference: POL-8841
+        requestedLimit:
+          currency: SGD
+          amountMinor: 50000
+    InjectedOrder:
+      type: object
+      required: [endToEndId, amount]
+      properties:
+        endToEndId:
+          type: string
+          maxLength: 35
+        amount:
+          $ref: '#/components/schemas/Money'
+        hubStatus:
+          type: string
+          enum: [ACTC, ACCP, PDNG, ACSP, ACSC, RJCT]
+          default: ACSC
+        serviceLevel:
+          type: string
+          enum: [INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW, SWIFT]
+          default: INSTANT
+        businessDate:
+          type: string
+          format: date
+        settlementCycle:
+          type: string
+          maxLength: 32
+          description: The cycle the report shows for the order; default the simulator's current cycle for the service level.
+      example:
+        endToEndId: pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA
+        amount:
+          currency: SGD
+          amountMinor: 12000
+    InjectedOrderAnswer:
+      type: object
+      required: [hubReference]
+      properties:
+        hubReference:
+          type: string
+    RaisedMandate:
+      type: object
+      required: [mandateId]
+      properties:
+        mandateId:
+          type: string
+    DebitScript:
+      type: object
+      required: [mandateId, amount]
+      properties:
+        mandateId:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        debitId:
+          type: string
+          maxLength: 64
+          description: Optional; the hub makes one up when absent. A repeat returns the first advice.
+    DebitOutcome:
+      type: object
+      required: [debitId, outcome]
+      properties:
+        debitId:
+          type: string
+        outcome:
+          type: string
+          enum: [ACCEPTED, REFUSED]
+        reasonCode:
+          type: string
+          enum: [NO_MANDATE, LIMIT_EXCEEDED, INSUFFICIENT_FUNDS]
+        isoReasonCode:
+          type: string
     Mode:
       type: object
       description: A missing field leaves the setting unchanged.

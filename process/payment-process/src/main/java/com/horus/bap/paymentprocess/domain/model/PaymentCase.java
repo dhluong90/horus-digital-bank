@@ -17,7 +17,25 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                           String stage, int profileVersion, Map<String, Integer> attempts, Map<String, String> reservations,
                           Map<String, Object> limit, Map<String, Object> reserve, Map<String, Object> screen,
                           String creditorBankCode, String creditorName, String payeeId, String proxyLookupId, String qrRef,
-                          String deviceId, Instant opensAt) {
+                          String deviceId, Instant opensAt, Map<String, String> attrs) {
+
+    /** Keys of {@link #attrs}: what a case carries beyond the common fields, so a new payment type adds no column to every copy. */
+    public static final String BILLER_CODE = "billerCode";
+    public static final String BILL_REFERENCE = "billReference";
+    /** An overseas payment (M6): the beneficiary's country, the hub route, the bank as screening reads it, the account masked, the quote. */
+    public static final String OVERSEAS_COUNTRY = "overseasCountry";
+    public static final String OVERSEAS_ROUTE = "overseasRoute";
+    public static final String OVERSEAS_BANK = "overseasBank";
+    /** Prefix of one attribute per bank identifier (name, BIC, clearing code), each of which screening asks about. */
+    public static final String OVERSEAS_BANK_ID_PREFIX = "overseasBankId.";
+    public static final String OVERSEAS_ACCOUNT_MASKED = "overseasAccountMasked";
+    public static final String OVERSEAS_QUOTE_ID = "overseasQuoteId";
+    /** What the beneficiary receives, as {@code CUR:minor}: not personal data, shown on the confirmation. */
+    public static final String OVERSEAS_CREDIT_AMOUNT = "overseasCreditAmount";
+    /** The keyed digest the step-up is bound to (ADR-0014). Set once at accept; no update path changes it; never shown to the app. */
+    public static final String OVERSEAS_CREDITOR_REF = "overseasCreditorRef";
+    /** The whole overseas creditor as JSON: personal data, so the case store seals it and deletes it when the case ends. */
+    public static final String OVERSEAS_PAYLOAD = "overseasPayload";
 
     public PaymentCase {
         if (amount.isNegative() || amount.isZero()) {
@@ -36,6 +54,22 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         reserve = immutableCopy(reserve);
         screen = immutableCopy(screen);
         deviceId = deviceId == null || deviceId.isBlank() ? null : deviceId;
+        attrs = attrs == null ? Map.of() : Map.copyOf(attrs);
+    }
+
+    /** A case with no extra attributes: how every case was built before the biller payment (#310). */
+    public PaymentCase(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                       String creditorAccountId, Money amount, String remittanceInformation, String endToEndId, String uetr,
+                       CaseStatus status, String reasonCode, String reasonMessage, LimitDecision limitDecision, String instanceId,
+                       String holdId, String journalId, Instant createdAt, Instant completedAt,
+                       String stage, int profileVersion, Map<String, Integer> attempts, Map<String, String> reservations,
+                       Map<String, Object> limit, Map<String, Object> reserve, Map<String, Object> screen,
+                       String creditorBankCode, String creditorName, String payeeId, String proxyLookupId, String qrRef,
+                       String deviceId, Instant opensAt) {
+        this(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount, remittanceInformation,
+                endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId, createdAt,
+                completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen, creditorBankCode, creditorName,
+                payeeId, proxyLookupId, qrRef, deviceId, opensAt, null);
     }
 
     /** A case with no device and no cooling-off end: how every case was built before the new-device cooling-off (#302). */
@@ -101,12 +135,103 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
                 "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, proxyLookupId, qrRef);
     }
 
+    /**
+     * A payment to a biller (#310), including the bank's own card or loan. The destination is the biller's settlement account that
+     * payments keeps; the case holds only the biller code and the customer's reference.
+     */
+    public static PaymentCase openBiller(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                                         String billerCode, String billReference, Money amount, String remittanceInformation,
+                                         String endToEndId, String uetr, Instant now) {
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
+                remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, null, null, null, null, null, null,
+                Map.of(BILLER_CODE, billerCode, BILL_REFERENCE, billReference));
+    }
+
+    /**
+     * A payment to an overseas beneficiary (M6, #334, #335). The beneficiary's name is {@code creditorName}, so screening and the case read
+     * it where they read every creditor's name; there is no account id and no bank code, and the case says it is overseas by its country.
+     * {@code payload} is the creditor as the order needs it, sealed by the case store.
+     */
+    public static PaymentCase openOverseas(String tenantId, String paymentId, String customerId, String paymentType, String debtorAccountId,
+                                           String route, OverseasCreditor to, String payload, Money amount, String remittanceInformation,
+                                           String endToEndId, String uetr, Instant now) {
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put(OVERSEAS_COUNTRY, to.country());
+        attrs.put(OVERSEAS_ROUTE, route);
+        attrs.put(OVERSEAS_BANK, to.bankLabel());
+        to.bankIdentifiers().forEach((k, v) -> attrs.put(OVERSEAS_BANK_ID_PREFIX + k, v));
+        attrs.put(OVERSEAS_ACCOUNT_MASKED, to.maskedAccount());
+        attrs.put(OVERSEAS_QUOTE_ID, to.quoteId());
+        attrs.put(OVERSEAS_CREDIT_AMOUNT, to.creditAmount().currency().getCurrencyCode() + ":" + to.creditAmount().minorUnits());
+        attrs.put(OVERSEAS_PAYLOAD, payload);
+        if (to.creditorRef() != null) {
+            attrs.put(OVERSEAS_CREDITOR_REF, to.creditorRef());
+        }
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, null, amount,
+                remittanceInformation, endToEndId, uetr, CaseStatus.PENDING, null, null, null, null, null, null, now, null,
+                "INITIATED", 1, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null, to.beneficiaryName(), null, null, null,
+                null, null, attrs);
+    }
+
+    /** True for a payment to an overseas beneficiary. */
+    public boolean isOverseas() {
+        return attrs.get(OVERSEAS_COUNTRY) != null;
+    }
+
+    public String overseasCountry() {
+        return attrs.get(OVERSEAS_COUNTRY);
+    }
+
+    /** Every identifier of the overseas bank the customer gave, by field name; empty when none. */
+    public Map<String, String> overseasBankIds() {
+        Map<String, String> out = new LinkedHashMap<>();
+        attrs.forEach((k, v) -> {
+            if (k.startsWith(OVERSEAS_BANK_ID_PREFIX) && v != null && !v.isBlank()) {
+                out.put(k.substring(OVERSEAS_BANK_ID_PREFIX.length()), v);
+            }
+        });
+        return out;
+    }
+
+    public String overseasBank() {
+        return attrs.get(OVERSEAS_BANK);
+    }
+
+    public String overseasAccountMasked() {
+        return attrs.get(OVERSEAS_ACCOUNT_MASKED);
+    }
+
+    public String overseasQuoteId() {
+        return attrs.get(OVERSEAS_QUOTE_ID);
+    }
+
+    /** What the beneficiary receives; null for any other payment. */
+    public Money overseasCreditAmount() {
+        String v = attrs.get(OVERSEAS_CREDIT_AMOUNT);
+        if (v == null) {
+            return null;
+        }
+        int colon = v.indexOf(':');
+        return Money.ofMinor(v.substring(0, colon), Long.parseLong(v.substring(colon + 1)));
+    }
+
+    /** The digest the step-up of this overseas payment is bound to; null when none was made. For the BFF's binding read only. */
+    public String overseasCreditorRef() {
+        return attrs.get(OVERSEAS_CREDITOR_REF);
+    }
+
+    /** The overseas creditor as JSON; empty once the case has ended (it is deleted then) and for any other payment. */
+    public String overseasPayload() {
+        return attrs.get(OVERSEAS_PAYLOAD);
+    }
+
     /** The device the customer paid from, as the verified token named it (#302). Kept for the audit and the cooling-off. */
     public PaymentCase withDevice(String device) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, device, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, device, opensAt, attrs);
     }
 
     /** When payments open again for this customer, set on a payment the new-device cooling-off refused (#302). */
@@ -114,7 +239,38 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, when);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, when, attrs);
+    }
+
+    /** The same case with attributes added; an existing key is replaced. */
+    public PaymentCase withAttrs(Map<String, String> more) {
+        for (String fixed : new String[] {OVERSEAS_CREDITOR_REF, OVERSEAS_QUOTE_ID, OVERSEAS_COUNTRY, OVERSEAS_PAYLOAD}) {
+            if (attrs.containsKey(fixed) && more.containsKey(fixed) && !attrs.get(fixed).equals(more.get(fixed))) {
+                // After accept the beneficiary, the quote and the digest are fixed: there is no path that changes them.
+                throw new IllegalStateException("the overseas creditor of payment " + paymentId + " cannot change after accept");
+            }
+        }
+        Map<String, String> merged = new LinkedHashMap<>(attrs);
+        merged.putAll(more);
+        return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
+                remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
+                createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, screen,
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, merged);
+    }
+
+    /** The biller to pay; empty unless this is a bill payment. */
+    public String billerCode() {
+        return attrs.get(BILLER_CODE);
+    }
+
+    /** When the payment runs and whether it repeats (#311, #312); empty for a payment made now. */
+    public ScheduleSpec schedule() {
+        return ScheduleSpec.fromAttrs(attrs);
+    }
+
+    /** The customer's reference with the biller or the card number: personal data, never printed. */
+    public String billReference() {
+        return attrs.get(BILL_REFERENCE);
     }
 
     public boolean isFinished() {
@@ -138,7 +294,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.COMPLETED, null, null, limitDecision, instanceId, holdId,
                 journalId, createdAt, now, "COMPLETED", profileVersion, attempts, nextReservations, limit, nextReserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase rejected(String reasonCode, String reasonMessage, Instant now) {
@@ -146,7 +302,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, CaseStatus.REJECTED, reasonCode, reasonMessage, limitDecision, instanceId,
                 null, null, createdAt, now, "REJECTED", profileVersion, attempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase withLimitDecision(LimitDecision decision) {
@@ -164,14 +320,14 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, decision, instanceId, holdId, journalId,
                 createdAt, completedAt, "LIMITS", profileVersion, nextAttempts, reservations, nextLimit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase withStage(String nextStage) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, nextStage, profileVersion, attempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase bumpAttempt(String subprocess) {
@@ -180,7 +336,7 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, nextAttempts, reservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase withReservation(String key, String value) {
@@ -193,34 +349,35 @@ public record PaymentCase(String tenantId, String paymentId, String customerId, 
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, nextReservations, limit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase withLimit(Map<String, Object> nextLimit) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, nextLimit, reserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase withReserve(Map<String, Object> nextReserve) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, nextReserve, screen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     public PaymentCase withScreen(Map<String, Object> nextScreen) {
         return new PaymentCase(tenantId, paymentId, customerId, paymentType, debtorAccountId, creditorAccountId, amount,
                 remittanceInformation, endToEndId, uetr, status, reasonCode, reasonMessage, limitDecision, instanceId, holdId, journalId,
                 createdAt, completedAt, stage, profileVersion, attempts, reservations, limit, reserve, nextScreen,
-                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt);
+                creditorBankCode, creditorName, payeeId, proxyLookupId, qrRef, deviceId, opensAt, attrs);
     }
 
     /** The creditor account number and the typed name appear masked only, so a case never prints them in a log. */
     @Override
     public String toString() {
-        String creditor = creditorBankCode == null ? creditorAccountId : ExternalCreditor.maskAccountNumber(creditorAccountId);
+        String creditor = isOverseas() ? attrs.get(OVERSEAS_ACCOUNT_MASKED)
+                : creditorBankCode == null ? creditorAccountId : ExternalCreditor.maskAccountNumber(creditorAccountId);
         return "PaymentCase[tenantId=" + tenantId + ", paymentId=" + paymentId + ", paymentType=" + paymentType + ", status=" + status
                 + ", stage=" + stage + ", debtorAccountId=" + debtorAccountId + ", creditorAccountId=" + creditor + ", creditorBankCode="
                 + creditorBankCode + ", creditorName=" + (creditorName == null ? null : ExternalCreditor.maskName(creditorName))

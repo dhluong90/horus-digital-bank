@@ -177,6 +177,17 @@ class OrderV2ApiTest {
         assertThat(events("payments.order.authorised.v3")).isEqualTo(1);
     }
 
+    /** #332: the order and its events are stamped by one clock, so no event of Tan Wei Ming's order is older than the order. */
+    @Test
+    void theOrderIsNeverStampedLaterThanItsFirstEvent() throws Exception {
+        authorised();
+
+        Boolean ok = jdbc.sql("SELECT o.created_at <= min(e.created_at) FROM pay_order o JOIN pay_outbox e "
+                + "ON e.tenant_id = o.tenant_id AND e.event_key = o.tenant_id || ':' || o.payment_id "
+                + "WHERE o.payment_id = ? GROUP BY o.created_at").param(P1).query(Boolean.class).single();
+        assertThat(ok).isTrue();
+    }
+
     @Test
     void hubRefusalFailsTheOrderWithTheIsoReason() throws Exception {
         authorised();

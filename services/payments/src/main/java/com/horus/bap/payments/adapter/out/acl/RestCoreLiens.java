@@ -21,6 +21,9 @@ public class RestCoreLiens implements CoreLiens {
     /** Why the funds are locked, for the core's records; the core does not interpret it. */
     static final String REASON = "MONEY_LOCK";
 
+    /** The most liens listCoreLiens returns in one answer (core-acl 1.2.0); a larger limit is refused with 422. */
+    static final int LIST_LIMIT = 50;
+
     private final RestClient client;
     private final ServiceTokenProvider tokens;
     private final ObjectMapper json;
@@ -80,7 +83,7 @@ public class RestCoreLiens implements CoreLiens {
     @Override
     public List<Lien> list(String tenantId, String accountId) {
         try {
-            JsonNode body = client.get().uri(u -> u.path("/core/v1/liens").queryParam("accountId", accountId).queryParam("limit", 200).build())
+            JsonNode body = client.get().uri(u -> u.path("/core/v1/liens").queryParam("accountId", accountId).queryParam("limit", LIST_LIMIT).build())
                     .headers(h -> AclClients.headers(h, tokens, tenantId, null))
                     .retrieve().body(JsonNode.class);
             List<Lien> out = new ArrayList<>();

@@ -17,8 +17,8 @@ class SimulatorDefaultsTest {
 
     @Test
     void theControlApiAndTheCoreLinkAreOffWhenNothingIsSet() {
-        assertThat(new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null).controlEnabled()).isFalse();
-        assertThat(new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null).coreLink().enabled()).isFalse();
+        assertThat(new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null, null, null).controlEnabled()).isFalse();
+        assertThat(new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null, null, null).coreLink().enabled()).isFalse();
     }
 
     @Test

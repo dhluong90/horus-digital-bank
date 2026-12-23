@@ -55,3 +55,24 @@ acl:
         - { id: 100-300002-3, holder-name: Rohan Nair, customer-id: C-1002, product-code: SAVINGS, currency: SGD, balance-minor: 200000 }
         - { id: 100-300003-1, holder-name: Mei Lin Tan, customer-id: C-1003, product-code: EVERYDAY, currency: SGD, balance-minor: 150000 }
         - { id: 100-300004-9, customer-id: C-1004, product-code: EVERYDAY, currency: SGD, balance-minor: 50000, status: RESTRICTED, restrictions: [DEBIT_BLOCKED] }
+      # The card and loan processor behind the bank's own card and loan billers (D-087, D-114). A null figure is one the processor does
+      # not return: the loan has no statement balance and no minimum due, so the channel shows no row for them.
+      billers:
+        - code: OWN-CARD
+          name: HORUS Credit Card
+          kind: OWN_CARD
+          settlement-account-id: 100-900001-0
+          settlement-bank-code: HORUSSGSG
+          reference-regex: '^[0-9]{16}$'
+          reference-check: LUHN
+          references:
+            - { reference: '5555555555554444', customer-id: C-1001, currency: SGD, statement-balance-minor: 40000, minimum-due-minor: 2500, due-date: 2026-12-28 }
+            - { reference: '4111111111111111', customer-id: C-1002, currency: SGD, statement-balance-minor: 15000, minimum-due-minor: 2500, due-date: 2026-12-28 }
+        - code: OWN-LOAN
+          name: HORUS Personal Loan
+          kind: OWN_LOAN
+          settlement-account-id: 100-900002-8
+          settlement-bank-code: HORUSSGSG
+          reference-regex: '^LN[0-9]{8}$'
+          references:
+            - { reference: LN00123456, customer-id: C-1001, currency: SGD, instalment-minor: 120000, due-date: 2026-12-31 }

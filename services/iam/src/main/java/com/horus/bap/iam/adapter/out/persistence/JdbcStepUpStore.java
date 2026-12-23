@@ -76,6 +76,12 @@ public class JdbcStepUpStore implements StepUpStore {
     }
 
     @Override
+    public int expirePending(String tenantId, String partyId) {
+        return jdbc.sql("UPDATE iam_step_up_challenge SET status = 'EXPIRED' WHERE tenant_id = ? AND party_id = ? AND status = 'PENDING'")
+                .params(tenantId, partyId).update();
+    }
+
+    @Override
     public int countIssuedSince(String tenantId, String partyId, Instant since) {
         return jdbc.sql("SELECT count(*) FROM iam_step_up_challenge WHERE tenant_id = ? AND party_id = ? AND created_at >= ?")
                 .params(tenantId, partyId, ts(since)).query(Integer.class).single();

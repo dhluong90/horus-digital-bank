@@ -131,6 +131,13 @@ public interface AccountValidationSteps {
                                       boolean proxyPassed, String proxyReasonCode, String proxyLookupId,
                                       String payeeNameMasked);
 
+    /**
+     * The result for an overseas beneficiary (M6): no account of this bank exists to look up and no bank list to check. Payments checks the
+     * corridor, the quote and what the beneficiary must carry when the order is created, and screening reads the beneficiary's name, bank and
+     * country later; here only the rule outcomes of the debit side count.
+     */
+    SubprocessResult buildOverseasResult(String tenantId, RuleOutcomes rules, String debitCurrency, String country);
+
     SubprocessResult buildFastResult(String tenantId, RuleOutcomes rules, String debitCurrency,
                                      boolean fastPassed, String fastReasonCode, String bankCode, boolean onUs,
                                      String creditorAccountId, String creditorName);

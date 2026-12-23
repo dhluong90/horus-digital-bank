@@ -18,16 +18,20 @@ import org.springframework.validation.annotation.Validated;
  * @param businessDate      the core's business date; null follows the calendar date in the bank's time zone
  * @param zone              the bank's time zone
  * @param accounts          the seeded accounts, the same as the demo core's seed
+ * @param earliestEntryDate the oldest booking date the entries read can return; null sets no limit
+ * @param billers           the billers the simulated card and loan processor serves, with the references it knows (D-114)
  */
 @Validated
 @ConfigurationProperties("acl.core.simulated")
 public record SimulatedCoreProperties(boolean controlEnabled, Boolean nativeIdempotency, LocalDate businessDate,
-                                      java.time.ZoneId zone, @Valid List<Account> accounts) {
+                                      java.time.ZoneId zone, @Valid List<Account> accounts, LocalDate earliestEntryDate,
+                                      @Valid List<Biller> billers) {
 
     public SimulatedCoreProperties {
         nativeIdempotency = nativeIdempotency == null || nativeIdempotency;
         zone = zone == null ? java.time.ZoneId.of("Asia/Singapore") : zone;
         accounts = accounts == null ? List.of() : List.copyOf(accounts);
+        billers = billers == null ? List.of() : List.copyOf(billers);
     }
 
     /**
@@ -47,6 +51,38 @@ public record SimulatedCoreProperties(boolean controlEnabled, Boolean nativeIdem
         public Account {
             status = status == null ? "ACTIVE" : status;
             restrictions = restrictions == null ? List.of() : List.copyOf(restrictions);
+        }
+    }
+
+    /**
+     * A biller of the simulated processor.
+     *
+     * @param code                the biller code, for example OWN-CARD
+     * @param kind                OWN_CARD or OWN_LOAN
+     * @param settlementAccountId the processor's collection account
+     * @param settlementBankCode  the bank that holds it
+     * @param referenceRegex      the format of a reference
+     * @param referenceCheck      LUHN, or null for none
+     * @param references          the references the processor knows and what it returns for each
+     */
+    public record Biller(@NotBlank String code, @NotBlank String name, @NotBlank String kind, @NotBlank String settlementAccountId,
+                         @NotBlank String settlementBankCode, @NotBlank String referenceRegex, String referenceCheck,
+                         @Valid List<Reference> references) {
+
+        public Biller {
+            references = references == null ? List.of() : List.copyOf(references);
+        }
+    }
+
+    /**
+     * One card or loan the simulated processor knows. A null figure is one the processor does not return, so the channel shows
+     * no row for it: a loan has no statement balance and no minimum due.
+     */
+    public record Reference(@NotBlank String reference, @NotBlank String customerId, String currency, @PositiveOrZero Long statementBalanceMinor,
+                            @PositiveOrZero Long minimumDueMinor, @PositiveOrZero Long instalmentMinor, LocalDate dueDate) {
+
+        public Reference {
+            currency = currency == null ? "SGD" : currency;
         }
     }
 }

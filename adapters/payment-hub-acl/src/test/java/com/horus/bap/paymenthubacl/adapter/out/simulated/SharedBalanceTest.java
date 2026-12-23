@@ -47,7 +47,7 @@ class SharedBalanceTest {
 
     static SimulatedHubProperties props() {
         return new SimulatedHubProperties(false, null, null, null, Duration.ofMillis(20), Duration.ofMillis(200),
-                Duration.ofMillis(20), null, null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null));
+                Duration.ofMillis(20), null, null, null, null, new SimulatedHubProperties.CoreLink(true, "http://core", null, null, null, null), null, null);
     }
 
     java.util.function.Supplier<HubInbound> inbound() {
@@ -60,6 +60,21 @@ class SharedBalanceTest {
 
             @Override
             public boolean receive(String tenantId, RecallAnswer answer) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.MandateNotice notice) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.CreditAdvice advice) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.TrackingUpdate update) {
                 return true;
             }
         };
@@ -130,6 +145,53 @@ class SharedBalanceTest {
         assertThat(books.balanceMinor).isEqualTo(500_000);
     }
 
+    /** #275: SGD 50.00 arrives for Satish; the core is credited once and the ACL is told once, even if the hub repeats the message. */
+    @Test
+    void anIncomingCreditBooksTheCoreOnceAndIsAdvisedOnce() {
+        var advised = new CopyOnWriteArrayList<com.horus.bap.paymenthubacl.domain.model.CreditAdvice>();
+        SimulatedHub h = new SimulatedHub(props(), () -> new HubInbound() {
+            @Override
+            public boolean receive(String tenantId, HubMessage message) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, RecallAnswer answer) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.MandateNotice notice) {
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.CreditAdvice advice) {
+                advised.add(advice);
+                return true;
+            }
+
+            @Override
+            public boolean receive(String tenantId, com.horus.bap.paymenthubacl.domain.model.TrackingUpdate update) {
+                return true;
+            }
+        }, Clock.systemUTC(), books);
+        try {
+            var credit = new com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl.Credit("msg-in-1", SATISH,
+                    Money.ofMinor("SGD", 5_000), "T** W** M***", "INSTANT");
+            assertThat(h.creditAccount(TENANT, credit)).isEqualTo("msg-in-1");
+            h.creditAccount(TENANT, credit);
+
+            assertThat(books.calls).containsExactly("CREDIT CR-msg-in-1 5000");
+            assertThat(books.balanceMinor).isEqualTo(505_000);
+            assertThat(advised).hasSize(2); // the ACL's inbox drops the repeat; the hub did send it twice
+            assertThat(advised.get(0).hubReference()).isEqualTo("CR-msg-in-1");
+            assertThat(advised.get(0).accountId()).isEqualTo(SATISH);
+        } finally {
+            h.close();
+        }
+    }
+
     @Test
     void aRejectedPaymentIsNeverBooked() {
         script("E2E-RJCT-1", "REJECT_AFTER_ACCEPT", null);
@@ -159,7 +221,7 @@ class SharedBalanceTest {
 
     @Test
     void theLinkIsOffByDefault() {
-        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null);
+        SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null, null, null);
         assertThat(defaults.controlEnabled()).isFalse();
         assertThat(defaults.coreLink().enabled()).isFalse();
     }
@@ -173,6 +235,10 @@ class SharedBalanceTest {
         volatile String status = "ACTIVE";
         volatile boolean reachable = true;
         volatile int failNext;
+
+        @Override
+        public void advanceClock(String tenantId, java.time.Duration by) {
+        }
 
         @Override
         public FundsCheck checkFunds(String tenantId, String accountId, Money amount) {

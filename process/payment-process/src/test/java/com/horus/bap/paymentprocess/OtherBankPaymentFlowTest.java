@@ -279,6 +279,30 @@ class OtherBankPaymentFlowTest {
         assertThat(replay.getResponse().getHeader("Idempotency-Replayed")).isEqualTo("true");
     }
 
+    /**
+     * #340: SG_FAMILY_ALLOWANCE exists only as configuration (profile, payment-types, pay-limits row): Satish sends his mother's PayNow
+     * number S$300.00 and the same payment-order process pays it, counted in its own limit bucket under its own row.
+     */
+    @Test
+    void satishPaysAFamilyAllowanceTypeThatIsOnlyConfiguration() throws Exception {
+        String body = toProxy(30_000, null).replace("SG_P2P", "SG_FAMILY_ALLOWANCE");
+        String id = paymentId(start("k-family", body));
+        JsonNode done = awaitFinished(id);
+        assertThat(done.get("status").asString()).isEqualTo("COMPLETED");
+        assertThat(done.get("paymentType").asString()).isEqualTo("SG_FAMILY_ALLOWANCE");
+        assertThat(done.at("/limitDecision/ruleId").asString()).isEqualTo("LIM-FAMILY-ALLOWANCE");
+        assertThat(downstream.limitTypes).containsExactly("SG_FAMILY_ALLOWANCE");
+        OrdersV2Gateway.NewOrder order = downstream.created.get(id);
+        assertThat(order.paymentType()).isEqualTo("SG_FAMILY_ALLOWANCE");
+        assertThat(order.proxyLookupId()).isEqualTo("pxl_01JZ9K3Q7M8T3V5R4N6P2B1CFB");
+        assertThat(order.creditorAccountNumber()).isNull();
+        assertThat(downstream.calls).containsSubsequence("createOrder", "reserveLimit", "authorise", "submitToHub", "sendAlert");
+        // A type the bank has not configured is refused at the door.
+        MvcResult unknown = start("k-family-unknown", toProxy(30_000, null).replace("SG_P2P", "SG_FAMILY_BONUS"));
+        assertThat(unknown.getResponse().getStatus()).isEqualTo(422);
+        assertThat(unknown.getResponse().getContentAsString()).contains("PAYMENT_TYPE_INACTIVE");
+    }
+
     @Test
     void aQrOrderPaymentsRefusesEndsRejectedWithItsCodeAndNothingIsHeld() throws Exception {
         downstream.refuseCreateWith = "QR_AMOUNT_MISMATCH";
@@ -359,12 +383,12 @@ class OtherBankPaymentFlowTest {
 
     @Test
     void aTypeThatIsNotConfiguredIsInactive() throws Exception {
-        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_BILL");
+        String p2p = toDbs(12_000, "DBSSSGSG", "0123456789").replace("SG_FAST_ACCOUNT", "SG_UNKNOWN");
         MvcResult r = mvc.perform(post("/process/v1/payments").with(satish()).header("Idempotency-Key", "k-p2p")
                         .contentType(MediaType.APPLICATION_JSON).content(p2p))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE")).andReturn();
         // The refusal does not echo what the caller sent as the type.
-        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_BILL");
+        assertThat(r.getResponse().getContentAsString()).doesNotContain("SG_UNKNOWN");
     }
 
     private static String toDbs(String accountNumber, String bankCode, String name, String remittance, String endToEndId) {

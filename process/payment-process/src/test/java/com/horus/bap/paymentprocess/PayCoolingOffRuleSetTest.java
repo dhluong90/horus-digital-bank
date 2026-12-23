@@ -134,4 +134,13 @@ class PayCoolingOffRuleSetTest {
         assertThat(r.matchedRuleIds()).containsExactly("CO-DEFAULT-ALLOW");
         assertThat(r.output("reasonCode", String.class)).isEqualTo("OK");
     }
+
+    /** #340, An: a new payee over S$5,000 or inside 24 hours meets the same block and step-up for the family allowance as for SG_P2P. */
+    @Test
+    void CO_340_theFamilyAllowanceTypeMeetsTheNewPayeeCapAndStepUp(RuleSetUnderTest rules) {
+        var cap = rules.evaluate(inputs("SG_FAMILY_ALLOWANCE", false, 72, false, 12, 600_000, 600_000, WINDOW_HOURS, MAX_TOTAL_MINOR));
+        assertThat(cap.matchedRuleIds()).containsExactly("CO-NEW-PAYEE-CAP-EXCEEDED");
+        var step = rules.evaluate(inputs("SG_FAMILY_ALLOWANCE", false, 72, false, 23, 250_000, 250_000, WINDOW_HOURS, MAX_TOTAL_MINOR));
+        assertThat(step.matchedRuleIds()).containsExactly("CO-NEW-PAYEE-STEP-UP");
+    }
 }

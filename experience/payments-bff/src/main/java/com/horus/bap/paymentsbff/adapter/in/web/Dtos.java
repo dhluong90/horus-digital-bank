@@ -16,21 +16,92 @@ final class Dtos {
     private Dtos() {
     }
 
+    /** The list of types a read-back may show is fixed (additive contract): a payment abroad reads back as an other-bank payment, and its `creditor` view says more. */
+    static String readBackType(String type) {
+        return PaymentStatus.isOverseas(type) ? "SG_FAST_ACCOUNT" : type;
+    }
+
     record MoneyDto(String currency, long amountMinor) {
         static MoneyDto of(Money m) {
             return new MoneyDto(m.currency().getCurrencyCode(), m.minorUnits());
         }
     }
 
-    record CreditorAccountDto(String accountNumber, String bankCode, String name) {
+    /**
+     * The creditor the customer typed. {@code kind} OVERSEAS is a beneficiary abroad (M6): the maps are passed to payment-process as typed,
+     * and the whole is personal data, so {@code toString} prints the kind, country and quote only.
+     */
+    record CreditorAccountDto(String kind, String accountNumber, String bankCode, String name, String country, java.util.Map<String, Object> beneficiary,
+                              java.util.Map<String, Object> bank, String quoteId, MoneyDto creditAmount, String chargeBearer, String purposeCode,
+                              String proxyLookupId) {
+        CreditorAccountDto(String accountNumber, String bankCode, String name) {
+            this(null, accountNumber, bankCode, name, null, null, null, null, null, null, null, null);
+        }
+
+        boolean overseasKind() {
+            return "OVERSEAS".equals(kind);
+        }
+
+        /** True when any field of a beneficiary abroad is set. */
+        boolean hasOverseasFields() {
+            return country != null || beneficiary != null || bank != null || quoteId != null || creditAmount != null || chargeBearer != null
+                    || purposeCode != null || proxyLookupId != null;
+        }
+
+        @Override
+        public String toString() {
+            return "CreditorAccountDto[kind=" + kind + ", country=" + country + ", quoteId=" + quoteId + "]";
+        }
+    }
+
+    /** The beneficiary abroad as the process masked it, with the version the app sends back when it signs (M6). Never the digest. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record OverseasCreditorView(String country, String bank, String nameMasked, String accountMasked, String quoteId, MoneyDto creditAmount,
+                                String caseVersion) {
+        static OverseasCreditorView of(PaymentStatus s) {
+            var v = s.overseas();
+            return v == null ? null : new OverseasCreditorView(v.country(), v.bank(), v.nameMasked(), v.accountMasked(), v.quoteId(),
+                    v.creditAmount() == null ? null : MoneyDto.of(v.creditAmount()), v.caseVersion(s.paymentId(), s.type(), s.amount()));
+        }
+    }
+
+    record RecurrenceDto(String frequency, Integer interval, Integer count, java.time.LocalDate endDate, String businessDayRule) {
     }
 
     record PaymentRequest(String type, String fromAccountId, String toAccountId, CreditorAccountDto creditorAccount, MoneyDto amount,
-                          String reference, String payeeId, String lookupId, String qrPayload) {
-        /** The scanned QR payload is personal data; it is never printed. */
+                          String reference, String payeeId, String lookupId, String qrPayload, String billerCode, String billReference,
+                          java.time.LocalDate requestedExecutionDate, RecurrenceDto recurrence) {
+        /** The scanned QR payload and the bill reference are personal data; they are never printed. */
         @Override
         public String toString() {
-            return "PaymentRequest[type=" + type + ", lookupId=" + lookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+            return "PaymentRequest[type=" + type + ", lookupId=" + lookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
+        }
+    }
+
+    record BillerDto(String billerCode, String billerName, String kind, String referenceRegex, String referenceCheck) {
+        static BillerDto of(com.horus.bap.paymentsbff.domain.model.Biller b) {
+            return new BillerDto(b.billerCode(), b.billerName(), b.kind(), b.referenceRegex(), b.referenceCheck());
+        }
+    }
+
+    record BillerList(List<BillerDto> data) {
+    }
+
+    record BillerReference(String reference) {
+        /** The reference can be a card number; it is never printed. */
+        @Override
+        public String toString() {
+            return "BillerReference[reference=****]";
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record BillerFiguresDto(MoneyDto statementBalance, MoneyDto minimumDue, MoneyDto instalment, java.time.LocalDate dueDate) {
+        static BillerFiguresDto of(com.horus.bap.paymentsbff.domain.model.BillerFigures f) {
+            return new BillerFiguresDto(f.statementBalance() == null ? null : MoneyDto.of(f.statementBalance()),
+                    f.minimumDue() == null ? null : MoneyDto.of(f.minimumDue()), f.instalment() == null ? null : MoneyDto.of(f.instalment()),
+                    f.dueDate());
         }
     }
 
@@ -74,6 +145,15 @@ final class Dtos {
     record ParticipantList(List<ParticipantDto> data) {
     }
 
+    record MethodDto(String type, boolean available) {
+        static MethodDto of(com.horus.bap.paymentsbff.domain.model.PayMethod m) {
+            return new MethodDto(m.type(), m.available());
+        }
+    }
+
+    record MethodList(List<MethodDto> data) {
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record PayeeDto(String payeeId, String name, String accountId, String bankCode, String proxyType, String proxyValue, boolean thirdParty,
                     Instant addedAt, boolean newPayee) {
@@ -99,9 +179,10 @@ final class Dtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Status(String paymentId, String status, String type, String fromAccountId, String toAccountId, MoneyDto amount,
                   String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
-                  Instant completedAt, Authentication authentication, Instant opensAt, Hold hold, Duplicate duplicate) {
+                  Instant completedAt, Authentication authentication, Instant opensAt, Hold hold, Duplicate duplicate,
+                  java.time.LocalDate scheduledFor, java.time.LocalDate runsOn, OverseasCreditorView creditor) {
         static Status of(PaymentStatus s) {
-            return new Status(s.paymentId(), s.status().name(), s.type(), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
+            return new Status(s.paymentId(), s.status().name(), readBackType(s.type()), s.fromAccountId(), s.toAccountId(), MoneyDto.of(s.amount()),
                     s.reference(), com.horus.bap.paymentsbff.domain.model.RefusalWording.publicCode(s.reasonCode()), s.reasonCode() == null ? null : com.horus.bap.paymentsbff.domain.model.RefusalWording.forCustomer(s.reasonCode()), LimitDetail.of(s.limit()), s.createdAt(), s.completedAt(),
                     s.authKind() == null ? null : new Authentication(s.authKind()),
                     // Only the one code carries it; the server computed it and the app never adds or subtracts (D-104).
@@ -109,8 +190,14 @@ final class Dtos {
                     // Only a PENDING payment is held; the two times are the server's and nothing says why (D-105).
                     s.status() == PaymentStatus.State.PENDING && s.hold() != null ? Hold.of(s.hold()) : null,
                     // Only a pending payment waits for the answer; the earlier payment is the customer's own and masked as the server sent it.
-                    s.status() == PaymentStatus.State.PENDING && s.duplicateOf() != null ? Duplicate.of(s.duplicateOf()) : null);
+                    s.status() == PaymentStatus.State.PENDING && s.duplicateOf() != null ? Duplicate.of(s.duplicateOf()) : null,
+                    s.scheduledFor(), null, OverseasCreditorView.of(s));
+        }
 
+        /** The same status with the day it will run, after the calendar moved a weekend or holiday (D-111). */
+        Status withRunsOn(java.time.LocalDate day) {
+            return new Status(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit,
+                    createdAt, completedAt, authentication, opensAt, hold, duplicate, scheduledFor, day, creditor);
         }
     }
 
@@ -135,7 +222,7 @@ final class Dtos {
     record HeldPaymentDto(String paymentId, String status, String type, String toAccountId, MoneyDto amount, Instant createdAt, Hold hold,
                           String title, String notice) {
         static HeldPaymentDto of(com.horus.bap.paymentsbff.domain.model.HeldPayment p) {
-            return new HeldPaymentDto(p.paymentId(), "PENDING", p.type(), p.toAccountId(), MoneyDto.of(p.amount()), p.createdAt(), Hold.of(p.hold()),
+            return new HeldPaymentDto(p.paymentId(), "PENDING", readBackType(p.type()), p.toAccountId(), MoneyDto.of(p.amount()), p.createdAt(), Hold.of(p.hold()),
                     com.horus.bap.paymentsbff.domain.model.HeldWording.TITLE, com.horus.bap.paymentsbff.domain.model.HeldWording.NOTICE);
         }
     }

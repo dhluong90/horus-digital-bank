@@ -95,18 +95,38 @@ class PaymentsV2Config {
                 p.holds().channelHolds(), p.holds().ttl(), p.holds().releaseLease(), nameCheck, floors);
     }
 
-    /** The token of client payments-svc, for the two ACLs and for spending a customer's step-up at iam. */
+    /**
+     * The token of client payments-svc for the two ACLs: the realm's default scopes only, which carry neither
+     * {@code svc:on-behalf} nor {@code svc:iam.step-up.consume}, so an ACL cannot replay it to iam or name a customer.
+     */
     @Bean
     ServiceTokenProvider aclTokenProvider(PaymentsV2Properties p, Clock clock) {
         return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
                 RestClient.builder(), clock);
     }
 
+    /** The token for iam alone (audience iam): it may spend a customer's step-up and name the customer. Never sent to an ACL. */
+    @Bean
+    ServiceTokenProvider iamTokenProvider(PaymentsV2Properties p, Clock clock) {
+        return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
+                p.serviceAuth().iamScope(), RestClient.builder(), clock);
+    }
+
+    /** The token for the customer service alone (audience customer): reads and writes as a named customer. Never sent to an ACL. */
+    @Bean
+    ServiceTokenProvider customerTokenProvider(PaymentsV2Properties p, Clock clock) {
+        return new ServiceTokenProvider(p.serviceAuth().tokenUri(), p.serviceAuth().clientId(), p.serviceAuth().clientSecret(),
+                p.serviceAuth().customerScope(), RestClient.builder(), clock);
+    }
+
     @Bean
     @ConditionalOnMissingBean
-    PaymentHub paymentHub(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
-        return new RestPaymentHub(RestClient.builder(), p.hub().url(), p.hub().connectTimeout(), p.hub().readTimeout(),
-                aclTokenProvider, json);
+    PaymentHub paymentHub(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json, CoreAccounts accounts,
+                          com.horus.bap.payments.application.port.out.CoreLiens liens) {
+        return new com.horus.bap.payments.adapter.out.acl.LienAwarePaymentHub(
+                new RestPaymentHub(RestClient.builder(), p.hub().url(), p.hub().connectTimeout(), p.hub().readTimeout(),
+                        aclTokenProvider, json),
+                accounts, liens);
     }
 
     @Bean
@@ -138,9 +158,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    CustomerStepUp customerStepUp(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider, ObjectMapper json) {
+    CustomerStepUp customerStepUp(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("iamTokenProvider")
+                                  ServiceTokenProvider iamTokenProvider, ObjectMapper json) {
         return new RestCustomerStepUp(RestClient.builder(), p.iam().url(), p.iam().connectTimeout(), p.iam().readTimeout(),
-                aclTokenProvider, json);
+                iamTokenProvider, json);
     }
 
     @Bean
@@ -152,9 +173,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    CustomerDirectory customerDirectory(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+    CustomerDirectory customerDirectory(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("customerTokenProvider")
+                                        ServiceTokenProvider customerTokenProvider) {
         return new RestCustomerDirectory(RestClient.builder(), p.customer().url(), p.customer().connectTimeout(),
-                p.customer().readTimeout(), aclTokenProvider);
+                p.customer().readTimeout(), customerTokenProvider);
     }
 
     @Bean
@@ -177,9 +199,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnMissingBean
-    PayeeRegistry payeeRegistry(PaymentsV2Properties p, ServiceTokenProvider aclTokenProvider) {
+    PayeeRegistry payeeRegistry(PaymentsV2Properties p, @org.springframework.beans.factory.annotation.Qualifier("customerTokenProvider")
+                                ServiceTokenProvider customerTokenProvider) {
         return new RestPayeeRegistry(RestClient.builder(), p.customer().url(), p.customer().connectTimeout(), p.customer().readTimeout(),
-                aclTokenProvider);
+                customerTokenProvider);
     }
 
     @Bean
@@ -199,6 +222,12 @@ class PaymentsV2Config {
     }
 
     @Bean
+    com.horus.bap.payments.application.port.in.PaymentTypesUseCase paymentTypesUseCase(OrderV2Policy policy,
+            com.horus.bap.payments.application.port.out.KillSwitchStore switches) {
+        return new com.horus.bap.payments.application.service.PaymentTypesService(policy, switches);
+    }
+
+    @Bean
     AccountFactsUseCase accountFactsUseCase(CoreAccounts core) {
         return new AccountFactsService(core);
     }
@@ -207,9 +236,19 @@ class PaymentsV2Config {
     OrderV2UseCase orderV2UseCase(OrderV2Store store, EventPublisher events, PaymentHub hub, CoreHolds holds, OrderLimits limits,
                                   Transactions tx, OrderV2Policy policy, Clock clock, PaymentsProperties props, CustomerStepUp stepUp,
                                   PaymentsV2Properties v2, ProxyLookupUseCase lookups, PayeeRegistry payees,
-                                  com.horus.bap.payments.application.port.in.ControlGate gate) {
-        return new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
-                v2.stepUp().orderSignAction(), lookups, payees, gate);
+                                  com.horus.bap.payments.application.port.in.ControlGate gate,
+                                  com.horus.bap.payments.application.port.out.BillerDirectory billers,
+                                  com.horus.bap.payments.application.port.out.BillReferenceProtector references,
+                                  com.horus.bap.payments.application.service.Scheduling scheduling,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderReturnHooks> returnHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OrderRepairHooks> repairHooks,
+                                  org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.service.OverseasOrders> overseas) {
+        OrderV2Service service = new OrderV2Service(store, events, hub, holds, limits, tx, policy, clock, ZoneId.of(props.businessZone()), stepUp,
+                v2.stepUp().orderSignAction(), lookups, payees, gate, billers, references, scheduling);
+        returnHooks.ifAvailable(service::useReturnHooks);
+        service.useRepairHooks(repairHooks::getIfAvailable);
+        overseas.ifAvailable(service::useOverseas);
+        return service;
     }
 
     @Bean
@@ -235,8 +274,10 @@ class PaymentsV2Config {
 
     @Bean
     @ConditionalOnProperty(prefix = "payments.v2.hub-events", name = "consumer-enabled", havingValue = "true")
-    HubEventConsumer hubEventConsumer(OrderV2UseCase orders, ObjectMapper json) {
-        return new HubEventConsumer(orders, json);
+    HubEventConsumer hubEventConsumer(OrderV2UseCase orders, com.horus.bap.payments.application.port.in.HubAdvices advices,
+                                      ObjectMapper json,
+                                      org.springframework.beans.factory.ObjectProvider<com.horus.bap.payments.application.port.in.OverseasTrackingUseCase> tracking) {
+        return new HubEventConsumer(orders, advices, tracking.getIfAvailable(), json);
     }
 
     @Configuration

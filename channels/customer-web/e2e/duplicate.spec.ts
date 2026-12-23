@@ -19,7 +19,7 @@ async function snap(page: Page, name: string) {
 }
 
 async function payRepeat(page: Page) {
-  if (!process.env['E2E_BASE_URL']) await page.request.post('http://127.0.0.1:8099/__reset');
+  if (!process.env['E2E_BASE_URL']) await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__reset`);
   await page.goto('/?hour=8');
   await page.getByLabel('Username').fill('satish');
   await page.getByLabel('Password').fill('Satish-demo-1');

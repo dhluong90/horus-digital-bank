@@ -103,6 +103,12 @@ public class RestCustomerGateway implements CustomerGateway {
                 return new SentAlert("", "SENT");
             }
             return new SentAlert(reply.alertId(), reply.status());
+        } catch (HttpClientErrorException e) {
+            int status = e.getStatusCode().value();
+            if (status == 408 || status == 429) {
+                throw new DownstreamUnavailableException("customer alert send throttled: " + status, e);
+            }
+            throw new com.horus.bap.paymentprocess.application.port.out.DownstreamRejectedException("customer refused the alert: " + status, e);
         } catch (RestClientException e) {
             throw new DownstreamUnavailableException("customer alert send failed: " + e.getMessage(), e);
         }

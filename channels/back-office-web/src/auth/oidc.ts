@@ -1,0 +1,84 @@
+import type { AppConfig } from '../config';
+
+// Authorization code flow with PKCE (RFC 7636) against Keycloak. The token is kept in memory only.
+const VERIFIER_KEY = 'bo.pkce.verifier';
+const STATE_KEY = 'bo.pkce.state';
+const RETURN_KEY = 'bo.returnTo';
+/** Set after a sign-in so a reload goes back to Keycloak and its session signs the person in again, without a form. */
+export const RETURNING_KEY = 'bo.returning';
+
+function randomText(bytes: number): string {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  return base64Url(buf);
+}
+
+function base64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function challengeOf(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return base64Url(new Uint8Array(digest));
+}
+
+function endpoint(cfg: AppConfig, name: 'auth' | 'token' | 'logout'): string {
+  const base = new URL(cfg.issuer, location.origin).toString().replace(/\/$/, '');
+  return `${base}/protocol/openid-connect/${name}`;
+}
+
+const redirectUri = () => `${location.origin}/`;
+
+export async function startSignIn(cfg: AppConfig): Promise<void> {
+  const verifier = randomText(48);
+  const state = randomText(16);
+  sessionStorage.setItem(VERIFIER_KEY, verifier);
+  sessionStorage.setItem(STATE_KEY, state);
+  sessionStorage.setItem(RETURN_KEY, location.pathname + location.search);
+  const url = new URL(endpoint(cfg, 'auth'));
+  url.search = new URLSearchParams({
+    client_id: cfg.clientId,
+    response_type: 'code',
+    scope: 'openid',
+    redirect_uri: redirectUri(),
+    state,
+    code_challenge: await challengeOf(verifier),
+    code_challenge_method: 'S256',
+  }).toString();
+  location.assign(url.toString());
+}
+
+export interface TokenResult {
+  accessToken: string;
+  /** The screen the person was on before Keycloak, so a reload or a lapsed session lands back there. */
+  returnTo: string;
+}
+
+/** Called on the way back from Keycloak (`?code=…&state=…`). Returns null when the address carries no code. */
+export async function finishSignIn(cfg: AppConfig, search: string, fetcher: typeof fetch = (...a) => fetch(...a)): Promise<TokenResult | null> {
+  const params = new URLSearchParams(search);
+  const code = params.get('code');
+  if (!code) return null;
+  const verifier = sessionStorage.getItem(VERIFIER_KEY);
+  const state = sessionStorage.getItem(STATE_KEY);
+  sessionStorage.removeItem(VERIFIER_KEY);
+  sessionStorage.removeItem(STATE_KEY);
+  if (!verifier || state !== params.get('state')) throw new Error('The sign-in answer does not match this browser.');
+  const res = await fetcher(endpoint(cfg, 'token'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', client_id: cfg.clientId, code, redirect_uri: redirectUri(), code_verifier: verifier }),
+  });
+  if (!res.ok) throw new Error(`Sign-in was refused (${res.status}).`);
+  const body = (await res.json()) as { access_token?: string };
+  if (!body.access_token) throw new Error('Keycloak sent no access token.');
+  const returnTo = sessionStorage.getItem(RETURN_KEY) ?? '/';
+  sessionStorage.removeItem(RETURN_KEY);
+  return { accessToken: body.access_token, returnTo: returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/' };
+}
+
+export function signOutUrl(cfg: AppConfig): string {
+  const url = new URL(endpoint(cfg, 'logout'));
+  url.search = new URLSearchParams({ client_id: cfg.clientId, post_logout_redirect_uri: redirectUri() }).toString();
+  return url.toString();
+}

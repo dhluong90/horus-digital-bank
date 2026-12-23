@@ -1,0 +1,176 @@
+// The M6 overseas reads and writes of payments-bff 0.18.0 (#338), for the stand-in edge: corridors, firm quotes, a payment abroad,
+// the masked beneficiary on the read, the step-up bound to `caseVersion`, tracking. Shapes follow experience/payments-bff/api/openapi.yaml.
+// Like the real BFF it never returns the beneficiary in clear, nor any digest or reference: the stand-in keeps the typed beneficiary
+// only long enough to mask it. Fees are the demo figures of profiles/bank-a (SWIFT OUR 35.00, SHA 15.00, BEN 0.00).
+import { randomBytes } from 'node:crypto';
+
+const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
+const mask = (name) => String(name).split(/\s+/).filter(Boolean).map((w) => `${w[0]}***`).join(' ');
+const last4 = (s) => `***${String(s).slice(-4)}`;
+const DEMO_FEES = { OUR: 3500, SHA: 1500, BEN: 0 };
+const PAYNOW_FEE = 50;
+// Rates in ten-thousandths of an SGD per unit of the foreign currency (USD, GBP) or foreign units per SGD (INR).
+const SWIFT_PURPOSES = { SUPP: 'Supplier payment', GDDS: 'Purchase of goods', SERV: 'Services', RENT: 'Rent', SALA: 'Salary', EDUC: 'Education fees', ALMY: 'Family support', OTHR: 'Other' };
+const pick = (...codes) => codes.map((c) => ({ code: c, label: SWIFT_PURPOSES[c] }));
+const CORRIDORS = [
+  { country: 'IN', name: 'India', currency: 'INR', routes: [
+    { route: 'PAYNOW_XB', cap: sgd(100000), purposeRequired: false, purposes: [], beneficiaryFields: [], identifierMethods: ['XB_PROXY', 'XB_VPA'] },
+    { route: 'SWIFT', purposeRequired: true, purposes: pick('EDUC', 'ALMY', 'GDDS', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_IFSC'], identifierMethods: [] },
+  ] },
+  { country: 'US', name: 'United States', currency: 'USD', routes: [
+    { route: 'SWIFT', purposeRequired: true, purposes: pick('ALMY', 'SUPP', 'GDDS', 'SERV', 'RENT', 'SALA', 'EDUC', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'ACCOUNT_NUMBER', 'BANK_BIC', 'BANK_ABA'], identifierMethods: [] },
+  ] },
+  { country: 'GB', name: 'United Kingdom', currency: 'GBP', routes: [
+    { route: 'SWIFT', purposeRequired: true, purposes: pick('SUPP', 'GDDS', 'SERV', 'RENT', 'OTHR'), beneficiaryFields: ['NAME', 'ADDRESS', 'IBAN', 'BANK_BIC'], identifierMethods: [] },
+  ] },
+];
+
+export function createM6({ push, tokens, challenges, ulid }) {
+  let quotes, orders, issued, holdSeconds;
+  function reset() {
+    quotes = new Map();
+    orders = new Map();
+    issued = 0;
+    holdSeconds = null;
+  }
+  reset();
+
+  // Converted amount in SGD minor units, integer arithmetic. USD: 1 US$ = S$1.3412 (+ S$0.0005 per quote issued, so a new rate moves).
+  const convert = (country, creditMinor) => {
+    if (country === 'IN') return Math.floor((creditMinor * 100) / 6372); // INR minor -> SGD minor at S$1 = Rs 63.72
+    const base = country === 'GB' ? 17000 : 13412;
+    return Math.floor((creditMinor * (base + 5 * issued)) / 10000);
+  };
+
+  function makeQuote(b) {
+    const route = b.paymentType === 'SG_XB_PAYNOW' ? 'PAYNOW_XB' : 'SWIFT';
+    const corridor = CORRIDORS.find((c) => c.country === b.country);
+    const r = corridor?.routes.find((x) => x.route === route);
+    if (!r) return { error: [422, 'CORRIDOR_NOT_AVAILABLE', 'We cannot send there by this route right now. Nothing was sent.'] };
+    const converted = convert(b.country, b.creditAmount.amountMinor);
+    if (r.cap && converted > r.cap.amountMinor) return { error: [422, 'CORRIDOR_CAP_EXCEEDED', `That is over what you can send to ${corridor.name} in one payment: S$1,000.00. Nothing was sent.`] };
+    if (b.country !== 'IN' && b.creditAmount.amountMinor > 500000) return { error: [422, 'CORRIDOR_CAP_EXCEEDED', `That is over what you can send to ${corridor.name} in one payment. Nothing was sent.`] };
+    const hold = holdSeconds ?? (route === 'PAYNOW_XB' ? 60 : 120);
+    const quotedAt = new Date();
+    const rateValue = b.country === 'IN' ? '63.72' : (((b.country === 'GB' ? 17000 : 13412) + 5 * issued) / 10000).toFixed(4);
+    const options = route === 'PAYNOW_XB' ? ['SHA'] : ['OUR', 'SHA', 'BEN'];
+    const q = {
+      quoteId: `fxq_${ulid()}`, paymentType: b.paymentType, country: b.country, creditAmount: b.creditAmount, convertedAmount: sgd(converted), rate: rateValue,
+      displayRate: b.country === 'IN' ? { baseCurrency: 'SGD', quoteCurrency: 'INR', value: rateValue } : { baseCurrency: corridor.currency, quoteCurrency: 'SGD', value: rateValue },
+      feeOptions: options.map((o) => { const fee = route === 'PAYNOW_XB' ? PAYNOW_FEE : DEMO_FEES[o]; return { chargeBearer: o, fee: sgd(fee), total: sgd(converted + fee), estimate: o === 'BEN' }; }),
+      quotedAt: quotedAt.toISOString(), expiresAt: new Date(quotedAt.getTime() + hold * 1000).toISOString(),
+    };
+    issued += 1;
+    quotes.set(q.quoteId, { ...q, used: false });
+    return { quote: q };
+  }
+
+  const view = (o) => ({ country: o.country, bank: o.bank, nameMasked: o.nameMasked, accountMasked: o.accountMasked, quoteId: o.quoteId, creditAmount: o.creditAmount, caseVersion: o.caseVersion });
+
+  function place(b, p) {
+    const c = b.creditorAccount;
+    const q = quotes.get(c.quoteId);
+    const ben = c.beneficiary ?? {};
+    const o = {
+      paymentId: p.paymentId, route: b.type === 'SG_XB_PAYNOW' ? 'PAYNOW_XB' : 'SWIFT', country: c.country, quoteId: c.quoteId, creditAmount: c.creditAmount,
+      bank: c.bank?.bic ?? 'Overseas bank', nameMasked: ben.name ? mask(ben.name) : 'Rahul S***', accountMasked: ben.accountNumber ? last4(ben.accountNumber) : last4(ben.proxy?.value ?? '0000'),
+      caseVersion: randomBytes(16).toString('hex'), steps: [], late: false,
+      declined: /declined/i.test(String(ben.name ?? '')),
+    };
+    orders.set(p.paymentId, o);
+    setTimeout(() => {
+      if (!q || q.used || Date.parse(q.expiresAt) < Date.now()) {
+        Object.assign(p, { status: 'REJECTED', reasonCode: 'FX_QUOTE_EXPIRED', reasonMessage: 'This rate has expired. Nothing was sent. Get a new rate to continue.' });
+      } else if (o.declined) {
+        Object.assign(p, { status: 'REJECTED', reasonCode: 'PAYMENT_DECLINED', reasonMessage: 'This payment cannot be made right now. Nothing was sent. Contact us if you need help.' });
+      } else {
+        q.used = true;
+        Object.assign(p, { status: 'PENDING_AUTH', authentication: { kind: 'SIGNING' } });
+      }
+      push(p);
+    }, 400);
+  }
+
+  const readable = (p, o) => ({ ...p, type: 'SG_FAST_ACCOUNT', ...(p.status === 'PENDING_AUTH' ? { creditor: view(o) } : {}) });
+
+  async function handle(req, res, { path, url, json, problem, body, payments, keys, accounts }) {
+    const m = req.method;
+    if (m === 'GET' && path === '/v1/payments/overseas/corridors') return json(res, 200, { data: CORRIDORS }, { 'Cache-Control': 'no-store' }), true;
+    if (m === 'POST' && path === '/v1/payments/fx-quotes') {
+      const b = await body(req);
+      const r = makeQuote(b);
+      if (r.error) return problem(res, r.error[0], r.error[1], 'Unprocessable', {}, r.error[2]), true;
+      return json(res, 200, r.quote, { 'Cache-Control': 'no-store' }), true;
+    }
+    if (m === 'POST' && path === '/v1/payments') {
+      const b = await body(req);
+      if (b.type !== 'SG_SWIFT_OUT' && b.type !== 'SG_XB_PAYNOW') return false;
+      const key = req.headers['idempotency-key'];
+      if (!key) return problem(res, 400, 'VALIDATION_FAILED', 'Idempotency-Key required'), true;
+      const prior = keys.get(key);
+      if (prior) return json(res, 202, { paymentId: prior, status: 'PENDING' }, { Location: `/v1/payments/${prior}`, 'Idempotency-Replayed': 'true' }), true;
+      if (b.creditorAccount?.kind !== 'OVERSEAS') return problem(res, 422, 'VALIDATION_FAILED', 'Unprocessable'), true;
+      const paymentId = `pmt_${ulid()}`;
+      keys.set(key, paymentId);
+      const p = { paymentId, status: 'PENDING', type: b.type, fromAccountId: b.fromAccountId, amount: b.amount, createdAt: new Date().toISOString() };
+      payments.set(paymentId, p);
+      place(b, p);
+      return json(res, 202, { paymentId, status: 'PENDING' }, { Location: `/v1/payments/${paymentId}` }), true;
+    }
+    const gm = path.match(/^\/v1\/payments\/(pmt_\w+)$/);
+    if (m === 'GET' && gm && orders.has(gm[1])) {
+      const p = payments.get(gm[1]);
+      return json(res, 200, readable(p, orders.get(gm[1])), p.status === 'PENDING' ? { 'Retry-After': '1' } : {}), true;
+    }
+    const tm = path.match(/^\/v1\/payments\/(pmt_\w+)\/tracking$/);
+    if (m === 'GET' && tm) {
+      const o = orders.get(tm[1]);
+      if (!o) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found'), true;
+      const WORDS = { SENT: ['Sent from Harbour Bank', 'It left us and is on its way.'], AT_INTERMEDIARY: ['With the intermediary bank', 'It left us and is on its way.'], CREDITED: ['Credited', 'The receiving bank has the money.'] };
+      const steps = o.steps.map((s, i) => ({ step: s, sequence: i + 1, title: WORDS[s][0], line: WORDS[s][1], trackedAt: new Date(Date.now() - (o.steps.length - i) * 3_600_000).toISOString() }));
+      return json(res, 200, { paymentId: o.paymentId, status: payments.get(o.paymentId)?.status ?? 'PENDING', steps, late: o.late, ...(o.late ? { lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual. Your money is safe.' } } : {}) }, { 'Cache-Control': 'no-store' }), true;
+    }
+    if (m === 'POST' && path === '/v1/payments/step-ups') {
+      const b = await body(req);
+      const o = orders.get(b.binding?.paymentId);
+      if (!o) return false;
+      if (!b.binding.caseVersion) return problem(res, 422, 'VALIDATION_FAILED', 'Unprocessable'), true;
+      if (b.binding.caseVersion !== o.caseVersion) return problem(res, 409, 'CASE_CHANGED', 'Conflict', {}, 'The payment changed. Check it again.'), true;
+      const challengeId = `sup_${ulid()}`;
+      challenges.set(challengeId, { action: b.action, binding: { paymentId: o.paymentId }, left: 3 });
+      return json(res, 201, { challengeId, action: b.action, method: 'SMS_OTP', status: 'PENDING', expiresAt: new Date(Date.now() + 300000).toISOString(), attemptsRemaining: 3 }), true;
+    }
+    const sm = path.match(/^\/v1\/payments\/(pmt_\w+)\/step-up$/);
+    if (m === 'POST' && sm && orders.has(sm[1])) {
+      const b = await body(req);
+      const p = payments.get(sm[1]);
+      const o = orders.get(sm[1]);
+      if (p.status !== 'PENDING_AUTH') return problem(res, 409, 'PAYMENT_NOT_PENDING', 'Not pending'), true;
+      if (!tokens.has(b.stepUpToken)) return problem(res, 422, 'STEP_UP_INVALID', 'Invalid'), true;
+      tokens.delete(b.stepUpToken);
+      p.status = 'PENDING';
+      setTimeout(() => {
+        const from = accounts().find((a) => a.accountId === p.fromAccountId);
+        if (from) { from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor; }
+        o.steps = ['SENT'];
+        Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+        push(p);
+      }, 300);
+      return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
+    }
+    // Test hooks: a shorter hold, a changed beneficiary, the next tracking step, a late payment.
+    if (m === 'POST' && path === '/__m6/hold') { holdSeconds = Number(url.searchParams.get('seconds')) || null; return json(res, 204, {}), true; }
+    if (m === 'POST' && path === '/__m6/change') { for (const o of orders.values()) o.caseVersion = randomBytes(16).toString('hex'); return json(res, 204, {}), true; }
+    if (m === 'POST' && path === '/__m6/advance') {
+      for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) o.steps.push(next); }
+      for (const o of orders.values()) push(payments.get(o.paymentId));
+      return json(res, 204, {}), true;
+    }
+    if (m === 'POST' && path === '/__m6/late') { for (const o of orders.values()) o.late = true; for (const o of orders.values()) push(payments.get(o.paymentId)); return json(res, 204, {}), true; }
+    return false;
+  }
+  return { handle, reset };
+}
+
+/** A cross-border PayNow lookup (India, UPI). */
+export const XB_PROXIES = { XB_PROXY: { '+919876543210': ['Rahul S***', '+91 ******3210'] }, XB_VPA: { 'rahul@okbank': ['Rahul S***', 'r****@okbank'] } };

@@ -61,7 +61,10 @@ class HostSecurityConfiguration {
     @Bean
     SecurityFilterChain hostSecurity(HttpSecurity http, ObjectProvider<JwtDecoder> jwtDecoder, Environment environment,
                                      BpmProblemAuthenticationEntryPoint problemEntryPoint,
-                                     BpmProblemAccessDeniedHandler problemAccessDenied) throws Exception {
+                                     BpmProblemAccessDeniedHandler problemAccessDenied,
+                                     tools.jackson.databind.ObjectMapper json) throws Exception {
+        // A bad token keeps the engine's own problem body (401); an identity provider outage answers 503 (#132).
+        var tokenEntryPoint = new com.horus.bap.commons.web.TokenAuthenticationEntryPoint(json, problemEntryPoint);
         boolean acceptsTokens = jwtDecoder.getIfAvailable() != null;
         if (!acceptsTokens) {
             throw new IllegalStateException("No JwtDecoder: set horus.security.jwks-uri (OIDC_JWKS_URI). The service fails closed.");
@@ -82,12 +85,12 @@ class HostSecurityConfiguration {
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
                         .ignoringRequestMatchers(HostSecurityConfiguration::bearerRequest))
                 .exceptionHandling(e -> e
-                        .defaultAuthenticationEntryPointFor(problemEntryPoint, api)
-                        .defaultAuthenticationEntryPointFor(problemEntryPoint, processApi)
+                        .defaultAuthenticationEntryPointFor(tokenEntryPoint, api)
+                        .defaultAuthenticationEntryPointFor(tokenEntryPoint, processApi)
                         .defaultAccessDeniedHandlerFor(problemAccessDenied, api)
                         .defaultAccessDeniedHandlerFor(problemAccessDenied, processApi))
                 .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.jwtAuthenticationConverter(scopesAndChannelRole()))
-                        .authenticationEntryPoint(problemEntryPoint));
+                        .authenticationEntryPoint(tokenEntryPoint));
         return http.build();
     }
 

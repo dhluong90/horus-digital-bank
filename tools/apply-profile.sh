@@ -8,11 +8,15 @@ usage() {
   cat >&2 <<'EOF'
 Usage: tools/apply-profile.sh --check [<profile.yaml>]
        tools/apply-profile.sh --emit-env [<profile.yaml>]
+       tools/apply-profile.sh --emit-audit [<profile.yaml>]
 
 --check     validates a bank profile bundle before applying it.
 --emit-env  validates, then prints the service environment the profile drives, one NAME=value per line
             (NEW_DEVICE_COOLING_OFF_ENABLED, NEW_DEVICE_COOLING_OFF_HOURS, NEW_DEVICE_MAX_TOTAL_MINOR, and the SCAM_* values of #304). Append it to the
             payment-process environment file or pass it to the container.
+--emit-audit validates, then prints one JSON line, the audit event profile.applied.v1 (profile, version, SHA-256 of the file, payment
+            types and who ran it, UTC time). The deployment pipeline stores it with the release record; a change of a payment type
+            is therefore always an event with the digest of the profile that was applied (#340).
 Defaults to profiles/bank-a/profile.yaml when <profile.yaml> is omitted.
 EOF
 }
@@ -22,7 +26,7 @@ profile_path=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --check|--emit-env)
+    --check|--emit-env|--emit-audit)
       mode="${1#--}"
       shift
       if [[ $# -gt 0 && "$1" != -* ]]; then
@@ -42,7 +46,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$mode" != "check" && "$mode" != "emit-env" ]]; then
+if [[ "$mode" != "check" && "$mode" != "emit-env" && "$mode" != "emit-audit" ]]; then
   usage
   exit 2
 fi
@@ -61,6 +65,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+PAY_LIMITS_FILE="${PAY_LIMITS_FILE:-${repo_root}/process/payment-process/src/main/resources/rules/pay-limits.yaml}" \
 python3 - "$profile_path" "$mode" <<'PY'
 import re
 import sys
@@ -514,6 +519,34 @@ if scam or scam_hold:
     except Exception:
         config_violations.append(f"scamHold.timezone: TIMEZONE_UNKNOWN '{zone}' is not an IANA zone")
 
+# #340 (Kien): the daily limit of a payment type in the profile and the pay-limits row of the same type must be the same figure.
+# The profile line documents it, the row is what the process applies; a row whose daily limit is an input (the overseas types) is skipped.
+import os
+from decimal import Decimal
+limits_file = os.environ.get("PAY_LIMITS_FILE", "")
+if limits_file and os.path.isfile(limits_file):
+    rows, row = [], {}
+    with open(limits_file, "r", encoding="utf-8") as lf:
+        for raw in lf:
+            if re.match(r"\s*- id:", raw):
+                row = {}
+                rows.append(row)
+            m = re.match(r"\s*(limitType|dailyLimit):\s*\"(.*)\"\s*$", raw)
+            if m and rows:
+                rows[-1][m.group(1)] = m.group(2).strip("'")
+    for type_name, text in entries("paymentTypes").items():
+        m = re.search(r"daily:\s*\{[^}]*currency:\s*([A-Z]{3})[^}]*amountMinor:\s*([0-9]+)", text)
+        if not m:
+            continue
+        for r in rows:
+            literal = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?) ([A-Z]{3})", r.get("dailyLimit", ""))
+            if r.get("limitType") == type_name and literal:
+                minor = int(Decimal(literal.group(1)) * 100)
+                if literal.group(2) != m.group(1) or minor != int(m.group(2)):
+                    config_violations.append(
+                        f"paymentTypes.{type_name}.limits.daily: DAILY_LIMIT_DISAGREES profile says {m.group(2)} minor {m.group(1)}, "
+                        f"pay-limits says {r['dailyLimit']}; change both together")
+
 failed = False
 if config_violations:
     print(f"ERROR: Profile '{profile_path}' failed payment type configuration validation (ADR-0009):", file=sys.stderr)
@@ -551,6 +584,23 @@ if sys.argv[2] == "emit-env":
     closes = int(scam_value(scam_hold, 'callHoursEnd', HOLD_DEFAULTS))
     print(f"SCAM_CALL_CLOSES={'23:59' if closes == 24 else f'{closes:02d}:00'}")
     print(f"SCAM_CALL_ZONE={scam_value(scam_hold, 'timezone', HOLD_DEFAULTS)}")
+elif sys.argv[2] == "emit-audit":
+    import datetime
+    import getpass
+    import hashlib
+    import json
+    with open(profile_path, "rb") as fh:
+        digest = hashlib.sha256(fh.read()).hexdigest()
+    version = next((c.split(":", 1)[1].strip() for _, i, c in lines if i == 0 and c.startswith("version:")), None)
+    print(json.dumps({
+        "eventType": "profile.applied.v1",
+        "occurredAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "profile": profile_name or "unknown",
+        "version": int(version) if version and version.isdigit() else version,
+        "sha256": digest,
+        "paymentTypes": sorted(entries("paymentTypes")),
+        "appliedBy": getpass.getuser(),
+    }, separators=(",", ":")))
 else:
     print(f"Profile check passed: {profile_path} (profile={profile_name or 'unknown'}, test={is_test_profile})")
 PY

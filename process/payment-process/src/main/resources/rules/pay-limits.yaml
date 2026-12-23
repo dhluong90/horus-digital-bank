@@ -5,10 +5,12 @@ description: Daily and per-transaction payment limits by payment type, channel, 
 hitPolicy: first
 
 inputs:
-  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_P2P, SG_FAST, SG_FAST_ACCOUNT or BILL_PAYMENT" }
+  - { name: paymentType, type: string, description: "OWN_TRANSFER, INTERNAL_TRANSFER, SG_INTERNAL_OWN, SG_INTERNAL_THIRD_PARTY, SG_P2P, SG_FAMILY_ALLOWANCE, SG_FAST, SG_FAST_ACCOUNT, BILL_PAYMENT, SG_BILL, SG_XB_PAYNOW or SG_SWIFT_OUT; any other, null or blank type is declined by LIM-UNKNOWN-TYPE" }
   - { name: channel, type: string, description: "PWA, API or BRANCH" }
   - { name: segment, type: string, description: "RETAIL, MINOR, PRESTIGE, STAFF, BASIC_ONLY or NON_RESIDENT; an empty or unknown segment gets the lowest tier of the payment type" }
   - { name: projectedDailyTotal, type: money, description: "Live orders of the day for the party and type, this payment included" }
+  - { name: xbPaynowDailyLimit, type: money, description: "Configuration payment-process.limits.overseas.paynow-cross-border-daily-minor (a tenant may override it): the customer's daily total for SG_XB_PAYNOW. Default SGD 1,000.00" }
+  - { name: swiftOutDailyLimit, type: money, description: "Configuration payment-process.limits.overseas.swift-out-daily-minor (a tenant may override it): the customer's daily total for SG_SWIFT_OUT. Default SGD 50,000.00" }
 
 outputs:
   - { name: outcome, type: string }
@@ -20,7 +22,7 @@ outputs:
 
 rules:
   - id: LIM-UNKNOWN-TYPE
-    when: { paymentType: "is null or paymentType == '' or paymentType not in ['OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']" }
+    when: { paymentType: "is null or paymentType == '' or paymentType not in ['OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_INTERNAL_OWN', 'SG_INTERNAL_THIRD_PARTY', 'SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT', 'SG_BILL', 'SG_XB_PAYNOW', 'SG_SWIFT_OUT']" }
     then:
       outcome: "'DECLINE'"
       dailyLimit: "0 SGD"
@@ -87,10 +89,10 @@ rules:
     then:
       outcome: "'ALLOW'"
       dailyLimit: "5000 SGD"
-      perTxnLimit: "1000 SGD"
+      perTxnLimit: "800 SGD"
       limitType: "'SG_P2P'"
       reasonCode: "'OK'"
-      reasonMessage: "'Within retail PayNow PWA limit.'"
+      reasonMessage: "'Within the retail PayNow limit of S$800 a payment.'"
   - id: LIM-P2P-API
     when: { paymentType: "== 'SG_P2P'", channel: "== 'API'" }
     then:
@@ -100,6 +102,17 @@ rules:
       limitType: "'SG_P2P'"
       reasonCode: "'OK'"
       reasonMessage: "'Within PayNow API limit.'"
+  # #340: a PayNow type added by configuration only. A family allowance is a monthly sum to one person, so the day total is small and
+  # the figure is the bank's own (a demo value here); the profile line paymentTypes.SG_FAMILY_ALLOWANCE.limits.daily names the same figure.
+  - id: LIM-FAMILY-ALLOWANCE
+    when: { paymentType: "== 'SG_FAMILY_ALLOWANCE'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "2000 SGD"
+      perTxnLimit: "500 SGD"
+      limitType: "'SG_FAMILY_ALLOWANCE'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the family allowance limit of S$500 a payment.'"
   - id: LIM-FAST-PRESTIGE
     when: { paymentType: "in ['SG_FAST', 'SG_FAST_ACCOUNT']", segment: "== 'PRESTIGE'" }
     then:
@@ -145,6 +158,27 @@ rules:
       limitType: "'BILL_PAYMENT'"
       reasonCode: "'OK'"
       reasonMessage: "'Within bill payment API limit.'"
+  # M6 overseas. The corridor cap per payment is payments' own check on the quote (payments.overseas); these are the daily totals of the
+  # customer. They are inputs, set from the bank's or the tenant's configuration (payment-process.limits.overseas); the seeded defaults are
+  # SGD 1,000.00 for the PayNow link (the simulator's total) and SGD 50,000.00 for SWIFT, demo values until the bank sets its own.
+  - id: LIM-XB-PAYNOW
+    when: { paymentType: "== 'SG_XB_PAYNOW'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "xbPaynowDailyLimit"
+      perTxnLimit: "xbPaynowDailyLimit"
+      limitType: "'SG_XB_PAYNOW'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the PayNow cross-border limit.'"
+  - id: LIM-SWIFT-OUT
+    when: { paymentType: "== 'SG_SWIFT_OUT'" }
+    then:
+      outcome: "'ALLOW'"
+      dailyLimit: "swiftOutDailyLimit"
+      perTxnLimit: "swiftOutDailyLimit"
+      limitType: "'SG_SWIFT_OUT'"
+      reasonCode: "'OK'"
+      reasonMessage: "'Within the overseas transfer limit.'"
   - id: LIM-INT-DAILY
     when: { projectedDailyTotal: "> 3000 SGD" }
     then:

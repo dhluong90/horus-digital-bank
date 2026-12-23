@@ -20,6 +20,9 @@ class PayLimitsRuleSetTest {
         map.put("channel", channel);
         map.put("segment", segment);
         map.put("projectedDailyTotal", Money.ofMinor("SGD", projectedDailyMinor));
+        // the configured daily totals of the two overseas types (payment-process.limits.overseas): the bank's defaults
+        map.put("xbPaynowDailyLimit", Money.ofMinor("SGD", 100_000));
+        map.put("swiftOutDailyLimit", Money.ofMinor("SGD", 5_000_000));
         return map;
     }
 
@@ -35,11 +38,14 @@ class PayLimitsRuleSetTest {
                 "LIM-P2P-PRESTIGE-PWA",
                 "LIM-P2P-RETAIL-PWA",
                 "LIM-P2P-API",
+                "LIM-FAMILY-ALLOWANCE",
                 "LIM-FAST-PRESTIGE",
                 "LIM-FAST-API",
                 "LIM-FAST-RETAIL",
                 "LIM-BILL-PWA",
                 "LIM-BILL-API",
+                "LIM-XB-PAYNOW",
+                "LIM-SWIFT-OUT",
                 "LIM-INT-DAILY",
                 "LIM-INT-ALLOW",
                 "LIM-DEFAULT");
@@ -87,8 +93,20 @@ class PayLimitsRuleSetTest {
         DecisionResult r = rules.evaluate(inputs("SG_P2P", "PWA", "RETAIL", 50_000));
         assertThat(r.matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
         assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 500_000));
-        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 100_000));
+        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 80_000));
+        assertThat(r.output("reasonMessage", String.class)).isEqualTo("Within the retail PayNow limit of S$800 a payment.");
         assertThat(r.output("limitType", String.class)).isEqualTo("SG_P2P");
+    }
+
+    /** #340: Satish's family allowance to his mother in Johor Bahru sits in its own row and its own counter, added by configuration only. */
+    @Test
+    void familyAllowanceHasItsOwnLimitAndWording(RuleSetUnderTest rules) {
+        DecisionResult r = rules.evaluate(inputs("SG_FAMILY_ALLOWANCE", "PWA", "RETAIL", 30_000));
+        assertThat(r.matchedRuleIds()).containsExactly("LIM-FAMILY-ALLOWANCE");
+        assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 200_000));
+        assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 50_000));
+        assertThat(r.output("limitType", String.class)).isEqualTo("SG_FAMILY_ALLOWANCE");
+        assertThat(r.output("reasonMessage", String.class)).isEqualTo("Within the family allowance limit of S$500 a payment.");
     }
 
     @Test
@@ -257,5 +275,29 @@ class PayLimitsRuleSetTest {
         assertThat(channel.output("reasonCode", String.class)).isEqualTo("CHANNEL_NOT_SUPPORTED");
         // BRANCH is declared and still reaches a limit row.
         assertThat(rules.evaluate(inputs("SG_P2P", "BRANCH", "RETAIL", 5_000)).output("outcome", String.class)).isEqualTo("ALLOW");
+    }
+
+    /** M6: Satish sends USD 1,000 by SWIFT (about SGD 1,341) and SGD 300 to a number in India; each type has its own counter. */
+    @Test
+    void overseasPaymentsHaveTheirOwnLimits(RuleSetUnderTest rules) {
+        DecisionResult swift = rules.evaluate(inputs("SG_SWIFT_OUT", "PWA", "RETAIL", 134_100));
+        assertThat(swift.matchedRuleIds()).containsExactly("LIM-SWIFT-OUT");
+        assertThat(swift.output("limitType", String.class)).isEqualTo("SG_SWIFT_OUT");
+        assertThat(swift.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 5_000_000));
+        DecisionResult paynow = rules.evaluate(inputs("SG_XB_PAYNOW", "PWA", "RETAIL", 30_000));
+        assertThat(paynow.matchedRuleIds()).containsExactly("LIM-XB-PAYNOW");
+        assertThat(paynow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 100_000));
+        assertThat(paynow.output("limitType", String.class)).isEqualTo("SG_XB_PAYNOW");
+    }
+
+    /** M6: a tenant that sets its own totals changes what the rule applies; the rule set holds no figure of its own. */
+    @Test
+    void theOverseasLimitsFollowTheConfiguredTotals(RuleSetUnderTest rules) {
+        Map<String, Object> in = inputs("SG_XB_PAYNOW", "PWA", "RETAIL", 30_000);
+        in.put("xbPaynowDailyLimit", Money.ofMinor("SGD", 250_000));
+        assertThat(rules.evaluate(in).output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 250_000));
+        Map<String, Object> swift = inputs("SG_SWIFT_OUT", "PWA", "RETAIL", 30_000);
+        swift.put("swiftOutDailyLimit", Money.ofMinor("SGD", 2_000_000));
+        assertThat(rules.evaluate(swift).output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 2_000_000));
     }
 }

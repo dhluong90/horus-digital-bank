@@ -21,7 +21,7 @@ async function snap(page: Page, name: string) {
 }
 
 async function signIn(page: Page) {
-  if (!process.env['E2E_BASE_URL']) await page.request.post('http://127.0.0.1:8099/__reset');
+  if (!process.env['E2E_BASE_URL']) await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__reset`);
   await page.goto('/?hour=8');
   await page.getByLabel('Username').fill('satish');
   await page.getByLabel('Password').fill('Satish-demo-1');
@@ -116,7 +116,7 @@ test('a payment over the available amount shows the locked-money refusal, and th
   await expect(page.getByText(/^It unlocks on /)).toBeVisible();
 
   // The wait ends; when the customer comes back to the app, the lock is gone.
-  await page.request.post('http://127.0.0.1:8099/__release-locks');
+  await page.request.post(`http://127.0.0.1:${process.env['MOCK_PORT'] ?? 8099}/__release-locks`);
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await expect(page.getByRole('heading', { name: 'Your money is available again' })).toBeVisible();
   await expect(page.getByText('The lock has ended.')).toBeVisible();

@@ -67,6 +67,13 @@
         <horus:input name="accountCurrency" value="${instance.debitFacts.currency}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-eval-account-rules" name="Record the account validation decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="ACCOUNT_VALIDATION"/>
+        <horus:input name="decisionId" value="${instance.accountRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:exclusiveGateway id="account-rule-gw" name="Account rule valid?" default="flow-account-rule-rejected"/>
     <bpmn:serviceTask id="build-account-rule-rejected" name="Reject account product or mandate rule" horus:handler="validation.buildResult" horus:resultVariable="result">
@@ -119,6 +126,13 @@
         <horus:input name="nameConfirmed" value="${instance.nameConfirmed}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-eval-payee-confirm" name="Record the payee confirmation decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="PAYEE_CONFIRMATION"/>
+        <horus:input name="decisionId" value="${instance.payeeRule.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:exclusiveGateway id="payee-rule-gw" name="Payee confirmed?" default="flow-payee-rule-rejected"/>
     <bpmn:serviceTask id="build-payee-rule-rejected" name="Reject unconfirmed payee" horus:handler="validation.buildResult" horus:resultVariable="result">
@@ -158,6 +172,20 @@
         <horus:input name="proxyReasonCode" value="${instance.proxyResult.reasonCode}"/>
         <horus:input name="proxyLookupId" value="${instance.proxyResult.lookupId}"/>
         <horus:input name="proxyPayeeNameMasked" value="${instance.proxyResult.payeeNameMasked}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+
+    <bpmn:serviceTask id="build-overseas-result" name="Build overseas validation result" horus:handler="validation.buildOverseasResult" horus:resultVariable="result">
+      <bpmn:extensionElements>
+        <horus:input name="accountDecisionId" value="${instance.accountRule.decisionId}"/>
+        <horus:input name="accountOutcome" value="${instance.accountRule.outcome}"/>
+        <horus:input name="accountReasonCode" value="${instance.accountRule.reasonCode}"/>
+        <horus:input name="payeeDecisionId" value="${instance.payeeRule.decisionId}"/>
+        <horus:input name="payeeOutcome" value="${instance.payeeRule.outcome}"/>
+        <horus:input name="payeeReasonCode" value="${instance.payeeRule.reasonCode}"/>
+        <horus:input name="payeeConfirmationMode" value="${instance.payeeRule.confirmationMode}"/>
+        <horus:input name="debitCurrency" value="${instance.debitFacts.currency}"/>
+        <horus:input name="creditorCountry" value="${instance.creditorCountry}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>
 
@@ -266,7 +294,8 @@
     <bpmn:sequenceFlow id="flow-hard-failed" sourceRef="hard-check-gw" targetRef="build-hard-failed"/>
     <bpmn:sequenceFlow id="f-hard-failed-end" sourceRef="build-hard-failed" targetRef="end-hard-failed"/>
 
-    <bpmn:sequenceFlow id="f-acct-rule-gw" sourceRef="eval-account-rules" targetRef="account-rule-gw"/>
+    <bpmn:sequenceFlow id="f-acct-rule-gw" sourceRef="eval-account-rules" targetRef="report-eval-account-rules"/>
+    <bpmn:sequenceFlow id="f-acct-rule-gw-reported" sourceRef="report-eval-account-rules" targetRef="account-rule-gw"/>
     <bpmn:sequenceFlow id="flow-account-rule-valid" sourceRef="account-rule-gw" targetRef="scope-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">accountRule.outcome == 'VALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -286,7 +315,8 @@
     <bpmn:sequenceFlow id="f-recheck-onus-end" sourceRef="build-recheck-onus-result" targetRef="end-decided"/>
     <bpmn:sequenceFlow id="f-recheck-external-end" sourceRef="build-recheck-external-result" targetRef="end-decided"/>
 
-    <bpmn:sequenceFlow id="f-payee-gw" sourceRef="eval-payee-confirm" targetRef="payee-rule-gw"/>
+    <bpmn:sequenceFlow id="f-payee-gw" sourceRef="eval-payee-confirm" targetRef="report-eval-payee-confirm"/>
+    <bpmn:sequenceFlow id="f-payee-gw-reported" sourceRef="report-eval-payee-confirm" targetRef="payee-rule-gw"/>
     <bpmn:sequenceFlow id="flow-payee-rule-valid" sourceRef="payee-rule-gw" targetRef="creditor-method-gw">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">payeeRule.outcome == 'VALID'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
@@ -302,10 +332,14 @@
     <bpmn:sequenceFlow id="flow-method-biller" sourceRef="creditor-method-gw" targetRef="check-biller">
       <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'BILLER'</bpmn:conditionExpression>
     </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="flow-method-overseas" sourceRef="creditor-method-gw" targetRef="build-overseas-result">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="urn:horus-bpm:expr:v1">methodKind == 'OVERSEAS'</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="flow-method-onus" sourceRef="creditor-method-gw" targetRef="fetch-credit-facts"/>
 
     <bpmn:sequenceFlow id="f-proxy-build" sourceRef="confirm-proxy" targetRef="build-proxy-result"/>
     <bpmn:sequenceFlow id="f-proxy-end" sourceRef="build-proxy-result" targetRef="end-decided"/>
+    <bpmn:sequenceFlow id="f-overseas-end" sourceRef="build-overseas-result" targetRef="end-decided"/>
     <bpmn:sequenceFlow id="f-fast-build" sourceRef="check-fast-participant" targetRef="build-fast-result"/>
     <bpmn:sequenceFlow id="f-fast-end" sourceRef="build-fast-result" targetRef="end-decided"/>
     <bpmn:sequenceFlow id="f-biller-build" sourceRef="check-biller" targetRef="build-biller-result"/>

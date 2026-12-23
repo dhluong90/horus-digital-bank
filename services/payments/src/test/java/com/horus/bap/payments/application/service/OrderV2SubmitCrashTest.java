@@ -166,6 +166,11 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public void auditStepUpSpentUnsigned(String tenantId, String auditId, String paymentId, String partyId, String authorisationRef,
+                                             String cause, Instant at) {
+        }
+
+        @Override
         public Optional<PaymentOrderV2> find(String tenantId, String paymentId) {
             return Optional.ofNullable(rows.get(tenantId + "/" + paymentId));
         }
@@ -197,8 +202,18 @@ class OrderV2SubmitCrashTest {
         }
 
         @Override
+        public List<PaymentOrderV2> pageScheduledOneOffs(String tenantId, String partyId, String afterCursor, int limit) {
+            return List.of();
+        }
+
+        @Override
         public Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency) {
             return Money.ofMinor(currency, 25_000);
+        }
+
+        @Override
+        public List<PaymentOrderV2> claimScheduledDue(LocalDate today, int limit) {
+            return List.of();
         }
 
         @Override

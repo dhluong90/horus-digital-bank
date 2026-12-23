@@ -3,6 +3,7 @@ package com.horus.bap.paymentprocess.adapter.in.process;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
+import com.horus.bap.paymentprocess.application.port.in.RuleDecisionSteps;
 import io.github.dhluong90.bpm.process.spi.HandlerResult;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
@@ -30,6 +31,17 @@ public final class PaymentProcessSteps {
         return new Local("case.recordLimit", call -> {
             steps.recordLimit(serviceTenantId(call), text(call.inputs(), "paymentId"), text(call.inputs(), "decisionId"),
                     text(call.inputs(), "outcome"), money(call.inputs(), "dailyLimit"), money(call.inputs(), "projectedDailyTotal"));
+            return HandlerResult.completed(Map.of());
+        });
+    }
+
+    /**
+     * Queues one rule decision for the payments trace (#329). Runs in the engine's transaction beside the step that took the decision; the
+     * post to payments is made later by the relay. The tenant is the token's, never a variable.
+     */
+    public static ServiceTaskHandler reportRuleDecision(RuleDecisionSteps steps) {
+        return new Local("case.reportRuleDecision", call -> {
+            steps.report(serviceTenantId(call), text(call.inputs(), "paymentId"), text(call.inputs(), "stage"), text(call.inputs(), "decisionId"));
             return HandlerResult.completed(Map.of());
         });
     }
@@ -84,12 +96,29 @@ public final class PaymentProcessSteps {
     public static ServiceTaskHandler screen(com.horus.bap.paymentprocess.application.port.in.ScreeningSteps steps) {
         return new Local("case.screen", call -> {
             Map<String, Object> in = call.inputs();
-            var a = steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
-                    text(in, "creditorName"), Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue()));
+            Money amount = Money.ofMinor(text(in, "currency"), ((Number) in.get("amountMinor")).longValue());
+            // An overseas payment is screened by name, bank and country whatever creditorAccountId holds; a payment of an overseas type with no
+            // country (or no name) is not skipped but answered ERROR, which the rule set rejects (M6, #334).
+            boolean overseas = text(in, "creditorCountry") != null || "OVERSEAS".equals(text(in, "creditorKind"));
+            // An order that is overseas and proxy at once has two creditors and no way to know which one the client meant. Neither the client's
+            // creditorName nor the lookup's name may stand for the other, so nothing is screened and the answer is ERROR, which rejects (fail closed).
+            var a = overseas && text(in, "proxyLookupId") != null
+                    ? new com.horus.bap.paymentprocess.application.port.in.ScreeningSteps.Answer("ERROR", "")
+                    : overseas
+                    ? steps.screenOverseas(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "creditorName"),
+                            bankIds(in.get("creditorBankIds"), text(in, "creditorBank")), text(in, "creditorCountry"), amount)
+                    : text(in, "proxyLookupId") != null
+                    ? steps.screenProxy(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "proxyLookupId"), amount)
+                    : "BILLER".equals(text(in, "creditorKind"))
+                    ? steps.screenBiller(serviceTenantId(call), text(in, "paymentId"), text(in, "customerId"), text(in, "billerCode"), amount)
+                    : steps.screen(serviceTenantId(call), text(in, "paymentId"), text(in, "paymentType"), text(in, "debtorAccountId"), text(in, "creditorAccountId"), text(in, "bankCode"), text(in, "customerId"),
+                    text(in, "creditorName"), amount);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("screeningStatus", a.status());
             // The reference names the compliance review case; with none given, the payment id does.
             out.put("reviewCaseId", a.screeningRef().isEmpty() ? text(in, "paymentId") : a.screeningRef());
+            // Every reference of every check, so the audit keeps the answer of the one that did not decide the outcome (M6).
+            out.put("screeningRefs", String.join(",", a.allRefs()));
             if ("EXEMPT_OWN_ACCOUNT".equals(a.status())) {
                 // Working copy only (D-110): the immutable audit record is the one payments wrote before this answer was given.
                 out.put("exemptionReason", "EXEMPT_OWN_ACCOUNT");
@@ -102,6 +131,22 @@ public final class PaymentProcessSteps {
             }
             return HandlerResult.completed(out);
         });
+    }
+
+    /** The bank identifiers the case holds; a case started before they were kept has only the label. */
+    private static Map<String, String> bankIds(Object ids, String label) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (ids instanceof Map<?, ?> m) {
+            m.forEach((k, v) -> {
+                if (v instanceof String t && !t.isBlank()) {
+                    out.put(String.valueOf(k), t);
+                }
+            });
+        }
+        if (out.isEmpty() && label != null && !label.isBlank()) {
+            out.put("name", label);
+        }
+        return out;
     }
 
     /** Keeps the end of the cooling-off on the case the rule set refused. */

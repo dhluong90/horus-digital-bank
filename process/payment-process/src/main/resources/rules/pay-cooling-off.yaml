@@ -47,7 +47,7 @@ rules:
       coolingOffCap: "maxTotal"
       stepUpHint: "'NEW_DEVICE'"
   - id: CO-NEW-PAYEE-CAP-EXCEEDED
-    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: "> 5000 SGD" }
+    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']", amount: "> 5000 SGD" }
     then:
       outcome: "'BLOCK'"
       reasonCode: "'NEW_PAYEE_CAP_EXCEEDED'"
@@ -55,7 +55,7 @@ rules:
       coolingOffCap: "5000 SGD"
       stepUpHint: "'NEW_PAYEE'"
   - id: CO-NEW-PAYEE-STEP-UP
-    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
+    when: { payeeAgeHours: "< 24", paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT']" }
     then:
       outcome: "'STEP_UP'"
       reasonCode: "'OK'"

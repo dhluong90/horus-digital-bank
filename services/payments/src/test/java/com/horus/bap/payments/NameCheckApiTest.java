@@ -156,6 +156,16 @@ class NameCheckApiTest {
         nothingWasStoredOrHeld();
     }
 
+    @Test
+    void aPartyIdStartingWithATildeIsRefusedBecauseThePrefixIsTheTenantCounters() throws Exception {
+        mvc.perform(post("/api/v1/proxy-lookups").with(bffFor("C-1001")).header("Idempotency-Key", "k-tilde")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"partyId\":\"~tenant\",\"method\":\"PAYNOW_MOBILE\",\"value\":\"%s\"}".formatted(MOBILE)))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        nothingWasStoredOrHeld();
+        verifyNoInteractions(hub);
+    }
+
     // ---- #370: own-bank name -------------------------------------------------------------------------------------------
 
     private void core(String id, String status, String... restrictions) {

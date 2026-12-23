@@ -48,9 +48,17 @@ horus:
     topic: payments.events.v1
     source: payments
     outbox-table: pay_outbox
+    order-column: seq
     relay-enabled: ${EVENTS_RELAY_ENABLED:true}
 
 payments:
+  # The bill reference may be a card number: it is sealed, never stored in clear (#310). No default; the service refuses to start without it.
+  bill-reference:
+    key: ${PAYMENTS_BILL_REFERENCE_KEY:}
+  # The keys an overseas order is bound to (ADR-0014): a file mounted from the secret store, never a value here. Without it an overseas
+  # order is refused with 503 and nothing is stored; every other payment type is unaffected.
+  creditor-binding:
+    keys-file: ${PAYMENTS_CREDITOR_KEYS_FILE:}
   # Repeat-payment check (#303, D-103). window mirrors the profile value duplicateCheck.windowMinutes (10 minutes, our choice).
   duplicate-check:
     window: ${PAYMENTS_DUPLICATE_WINDOW:PT10M}
@@ -69,13 +77,20 @@ payments:
   # (24 hours, our choice, not a regulated figure). limit-types are the limitType values of the pay-limits rule set a customer can limit.
   customer-limits:
     enabled: ${PAYMENTS_CUSTOMER_LIMITS_ENABLED:false}
-    limit-types: ${PAYMENTS_CUSTOMER_LIMITS_TYPES:SG_P2P,SG_FAST,BILL_PAYMENT}
+    limit-types: ${PAYMENTS_CUSTOMER_LIMITS_TYPES:SG_P2P,SG_FAMILY_ALLOWANCE,SG_FAST,BILL_PAYMENT}
     currency: ${PAYMENTS_CUSTOMER_LIMITS_CURRENCY:SGD}
     raise-wait: ${PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT:PT24H}
     raise-action: ${PAYMENTS_CUSTOMER_LIMITS_RAISE_ACTION:CUSTOMER_LIMIT_RAISE}
     initial-delay: ${PAYMENTS_CUSTOMER_LIMITS_INITIAL_DELAY:PT30S}
     apply-interval: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_INTERVAL:PT1M}
     apply-batch: ${PAYMENTS_CUSTOMER_LIMITS_APPLY_BATCH:50}
+  # GIRO direct debits (#313, #314). The step-up actions must be in iam's horus.iam.step-up.actions.
+  mandates:
+    approve-action: ${PAYMENTS_MANDATES_APPROVE_ACTION:MANDATE_APPROVE}
+    raise-limit-action: ${PAYMENTS_MANDATES_RAISE_LIMIT_ACTION:MANDATE_LIMIT_RAISE}
+    cancel-action: ${PAYMENTS_MANDATES_CANCEL_ACTION:MANDATE_CANCEL}
+    recent-debits: ${PAYMENTS_MANDATES_RECENT_DEBITS:3}
+    group-id: ${PAYMENTS_MANDATES_GROUP_ID:payments-mandates}
   # Expiry sweep of daily-limit reservations (#160): gives the limit back for reservations that expired and never reached the hub.
   limits:
     expiry-sweep:
@@ -84,24 +99,138 @@ payments:
       initial-delay: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_INITIAL_DELAY:PT30S}
       batch: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_BATCH:100}
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
+  # Scheduled and recurring payments (#311, #312, D-111): the working-day calendar of the bank profile (sg-banking) and the two jobs.
+  # A date on a weekend day or a holiday moves to the next working day; a recurring plan keeps its own date. Operations keep the holiday
+  # list; these are the Singapore public holidays that the demo needs.
+  scheduling:
+    weekend: ${PAYMENTS_SCHEDULING_WEEKEND:SATURDAY,SUNDAY}
+    # [ASSUMPTION] A sample Singapore list for the demo, through the end of 2027; the bank's operations set the real one from the
+    # MOM gazette and move calendar-through with it. A date rolled past calendar-through is logged as a warning.
+    holidays: ${PAYMENTS_SCHEDULING_HOLIDAYS:2026-12-25,2027-01-01,2027-02-08,2027-02-09,2027-03-10,2027-03-26,2027-05-17,2027-05-20,2027-08-09,2027-10-28,2027-12-27}
+    calendar-through: ${PAYMENTS_SCHEDULING_CALENDAR_THROUGH:2027-12-31}
+    # After an outage an occurrence at most this many days overdue is still paid; an older one is marked missed (event) and not paid.
+    catch-up-days: ${PAYMENTS_SCHEDULING_CATCH_UP_DAYS:3}
+    # A stopped or completed plan keeps its sealed bill reference at most this long (the sweep deletes it; stop deletes it at once).
+    reference-retention: ${PAYMENTS_SCHEDULING_REFERENCE_RETENTION:P7D}
+    max-days-ahead: ${PAYMENTS_SCHEDULING_MAX_DAYS_AHEAD:366}
+    activation:
+      enabled: ${PAYMENTS_SCHEDULING_ACTIVATION_ENABLED:true}
+      interval: ${PAYMENTS_SCHEDULING_ACTIVATION_INTERVAL:PT30S}
+      initial-delay: ${PAYMENTS_SCHEDULING_ACTIVATION_INITIAL_DELAY:PT30S}
+      batch: ${PAYMENTS_SCHEDULING_ACTIVATION_BATCH:100}
+    occurrences:
+      enabled: ${PAYMENTS_SCHEDULING_OCCURRENCES_ENABLED:true}
+      interval: ${PAYMENTS_SCHEDULING_OCCURRENCES_INTERVAL:PT30S}
+      initial-delay: ${PAYMENTS_SCHEDULING_OCCURRENCES_INITIAL_DELAY:PT30S}
+      batch: ${PAYMENTS_SCHEDULING_OCCURRENCES_BATCH:100}
   proxy-lookup:
     # How long a proxy or QR lookup stays usable; at most PT24H (contract cap).
     validity: ${PAYMENTS_PROXY_LOOKUP_VALIDITY:PT15M}
     # Lookup budget of one party per tenant, against enumeration of registered proxies (429 PROXY_LOOKUP_RATE_LIMITED).
     rate-limit:
       max-lookups: ${PAYMENTS_PROXY_LOOKUP_MAX:10}
+      # Ceiling for all parties of a tenant together, so a client that rotates party ids is still stopped (#390).
+      tenant-max-lookups: ${PAYMENTS_PROXY_LOOKUP_TENANT_MAX:1000}
       window: ${PAYMENTS_PROXY_LOOKUP_WINDOW:PT1M}
+      # How many times one order may re-check its proxy payee at the hub on submit (#384); then 409, no hub call.
+      max-rechecks-per-order: ${PAYMENTS_PROXY_RECHECK_MAX:3}
     # PROXY_DIRECTORY methods of the bank profile (profiles/bank-a/profile.yaml methods.*.proxyType), resolved through the hub.
     methods:
       PAYNOW_MOBILE: MOBILE
       PAYNOW_NRIC: NRIC
       PAYNOW_UEN: UEN
+      # Overseas (M6): a mobile number or a UPI address abroad, resolved through the hub's foreign links.
+      XB_PROXY: FOREIGN_MOBILE
+      XB_VPA: VPA
     # QR_DECODER methods of the bank profile (methods.*.resolveWith): the proxy type found in the payload picks the directory method
     # that resolves it. A proxy type with no entry answers 422 QR_PROXY_TYPE_UNSUPPORTED.
     qr-methods:
       SGQR: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN }
     # This bank's codes at the hub: a proxy resolved to one of them is on-us.
     on-us-bank-codes: ${PAYMENTS_ON_US_BANK_CODES:HORUSSGSG}
+  # Overseas payments (M6, #333 to #336). Mirrors profiles/bank-a/profile.yaml (corridors, serviceLevels.*.resolutionDeadline and
+  # resolutionWorkingDays); The profile is where the bank edits; keep the two in step.
+  # A corridor, a purpose list, a quote hold and a fee table are tenant data and are never in code.
+  # The corridors below are the bank-a DEMO profile: the caps, purposes and fees are demo values the bank replaces with its own
+  # (a corridor cap is per payment, on the amount converted to the debit currency, and a refusal, never a split).
+  # With no corridor configured the service offers no overseas route, and a route without a quote-validity keeps the hub's expiry.
+  overseas:
+    routes:
+      PAYNOW_XB: XB_PAYNOW
+      SWIFT: SWIFT
+    max-open-quotes: ${PAYMENTS_OVERSEAS_MAX_OPEN_QUOTES:20}
+    quote-retention: PT1H
+    quote-validity-ceiling: PT3M   # D-133: no route holds a quote longer than this
+    resolution-deadline:
+      XB_PAYNOW: PT60M
+    resolution-working-days:       # counted on payments.scheduling (the bank calendar), not on the wall clock
+      SWIFT: 5
+    sweep:
+      enabled: ${PAYMENTS_OVERSEAS_SWEEP_ENABLED:true}
+      interval: ${PAYMENTS_OVERSEAS_SWEEP_INTERVAL:PT1M}
+      initial-delay: PT30S
+      batch: 50
+    corridors:
+      IN:
+        name: India
+        currency: INR
+        routes:
+          PAYNOW_XB:
+            cap: "1000.00 SGD"
+            identifier-methods: [XB_PROXY, XB_VPA]
+            quote-validity: PT60S
+            fees: [{ charge-bearer: SHA, fee: "0.50 SGD", effective-from: "2026-01-01", demo: true }]
+          SWIFT:
+            purpose-required: true
+            beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_IFSC]
+            quote-validity: PT120S
+            purposes: { EDUC: Education fees, MDCS: Medical treatment, ALMY: Family support, CHAR: Charity or donation, GDDS: Purchase of goods, OTHR: Other }
+            fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
+      MY:
+        name: Malaysia
+        currency: MYR
+        routes:
+          PAYNOW_XB:
+            cap: "1000.00 SGD"
+            identifier-methods: [XB_PROXY]
+            quote-validity: PT60S
+            fees: [{ charge-bearer: SHA, fee: "0.50 SGD", effective-from: "2026-01-01", demo: true }]
+      TH:
+        name: Thailand
+        currency: THB
+        routes:
+          PAYNOW_XB:
+            cap: "1000.00 SGD"
+            identifier-methods: [XB_PROXY]
+            quote-validity: PT60S
+            fees: [{ charge-bearer: SHA, fee: "0.50 SGD", effective-from: "2026-01-01", demo: true }]
+      US:
+        name: United States
+        currency: USD
+        routes:
+          SWIFT:
+            purpose-required: true
+            beneficiary-fields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_ABA]
+            quote-validity: PT120S
+            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SALA: Salary, EDUC: Education fees, OTHR: Other }
+            fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
+      GB:
+        name: United Kingdom
+        currency: GBP
+        routes:
+          SWIFT:
+            purpose-required: true
+            beneficiary-fields: [NAME, ADDRESS, IBAN, BANK_BIC]
+            quote-validity: PT120S
+            purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, OTHR: Other }
+            fees: [{ charge-bearer: OUR, fee: "35.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: SHA, fee: "15.00 SGD", effective-from: "2026-01-01", demo: true }, { charge-bearer: BEN, fee: "0.00 SGD", effective-from: "2026-01-01", demo: true }]
+    # What a customer reads for each step (D-137). LATE shows past the resolution deadline; it never names repair.
+    wording:
+      SENT: { title: Sent, line: "Your bank has sent the payment." }
+      IN_PROGRESS: { title: In progress, line: "The payment is on its way." }
+      AT_INTERMEDIARY: { title: With another bank, line: "The payment is with a bank on the way to the recipient." }
+      CREDITED: { title: Credited, line: "The recipient's bank has credited the payment." }
+      LATE: { title: We are looking into it, line: "This is taking longer than usual. We are looking into it and will tell you when it moves." }
   # Own-bank name check (#370): an account at this bank shows its holder's name only when it can be paid.
   own-bank-name:
     payable-statuses: ${PAYMENTS_OWN_BANK_NAME_PAYABLE_STATUSES:ACTIVE}
@@ -114,16 +243,17 @@ payments:
     # it, that rule set decides. StepUpFloorContractTest fails the build if a floor is above the rule set's threshold or
     # missing for a type that has one; the service refuses to start on a blank, non-positive or unknown-currency floor.
     payment-types:
-      OWN_TRANSFER: { service-level: INSTANT }
-      INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD" }
-      SG_INTERNAL_OWN: { service-level: INSTANT }
-      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD" }
-      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD" }
+      OWN_TRANSFER: { service-level: INSTANT, schedule: RECURRING }
+      INTERNAL_TRANSFER: { service-level: INSTANT, signature-required-from: "5000.00 SGD", schedule: RECURRING }
+      SG_INTERNAL_OWN: { service-level: INSTANT, schedule: RECURRING }
+      SG_INTERNAL_THIRD_PARTY: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
+      SG_P2P: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }
+      SG_FAMILY_ALLOWANCE: { service-level: INSTANT, name-check: REQUIRED, signature-required-from: "1000.00 SGD", schedule: ONE_OFF }   # #340
       SG_FAST: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD" }
+      SG_FAST_ACCOUNT: { service-level: INSTANT, signature-required-from: "1000.00 SGD", schedule: RECURRING }
+      SG_BILL: { service-level: INSTANT, signature-required-from: "3000.00 SGD", schedule: RECURRING }
       BILL_PAYMENT: { service-level: INSTANT, signature-required-from: "1000.00 SGD" }
-      SG_XB_PAYNOW: { service-level: XB_PAYNOW, signature-required-from: "3000.00 SGD" }
+      SG_XB_PAYNOW: { service-level: XB_PAYNOW, name-check: REQUIRED, signature-required-from: "3000.00 SGD" }
       SG_SWIFT_OUT: { service-level: SWIFT, signature-required-from: "3000.00 SGD" }
     # hubSubmission.validUntil of the profile (D-083).
     valid-until:

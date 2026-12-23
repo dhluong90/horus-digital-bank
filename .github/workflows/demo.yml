@@ -16,8 +16,15 @@ on:
   push:
     branches: [main]
     paths: *paths
+  schedule:
+    - cron: '17 2 * * *'   # nightly: the payments demo, all scenes and the suite (not on pull requests)
   workflow_dispatch:
     inputs:
+      full:
+        description: 'Run the nightly payments demo (tools/demo-payments.sh full) instead of the smoke and milestone demo'
+        type: boolean
+        required: false
+        default: false
       demo_script:
         description: 'Demo script to run after the smoke calls (default: the list in DEMO_SCRIPTS)'
         required: false
@@ -32,10 +39,12 @@ permissions:
 
 env:
   # Space-separated. Each milestone appends its own script here, for example "tools/demo-m0.sh tools/demo-m1.sh".
-  DEMO_SCRIPTS: tools/demo-m0.sh
+  # m3, m4 and m5 call the payments operator API, which deploy/compose.operator-port.yml publishes on the runner's loopback only.
+  DEMO_SCRIPTS: tools/demo-m0.sh tools/demo-m3.sh tools/demo-m4.sh tools/demo-m5.sh
 
 jobs:
   demo:
+    if: github.event_name != 'schedule' && !inputs.full
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -62,8 +71,9 @@ jobs:
       - name: Start the stack and wait until every container is healthy
         run: |
           mkdir -p demo-logs
-          docker compose -f deploy/compose.yml up -d --build --wait --wait-timeout 300 2>&1 | tee demo-logs/up.log
-          docker compose -f deploy/compose.yml ps | tee demo-logs/ps.log
+          tools/gen-dev-creditor-keys.sh
+          docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml up -d --build --wait --wait-timeout 300 2>&1 | tee demo-logs/up.log
+          docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml ps | tee demo-logs/ps.log
       - name: Smoke calls
         run: tools/smoke.sh 2>&1 | tee demo-logs/smoke.log
       - name: Milestone demo
@@ -91,6 +101,46 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: demo-logs
+          path: demo-logs/
+          retention-days: 3
+      - name: Stop the stack
+        if: always()
+        run: docker compose -f deploy/compose.yml down -v
+
+  # The fault scenes and the full suite take long, so they stay out of the pull request run.
+  nightly:
+    if: github.event_name == 'schedule' || inputs.full
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Build the jars and the PWA bundle
+        run: make jars web
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Payments demo, full run
+        run: |
+          mkdir -p demo-logs
+          tools/gen-dev-creditor-keys.sh
+          tools/demo-payments.sh full 2>&1 | tee demo-logs/demo-payments-full.log
+      - name: Upload the demo logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: demo-logs-nightly
           path: demo-logs/
           retention-days: 3
       - name: Stop the stack

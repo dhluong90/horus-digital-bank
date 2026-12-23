@@ -132,6 +132,9 @@ class StepUpApiTest {
     @Autowired
     private JdbcClient jdbc;
 
+    @Autowired
+    private io.micrometer.core.instrument.MeterRegistry meters;
+
     @Test
     void satishAddsAPayeeWithOneVerifiedStepUpThatWorksOnce() throws Exception {
         String challengeId = challenge("C-1001", PAYEE);
@@ -367,6 +370,90 @@ class StepUpApiTest {
 
         clock.advance(Duration.ofHours(24).plusSeconds(1));
         challenge("C-2016", PAYEE);
+    }
+
+    @Test
+    void aLockoutExpiresTheCustomersOtherPendingChallenges() throws Exception {
+        String open = challenge("C-2030", PAYEE);
+        for (int c = 0; c < 3; c++) {
+            String challengeId = challenge("C-2030", PAYEE);
+            for (int i = 0; i < 3; i++) {
+                call("C-2030", "/api/v1/step-ups/" + challengeId + "/verify", "{\"proof\":\"000000\"}", key());
+            }
+        }
+        assertThat(jdbc.sql("SELECT status FROM iam_step_up_challenge WHERE tenant_id = 'bank-a' AND challenge_id = ?")
+            .param(open).query(String.class).single()).isEqualTo("EXPIRED");
+        call("C-2030", "/api/v1/step-ups/" + open + "/verify", "{\"proof\":\"" + CODE + "\"}", key())
+            .andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("STEP_UP_EXPIRED"));
+    }
+
+    @Test
+    void aLoopOfRefusedStartsWritesOneAuditRowPerWindowAndCountsTheRest() throws Exception {
+        for (int c = 0; c < 3; c++) {
+            String challengeId = challenge("C-2031", PAYEE);
+            for (int i = 0; i < 3; i++) {
+                call("C-2031", "/api/v1/step-ups/" + challengeId + "/verify", "{\"proof\":\"000000\"}", key());
+            }
+        }
+        double before = counter();
+        for (int i = 0; i < 20; i++) {
+            call("C-2031", "/api/v1/step-ups", PAYEE, key()).andExpect(status().isLocked());
+        }
+        assertThat(refusedStartRows("C-2031")).isEqualTo(1);
+        assertThat(counter() - before).isEqualTo(19.0);
+        assertThat(jdbc.sql("SELECT count(*) FROM iam_outbox WHERE event_key = 'bank-a:C-2031' AND event_type = 'iam.step-up.refused.v1'")
+            .query(Long.class).single()).isEqualTo(1L);
+
+        clock.advance(Duration.ofMinutes(16));
+        call("C-2031", "/api/v1/step-ups", PAYEE, key()).andExpect(status().isLocked());
+        assertThat(refusedStartRows("C-2031")).isEqualTo(2);
+    }
+
+    @Test
+    void anEmptyOrNullBodyOnTheChallengeStartIsA400NotA500() throws Exception {
+        call("C-2032", "/api/v1/step-ups", "null", key()).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
+        call("C-2032", "/api/v1/step-ups", "", key()).andExpect(status().isBadRequest());
+        call("C-2032", "/api/v1/step-ups", "{}", key()).andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void anOrderSignChallengeShowingAnotherAmountThanTheSignedFactsIsRefused() throws Exception {
+        String shown = ORDER_SGD_100.replace("\"binding\"", "\"display\":{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":1000000},"
+            + "\"payee\":\"DBS ****6789\"},\"binding\"");
+        call("C-2033", "/api/v1/step-ups", "{" + shown + "}", key())
+            .andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("STEP_UP_DISPLAY_MISMATCH"));
+        String currency = ORDER_SGD_100.replace("\"binding\"", "\"display\":{\"amount\":{\"currency\":\"USD\",\"amountMinor\":10000}},\"binding\"");
+        call("C-2033", "/api/v1/step-ups", "{" + currency + "}", key()).andExpect(status().isUnprocessableEntity());
+        String same = ORDER_SGD_100.replace("\"binding\"", "\"display\":{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":10000}},\"binding\"");
+        call("C-2033", "/api/v1/step-ups", "{" + same + "}", key()).andExpect(status().isCreated());
+        call("C-2033", "/api/v1/step-ups", "{" + ORDER_SGD_100 + "}", key()).andExpect(status().isCreated());
+    }
+
+    @Test
+    void aMandateApproveOrLimitRaiseShowingAnotherLimitThanTheSignedFactsIsRefused() throws Exception {
+        for (String action : new String[] {"MANDATE_APPROVE", "MANDATE_LIMIT_RAISE"}) {
+            String facts = "\"binding\":{\"mandateId\":\"MND-1\",\"currency\":\"SGD\",\"amountMinor\":\"30000\"}";
+            String shown = "\"display\":{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":3000000}},";
+            call("C-2034", "/api/v1/step-ups", "{\"action\":\"" + action + "\",\"method\":\"PASSKEY\"," + shown + facts + "}", key())
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("STEP_UP_DISPLAY_MISMATCH"));
+            String same = "\"display\":{\"amount\":{\"currency\":\"SGD\",\"amountMinor\":30000}},";
+            call("C-2034", "/api/v1/step-ups", "{\"action\":\"" + action + "\",\"method\":\"PASSKEY\"," + same + facts + "}", key())
+                .andExpect(status().isCreated());
+        }
+    }
+
+    private long refusedStartRows(String party) {
+        return jdbc.sql("SELECT count(*) FROM iam_step_up_audit WHERE tenant_id = 'bank-a' AND party_id = ? AND outcome = 'CUSTOMER_LOCKED'")
+            .param(party).query(Long.class).single();
+    }
+
+    private double counter() {
+        var c = meters.find("iam.step-up.refused-starts.not-audited").counter();
+        return c == null ? 0.0 : c.count();
     }
 
     @Test

@@ -51,6 +51,17 @@ payments-bff:
       customer-pwa: WEB
       customer-bff: WEB
       customer-mobile: MOBILE
+  methods:
+    # The ways to pay the app offers, in display order: channel type of createPayment to the payment type of the bank profile that
+    # decides if it is available (payments GET /api/v2/payment-types). A new type is a line here (#191, #340).
+    channel-types:
+      OWN_TRANSFER: OWN_TRANSFER
+      SG_FAST_ACCOUNT: SG_FAST_ACCOUNT
+      PAYNOW_PROXY: SG_P2P
+      SGQR: SG_P2P
+      FAMILY_ALLOWANCE: SG_FAMILY_ALLOWANCE   # #340: a PayNow type added by configuration only
+    # Channel types paid like PAYNOW_PROXY (the lookup of a name check, no account, no QR); built-in types need no entry.
+    proxy-types: [FAMILY_ALLOWANCE]
   step-up-rate-limit:
     # Token submissions one customer may make; a refused token leaves the order waiting, so this bounds guessing.
     max-requests: ${STEP_UP_RATE_MAX:5}

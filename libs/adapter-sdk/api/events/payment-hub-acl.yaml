@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: payment-hub-acl events
-  version: 1.0.0
+  version: 1.3.0
   description: |
     Events of `payment-hub-acl`, the anti-corruption layer to the bank's payment hub (ADR-0008, D-079),
     on topic `payment-hub-acl.events.v1`. Consumed by `payments` only (D-082); `payments` turns them into
@@ -17,6 +17,10 @@ info:
     Kafka key: `tenantId:paymentId` for every payment event, so all events of one payment stay in order on
     one partition; `tenantId:accountId` for credit advices, which have no payment. Reason codes are the
     canonical HORUS codes with the ISO 20022 code they came from (`libs/adapter-sdk/docs/acl-contracts.md`).
+
+    Mandate events (1.1.0, #350) are keyed `tenantId:mandateId`, so a mandate's changes and its debit advices stay
+    in order on one partition. `mandate.changed` carries the mandate `version`; a consumer drops an event whose version
+    is not higher than the one it holds and reads `GET /hub/v1/mandates/{mandateId}` after a gap.
 defaultContentType: application/json
 channels:
   payment_hub_acl_events_v1:
@@ -39,8 +43,16 @@ channels:
         $ref: '#/components/messages/PaymentReturned'
       RecallAnswered:
         $ref: '#/components/messages/RecallAnswered'
+      PaymentTracked:
+        $ref: '#/components/messages/PaymentTracked'
       CreditReceived:
         $ref: '#/components/messages/CreditReceived'
+      MandateRequested:
+        $ref: '#/components/messages/MandateRequested'
+      MandateChanged:
+        $ref: '#/components/messages/MandateChanged'
+      DebitAdvised:
+        $ref: '#/components/messages/DebitAdvised'
 operations:
   publishPaymentHubEvents:
     action: send
@@ -287,6 +299,30 @@ components:
                 const: payment-hub.recall.answered.v1
               data:
                 $ref: '#/components/schemas/HubRecallAnswer'
+    PaymentTracked:
+      name: payment-hub.payment.tracked.v1
+      title: An overseas payment passed a tracking step
+      summary: 'A step of the hub''s tracker for a SWIFT payment (1.3.0, #353): sent, at an intermediary, credited. It never changes the order''s status; payments records the step and shows it to the customer. Steps arrive in order of `sequence`, which can be days apart. Keyed tenantId:paymentId.'
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:paymentId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.payment.tracked.v1
+              data:
+                $ref: '#/components/schemas/HubPaymentTracking'
     CreditReceived:
       name: payment-hub.credit.received.v1
       title: An inbound credit was booked by the bank
@@ -311,6 +347,78 @@ components:
                 const: payment-hub.credit.received.v1
               data:
                 $ref: '#/components/schemas/HubCreditAdvice'
+    MandateRequested:
+      name: payment-hub.mandate.requested.v1
+      title: A biller asked the customer for a direct debit (eDDA)
+      summary: A mandate request reached the bank. The mandate is PENDING_APPROVAL; payments notifies the customer, who approves or rejects through the hub API before `requestExpiresAt`. Keyed tenantId:mandateId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:mandateId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.mandate.requested.v1
+              data:
+                $ref: '#/components/schemas/HubMandateRequest'
+    MandateChanged:
+      name: payment-hub.mandate.changed.v1
+      title: A mandate changed state
+      summary: The mandate was approved, its limit changed, or it was rejected, cancelled or (as a request) expired, by the customer through this API, by the biller, or by the organisation's own request expiry. Emitted for the customer's own changes too, so payments converges on one source. Drop an event whose version is not higher than the held one.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:mandateId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.mandate.changed.v1
+              data:
+                $ref: '#/components/schemas/HubMandateChange'
+    DebitAdvised:
+      name: payment-hub.debit.advised.v1
+      title: A biller's debit under a mandate was accepted or refused
+      summary: The hub's answer to one collection. ACCEPTED means the hub took the debit within the mandate; the money booking is the bank's core (the customer's activity list reads it there). REFUSED carries the canonical reason. Emitted once per debitId.
+      contentType: application/json
+      bindings:
+        kafka:
+          key:
+            type: string
+            pattern: '^[^:]+:.+$'
+            description: tenantId:mandateId
+          bindingVersion: 0.5.0
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            required:
+              - data
+            properties:
+              type:
+                type: string
+                const: payment-hub.debit.advised.v1
+              data:
+                $ref: '#/components/schemas/HubDebitAdvice'
   schemas:
     Envelope:
       type: object
@@ -339,7 +447,7 @@ components:
           type: string
         subject:
           type: string
-          description: The paymentId, or the accountId for a credit advice
+          description: The paymentId, the accountId for a credit advice, or the mandateId for a mandate event or debit advice
         time:
           type: string
           format: date-time
@@ -451,6 +559,60 @@ components:
             Only on payment-hub.payment.accepted.v1 and payment-hub.payment.pending.v1, and only when the submission carried
             `holdReference`. True when the hub consumes the channel hold when it debits (capability 6a); false when payments
             must release it through core-acl once the hub accepts the order (#277).
+    HubPaymentTracking:
+      type: object
+      description: One tracking step. The same step is on `lastTrackingStep` of GET /hub/v1/payment-orders/{endToEndId}.
+      required:
+        - paymentId
+        - endToEndId
+        - uetr
+        - step
+        - sequence
+        - trackedAt
+        - hubMessageId
+      properties:
+        paymentId:
+          type: string
+        endToEndId:
+          type: string
+          maxLength: 35
+        uetr:
+          type: string
+          format: uuid
+        hubReference:
+          type: string
+        step:
+          type: string
+          pattern: ^[A-Z][A-Z0-9_]*$
+          description: SENT, AT_INTERMEDIARY or CREDITED, the last, or IN_PROGRESS for any other hub step (D-137). The ACL lists the steps a customer may see, not the ones to hide, so a screening or compliance hold is IN_PROGRESS, with no agent; the raw step is only in the ACL's message log. Open; a consumer shows an unknown step as "in progress" and never fails on it.
+          x-extensible-enum:
+            - SENT
+            - IN_PROGRESS
+            - AT_INTERMEDIARY
+            - CREDITED
+        agent:
+          type: object
+          description: The bank that reported the step. Never a customer or a person.
+          properties:
+            bic:
+              type: string
+              pattern: ^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$
+            name:
+              type: string
+              maxLength: 140
+        sequence:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 4
+          description: The step's place on the customer ladder (SENT 1, IN_PROGRESS 2, AT_INTERMEDIARY 3, CREDITED 4), not the hub's number. A consumer drops a step whose sequence is not higher than the one it holds, so IN_PROGRESS shows only between SENT and the next listed step.
+        trackedAt:
+          type: string
+          format: date-time
+          description: When the step happened, on the hub's clock.
+        hubMessageId:
+          type: string
+          description: The hub's message id; the ACL's inbox key. The same id twice is one event.
     HubPaymentReturn:
       allOf:
         - $ref: '#/components/schemas/HubPaymentStatus'
@@ -532,5 +694,172 @@ components:
         hubMessageId:
           type: string
         bookedAt:
+          type: string
+          format: date-time
+    HubMandateRequest:
+      type: object
+      description: Names the biller, never the customer; `customerId` is the bank's party id (AP-20). `requestedLimit` is the organisation's maximum per collection; the customer's limit never exceeds it (D-112).
+      required:
+        - mandateId
+        - version
+        - customerId
+        - accountId
+        - billerId
+        - billerName
+        - requestedLimit
+        - hubMessageId
+        - requestedAt
+        - requestExpiresAt
+      properties:
+        mandateId:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        customerId:
+          type: string
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+          maxLength: 140
+        billerReference:
+          type: string
+          maxLength: 64
+        requestedLimit:
+          $ref: '#/components/schemas/Money'
+        hubMessageId:
+          type: string
+        requestedAt:
+          type: string
+          format: date-time
+        requestExpiresAt:
+          type: string
+          format: date-time
+    HubMandateChange:
+      type: object
+      required:
+        - mandateId
+        - version
+        - customerId
+        - accountId
+        - status
+        - change
+        - changedBy
+        - hubMessageId
+        - changedAt
+      properties:
+        mandateId:
+          type: string
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Rises by one on every change of the mandate.
+        customerId:
+          type: string
+        accountId:
+          type: string
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - REJECTED
+            - EXPIRED
+            - CANCELLED
+        perDebitLimit:
+          $ref: '#/components/schemas/Money'
+        change:
+          type: string
+          description: What happened. `LIMIT_CHANGED`, `SUSPENDED` and `RESUMED` keep the status ACTIVE; `LIMIT_CHANGED` carries the new `perDebitLimit`. A consumer treats a value it does not know as a change to read through `getMandate`.
+          enum:
+            - APPROVED
+            - LIMIT_CHANGED
+            - REJECTED
+            - CANCELLED
+            - EXPIRED
+            - SUSPENDED
+            - RESUMED
+        suspended:
+          type: boolean
+          description: true while the debit account is frozen or restricted. `SUSPENDED` and `RESUMED` keep the status ACTIVE. Absent means false.
+        changedBy:
+          type: string
+          enum:
+            - CUSTOMER
+            - BILLER
+            - BANK
+            - EXPIRY
+        hubMessageId:
+          type: string
+        changedAt:
+          type: string
+          format: date-time
+    DebitReasonCode:
+      type: string
+      description: |
+        Canonical reason for a refused debit. A subset of `ReasonCode` plus `NO_MANDATE` (ISO `MD01`), kept apart because
+        a value added to the shared `ReasonCode` enum is a breaking change for every payment event. They fold into one
+        enum at the next major version.
+      enum:
+        - NO_MANDATE
+        - LIMIT_EXCEEDED
+        - INSUFFICIENT_FUNDS
+        - ACCOUNT_BLOCKED
+        - UNMAPPED
+    HubDebitAdvice:
+      type: object
+      required:
+        - debitId
+        - mandateId
+        - customerId
+        - accountId
+        - amount
+        - outcome
+        - hubMessageId
+        - advisedAt
+      properties:
+        debitId:
+          type: string
+          description: The hub's id of the collection; one advice per debitId.
+        mandateId:
+          type: string
+          description: The mandate the biller named. Present even when the hub found it cancelled.
+        customerId:
+          type: string
+        accountId:
+          type: string
+        billerId:
+          type: string
+        billerName:
+          type: string
+          maxLength: 140
+        amount:
+          $ref: '#/components/schemas/Money'
+        outcome:
+          type: string
+          enum:
+            - ACCEPTED
+            - REFUSED
+        disputeClaim:
+          type: boolean
+          description: true when the collection was in flight as the mandate was cancelled and the hub turned it into a dispute claim. The outcome stays ACCEPTED. Absent means false.
+        disputeClaimId:
+          type: string
+          description: The hub's id of the dispute claim; present with `disputeClaim`.
+        reasonCode:
+          $ref: '#/components/schemas/DebitReasonCode'
+        isoReasonCode:
+          type: string
+          pattern: ^[A-Z0-9]{4}$
+        valueDate:
+          type: string
+          format: date
+        hubMessageId:
+          type: string
+        advisedAt:
           type: string
           format: date-time

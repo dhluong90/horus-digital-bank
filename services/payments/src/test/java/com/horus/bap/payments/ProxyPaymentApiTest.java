@@ -87,6 +87,7 @@ class ProxyPaymentApiTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
+    @Autowired com.horus.bap.payments.application.port.out.OrderV2Store store;
     @MockitoBean PaymentHub hub;
     @MockitoBean CoreHolds holds;
 
@@ -150,6 +151,84 @@ class ProxyPaymentApiTest {
         call(":validate", "v1", "{\"creditorDisplayName\":\"TAN W** M***\"}").andExpect(status().isOk());
         call(":authorise", "a1", "{\"limitReservationId\":\"" + LIM + "\"}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AUTHORISED"));
+    }
+
+    /** The hub returns the registered name with the masked one: the customer sees the masked name, the bank's service reads the full one. */
+    @Test
+    void theRegisteredNameIsKeptServerSideAndNeverShownToTheCustomer() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        ResultActions created = resolve("rn1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payeeNameMasked").value("TAN W** M***"));
+        assertThat(created.andReturn().getResponse().getContentAsString()).doesNotContain("Tan Wei Ming");
+        String id = lookupId(created);
+        // The plain read of the lookup shows no registered name either
+        String read = mvc.perform(get("/api/v1/proxy-lookups/" + id).with(service())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(read).doesNotContain("Tan Wei Ming");
+        // The service scope reads the full name for screening
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name").with(service())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.registeredName").value("Tan Wei Ming"));
+        // A customer token is refused
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"))))
+                .andExpect(status().isForbidden());
+        // Another tenant cannot read it
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-b")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"))))
+                .andExpect(status().isNotFound());
+    }
+
+    /** The name read is never cached, carries the binding facts screening checks, and a read scope is enough (#548, #549). */
+    @Test
+    void theRegisteredNameReadIsNotCacheableCarriesTheBindingFactsAndAcceptsTheReadScope() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        String id = lookupId(resolve("rn3", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name")
+                .with(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"))))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.registeredName").value("Tan Wei Ming"))
+                .andExpect(jsonPath("$.tenantId").value("bank-a"))
+                .andExpect(jsonPath("$.partyId").value("C-1001"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.expiresAt").exists());
+    }
+
+    /** #548: every read of the registered name is audited with the caller, tenant, lookup and time, and never the name; an unknown lookup too. */
+    @Test
+    void everyRegisteredNameReadIsAuditedWithoutTheName() throws Exception {
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-1", "TAN W** M***", "DBSSSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES), "Tan Wei Ming"));
+        String id = lookupId(resolve("rn4", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        var reader = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payment-process")).authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name").with(reader)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/proxy-lookups/pxl_unknown/registered-name").with(reader)).andExpect(status().isNotFound());
+
+        var rows = jdbc.sql("SELECT tenant_id, caller, found, at FROM pay_registered_name_read_audit WHERE lookup_id = :l")
+                .param("l", id).query().listOfRows();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0)).containsEntry("tenant_id", "bank-a").containsEntry("caller", "payment-process").containsEntry("found", true);
+        assertThat(rows.get(0).get("at")).isNotNull();
+        assertThat(rows.get(0).toString()).doesNotContain("Tan Wei Ming");
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_registered_name_read_audit WHERE lookup_id = 'pxl_unknown' AND NOT found")
+                .query(Integer.class).single()).isEqualTo(1);
+        // the audit table has no column that could hold the name
+        assertThat(jdbc.sql("SELECT string_agg(column_name, ',') FROM information_schema.columns WHERE table_name = 'pay_registered_name_read_audit'")
+                .query(String.class).single()).doesNotContain("name_registered").doesNotContain("registered_name");
+    }
+
+    /** A hub that returns no name leaves none: the read says null and the caller fails closed. */
+    @Test
+    void aHubThatGivesNoRegisteredNameLeavesNone() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("rn2", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        mvc.perform(get("/api/v1/proxy-lookups/" + id + "/registered-name").with(service())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registeredName").doesNotExist());
     }
 
     @Test
@@ -301,5 +380,121 @@ class ProxyPaymentApiTest {
                 .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
         assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    /**
+     * #384: Tan Wei Ming's mobile moves to another person between the name check and :submit-to-hub. The hub now answers a
+     * different masked name; the order answers 409 PROXY_LOOKUP_MISMATCH with a fixed detail, nothing is sent, and the order
+     * stays AUTHORISED. An unchanged name submits (see theOrderRoutesByTheStoredDestinationNotByTheRequest).
+     */
+    @Test
+    void aProxyThatChangedOwnerAfterTheNameCheckIsNotPaidAtSubmit() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("r1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        createOrder(p2p("C-1001", id, "")).andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/proxy-lookups/" + id + ":confirm").with(service()).header("Idempotency-Key", "k1"))
+                .andExpect(status().isOk());
+        validatedAndAuthorised();
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new ProxyFound("HUB-PXL-2", "LIM M** L***", "OCBCSGSG",
+                Instant.now().plus(10, ChronoUnit.MINUTES)));
+
+        String body = call(":submit-to-hub", "s1", null).andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH")).andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("TAN W", "LIM M", MOBILE);
+        verify(hub, never()).submit(anyString(), any());
+        mvc.perform(get("/api/v2/payment-orders/" + P1).with(service())).andExpect(jsonPath("$.status").value("AUTHORISED"));
+
+        // The proxy is deregistered altogether: the same refusal
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenReturn(new PaymentHub.ProxyMissing());
+        call(":submit-to-hub", "s2", null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
+        verify(hub, never()).submit(anyString(), any());
+    }
+
+    /** #384: a hub that cannot be reached for the re-check answers 503 and nothing is sent; the order stays AUTHORISED. */
+    @Test
+    void aHubThatCannotRecheckThePayeeSendsNothing() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("r1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        createOrder(p2p("C-1001", id, "")).andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/proxy-lookups/" + id + ":confirm").with(service()).header("Idempotency-Key", "k1"))
+                .andExpect(status().isOk());
+        validatedAndAuthorised();
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenThrow(new PaymentHub.HubDown("down", null));
+
+        call(":submit-to-hub", "s1", null).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("HUB_UNAVAILABLE"));
+        verify(hub, never()).submit(anyString(), any());
+    }
+
+    /** #384, An's review of #502: one order may re-check its payee three times; the fourth submit is refused without asking the hub. */
+    @Test
+    void anAuthorisedOrderCannotBurnHubLookupsByRepeatingTheSubmit() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("r1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        createOrder(p2p("C-1001", id, "")).andExpect(status().isCreated());
+        mvc.perform(post("/api/v1/proxy-lookups/" + id + ":confirm").with(service()).header("Idempotency-Key", "k1"))
+                .andExpect(status().isOk());
+        validatedAndAuthorised();
+        when(hub.lookupProxy("bank-a", "MOBILE", MOBILE)).thenThrow(new PaymentHub.HubDown("down", null));
+
+        for (int i = 1; i <= 3; i++) {
+            call(":submit-to-hub", "s" + i, null).andExpect(status().isServiceUnavailable());
+        }
+        call(":submit-to-hub", "s4", null).andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("PROXY_LOOKUP_MISMATCH"));
+        call(":submit-to-hub", "s5", null).andExpect(status().isConflict());
+
+        // one lookup when the customer resolved the name, three re-checks, nothing more
+        verify(hub, times(4)).lookupProxy("bank-a", "MOBILE", MOBILE);
+        verify(hub, never()).submit(anyString(), any());
+    }
+
+    /**
+     * #388: eight orders of Tan Wei Ming race for one lookup. Exactly one is made; the rest answer 422 PROXY_LOOKUP_MISMATCH,
+     * never a server error, whether the usage check or the unique index stops them.
+     */
+    @Test
+    void racingOrdersForOneLookupAnswerOneCreatedAndTheRestUnprocessable() throws Exception {
+        hubKnowsTanWeiMing();
+        String id = lookupId(resolve("r1", "C-1001", "PAYNOW_MOBILE", MOBILE).andExpect(status().isCreated()));
+        int n = 8;
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(n);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var results = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+        for (int i = 0; i < n; i++) {
+            String body = p2p("C-1001", id, "").replace(P1, "pmt_01JD0000000000000000000R0" + i)
+                    .replace(E2E, "E2E01JD0000000000000000000R0" + i);
+            String key = "race" + i;
+            results.add(pool.submit(() -> {
+                start.await();
+                return mvc.perform(post("/api/v2/payment-orders").with(service()).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getStatus();
+            }));
+        }
+        start.countDown();
+        var statuses = new java.util.ArrayList<Integer>();
+        for (var f : results) {
+            statuses.add(f.get(30, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        pool.shutdown();
+        assertThat(statuses).containsOnly(201, 422);
+        assertThat(statuses.stream().filter(x -> x == 201).count()).isEqualTo(1L);
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    /** #388: the unique index alone, with the usage check out of the way, surfaces as the same 422 mismatch, not a 500. */
+    @Test
+    void theUniqueIndexViolationIsAMismatchNotAServerError() {
+        var creditor = new java.util.LinkedHashMap<String, Object>();
+        creditor.put("kind", "PROXY");
+        creditor.put("proxyLookupId", "pxl_01JD00000000000000000000L1");
+        Instant now = Instant.now();
+        java.util.function.Function<String, com.horus.bap.payments.domain.model.v2.PaymentOrderV2> order = pid ->
+                com.horus.bap.payments.domain.model.v2.PaymentOrderV2.create("bank-a", pid, "SG_P2P", "C-1001", null,
+                        "acc_01JD00000000000000000000A1", com.horus.bap.commons.money.Money.ofMinor("SGD", 5000), creditor, null, null,
+                        "7c9e6679-7425-40de-944b-e07fc1f90ae7", "E2E-" + pid, null, java.time.LocalDate.now(), now);
+        store.insert(order.apply("pmt_dup_1"), "Tan Wei Ming");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> store.insert(order.apply("pmt_dup_2"), "Tan Wei Ming"))
+                .isInstanceOf(com.horus.bap.payments.application.service.ProxyLookupMismatch.class);
     }
 }

@@ -1,0 +1,23 @@
+# payments-bff is the only service caller. The screening and fraud systems are the bank's; add them under networkPolicy.extraEgress.
+# Everything not set here has the default of the horus-service library chart (deploy/helm/horus-service/templates/_defaults.tpl).
+name: payment-process
+# Set at install: --set image.repository=... --set image.tag=...
+image: { repository: "", tag: "" }
+port: 8081
+mtls:
+  # Secret with keystore.p12, truststore.p12 and password for this service, from the bank's PKI or cert-manager.
+  secretName: payment-process-mtls
+  port: 8444
+  # Who may use the plain port at the application, besides loopback; empty would mean loopback only and refuse the probes.
+  # Left empty on purpose: the chart refuses to render until the installer sets the node and pod networks of the cluster, for example
+  # --set 'mtls.plainAllowedSources={10.20.0.0/24,10.244.0.0/16}'. For kind use -f values-kind.yaml. The network policy opens the plain port
+  # to no pod; probes come from the node.
+  plainAllowedSources: []
+networkPolicy:
+  allowedCallers: [payments-bff]
+  egress:
+    - { name: postgres, port: 5432 }
+    - { name: kafka, port: 9092 }
+    - { name: payments, port: 8443 }
+    - { name: customer, port: 8086 }
+    - { name: iam, port: 8087 }

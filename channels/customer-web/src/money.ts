@@ -5,8 +5,11 @@ export interface Money {
 }
 
 /** ISO 4217 exponent. The POC runs on SGD; other codes are listed so a new currency never formats wrongly. */
-const EXPONENT: Readonly<Record<string, number>> = { SGD: 2, USD: 2, EUR: 2, VND: 0, JPY: 0 };
-const SYMBOL: Readonly<Record<string, string>> = { SGD: 'S$', USD: 'US$', EUR: '€' };
+const EXPONENT: Readonly<Record<string, number>> = { SGD: 2, USD: 2, EUR: 2, GBP: 2, INR: 2, MYR: 2, THB: 2, VND: 0, JPY: 0 };
+const SYMBOL: Readonly<Record<string, string>> = { SGD: 'S$', USD: 'US$', EUR: '€', GBP: '£', INR: '₹', MYR: 'RM', THB: '฿' };
+
+/** "S$", "US$", "₹"; an unlisted code is its letters and a space. */
+export const currencySymbol = (currency: string): string => SYMBOL[currency] ?? `${currency} `;
 
 export function exponentOf(currency: string): number {
   return EXPONENT[currency] ?? 2;

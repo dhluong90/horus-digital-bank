@@ -25,8 +25,17 @@ public record ProxyLookup(
     Instant createdAt,
     Instant confirmedAt,
     String hubLookupId,
-    QrFacts qr
+    QrFacts qr,
+    String payeeNameRegistered
 ) {
+
+    /** A lookup with no registered name (record mode, or made before the hub returned one). */
+    public ProxyLookup(String tenantId, String lookupId, String partyId, String method, String proxyType, String proxyValue,
+                       String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, ProxyLookupStatus status,
+                       Instant expiresAt, Instant createdAt, Instant confirmedAt, String hubLookupId, QrFacts qr) {
+        this(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs, status,
+            expiresAt, createdAt, confirmedAt, hubLookupId, qr, null);
+    }
 
     /** A lookup that did not come from a QR payload. */
     public ProxyLookup(String tenantId, String lookupId, String partyId, String method, String proxyType, String proxyValue,
@@ -98,6 +107,27 @@ public record ProxyLookup(
         String hubLookupId,
         QrFacts qr
     ) {
+        return create(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs,
+            expiresAt, now, hubLookupId, qr, null);
+    }
+
+    public static ProxyLookup create(
+        String tenantId,
+        String lookupId,
+        String partyId,
+        String method,
+        String proxyType,
+        String proxyValue,
+        String bankCode,
+        String accountNumber,
+        String payeeNameMasked,
+        boolean onUs,
+        Instant expiresAt,
+        Instant now,
+        String hubLookupId,
+        QrFacts qr,
+        String payeeNameRegistered
+    ) {
         if (!expiresAt.isAfter(now)) {
             throw new IllegalArgumentException("expiresAt must be in the future");
         }
@@ -117,7 +147,8 @@ public record ProxyLookup(
             now,
             null,
             blankToNull(hubLookupId),
-            qr
+            qr,
+            blankToNull(payeeNameRegistered)
         );
     }
 
@@ -174,7 +205,7 @@ public record ProxyLookup(
             ? this
             : new ProxyLookup(
                 tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber,
-                payeeNameMasked, onUs, effective, expiresAt, createdAt, confirmedAt, hubLookupId, qr
+                payeeNameMasked, onUs, effective, expiresAt, createdAt, confirmedAt, hubLookupId, qr, payeeNameRegistered
             );
     }
 
@@ -187,8 +218,14 @@ public record ProxyLookup(
         }
         return new ProxyLookup(
             tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber,
-            payeeNameMasked, onUs, ProxyLookupStatus.CONFIRMED, expiresAt, createdAt, now, hubLookupId, qr
+            payeeNameMasked, onUs, ProxyLookupStatus.CONFIRMED, expiresAt, createdAt, now, hubLookupId, qr, payeeNameRegistered
         );
+    }
+
+    /** Never prints the registered name: a record's default text would put it in a log line. */
+    @Override
+    public String toString() {
+        return "ProxyLookup[lookupId=" + lookupId + ", status=" + status + ", proxyType=" + proxyType + "]";
     }
 
     private static String blankToNull(String value) {

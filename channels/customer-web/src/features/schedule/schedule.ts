@@ -1,0 +1,87 @@
+import { BANK_TIME_ZONE, now } from '../../clock';
+import { t } from '../../i18n';
+import type { PaymentRequest } from '../../api/types';
+
+/** How a payment repeats. `none` is a single payment. The server owns every run date after the first. */
+export type Repeat = 'none' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+export type Ends = { by: 'count'; count: number } | { by: 'date'; date: string };
+
+/** When to pay. `date` is the day the customer asked for (YYYY-MM-DD), or null for now. */
+export interface Schedule {
+  date: string | null;
+  repeat: Repeat;
+  ends: Ends;
+}
+
+export const PAY_NOW: Schedule = { date: null, repeat: 'none', ends: { by: 'count', count: 6 } };
+
+/** Today on the bank's calendar, as YYYY-MM-DD. */
+export function todayIso(at: Date = now()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: BANK_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
+const utc = (iso: string) => new Date(`${iso}T00:00:00Z`);
+
+/** "Fri 18 Dec": a calendar day, worded only. */
+export function formatDate(iso: string): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(utc(iso));
+}
+
+/** "18 Dec 2027" */
+export function formatDateLong(iso: string): string {
+  return new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(utc(iso));
+}
+
+/** The month and day for a date tile: ["Dec", "18"]. */
+export function dateTile(iso: string): [string, string] {
+  const month = new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', month: 'short' }).format(utc(iso));
+  return [month, String(utc(iso).getUTCDate())];
+}
+
+export interface MonthGrid {
+  label: string;
+  /** Empty cells before day 1, Monday first. */
+  blanks: number;
+  days: number;
+  year: number;
+  /** 0 to 11 */
+  month: number;
+}
+
+/** The calendar page of one month. Layout only: nothing here decides which day is a working day. */
+export function monthGrid(year: number, month: number): MonthGrid {
+  const first = new Date(Date.UTC(year, month, 1));
+  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const label = new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(first);
+  return { label, blanks: (first.getUTCDay() + 6) % 7, days, year: first.getUTCFullYear(), month: first.getUTCMonth() };
+}
+
+export const isoOf = (g: MonthGrid, day: number): string => `${g.year}-${String(g.month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+export const monthOfIso = (iso: string): { year: number; month: number } => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)) - 1 });
+
+/** A repeat needs an end the server accepts: a count of at least 1, or a day. */
+export function repeatReady(s: Schedule): boolean {
+  if (s.repeat === 'none') return true;
+  return s.ends.by === 'count' ? s.ends.count >= 1 : /^\d{4}-\d{2}-\d{2}$/.test(s.ends.date);
+}
+
+/** "Every month, after 6 payments" for a screen line, empty when it does not repeat. */
+export function repeatLine(s: Schedule): string {
+  if (s.repeat === 'none') return '';
+  const ends = s.ends.by === 'count' ? t('sched.ends.after').toLowerCase() + ' ' + t('sched.ends.afterN', { count: String(s.ends.count) }) : t('sched.ends.until', { date: formatDateLong(s.ends.date) }).toLowerCase();
+  return t('sched.repeat.line', { every: t(`sched.repeat.${s.repeat}`), ends });
+}
+
+/** The fields a payment request takes for this schedule. A repeat needs the day of its first payment, so "now" becomes today. */
+export function scheduleFields(s: Schedule): Pick<PaymentRequest, 'requestedExecutionDate' | 'recurrence'> {
+  const date = s.date ?? (s.repeat === 'none' ? null : todayIso());
+  if (!date) return {};
+  if (s.repeat === 'none') return { requestedExecutionDate: date };
+  return {
+    requestedExecutionDate: date,
+    recurrence: { frequency: s.repeat, ...(s.ends.by === 'count' ? { count: s.ends.count } : { endDate: s.ends.date }) },
+  };
+}
+
+export const isLater = (s: Schedule): boolean => scheduleFields(s).requestedExecutionDate !== undefined;

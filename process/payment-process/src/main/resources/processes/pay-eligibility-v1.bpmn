@@ -43,6 +43,13 @@
         <horus:input name="segment" value="${instance.partyFacts.segment}"/>
       </bpmn:extensionElements>
     </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="report-eval-eligibility-rules" name="Record the eligibility decision for the trace" horus:handler="case.reportRuleDecision">
+      <bpmn:extensionElements>
+        <horus:input name="paymentId" value="${instance.paymentId}"/>
+        <horus:input name="stage" value="ELIGIBILITY"/>
+        <horus:input name="decisionId" value="${instance.ruleDecision.decisionId}"/>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
 
     <bpmn:serviceTask id="build-eligibility-result" name="Build eligibility result" horus:handler="eligibility.buildResult" horus:resultVariable="result">
       <bpmn:extensionElements>
@@ -70,7 +77,8 @@
     <bpmn:sequenceFlow id="flow-party-missing" name="missing" sourceRef="party-found-gw" targetRef="build-not-found-result"/>
     <bpmn:sequenceFlow id="build-not-found-result__end-missing" sourceRef="build-not-found-result" targetRef="end-missing"/>
 
-    <bpmn:sequenceFlow id="eval-eligibility-rules__build-eligibility-result" sourceRef="eval-eligibility-rules" targetRef="build-eligibility-result"/>
+    <bpmn:sequenceFlow id="eval-eligibility-rules__build-eligibility-result" sourceRef="eval-eligibility-rules" targetRef="report-eval-eligibility-rules"/>
+    <bpmn:sequenceFlow id="eval-eligibility-rules__build-eligibility-result-reported" sourceRef="report-eval-eligibility-rules" targetRef="build-eligibility-result"/>
     <bpmn:sequenceFlow id="build-eligibility-result__end-decided" sourceRef="build-eligibility-result" targetRef="end-decided"/>
   </bpmn:process>
 </bpmn:definitions>

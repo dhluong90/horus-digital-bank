@@ -11,6 +11,7 @@ The backend is chosen by the bank profile (`acl.core.backend`). The only backend
 - **After a `504`, a call with the same key never places a second hold blind.**
   - If the core has native idempotency (capability 2), the ACL resends the call with the same key.
   - If it does not (the "old core"), the ACL first looks the hold up by reference (capability 7), and places it only if the core never received the first call.
+- **Billers and figures (#310).** `GET /core/v1/billers` lists the billers the card and loan processor serves, each with the settlement account the money goes to. `POST /core/v1/billers/{billerCode}:read-figures` takes the card number or loan reference in the body and returns only the figures the processor has (statement balance, minimum due, instalment, due date); an unknown reference is a uniform `404`. The simulated core seeds `OWN-CARD` and `OWN-LOAN` under `core-acl.simulator.billers`. The reference is personal data and is never logged.
 - Releasing a hold that is already released is a `200` no-op. A consumed or expired hold is `409 CORE_HOLD_STATE_CONFLICT`.
 - **The simulated hub shares this core's books (#348).** When the hub's core link is on, the hub reads `GET /core/v1/simulator/accounts/{id}` for its funds check and books settled payments, returns and inbound credits with `POST /core/v1/simulator/accounts/{id}/bookings`. Both calls are on the control API, need `svc:core-acl.simulate` and act on the caller's tenant.
   - Each booking reference is booked once: a replay answers `200` with `replayed: true`, and the same reference with another body is `409 CORE_BOOKING_REFERENCE_CONFLICT`.
@@ -54,3 +55,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"reference":"HUB-20261209-000001","direction":"DEBIT","amount":{"currency":"SGD","amountMinor":12000}}' \
   http://localhost:8091/core/v1/simulator/accounts/100-200001-1/bookings
 ```
+
+## Entries (account activity, #322)
+
+`GET /core/v1/accounts/{accountId}/entries` returns posted entries newest first by cursor, for the owner only (`404 CORE_ACCOUNT_NOT_FOUND` otherwise). Counterparty names are masked (`T*** W***`); payer notes and descriptions are cleaned and cut at 35 characters. The simulator records an entry for every booking and hold capture; the control API (`simulator-control` 1.1.0) accepts `entryType`, `counterpartyName`, `payerNote`, `description` and `endToEndId` on a booking. `acl.core.simulated.earliest-entry-date` bounds how far back the simulator answers.

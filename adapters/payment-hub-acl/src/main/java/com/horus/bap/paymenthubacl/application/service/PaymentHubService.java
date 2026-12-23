@@ -11,6 +11,13 @@ import com.horus.bap.paymenthubacl.application.port.out.MessageLog;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Acknowledged;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Availability;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxNotSupported;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxPairNotSupported;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuote;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteOutcome;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteQuery;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoteRefused;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.FxQuoted;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.HubOrderStatus;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.HubTimeout;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.HubUnavailable;
@@ -38,7 +45,18 @@ import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Reject
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.SubmitOutcome;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.TimedOut;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Unavailable;
+import com.horus.bap.paymenthubacl.domain.model.CreditAdvice;
 import com.horus.bap.paymenthubacl.domain.model.HubMessage;
+import com.horus.bap.commons.money.Money;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateDone;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateLimitInvalid;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateStepUpRequired;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateOutcome;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateRequestLapsed;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateStateConflict;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.MandateUnknown;
+import com.horus.bap.paymenthubacl.domain.model.Mandate;
+import com.horus.bap.paymenthubacl.domain.model.MandateNotice;
 import com.horus.bap.paymenthubacl.domain.model.HubStatus;
 import com.horus.bap.paymenthubacl.application.port.out.MessageLog.DueOrder;
 import com.horus.bap.paymenthubacl.domain.model.PaymentInstruction;
@@ -48,6 +66,9 @@ import com.horus.bap.paymenthubacl.domain.model.RecallAnswer;
 import com.horus.bap.paymenthubacl.domain.model.RecallView;
 import com.horus.bap.paymenthubacl.domain.model.Submission;
 import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
+import com.horus.bap.paymenthubacl.domain.model.TrackingStep;
+import com.horus.bap.paymenthubacl.domain.model.TrackingUpdate;
+import com.horus.bap.paymenthubacl.domain.model.TrackingVisibility;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -72,7 +93,13 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     static final String RECALL = "requestPaymentRecall";
     static final String REGISTER_PROXY = "registerProxy";
     static final String REMOVE_PROXY = "removeProxyRegistration";
+    static final String APPROVE_MANDATE = "approveMandate";
+    static final String APPLY_ACCOUNT_STATE = "applyAccountState";
+    static final String SET_MANDATE_LIMIT = "setMandateLimit";
+    static final String REJECT_MANDATE = "rejectMandate";
+    static final String CANCEL_MANDATE = "cancelMandate";
 
+    private final TrackingVisibility trackingVisibility;
     private final PaymentHubBackend backend;
     private final MessageLog log;
     private final HubEvents events;
@@ -86,6 +113,14 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
                              TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
                              Duration validUntilGrace) {
+        this(backend, log, events, answers, tx, clock, recallIds, poll, validUntilGrace, TrackingVisibility.defaults());
+    }
+
+    /** {@code trackingVisibility}: the allowlist that maps a hub tracking step to what a customer may see (D-137). */
+    public PaymentHubService(PaymentHubBackend backend, MessageLog log, HubEvents events, AnswerStore answers,
+                             TransactionTemplate tx, Clock clock, Supplier<String> recallIds, PollSchedule poll,
+                             Duration validUntilGrace, TrackingVisibility trackingVisibility) {
+        this.trackingVisibility = trackingVisibility;
         this.backend = backend;
         this.log = log;
         this.events = events;
@@ -104,6 +139,10 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
         if (!key.equals(instruction.paymentId())) {
             throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "Idempotency-Key must equal paymentId.",
                     List.of(new ProblemBody.Violation("Idempotency-Key", "MISMATCH", "must equal paymentId")));
+        }
+        if (instruction.overseas() && instruction.fxQuoteId() == null) {
+            // An overseas order converts currency at a firm rate and passes the corridor cap, both fixed by a quote (D-132, #352).
+            throw ProblemException.unprocessable("FX_QUOTE_REQUIRED", "FX quote required", fxQuoteDetail("FX_QUOTE_REQUIRED"));
         }
         String hash = Idempotency.hash(instruction.toString());
         Optional<AnswerStore.Stored<SubmitAnswer>> stored = answers.claim(tenantId, SUBMIT, key, hash, SubmitAnswer.class);
@@ -169,6 +208,16 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 });
                 yield answer;
             }
+            case FxQuoteRefused f -> {
+                // The hub refused the firm quote the submission names (#352): a final 422 with a HORUS code and no ISO code.
+                SubmitAnswer answer = refused(new HubRefusal(f.code(), "FX quote refused", fxQuoteDetail(f.code()), null, null, null));
+                tx.executeWithoutResult(s -> {
+                    log.updateState(tenantId, in.paymentId(), SubmissionState.REJECTED, null, null);
+                    log.append(tenantId, in.paymentId(), in.uetr(), "REJECTED", f.code());
+                    answers.complete(tenantId, SUBMIT, key, 422, answer);
+                });
+                yield answer;
+            }
             case Unavailable u -> {
                 tx.executeWithoutResult(s -> {
                     log.updateState(tenantId, in.paymentId(), SubmissionState.NOT_SENT, null, null);
@@ -183,6 +232,17 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
                 });
                 throw timeout("The hub did not answer in time. The outcome is not known: query the status, never resubmit.");
             }
+        };
+    }
+
+    private static String fxQuoteDetail(String code) {
+        return switch (code) {
+            case "FX_QUOTE_EXPIRED" -> "The FX quote has expired. Ask for a new quote and confirm again.";
+            case "FX_QUOTE_MISMATCH" -> "The FX quote was taken for another customer, debit account, amount or service level.";
+            case "FX_QUOTE_USED" -> "The FX quote was already used by another order. A quote is single use; ask for a new one.";
+            case "FX_QUOTE_REQUIRED" -> "An overseas payment must name the firm FX quote the customer confirmed.";
+            case "CORRIDOR_CAP_EXCEEDED" -> "The amount is over the cap of this corridor; it is refused, not split.";
+            default -> "The hub does not know this FX quote. Ask for a new quote and confirm again.";
         };
     }
 
@@ -327,7 +387,7 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             HubOrderStatus st = found.get();
             return new OrderStatus(sub.paymentId(), endToEndId, sub.uetr(), st.hubReference(), st.status(), st.status().isFinal(), true,
                     ReasonCodes.canonical(st.isoReasonCode()), st.isoReasonCode(), sub.validUntil(), st.statusAt(), st.hubSequence(),
-                    holdConsumedByHub(tenantId, sub.holdReference()));
+                    holdConsumedByHub(tenantId, sub.holdReference()), shown(st.lastTracking()));
         }
         return notFound(sub, declaredNotReceived || notFoundIsFinal(sub, now), now);
     }
@@ -412,6 +472,28 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
     }
 
     @Override
+    public boolean receive(String tenantId, CreditAdvice a) {
+        return Boolean.TRUE.equals(tx.execute(s -> {
+            if (!log.firstSeen(tenantId, a.hubMessageId())) {
+                return false;
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("accountId", a.accountId());
+            data.put("amount", Map.of("currency", a.amount().currency().getCurrencyCode(), "amountMinor", a.amount().minorUnits()));
+            putIfSet(data, "endToEndId", a.endToEndId());
+            putIfSet(data, "uetr", a.uetr());
+            putIfSet(data, "hubReference", a.hubReference());
+            putIfSet(data, "counterpartyNameMasked", a.counterpartyNameMasked());
+            putIfSet(data, "serviceLevel", a.serviceLevel());
+            data.put("hubMessageId", a.hubMessageId());
+            data.put("bookedAt", a.bookedAt().toString());
+            // Subject and Kafka key: the account, because a credit advice has no payment (tenantId:accountId).
+            events.publish(tenantId, "payment-hub.credit.received.v1", a.accountId(), a.hubMessageId(), a.uetr(), data);
+            return true;
+        }));
+    }
+
+    @Override
     public boolean receive(String tenantId, RecallAnswer a) {
         return Boolean.TRUE.equals(tx.execute(s -> {
             if (!log.firstSeen(tenantId, a.hubMessageId())) {
@@ -436,6 +518,67 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             events.publish(tenantId, "payment-hub.recall.answered.v1", sub.paymentId(), sub.correlationId(), sub.uetr(), data);
             return true;
         }));
+    }
+
+    /** The tracking step a customer may be told of: a listed step, or the neutral one (D-137). */
+    private TrackingStep shown(TrackingStep step) {
+        return step == null ? null : trackingVisibility.forCustomer(step);
+    }
+
+    @Override
+    public boolean receive(String tenantId, TrackingUpdate update) {
+        return Boolean.TRUE.equals(tx.execute(s -> {
+            if (!log.firstSeen(tenantId, update.hubMessageId())) {
+                return false;
+            }
+            Optional<Submission> seen = log.findByEndToEndId(tenantId, update.endToEndId());
+            if (seen.isEmpty()) {
+                return false; // a step for an order this ACL never submitted; kept in the inbox only
+            }
+            Submission sub = seen.get();
+            TrackingStep raw = update.step();
+            // The raw hub step, whatever it is, stays in the message log for operations and compliance. No event carries it.
+            log.append(tenantId, sub.paymentId(), sub.uetr(), "TRACKED", raw.sequence() + " " + raw.step() + " " + update.hubMessageId());
+            TrackingStep step = trackingVisibility.forCustomer(raw);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("paymentId", sub.paymentId());
+            data.put("endToEndId", sub.endToEndId());
+            data.put("uetr", sub.uetr());
+            putIfSet(data, "hubReference", update.hubReference());
+            data.put("step", step.step());
+            if (step.agentBic() != null || step.agentName() != null) {
+                Map<String, Object> agent = new LinkedHashMap<>();
+                putIfSet(agent, "bic", step.agentBic());
+                putIfSet(agent, "name", step.agentName());
+                data.put("agent", agent);
+            }
+            data.put("sequence", step.sequence());
+            data.put("trackedAt", step.trackedAt().toString());
+            data.put("hubMessageId", update.hubMessageId());
+            events.publish(tenantId, "payment-hub.payment.tracked.v1", sub.paymentId(), sub.correlationId(), sub.uetr(), data);
+            return true;
+        }));
+    }
+
+    @Override
+    public FxQuote requestFxQuote(String tenantId, FxQuoteQuery query) {
+        FxQuoteOutcome outcome;
+        try {
+            outcome = backend.requestFxQuote(tenantId, query);
+        } catch (HubUnavailable e) {
+            throw unavailable();
+        } catch (HubTimeout e) {
+            throw timeout("The hub did not answer the FX quote request in time.");
+        }
+        return switch (outcome) {
+            case FxQuoted q -> q.quote();
+            case FxPairNotSupported p -> throw ProblemException.unprocessable("FX_PAIR_NOT_SUPPORTED", "FX pair not supported",
+                    "The hub quotes no rate or fee for this currency pair and service level.");
+            case PaymentHubBackend.FxCorridorCapExceeded c -> throw ProblemException.unprocessable("CORRIDOR_CAP_EXCEEDED",
+                    "Corridor cap exceeded", "The amount is over the cap of this corridor; it is refused, not split.");
+            case FxNotSupported n -> throw ProblemException.unprocessable("CAPABILITY_NOT_SUPPORTED", "Capability not supported",
+                    "This hub gives no firm FX quote.");
+        };
     }
 
     private static void putIfSet(Map<String, Object> data, String name, Object value) {
@@ -636,6 +779,208 @@ public final class PaymentHubService implements PaymentHubUseCase, HubInbound {
             answers.abandon(tenantId, REMOVE_PROXY, key);
             throw e;
         }
+    }
+
+    // ---- GIRO mandates (#313, #314) ----------------------------------------------------------------------------------
+
+    @Override
+    public List<Mandate> mandates(String tenantId, String customerId, Mandate.Status status) {
+        try {
+            return backend.mandates(tenantId, customerId, status);
+        } catch (HubUnavailable e) {
+            throw unavailable();
+        } catch (HubTimeout e) {
+            throw timeout("The hub did not answer in time.");
+        }
+    }
+
+    @Override
+    public Mandate mandate(String tenantId, String customerId, String mandateId) {
+        try {
+            return backend.mandate(tenantId, customerId, mandateId).orElseThrow(() -> mandateNotFound(mandateId));
+        } catch (HubUnavailable e) {
+            throw unavailable();
+        } catch (HubTimeout e) {
+            throw timeout("The hub did not answer in time; read the mandate again before asking.");
+        }
+    }
+
+    @Override
+    public MandateAnswer approveMandate(String tenantId, String key, String mandateId, String customerId, Money limit) {
+        return mandateWrite(tenantId, key, APPROVE_MANDATE, mandateId + "|" + customerId + "|" + limit,
+                () -> backend.approveMandate(tenantId, customerId, mandateId, limit), mandateId);
+    }
+
+    @Override
+    public MandateAnswer setMandateLimit(String tenantId, String key, String mandateId, String customerId, Money limit,
+                                         boolean stepUpProved) {
+        return mandateWrite(tenantId, key, SET_MANDATE_LIMIT, mandateId + "|" + customerId + "|" + limit + "|" + stepUpProved,
+                () -> backend.setMandateLimit(tenantId, customerId, mandateId, limit, stepUpProved), mandateId);
+    }
+
+    @Override
+    public AccountStateAnswer applyAccountState(String tenantId, String key, String accountId, String accountState, Long stateVersion) {
+        Optional<AnswerStore.Stored<AccountStateAnswer>> stored = answers.claim(tenantId, APPLY_ACCOUNT_STATE, key,
+                Idempotency.hash(accountId + "|" + accountState + "|" + stateVersion), AccountStateAnswer.class);
+        if (stored.isPresent()) {
+            return new AccountStateAnswer(stored.get().answer().mandateIds(), true);
+        }
+        try {
+            PaymentHubBackend.AccountStateOutcome outcome;
+            try {
+                outcome = backend.applyAccountState(tenantId, accountId, accountState, stateVersion);
+            } catch (HubUnavailable e) {
+                throw unavailable();
+            } catch (HubTimeout e) {
+                throw timeout("The hub did not answer in time; repeat the call with the same key.");
+            }
+            AccountStateAnswer answer = switch (outcome) {
+                case PaymentHubBackend.AccountStateApplied a -> new AccountStateAnswer(a.mandateIds(), false);
+                case PaymentHubBackend.AccountStateStale s -> throw ProblemException.conflict("ACCOUNT_STATE_STALE",
+                        "A later state of this account was already applied, so this older one is ignored.");
+                case PaymentHubBackend.AccountStateTooMany t -> throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed",
+                        "More than " + PaymentHubBackend.MAX_ACCOUNT_STATE_MANDATES + " mandates would change; nothing was changed.");
+            };
+            tx.executeWithoutResult(s -> answers.complete(tenantId, APPLY_ACCOUNT_STATE, key, 200, answer));
+            return answer;
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, APPLY_ACCOUNT_STATE, key);
+            throw e;
+        }
+    }
+
+    @Override
+    public MandateAnswer rejectMandate(String tenantId, String key, String mandateId, String customerId) {
+        return mandateWrite(tenantId, key, REJECT_MANDATE, mandateId + "|" + customerId,
+                () -> backend.rejectMandate(tenantId, customerId, mandateId), mandateId);
+    }
+
+    @Override
+    public MandateAnswer cancelMandate(String tenantId, String key, String mandateId, String customerId) {
+        return mandateWrite(tenantId, key, CANCEL_MANDATE, mandateId + "|" + customerId,
+                () -> backend.cancelMandate(tenantId, customerId, mandateId), mandateId);
+    }
+
+    /**
+     * Claim the key, ask the hub outside any transaction (T-07), store the answer. Only a {@code 200} is stored; a refusal is a
+     * Problem and the key is released, so the same request is decided again on the state the hub then has. A {@code 504} leaves
+     * the outcome unknown: the caller reads the mandate before it repeats the call with the same key.
+     */
+    private MandateAnswer mandateWrite(String tenantId, String key, String operation, String requestText, Supplier<MandateOutcome> call,
+                                       String mandateId) {
+        Optional<AnswerStore.Stored<MandateAnswer>> stored = answers.claim(tenantId, operation, key, Idempotency.hash(requestText),
+                MandateAnswer.class);
+        if (stored.isPresent()) {
+            MandateAnswer first = stored.get().answer();
+            return new MandateAnswer(first.status(), first.mandate(), true);
+        }
+        try {
+            MandateOutcome outcome;
+            try {
+                outcome = call.get();
+            } catch (HubUnavailable e) {
+                throw unavailable();
+            } catch (HubTimeout e) {
+                throw timeout("The hub did not answer in time, so the outcome is not known; read the mandate, then repeat the call with the same key.");
+            }
+            MandateAnswer answer = switch (outcome) {
+                case MandateDone d -> new MandateAnswer(200, d.mandate(), false);
+                case MandateUnknown u -> throw mandateNotFound(mandateId);
+                case MandateStepUpRequired r -> throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed",
+                        "stepUpReference is required when the limit is higher than the one in force.");
+                case MandateStateConflict c -> throw ProblemException.conflict("MANDATE_STATE_CONFLICT",
+                        "The mandate is " + c.status() + ", so this change does not apply.");
+                case MandateRequestLapsed l -> throw ProblemException.unprocessable("MANDATE_REQUEST_EXPIRED", "Request expired",
+                        "The organisation's request lapsed before it was answered.");
+                case MandateLimitInvalid i -> throw ProblemException.unprocessable("MANDATE_LIMIT_EXCEEDS_REQUEST", "Limit too high",
+                        "The limit is not above zero, is above what the organisation asked, or is in another currency.");
+            };
+            tx.executeWithoutResult(s -> answers.complete(tenantId, operation, key, answer.status(), answer));
+            return answer;
+        } catch (RuntimeException e) {
+            answers.abandon(tenantId, operation, key);
+            throw e;
+        }
+    }
+
+    private static ProblemException mandateNotFound(String mandateId) {
+        return ProblemException.notFound("MANDATE_NOT_FOUND", "No mandate " + mandateId + " for this customer.");
+    }
+
+    @Override
+    public boolean receive(String tenantId, MandateNotice notice) {
+        return Boolean.TRUE.equals(tx.execute(s -> {
+            if (!log.firstSeen(tenantId, notice.hubMessageId())) {
+                return false;
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            String type;
+            Mandate m;
+            switch (notice) {
+                case MandateNotice.Requested r -> {
+                    type = "payment-hub.mandate.requested.v1";
+                    m = r.mandate();
+                    mandateFacts(data, m);
+                    putIfSet(data, "billerReference", m.billerReference());
+                    data.put("requestedLimit", money(m.requestedLimit()));
+                    data.put("hubMessageId", r.hubMessageId());
+                    data.put("requestedAt", m.requestedAt().toString());
+                    data.put("requestExpiresAt", m.requestExpiresAt().toString());
+                }
+                case MandateNotice.Changed c -> {
+                    type = "payment-hub.mandate.changed.v1";
+                    m = c.mandate();
+                    data.put("mandateId", m.mandateId());
+                    data.put("version", m.version());
+                    data.put("customerId", m.customerId());
+                    data.put("accountId", m.accountId());
+                    data.put("status", m.status().name());
+                    if (m.suspended()) {
+                        data.put("suspended", true);
+                    }
+                    if (m.perDebitLimit() != null) {
+                        data.put("perDebitLimit", money(m.perDebitLimit()));
+                    }
+                    data.put("change", c.change());
+                    data.put("changedBy", c.changedBy());
+                    data.put("hubMessageId", c.hubMessageId());
+                    data.put("changedAt", c.changedAt().toString());
+                }
+                case MandateNotice.DebitAdvised d -> {
+                    type = "payment-hub.debit.advised.v1";
+                    m = d.mandate();
+                    data.put("debitId", d.debitId());
+                    data.put("mandateId", m.mandateId());
+                    data.put("customerId", m.customerId());
+                    data.put("accountId", m.accountId());
+                    data.put("billerId", m.billerId());
+                    data.put("billerName", m.billerName());
+                    data.put("amount", money(d.amount()));
+                    data.put("outcome", d.outcome());
+                    putIfSet(data, "reasonCode", d.reasonCode());
+                    putIfSet(data, "isoReasonCode", d.isoReasonCode());
+                    putIfSet(data, "valueDate", d.valueDate() == null ? null : d.valueDate().toString());
+                    data.put("hubMessageId", d.hubMessageId());
+                    data.put("advisedAt", d.advisedAt().toString());
+                }
+            }
+            // Subject and Kafka key: the mandate, so its changes and its debit advices stay in order (tenantId:mandateId).
+            events.publish(tenantId, type, m.mandateId(), notice.hubMessageId(), null, data);
+            return true;
+        }));
+    }
+
+    private static void mandateFacts(Map<String, Object> data, Mandate m) {
+        data.put("mandateId", m.mandateId());
+        data.put("version", m.version());
+        data.put("customerId", m.customerId());
+        data.put("accountId", m.accountId());
+        data.put("billerId", m.billerId());
+        data.put("billerName", m.billerName());
+    }
+
+    private static Map<String, Object> money(Money m) {
+        return Map.of("currency", m.currency().getCurrencyCode(), "amountMinor", m.minorUnits());
     }
 
     @Override

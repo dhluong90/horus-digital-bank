@@ -1,8 +1,25 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.1.0
-  description: 'System domain service: device binding facts for cooling-off checks and party step-up authentication.'
+  version: 0.5.0
+  description: >-
+    System domain service: device binding facts for cooling-off checks and party step-up authentication, and the catalogue of
+    payments operations roles and scopes (D-124, D-128).
+  x-horus-operator-roles:
+    description: >-
+      The roles of a back-office person on payments operations, one sign-in and one audit trail (D-093). A role is a Keycloak realm
+      role and each scope is a client scope of the operator client; the API checks both the scope and the role. The maker prepares,
+      the checker approves what someone else prepared, the viewer reads. Repair, trace and match (#328 to #330) enforce them.
+    roles:
+    - name: payments-ops-maker
+      scopes: [svc:payments.ops.read, svc:payments.ops.make]
+      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match.
+    - name: payments-ops-checker
+      scopes: [svc:payments.ops.read, svc:payments.ops.check]
+      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Cannot claim.
+    - name: payments-ops-viewer
+      scopes: [svc:payments.ops.read]
+      can: Search, read a trace, read the match, export evidence with masked names and a reason.
 tags:
 - name: devices
   description: Registered party devices and activation timestamps.
@@ -48,8 +65,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - DEVICE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/step-ups:
     post:
       operationId: createStepUpChallenge
@@ -62,11 +82,15 @@ paths:
         them from its own record of the action (for a payment order, the stored order), not from what the app typed. iam keeps
         only a keyed HMAC-SHA256 of the challenge id and the canonical binding: the action, then each entry in key order as
         `key=<length>:<value>`, one per line. Recommended keys: `PAYMENT_ORDER_SIGN` paymentId, debtorAccountId, creditorRef, currency, amountMinor;
-        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `MONEY_LOCK_UNLOCK` lockId, accountId, currency, amountMinor; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
+        `PAYEE_ADD` payeeType, payeeRef; `PAYEE_RENAME` payeeId, name; `PAYEE_DELETE` payeeId; `PROXY_REGISTER` proxyType, proxyValue, accountId; `MONEY_LOCK_UNLOCK` lockId, accountId, currency, amountMinor; `RECALL_REQUEST` paymentId, currency, amountMinor; `STANDING_INSTRUCTION_AMOUNT_RAISE` instructionId, currency, amountMinor; `PROXY_REMOVE` is accepted but unused: removing a PayNow proxy needs no step-up in this version (follow-up #422) (it would bind proxyType, proxyValue).
         `display` (amount and masked payee) is handed to the step-up method so an out-of-band code or prompt can show what is
         approved (dynamic linking); it is not stored. A replay with the same key and body returns the same challenge and starts
         nothing new. Within a window a customer may start a configured number of challenges (`429 STEP_UP_RATE_LIMITED`);
-        after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`).
+        after a configured number of locked challenges in the lockout window no new step-up starts (`423 STEP_UP_CUSTOMER_LOCKED`),
+        and the customer's other pending challenges expire at once. For an action listed in `horus.iam.step-up.amount-bound-actions`
+        (default `PAYMENT_ORDER_SIGN`, `RECALL_REQUEST`, `STANDING_INSTRUCTION_AMOUNT_RAISE`) the amount and currency shown come from `binding` (`currency`, `amountMinor`); a `display` amount that
+        differs is refused (`422 STEP_UP_DISPLAY_MISMATCH`). A refused start while locked out is audited once per rate window and
+        counted after that. A missing body answers `400 MALFORMED_REQUEST`.
       security:
       - oidc:
         - svc:iam.write
@@ -122,14 +146,18 @@ paths:
           $ref: '#/components/responses/Problem423'
         '429':
           $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - STEP_UP_ACTION_UNSUPPORTED
       - STEP_UP_METHOD_UNSUPPORTED
       - STEP_UP_RATE_LIMITED
       - STEP_UP_CUSTOMER_LOCKED
+      - STEP_UP_DISPLAY_MISMATCH
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/step-ups/{challengeId}/verify:
     post:
       operationId: verifyStepUpChallenge
@@ -175,6 +203,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - STEP_UP_NOT_FOUND
@@ -182,6 +212,7 @@ paths:
       - STEP_UP_LOCKED
       - STEP_UP_EXPIRED
       - STEP_UP_ALREADY_VERIFIED
+      - IDENTITY_UNAVAILABLE
   /api/v1/step-ups/consume:
     post:
       operationId: consumeStepUp
@@ -223,9 +254,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - STEP_UP_INVALID
+      - IDENTITY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -239,6 +273,9 @@ components:
             svc:iam.read: Read device binding facts
             svc:iam.write: Start and verify customer step-ups (channel BFFs)
             svc:iam.step-up.consume: Use a verified customer step-up once (acting services only)
+            svc:payments.ops.read: Payments operations, read (viewer, maker and checker roles). Granted to the operator sign-in client only
+            svc:payments.ops.make: Payments operations, prepare (maker role). Claim a repair case, prepare a repair, open a money case
+            svc:payments.ops.check: Payments operations, approve (checker role). Approve or reject another person's repair, export unmasked evidence
   parameters:
     ChallengeId:
       name: challengeId
@@ -297,6 +334,16 @@ components:
             $ref: '#/components/schemas/Problem'
     Problem401:
       description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: The identity provider cannot be reached to check the token (IDENTITY_UNAVAILABLE); a bad token stays 401. Repeat after Retry-After.
+      headers:
+        Retry-After:
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:

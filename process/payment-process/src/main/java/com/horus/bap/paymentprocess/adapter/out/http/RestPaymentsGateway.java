@@ -87,6 +87,25 @@ public class RestPaymentsGateway implements PaymentsGateway {
                 .body(BillerReply.class)).map(BillerReply::toBiller);
     }
 
+    record RegisteredNameReply(String lookupId, String tenantId, String partyId, String status, java.time.Instant expiresAt,
+                               String registeredName) {
+        @Override
+        public String toString() {
+            return "RegisteredNameReply[lookupId=" + lookupId + "]";
+        }
+    }
+
+    @Override
+    public Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId) {
+        return getOptional(() -> client.get()
+                .uri("/api/v1/proxy-lookups/{lookupId}/registered-name", lookupId)
+                .headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null))
+                .retrieve()
+                .body(RegisteredNameReply.class))
+                .map(r -> new ProxyRegisteredName(r.lookupId(), r.tenantId(), r.partyId(), r.status(), r.expiresAt(),
+                        r.registeredName() == null ? null : r.registeredName().trim()));
+    }
+
     private <T> Optional<T> getOptional(Supplier<T> call) {
         try {
             return Optional.ofNullable(HttpSupport.call("payments", call));

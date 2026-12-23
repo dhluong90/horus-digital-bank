@@ -12,9 +12,40 @@ Status: **for Luong's acceptance.** Raised in the security review of #457; decis
 | Threat | Spoofing. A service token with `svc:on-behalf` (`payments-bff-svc`, `customer-bff-svc`) names the customer in `X-Customer-Id` and `X-Tenant-Id`, and the callee believes it. Whoever holds such a credential, or a compromised BFF, can read or change data of any customer of the tenants the client may act for. A token exchanged for the payment start (valid 60 seconds, audience `payment-process`) also inherits the default scopes of the requesting client: `svc:on-behalf`, `svc:payment.read`, `svc:payment.step-up` and `svc:payment.creditor.read`. Until it expires it works on the reads of `payment-process`, on the **step-up write** (`POST /payments/{id}/step-up`, which takes the customer from the headers) and on the **unmasked creditor read**, not only on reads. |
 | Control now | The payment start no longer trusts the headers: it takes the customer from an exchanged, single-use token and refuses a header that disagrees (D-100). Elsewhere: the token audience and `azp` are checked at every callee, `X-Tenant-Id` must be in the client's `allowed_tenants`, the BFF takes the customer only from the verified customer token, no new state-changing call may use the headers (ADR-0011, header rule 2), the edge does not route `/process` or `/api` of the services (`platform/edge-gateway/src/main/resources/application.yml`, `tools/smoke.sh` step 5), and `payment-process` refuses every bearer token on the engine routes `/api/bpm/**` and `/bpm/**` (`HostSecurityConfiguration.sessionOnly`, test `TokenSeparationTest.anExchangedTokenCannotStartOrReadAnEngineProcessDirectly`), so an exchanged token cannot start an engine process and skip the customer-from-claims binding, the single-use mark and the body checks. |
 | Residual risk | Reads of every customer by anyone holding a BFF credential; changes to payees, proxy registrations and step-up challenges in the listed calls. Through the exchanged token, inside its 60 seconds and the audience `payment-process`: a step-up challenge answered for any customer named in the headers, and the unmasked creditor of any payment. The `svc:on-behalf` inheritance is not removed here; it goes with #456. Starting a payment this way is closed: `POST /process/v1/payments` takes the customer from the claims and the token once, and the engine routes refuse bearer tokens. |
+| Control in place | Every service checks the audience and the client (`azp`) of each token, and refuses to start when `OIDC_AUDIENCE` or `OIDC_ALLOWED_CLIENTS` is blank (#130), so a `svc:on-behalf` token reaches only the services it is meant for. A refused token gets one generic error and the reason goes to the server log only (#132). `svc:on-behalf` is held by the two BFF clients and is for iam only on the step-up path ([ADR-0010](adr/0010-customer-step-up-behind-a-port.md)); callers cannot name a customer without it. The risk stays open until #456. |
 | Closes with | #456: every read and the listed calls move to token exchange, `svc:on-behalf` leaves the BFF clients and the header path is deleted. It must be finished **before any bank pilot or any customer demo outside HORUS**. |
 | Verification | Today: `TokenSeparationTest` (headers on start refused), `tools/smoke.sh` step 7. At #456: a service token with a forged header reads nothing. |
 | Decision | Accept until #456 (product owner), recorded in D-100. |
+
+Step-up on-behalf scope (#398, security review of #410): `svc:on-behalf` and `svc:iam.step-up.consume` are for iam only ([ADR-0010](adr/0010-customer-step-up-behind-a-port.md), "Scope of `svc:on-behalf`"). payments-svc holds them as optional client scopes and asks for them on a token whose audience is iam (a second one, for the customer service, carries the customer scopes); the token it sends to core-acl and payment-hub-acl has neither, so a compromised or logging ACL cannot replay it to iam `/consume` with any `X-Customer-Id`. Both ACLs have an ArchUnit rule that no class calls `requireCustomer()`. A lockout expires the customer's other pending challenges, and iam refuses a shown amount that differs from the signed facts. The iam and customer tokens are not narrower in the other direction: Keycloak adds the client's default scopes to every client-credentials token, so they also carry the `core-acl` and `payment-hub-acl` scopes and audiences, and iam or customer could replay theirs to an ACL (low impact: an ACL never names a customer). Residual risk: the BFFs still hold `svc:on-behalf` until #456.
+
+## R-01a: Payee list shows `proxyValue` unmasked (#400, deferred)
+
+Status: **Proposed — awaiting Luong.** Raised in An's review of #394; the owner of the closing work is the payments BFF (`backend-engineer`).
+
+| Item | Detail |
+|---|---|
+| Asset | The proxy value (a mobile number or NRIC) of a customer's own saved payees. |
+| Threat | Information disclosure. `GET /v1/payments/payees` returns `proxyValue` in clear to the signed-in customer's session. |
+| Control now | The list is the customer's own saved payees, scoped by the customer from the verified token; no cross-customer exposure was found (An, review of #506). |
+| Residual risk | A shoulder-surfed screen, a screenshot or a client-side log shows the full number of a saved payee. |
+| Closes with | Look up a payee by `payeeId` and return a masked value (`proxyValueMasked`) in the list; the clear value is then sent only at creation. Done when a test shows the list carries no clear `proxyValue`. |
+| Verification | Today: none for masking. At closure: `PayeeManagementApiTest` asserts the masked field only. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
+
+## R-03: core-acl entries read leaves `customerId` optional (#322, 1.x contract)
+
+Status: **Proposed — awaiting Luong.** Raised in An's review of #514 (M3); the owner of the closing work is `backend-engineer` (Hải), in `adapters/core-acl`.
+
+| Item | Detail |
+|---|---|
+| Asset | The entries of a core account, including the payer note of a credit. |
+| Threat | Information disclosure. `GET /core/v1/accounts/{accountId}/entries` takes `customerId` as an optional parameter. When it is left out, the owner is not checked, so any holder of `svc:core-acl.read` can read the entries of any account of its tenant. |
+| Control now | `payments` always sends `customerId` after it has checked the caller owns the account (`RestCoreEntries` refuses an empty one, test `RestCoreEntriesTest`). The core-acl simulator answers 404 `CORE_ACCOUNT_NOT_FOUND`, the same as an unknown account, when `customerId` is given and is not the owner, and 422 when it is given empty (`CoreAclEntriesTest`). The tenant comes from the token. `svc:core-acl.read` is held by service clients only, never by a customer or BFF client. |
+| Residual risk | A service holding `svc:core-acl.read` that omits `customerId` reads any account of its tenant. Making the field required is a breaking change of the 1.x contract, so it is not done here. |
+| Closes with | `customerId` required on this endpoint in the next major version of the core-acl contract, or a separate scope for reads without an owner. Done when a read without `customerId` is refused in a test. |
+| Verification | Today: `CoreAclEntriesTest.anotherCustomersAccountAnswersLikeAnUnknownOne`, `RestCoreEntriesTest`. At closure: a negative test for the read without `customerId`. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
 
 ## R-02: No ongoing screening of existing customers (until ADR-0012 is built)
 
@@ -30,3 +61,65 @@ Status: **open, M2 exit gate.** Raised in the review of #495; design in [ADR-001
 | Closes with | ADR-0012 built, the negative tests for operator authentication, tenancy, fail-closed and the event deny-list passing, and the residual windows above accepted in writing. R-02 is not closed before those tests pass. |
 | Verification | Named tests in `customer`, `payments` and `tools/smoke.sh` (ADR-0012 decisions 4 to 12), reviewed by An at the M2 exit gate. |
 | Decision | Security review approved (An) and domain answers recorded (Bảo). Product owner to accept ADR-0012, the M2 exit gate on this build, and residual risk (6) in writing for bank profiles; no M2 exit before it is built. |
+
+## Residual risk: read ceilings on account facts and balances (#390)
+
+Proxy and QR lookups, and own-bank name checks, are capped per party and now per tenant together (`PAYMENTS_PROXY_LOOKUP_TENANT_MAX`). The account-facts read and the `balances:query` call have no ceiling and no read audit yet: a stolen BFF or service token can read them at the speed of the network, but only for customers of its own tenant (the tenant comes from the token). Proposed for acceptance until the M2 gate; the follow-up is a per-client ceiling keyed on client and tenant, and a read audit row that holds no account id and no balance.
+
+| Item | Detail |
+|---|---|
+| Owner | `backend-engineer` (Hải), in `services/payments`. |
+| Closing issue | #390 follow-up: per-client ceiling and read audit for `GET /api/v1/accounts/{accountId}/facts` and `POST /api/v1/accounts/balances:query`. |
+| Decision | Proposed — awaiting Luong. Not accepted until the product owner records it. |
+
+## R-04: Masked confirmation of an overseas beneficiary (#338, ADR-0014)
+
+| | |
+|---|---|
+| Asset | The beneficiary of a payment abroad, and the customer's money. |
+| Exploit scenario | Malware or a malicious overlay on the customer's device places an overseas order with a mule beneficiary. The masked view (first letter of each name word, last four characters of the account, bank, country, credit amount) is built from what was typed, so it looks right, and the customer confirms it with step-up. |
+| Control in place | The step-up is bound to a keyed digest of the full creditor, the payment id, the tenant and the type, so nothing can be swapped after the confirmation (ADR-0014). The bank and the credit amount are shown with the masked name and account. Screening by name, bank and country, the name check, the corridor cap, the cooling-off after a new device and the scam scoring run before the order is reserved. |
+| Residual risk (to accept in writing) | The step-up proves the customer confirmed what the app showed, not that the beneficiary is the one they meant. A fraudster who controls the entry on the device is not stopped by the binding. |
+| Closes with | Not closed. Reduced by screening and the scam controls. |
+| Decision | Luong to accept in writing before the M6 demo (An's review of #338). |
+
+## R-05: Registered payee name stored in plaintext (#548, V50)
+
+| | |
+|---|---|
+| Asset | The registered account name of a payee, held in `pay_proxy_lookup.payee_name_registered` (V50). It is personal data. |
+| Why it is kept | Screening needs the full name; the customer only ever sees the masked one. Nothing else reads it. |
+| Exploit scenario | A database dump, a backup, a read replica, an export or a log line shows the full names of payees that customers looked up. |
+| Control in place | The name never leaves payments except on `GET /api/v1/proxy-lookups/{lookupId}/registered-name`, which needs a service scope (`svc:payments.read` or `svc:payments.write`), takes the tenant from the token and answers 404 for another tenant's lookup. The response is `Cache-Control: no-store`. Every read is audited in the append-only table `pay_registered_name_read_audit` (tenant, lookup id, calling service, found or not, time; never the name), including a probe for an unknown lookup. The record types that carry the name (`ProxyLookup`, `ProxyFound`, `Resolution`, `RegisteredNameDto`, the hub reply `ProxyReply`, the ACL `ProxyLookupDto`, the screening gateway records) override `toString()` so the name is not printed. The customer responses carry the masked name only, and tests assert it. |
+| Retention rule (decided) | The name is kept only while a screening can still need it: until the lookup has expired, plus a grace of 24 hours for a payment already in flight. After that the column is set to null; the masked name and the other lookup fields stay. A lookup with a null name fails closed in screening (`NAME_UNAVAILABLE`), so a purged lookup cannot clear a payment. |
+| Encryption plan (decided) | Encrypt the column with AES-256-GCM, the way the bill reference is protected (`AesGcmBillReferenceProtector`): key from the environment or the key service, never from config files, key id stored with the value so the key can rotate, tenant id and lookup id as associated data. The name is never an index or a search key. Backups and exports are treated as personal data. |
+| Residual risk | Until the retention sweep and the column encryption are built, the name sits in plaintext for the lifetime of the row. It is bounded by the database access controls and the encrypted-at-rest volume of the platform. |
+| Closes with | A scheduled sweep that nulls `payee_name_registered` per the rule above (tested with a fixed clock), and a forward-only migration or write path that stores the name encrypted. Tracked in a follow-up issue.  |
+| Decision | Proposed. The retention rule and the encryption plan are the engineering recommendation; Luong to accept before 1.x. |
+
+## R-06: Demo Keycloak realm and admin password (#130, #132)
+
+Status: **Proposed.** Raised in the security review of #130 and #132. Not accepted; the product owner accepts or rejects it in writing.
+
+| | |
+|---|---|
+| Asset | Every token the bank's Keycloak issues: the service clients (`services`, the BFF and ACL clients), the customer and operator sign-ins, and the realm itself. |
+| Exploit scenario | `deploy/keycloak/horus-bank-realm.json` falls back to the demo client secrets (`${SERVICES_CLIENT_SECRET:horus-services-demo}` and the like) and carries demo users with demo passwords (`Satish-demo-1`, `Maker-demo-1`, `Checker-demo-1` and others). Compose imports it with `--import-realm` and sets the Keycloak admin password to `admin-demo` unless `KEYCLOAK_ADMIN_PASSWORD` is set. The repository is public. Anyone who reaches a Keycloak started from that file without overrides can mint tokens as the `services` client, sign in as a demo customer or operator, or take over the realm as admin. |
+| Control in place | Each service refuses to start with a demo or empty secret outside a `dev`, `demo` or `simulator` profile (`ProductionSecretGuard`, before any bean is created). That covers only the service's own copy of a secret. Keycloak is outside it: a Keycloak with the demo secrets still accepts them while every service holds a real one. |
+| Deploy-time control (required) | The production Helm chart and the production runbook must not import `horus-bank-realm.json` and must not start Keycloak in `start-dev` mode. The bank's realm is created from its own export with no demo users and with client secrets from the secret store. The Keycloak admin password comes from a secret (`KC_BOOTSTRAP_ADMIN_PASSWORD` from a Kubernetes secret), never from a default. The release checklist of the chart carries both checks. |
+| Owner | DevOps lead, owner of `deploy/` and the production chart. |
+| Verification | At the chart: a check that fails when the chart mounts or imports `horus-bank-realm.json` or when the admin password is a literal value. Today: no production chart exists; compose is for a laptop demo only (README, "demo credentials"). |
+| Residual risk (to accept in writing) | Until the chart and its check exist, nothing stops an operator from starting Keycloak from the demo realm in a shared environment. |
+| Closes with | The production chart with the check above. Must be in place before any bank pilot. |
+| Decision | Luong to accept or reject in writing. |
+
+## R-07: Service to service traffic, mTLS and network policy (#129, #48 item 4)
+
+| | |
+|---|---|
+| Asset | The money services (`payments`, `payment-process`, `ledger`) and the calls between them. |
+| Exploit scenario | A pod that is not a caller (a compromised container, a rogue workload in the cluster) connects to a money service directly and replays or forges service calls, listens to the traffic, or uses a key stolen from another service. |
+| Control in place | The money services open an HTTPS port that needs a client certificate signed by the bank's CA. A filter then checks the certificate's name against that service's list of allowed callers; an empty list refuses everyone. The name is a DNS SAN, or the CN only when there is no SAN, read from the parsed RFC 2253 subject so an escaped comma cannot add a CN (tests run the servlet filter itself: no certificate, allowed peer, CA-signed peer not on the list, empty list, SAN that differs from the CN, CN-only certificate, escaped-comma CN). The plain port lets in only loopback and the listed networks (`plain-allowed-sources`; empty means loopback only) and refuses the rest with 403, in compose and in Kubernetes, where the network policy also limits it. In Kubernetes a namespace baseline denies all ingress and egress, and every service chart allows only its callers and destinations. The store password is a mounted file, not in an environment variable, JVM option or log (proved with the container logs). The caller still presents a service token, so the certificate adds to the token. Procedure, proof and rotation: [mTLS and network policy](how-to/mtls-and-network-policy.md), [runbook](runbooks/rotate-service-secrets-and-certificates.md). |
+| Residual risk (to accept in writing) | (1) The plain port of each service stays open to its operator path (the back-office console, the laptop's published ports in the demo, probes): it carries user and operator traffic. In Kubernetes the application lets in the CIDRs of `mtls.plainAllowedSources` (the node network for the probes, and the pod network where `back-office` runs); pods in those CIDRs are held back only by the network policy, so the cluster's network plugin must enforce policies (a precondition in the how-to). (2) There is no revocation list: a leaked service key is revoked by replacing the CA (runbook 2.4). (3) The dev certificates of `tools/gen-dev-mtls-certs.sh` carry `OU=DEV-ONLY`, and a service outside a `dev`, `demo` or `simulator` profile refuses to start when its key or trust store holds one (production secret guard, #575). A bank CA whose subject mimics the marker is refused too; a dev certificate re-signed without the marker is not detected. (4) A restart is needed to load a new certificate. (5) The network policies were applied to a kind cluster (#570) with stand-in pods that speak plain HTTP, not the real service images: the run proves the policies, not TLS between real pods, which is proved in compose only. (6) The allowed-callers name list and the pod labels of the network policy are two lists that must agree; the chart derives both from `networkPolicy.allowedCallers`. |
+| Closes with | A cluster run of the policies in CI. The dev-certificate guard is in place (#575). |
+| Decision | Luong to accept the residual risk in writing before a bank pilot. |

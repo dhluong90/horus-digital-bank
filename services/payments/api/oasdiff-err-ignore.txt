@@ -1,9 +1,2 @@
-# One-time exception for contract 0.6.0 (#381, granted in the PR #410 review). Delete this file with #411.
-POST /api/v2/payment-orders/{paymentId}:sign new-required-request-property added the new required request property `stepUpToken`
-# One-time exception for #293 (see #411): QrDetails.amountEditable is truthful, no longer const false; only our BFF consumes it. Delete this block with #411.
-POST /api/v1/proxy-lookups response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `200`
-POST /api/v1/proxy-lookups response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `201`
-GET /api/v1/proxy-lookups/{lookupId} response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `200`
-POST /api/v1/proxy-lookups/{lookupId}:confirm response-property-const-removed the `amountEditable` response property const value `false` was removed for the status `200`
-# One-time exception for #299, approved by Luong on 14 Dec 2026 (issue comment 7701136271): the audit controlKind becomes an open-ended string (x-extensible-enum) so new control kinds, starting with BANK_LIMIT_CAP, are not breaking. Clients must tolerate unknown values. Not a precedent.
-GET /api/v1/payment-control-audits response-property-became-not-enum removed the enum constraint from the `data/items/controlKind` response property for the response status `200`
+# One-time exception for #332, granted by the product owner in D-142 on 22 Dec 2026: the narrow scope svc:payments.trace-write replaces svc:payments.write on recordRuleDecision; its only caller, payment-process, ships in the same release. Delete this file with #411.
+POST /api/v1/payment-orders/{paymentId}/rule-decisions api-security-scope-added the security scope `svc:payments.trace-write` was added to the endpoint's security scheme `oidc`

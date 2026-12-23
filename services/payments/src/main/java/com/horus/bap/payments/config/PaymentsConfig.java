@@ -13,6 +13,8 @@ import com.horus.bap.payments.adapter.out.persistence.JdbcLimitStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcOrderStore;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupBudget;
 import com.horus.bap.payments.adapter.out.persistence.JdbcProxyLookupStore;
+import com.horus.bap.payments.adapter.out.persistence.JdbcRegisteredNameReadAudit;
+import com.horus.bap.payments.application.port.out.RegisteredNameReadAudit;
 import com.horus.bap.payments.application.port.in.BillerUseCase;
 import com.horus.bap.payments.application.port.in.BankLimitUseCase;
 import com.horus.bap.payments.application.port.in.ControlUseCase;
@@ -50,7 +52,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class})
+@EnableConfigurationProperties({PaymentsProperties.class, ProxyLookupProperties.class, OwnBankNameProperties.class, BillerProperties.class,
+        BillReferenceProperties.class})
 class PaymentsConfig {
 
     @Bean
@@ -112,6 +115,11 @@ class PaymentsConfig {
     }
 
     @Bean
+    RegisteredNameReadAudit registeredNameReadAudit(JdbcClient jdbc) {
+        return new JdbcRegisteredNameReadAudit(jdbc);
+    }
+
+    @Bean
     ProxyLookupStore proxyLookupStore(JdbcClient jdbc) {
         return new JdbcProxyLookupStore(jdbc);
     }
@@ -127,7 +135,8 @@ class PaymentsConfig {
     ProxyLookupUseCase proxyLookupUseCase(ProxyLookupStore store, ProxyLookupBudget budget, ProxyLookupProperties props,
                                           PaymentHub hub, Clock clock, PaymentsProperties payments) {
         ProxyLookupPolicy policy = new ProxyLookupPolicy(props.validity(), props.rateLimit().maxLookups(),
-            props.rateLimit().window(), props.methods(), props.onUsBankCodes(), props.qrMethods());
+            props.rateLimit().window(), props.methods(), props.onUsBankCodes(), props.qrMethods(),
+            props.rateLimit().tenantMaxLookups(), props.rateLimit().maxRechecksPerOrder());
         return new ProxyLookupService(store, budget, policy, hub, clock, Ulid::next, ZoneId.of(payments.businessZone()));
     }
 
@@ -152,8 +161,34 @@ class PaymentsConfig {
     }
 
     @Bean
-    BillerUseCase billerUseCase(BillerStore store) {
-        return new BillerService(store);
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.CoreBillers coreBillers(BillerProperties billers, PaymentsV2Properties v2,
+            com.horus.bap.commons.web.ServiceTokenProvider aclTokenProvider, ProxyLookupProperties lookups) {
+        if (!billers.processorDirectory()) {
+            return com.horus.bap.payments.application.port.out.CoreBillers.NONE;
+        }
+        return new com.horus.bap.payments.adapter.out.acl.RestCoreBillers(org.springframework.web.client.RestClient.builder(),
+            v2.core().url(), v2.core().connectTimeout(), v2.core().readTimeout(), aclTokenProvider, lookups.onUsBankCodes());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.BillerDirectory billerDirectory(BillerStore store,
+            com.horus.bap.payments.application.port.out.CoreBillers processor, BillerProperties billers, Clock clock) {
+        return new com.horus.bap.payments.application.service.ProcessorAwareBillerDirectory(store, processor, billers.processorCacheTtl(), clock);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    com.horus.bap.payments.application.port.out.BillReferenceProtector billReferenceProtector(BillReferenceProperties properties) {
+        return new com.horus.bap.payments.adapter.out.crypto.AesGcmBillReferenceProtector(properties.key());
+    }
+
+    @Bean
+    BillerUseCase billerUseCase(com.horus.bap.payments.application.port.out.BillerDirectory directory,
+            com.horus.bap.payments.application.port.out.CoreBillers processor, ProxyLookupBudget budget, BillerProperties billers,
+            Clock clock) {
+        return new BillerService(directory, processor, budget, billers.figures().maxReads(), billers.figures().window(), clock);
     }
 
     @Bean

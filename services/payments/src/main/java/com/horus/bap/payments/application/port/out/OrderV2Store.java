@@ -29,6 +29,12 @@ public interface OrderV2Store {
     /** Newest first, after the cursor (an order's createdAt and paymentId), at most {@code limit} plus one. */
     List<PaymentOrderV2> page(String tenantId, String partyId, List<OrderStateV2> states, String afterCursor, int limit);
 
+    /**
+     * The party's SCHEDULED orders that belong to no repeating payment, soonest day first, after the cursor (the day and payment id the
+     * last page ended with), at most {@code limit} plus one.
+     */
+    List<PaymentOrderV2> pageScheduledOneOffs(String tenantId, String partyId, String afterCursor, int limit);
+
     /** Sum of the party's orders of the type and day that still count toward the daily limit. */
     Money liveTotal(String tenantId, String partyId, String paymentType, LocalDate businessDate, String currency);
 
@@ -39,10 +45,31 @@ public interface OrderV2Store {
     List<PaymentOrderV2> claimHoldsToRelease(int limit, Instant now, Instant leaseUntil);
 
     /**
+     * Claims, oldest date first, SCHEDULED orders of every tenant whose execution date is on or before {@code today}; an order
+     * another replica holds is skipped ({@code FOR UPDATE SKIP LOCKED}). Call inside a transaction.
+     */
+    List<PaymentOrderV2> claimScheduledDue(LocalDate today, int limit);
+
+    /**
      * Records that a customer step-up ({@code authorisationRef} from iam) signed this order. False when the reference was
      * already used, for this or any other order of the tenant: a reference is accepted once (#381).
      */
+    /**
+     * Writes the audit row for a step-up that iam spent but that did not sign the order (subject: the payment id, reason: the
+     * authorisation reference and why). Runs in its own transaction, so it survives the failed sign.
+     */
+    void auditStepUpSpentUnsigned(String tenantId, String auditId, String paymentId, String partyId, String authorisationRef,
+                                  String cause, Instant at);
+
     boolean firstUseOfStepUp(String tenantId, String authorisationRef, String paymentId, Instant usedAt);
+
+    /**
+     * Orders of every tenant of the service level that were sent to the hub before {@code cutoff} and are still ROUTED or SENT, oldest first.
+     * Read only: the caller moves each one in its own transaction (M6, #336).
+     */
+    default List<PaymentOrderV2> inflightSentBefore(String serviceLevel, Instant cutoff, int limit) {
+        return List.of();
+    }
 
     /** Records a hub event id; false when it was seen before (the inbox). */
     boolean firstSeenHubEvent(String tenantId, String eventId, String eventType, String paymentId);

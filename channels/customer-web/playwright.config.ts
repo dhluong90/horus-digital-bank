@@ -3,7 +3,9 @@ import { defineConfig, devices } from '@playwright/test';
 // Against the real stack: E2E_BASE_URL=http://localhost:8080 npm run e2e (the edge serves the PWA).
 // Without it, the test starts a stand-in edge (e2e/mock-edge.mjs) and serves the production build.
 const external = process.env['E2E_BASE_URL'];
-const baseURL = external ?? 'http://127.0.0.1:4173';
+const mock = process.env['MOCK_PORT'] ?? '8099';
+const web = process.env['WEB_PORT'] ?? '4173';
+const baseURL = external ?? `http://127.0.0.1:${web}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -18,8 +20,8 @@ export default defineConfig({
     ? {}
     : {
         webServer: [
-          { command: 'node e2e/mock-edge.mjs', url: 'http://127.0.0.1:8099/v1/home', reuseExistingServer: false, ignoreHTTPSErrors: true, stdout: 'ignore', timeout: 15_000, gracefulShutdown: { signal: 'SIGTERM', timeout: 500 } },
-          { command: 'EDGE_URL=http://127.0.0.1:8099 npx vite preview --host 127.0.0.1 --strictPort', url: 'http://127.0.0.1:4173', reuseExistingServer: false, timeout: 30_000 },
+          { command: 'node e2e/mock-edge.mjs', url: `http://127.0.0.1:${mock}/v1/home`, reuseExistingServer: false, ignoreHTTPSErrors: true, stdout: 'ignore', timeout: 15_000, gracefulShutdown: { signal: 'SIGTERM', timeout: 500 } },
+          { command: `EDGE_URL=http://127.0.0.1:${mock} npx vite preview --host 127.0.0.1 --strictPort --port ${web}`, url: `http://127.0.0.1:${web}`, reuseExistingServer: false, timeout: 30_000 },
         ],
       }),
 });

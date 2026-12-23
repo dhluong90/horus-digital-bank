@@ -8,9 +8,13 @@ import com.horus.bap.paymenthubacl.domain.model.SubmissionState;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /** The message log in PostgreSQL ({@code pha_submission}, {@code pha_message_log}, {@code pha_inbox}). */
@@ -21,9 +25,16 @@ public final class JdbcMessageLog implements MessageLog {
     private static final String FINAL = "('ACSC', 'RJCT', 'RETURNED')";
 
     private final JdbcClient jdbc;
+    private final Clock clock;
 
     public JdbcMessageLog(JdbcClient jdbc) {
+        this(jdbc, null);
+    }
+
+    /** With a clock, a row's {@code created_at} is the service's time, which a simulator may have moved; without, the database's. */
+    public JdbcMessageLog(JdbcClient jdbc, Clock clock) {
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     @Override
@@ -39,7 +50,38 @@ public final class JdbcMessageLog implements MessageLog {
     }
 
     @Override
+    public Set<String> knownEndToEndIds(String tenantId, Collection<String> endToEndIds) {
+        if (endToEndIds.isEmpty()) {
+            return Set.of();
+        }
+        return new HashSet<>(jdbc.sql("SELECT end_to_end_id FROM pha_submission WHERE tenant_id = ? AND end_to_end_id = ANY (?)")
+                .params(tenantId, endToEndIds.toArray(String[]::new)).query(String.class).list());
+    }
+
+    @Override
+    public List<SentOrder> sentBetween(String tenantId, Instant from, Instant to, ServiceLevel serviceLevel, int limit) {
+        return jdbc.sql("SELECT payment_id, end_to_end_id, uetr, service_level, state, created_at FROM pha_submission"
+                        + " WHERE tenant_id = ? AND created_at >= ? AND created_at < ? AND (?::text IS NULL OR service_level = ?)"
+                        + " AND state IN ('SUBMITTING', 'ACKNOWLEDGED', 'UNCONFIRMED') ORDER BY created_at, payment_id LIMIT ?")
+                .params(tenantId, Timestamp.from(from), Timestamp.from(to), serviceLevel == null ? null : serviceLevel.name(),
+                        serviceLevel == null ? null : serviceLevel.name(), limit)
+                .query((rs, n) -> new SentOrder(rs.getString("payment_id"), rs.getString("end_to_end_id"), rs.getString("uetr"),
+                        ServiceLevel.valueOf(rs.getString("service_level")), SubmissionState.valueOf(rs.getString("state")),
+                        rs.getTimestamp("created_at").toInstant()))
+                .list();
+    }
+
+    @Override
     public boolean insert(Submission s) {
+        if (clock != null) {
+            return jdbc.sql("INSERT INTO pha_submission (" + COLUMNS + ", created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                            + " ON CONFLICT DO NOTHING")
+                    .params(s.tenantId(), s.paymentId(), s.endToEndId(), s.uetr(), s.serviceLevel().name(), Timestamp.from(s.validUntil()),
+                            s.requestHash(), s.state().name(), s.hubReference(), s.holdReference(),
+                            s.lastStatus() == null ? null : s.lastStatus().name(), s.correlationId(), Timestamp.from(clock.instant()),
+                            Timestamp.from(clock.instant()))
+                    .update() == 1;
+        }
         return jdbc.sql("INSERT INTO pha_submission (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
                 .params(s.tenantId(), s.paymentId(), s.endToEndId(), s.uetr(), s.serviceLevel().name(), Timestamp.from(s.validUntil()),
                         s.requestHash(), s.state().name(), s.hubReference(), s.holdReference(),

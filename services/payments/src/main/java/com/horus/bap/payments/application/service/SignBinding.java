@@ -31,8 +31,9 @@ final class SignBinding {
 
     /**
      * Where the money goes, in one string: the account number (with {@code bankCode:} in front for another bank), the proxy
-     * lookup id, the biller code, or for an overseas beneficiary the IBAN, the account number or {@code method:value} of the
-     * proxy. Blank when the order has none, which no approved binding matches.
+     * lookup id, the biller code, or for an overseas beneficiary the keyed digest made when the order was accepted
+     * ({@code OVERSEAS1:<kid>:<hex>}, ADR-0014), which no longer changes. No account, IBAN or proxy value of an overseas beneficiary
+     * is read here, and there is no fallback to one. Blank when the order has none, which no approved binding matches.
      */
     static String creditorRef(PaymentOrderV2 o) {
         String kind = o.creditorKind() == null ? "" : o.creditorKind();
@@ -44,24 +45,16 @@ final class SignBinding {
             }
             case "PROXY" -> o.creditorField("proxyLookupId");
             case "BILLER" -> o.creditorField("billerCode");
-            case "OVERSEAS" -> overseasAccount(o);
+            case "OVERSEAS" -> o.creditorField("creditorRef");
             default -> null;
         };
         return ref == null ? "" : ref;
     }
 
-    private static String overseasAccount(PaymentOrderV2 o) {
-        if (!(o.creditor().get("beneficiary") instanceof Map<?, ?> beneficiary)) {
-            return null;
-        }
-        Object account = beneficiary.get("iban") != null ? beneficiary.get("iban") : beneficiary.get("accountNumber");
-        if (account != null) {
-            return account.toString();
-        }
-        if (beneficiary.get("proxy") instanceof Map<?, ?> proxy && proxy.get("method") != null && proxy.get("value") != null) {
-            return proxy.get("method") + ":" + proxy.get("value");
-        }
-        return null;
+    /** The key id the overseas digest of an order was made with; empty for any other order and for an order that has none. */
+    static java.util.Optional<String> bindingKid(PaymentOrderV2 o) {
+        return "OVERSEAS".equals(o.creditorKind()) ? com.horus.bap.commons.binding.CreditorBinding.kidOf(o.creditorField("creditorRef"))
+                : java.util.Optional.empty();
     }
 
     /**

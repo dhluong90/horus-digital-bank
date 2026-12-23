@@ -11,6 +11,13 @@ export interface MockBank {
   release: (paymentId: string) => void;
 }
 
+export const METHODS = [
+  { type: 'OWN_TRANSFER', available: true },
+  { type: 'SG_FAST_ACCOUNT', available: true },
+  { type: 'PAYNOW_PROXY', available: true },
+  { type: 'SGQR', available: true },
+];
+
 interface Money { currency: string; amountMinor: number }
 interface Acct { accountId: string; name: string; maskedNumber: string; balance: Money; availableBalance: Money }
 
@@ -49,7 +56,10 @@ export function createMockBank(opts: { dailyLimitMinor?: number; manual?: boolea
     HttpResponse.json({ type: 'about:blank', title: 'Unauthorized', status: 401, code: 'UNAUTHENTICATED' }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } });
 
   const handlers = [
+    http.get('*/v1/payments/methods', () => HttpResponse.json({ data: METHODS })),
     http.get('*/v1/payments/held', () => HttpResponse.json({ data: [] })),
+    http.get('*/v1/payments/accounts/:accountId/activity', () => HttpResponse.json({ data: [], hasNext: false })),
+    http.get('*/v1/payments/alerts', () => HttpResponse.json({ data: [], hasNext: false })),
     http.post('*/v1/sessions', async ({ request }) => {
       const body = (await request.json()) as { username: string; password: string };
       if (body.username === 'satish' && body.password === 'Satish-demo-1') {

@@ -1,0 +1,46 @@
+import type { AppConfig } from '../config';
+
+/** What the screens read from the access token. The API reads the same token and decides; this only shapes the screen. */
+export interface Session {
+  accessToken: string;
+  expiresAt: number;
+  subject: string;
+  name: string;
+  roleLabel: string;
+  scopes: ReadonlySet<string>;
+}
+
+interface Claims {
+  sub?: string;
+  name?: string;
+  preferred_username?: string;
+  scope?: string;
+  exp?: number;
+  realm_access?: { roles?: string[] };
+}
+
+function decodeBase64Url(part: string): string {
+  const b64 = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+export function sessionFromToken(accessToken: string, cfg: AppConfig): Session {
+  const [, payload] = accessToken.split('.');
+  if (!payload) throw new Error('The access token is not a JWT.');
+  const claims = JSON.parse(decodeBase64Url(payload)) as Claims;
+  const roles = claims.realm_access?.roles ?? [];
+  const role = cfg.roles.find((r) => roles.includes(r.id));
+  return {
+    accessToken,
+    expiresAt: (claims.exp ?? 0) * 1000,
+    subject: claims.sub ?? '',
+    name: claims.name ?? claims.preferred_username ?? claims.sub ?? '',
+    roleLabel: role?.label ?? '',
+    scopes: new Set((claims.scope ?? '').split(' ').filter(Boolean)),
+  };
+}
+
+export function hasAnyScope(session: Session, anyScope: readonly string[]): boolean {
+  return anyScope.length === 0 || anyScope.some((s) => session.scopes.has(s));
+}

@@ -461,6 +461,111 @@ class PaymentHubAclTest {
                 .andExpect(status().isAccepted()).andExpect(contract()).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
     }
 
+    /** The same SGD 125.00 order with no channel hold named. */
+    ResultActions submitWithoutHold() throws Exception {
+        return mvc.perform(post("/hub/v1/payment-orders").with(payments(tenant)).header("Idempotency-Key", paymentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(instruction(paymentId, e2e, validUntil, 12500).replace(",\"holdReference\":\"HLD-0001\"", "")))
+                .andExpect(status().isAccepted()).andExpect(contract());
+    }
+
+    /** The hub holds the order pending, shown as the acknowledgement, so the first event is the pending one. */
+    void holdPending() throws Exception {
+        mvc.perform(post("/hub/v1/simulator/windows").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"state\":\"STAND_IN\",\"serviceLevels\":[\"INSTANT\"],\"durationSeconds\":600,\"pendingAs\":\"ACK\"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    void releasePending() throws Exception {
+        mvc.perform(delete("/hub/v1/simulator/windows").with(operator(tenant))).andExpect(status().isOk());
+    }
+
+    /** The hold flag of every event of the given type, as it sits in the outbox; "absent" when the key is missing. */
+    List<String> holdFlags(String eventType) {
+        return jdbc.sql("SELECT coalesce(payload->'data'->>'holdConsumedByHub', 'absent') FROM pha_outbox WHERE tenant_id = ? AND event_type = ?")
+                .params(tenant, eventType).query(String.class).list();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theStatusAnswerSaysWhetherTheHubConsumedTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.holdConsumedByHub").value(consumesHold));
+    }
+
+    @Test
+    void theStatusAnswerForAnOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        submitWithoutHold();
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theAcceptedEventSaysWhetherTheHubConsumedTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        assertThat(holdFlags(ACCEPTED)).containsExactly(String.valueOf(consumesHold));
+    }
+
+    @Test
+    void theAcceptedEventForAnOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        submitWithoutHold();
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        assertThat(holdFlags(ACCEPTED)).containsExactly("absent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void thePendingEventSaysWhetherTheHubConsumedTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        holdPending();
+        submit().andExpect(status().isAccepted()).andExpect(jsonPath("$.ackStatus").value("PDNG"));
+        awaitEvents(PENDING);
+        assertThat(holdFlags(PENDING)).containsExactly(String.valueOf(consumesHold));
+        query().andExpect(jsonPath("$.hubStatus").value("PDNG")).andExpect(jsonPath("$.holdConsumedByHub").value(consumesHold));
+        releasePending();
+        awaitEvents(PENDING, ACCEPTED, SENT, SETTLED);
+    }
+
+    @Test
+    void thePendingEventForAnOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        holdPending();
+        submitWithoutHold().andExpect(jsonPath("$.ackStatus").value("PDNG"));
+        awaitEvents(PENDING);
+        assertThat(holdFlags(PENDING)).containsExactly("absent");
+        query().andExpect(jsonPath("$.hubStatus").value("PDNG")).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
+        releasePending();
+        awaitEvents(PENDING, ACCEPTED, SENT, SETTLED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void noOtherEventTypeEverCarriesTheHoldAnswer(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        // Acknowledged, sent, settled and returned on one order; the order named a hold, so a leak would show.
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"RETURN_AFTER_SETTLEMENT\",\"isoReasonCode\":\"AC04\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED, RETURNED);
+        assertThat(holdFlags(ACCEPTED)).containsExactly(String.valueOf(consumesHold));
+        for (String type : List.of(ACK, SENT, SETTLED, RETURNED)) {
+            assertThat(holdFlags(type)).as(type).containsExactly("absent");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aRejectedEventNeverCarriesTheHoldAnswer(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"REJECT_AFTER_ACCEPT\",\"isoReasonCode\":\"AC04\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, REJECTED);
+        assertThat(holdFlags(REJECTED)).containsExactly("absent");
+    }
+
     // ---- idempotency, validUntil, tenancy, access --------------------------------------------------------------------
 
     @Test
@@ -504,7 +609,8 @@ class PaymentHubAclTest {
     void aSeededProxyResolvesAndAnUnknownOneIs404() throws Exception {
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6591112222\"}"))
-                .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"));
+                .andExpect(status().isOk()).andExpect(contract()).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"))
+                .andExpect(jsonPath("$.maskedName").value("T** W** M***")).andExpect(jsonPath("$.registeredName").value("Tan Wei Ming"));
         mvc.perform(post("/hub/v1/proxy-lookups").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"proxyType\":\"MOBILE\",\"proxyValue\":\"+6500000000\"}"))
                 .andExpect(status().isNotFound()).andExpect(contract());
@@ -540,7 +646,8 @@ class PaymentHubAclTest {
         String id = registrationId(first);
 
         lookup("MOBILE", "+6591234567").andExpect(status().isOk()).andExpect(contract())
-                .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.bankCode").value("HORUSSGSG"));
+                .andExpect(jsonPath("$.maskedName").value("S***** K****")).andExpect(jsonPath("$.bankCode").value("HORUSSGSG"))
+                .andExpect(jsonPath("$.registeredName").value("Satish Kumar"));
         register("reg-1", SATISH_MOBILE).andExpect(status().isCreated()).andExpect(contract())
                 .andExpect(header().string("Idempotency-Replayed", "true")).andExpect(jsonPath("$.registrationId").value(id));
         mvc.perform(get("/hub/v1/proxy-registrations").param("customerId", "C-1001").with(payments(tenant)))
@@ -601,6 +708,55 @@ class PaymentHubAclTest {
                 .andExpect(jsonPath("$.maskedName").value("T** W** L***")).andExpect(jsonPath("$.bankCode").value("DBSSSGSG"));
         mvc.perform(post("/hub/v1/simulator:reset").with(operator(tenant))).andExpect(status().isNoContent());
         lookup("MOBILE", "+6591112222").andExpect(status().isOk()).andExpect(jsonPath("$.maskedName").value("T** W** M***"));
+    }
+
+    // ---- inbound credits (#275) ---------------------------------------------------------------------------------
+
+    static final String CREDIT_SATISH = """
+            {"accountId":"100-200001-1","amount":{"currency":"SGD","amountMinor":5000},
+             "counterpartyNameMasked":"T** W** M***","serviceLevel":"INSTANT"}""";
+
+    ResultActions credit(String body) throws Exception {
+        return mvc.perform(post("/hub/v1/simulator/credits").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    /** SGD 50.00 arrives for Satish: one credit.received event keyed tenantId:accountId, with no payment behind it. */
+    @Test
+    void anIncomingCreditArrivesAsOneEventKeyedByTheAccount() throws Exception {
+        credit(CREDIT_SATISH).andExpect(status().isAccepted()).andExpect(jsonPath("$.hubMessageId").exists());
+
+        assertThat(events()).containsExactly("payment-hub.credit.received.v1");
+        assertThat(jdbc.sql("SELECT event_key FROM pha_outbox WHERE tenant_id = ?").param(tenant).query(String.class).single())
+                .isEqualTo(tenant + ":100-200001-1");
+        assertThat(jdbc.sql("SELECT payload->>'subject' FROM pha_outbox WHERE tenant_id = ?").param(tenant).query(String.class).single())
+                .isEqualTo("100-200001-1");
+        assertThat(jdbc.sql("SELECT payload->'data'->'amount'->>'amountMinor' || ' ' || (payload->'data'->'amount'->>'currency') "
+                        + "FROM pha_outbox WHERE tenant_id = ?").param(tenant).query(String.class).single()).isEqualTo("5000 SGD");
+        assertThat(jdbc.sql("SELECT payload->'data'->>'counterpartyNameMasked' FROM pha_outbox WHERE tenant_id = ?").param(tenant)
+                .query(String.class).single()).isEqualTo("T** W** M***");
+        assertThat(jdbc.sql("SELECT jsonb_exists(payload->'data', 'paymentId') FROM pha_outbox WHERE tenant_id = ?").param(tenant)
+                .query(Boolean.class).single()).isFalse();
+    }
+
+    @Test
+    void theSameHubMessageIdTwiceIsOneEventAndAnotherTenantNeverSeesIt() throws Exception {
+        String body = CREDIT_SATISH.replace("{\"accountId\"", "{\"hubMessageId\":\"msg-in-7\",\"accountId\"");
+        credit(body).andExpect(status().isAccepted()).andExpect(jsonPath("$.hubMessageId").value("msg-in-7"));
+        credit(body).andExpect(status().isAccepted());
+
+        assertThat(events()).containsExactly("payment-hub.credit.received.v1");
+        assertThat(jdbc.sql("SELECT count(*) FROM pha_outbox WHERE tenant_id = ? AND event_type = 'payment-hub.credit.received.v1'")
+                .param(tenant + "-other").query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void aBadCreditIsRefusedAndTheControlNeedsTheSimulateScope() throws Exception {
+        credit("{\"accountId\":\"\",\"amount\":{\"currency\":\"ZZZ\",\"amountMinor\":0}}").andExpect(status().isBadRequest());
+        credit("{\"accountId\":\"100-200001-1\",\"amount\":{\"currency\":\"SGD\",\"amountMinor\":5000},\"serviceLevel\":\"TELEPATHY\"}")
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/hub/v1/simulator/credits").with(payments(tenant)).contentType(MediaType.APPLICATION_JSON).content(CREDIT_SATISH))
+                .andExpect(status().isForbidden());
+        assertThat(events()).isEmpty();
     }
 
     @Test

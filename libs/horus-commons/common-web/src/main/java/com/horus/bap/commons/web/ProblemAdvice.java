@@ -8,6 +8,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -35,6 +36,14 @@ public class ProblemAdvice {
     ResponseEntity<ProblemBody> malformed(Exception e, HttpServletRequest request) {
         return respond(ProblemBody.of(400, "MALFORMED_REQUEST", "Malformed request", "The request could not be read.",
                 request.getRequestURI(), null), 400);
+    }
+
+    /** A required query parameter that is missing is the caller's mistake: 400, never 500 (#325). */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    ResponseEntity<ProblemBody> missingParameter(MissingServletRequestParameterException e, HttpServletRequest request) {
+        List<ProblemBody.Violation> v = List.of(new ProblemBody.Violation(e.getParameterName(), "REQUIRED", "Query parameter is required"));
+        return respond(ProblemBody.of(400, "VALIDATION_FAILED", "Validation failed", "Query parameter " + e.getParameterName() + " is required",
+                request.getRequestURI(), v), 400);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

@@ -120,6 +120,27 @@ public class RestPaymentsGateway implements PaymentsGateway {
         }
     }
 
+    private record PaymentTypeRow(String paymentType, boolean available) {
+    }
+
+    private record PaymentTypeList(List<PaymentTypeRow> data) {
+    }
+
+    @Override
+    public java.util.Map<String, Boolean> listPaymentTypes(String tenantId, String partyId) {
+        try {
+            PaymentTypeList list = client.get().uri("/api/v2/payment-types")
+                    .headers(h -> tokens.apply(h, tenantId, partyId)).retrieve().body(PaymentTypeList.class);
+            java.util.Map<String, Boolean> out = new java.util.HashMap<>();
+            list.data().forEach(t -> out.put(t.paymentType(), t.available()));
+            return out;
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
     @Override
     public List<FastParticipant> listParticipants(String tenantId, String partyId, Boolean active) {
         try {
@@ -128,6 +149,77 @@ public class RestPaymentsGateway implements PaymentsGateway {
                     .headers(h -> tokens.apply(h, tenantId, partyId)).retrieve().body(ParticipantList.class);
             return list.data().stream().map(p -> new FastParticipant(p.bankCode(), p.bankName(), p.bic(), p.accountFormatRegex(), p.minLength(),
                     p.maxLength(), p.active())).toList();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record BillerRow(String billerCode, String billerName, String kind, String referenceRegex, String referenceCheck) {
+    }
+
+    private record BillerRows(List<BillerRow> data) {
+    }
+
+    private record ReferenceBody(String reference) {
+        /** A card number can be the reference; it is never printed. */
+        @Override
+        public String toString() {
+            return "ReferenceBody[reference=****]";
+        }
+    }
+
+    private record FigureRow(String currency, long amountMinor) {
+        com.horus.bap.commons.money.Money toMoney() {
+            return com.horus.bap.commons.money.Money.ofMinor(currency, amountMinor);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record FiguresRow(FigureRow statementBalance, FigureRow minimumDue, FigureRow instalment, java.time.LocalDate dueDate) {
+    }
+
+    @Override
+    public List<com.horus.bap.paymentsbff.domain.model.Biller> listBillers(String tenantId, String partyId) {
+        try {
+            BillerRows rows = client.get().uri("/api/v1/billers").headers(h -> tokens.apply(h, tenantId, partyId)).retrieve().body(BillerRows.class);
+            return rows.data().stream().map(b -> new com.horus.bap.paymentsbff.domain.model.Biller(b.billerCode(), b.billerName(),
+                    b.kind() == null ? "UTILITY" : b.kind(), b.referenceRegex(), b.referenceCheck())).toList();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public void checkBillReference(String tenantId, String partyId, String billerCode, String reference) {
+        try {
+            client.post().uri("/api/v1/billers/{code}:check-reference", billerCode).headers(h -> tokens.apply(h, tenantId, partyId))
+                    .header("Idempotency-Key", java.util.UUID.randomUUID().toString()).body(new ReferenceBody(reference)).retrieve().toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            throw UpstreamErrors.of(e, json);
+        } catch (ResourceAccessException e) {
+            throw UpstreamErrors.unreachable(e);
+        }
+    }
+
+    @Override
+    public Optional<com.horus.bap.paymentsbff.domain.model.BillerFigures> readBillerFigures(String tenantId, String partyId, String billerCode,
+                                                                                            String reference) {
+        try {
+            var response = client.post().uri("/api/v1/billers/{code}:read-figures", billerCode).headers(h -> tokens.apply(h, tenantId, partyId))
+                    .header("Idempotency-Key", java.util.UUID.randomUUID().toString()).body(new ReferenceBody(reference)).retrieve()
+                    .toEntity(FiguresRow.class);
+            FiguresRow f = response.getBody();
+            if (response.getStatusCode().value() == 204 || f == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new com.horus.bap.paymentsbff.domain.model.BillerFigures(
+                    f.statementBalance() == null ? null : f.statementBalance().toMoney(), f.minimumDue() == null ? null : f.minimumDue().toMoney(),
+                    f.instalment() == null ? null : f.instalment().toMoney(), f.dueDate()));
         } catch (RestClientResponseException e) {
             throw UpstreamErrors.of(e, json);
         } catch (ResourceAccessException e) {

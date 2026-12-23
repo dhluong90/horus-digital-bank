@@ -188,6 +188,16 @@ public class AccountValidationService implements AccountValidationSteps {
     }
 
     @Override
+    public SubprocessResult buildOverseasResult(String tenantId, RuleOutcomes rules, String debitCurrency, String country) {
+        List<StageDecision> applied = collectRuleDecisions(tenantId, rules);
+        Map<String, Object> creditorResolved = Map.of(
+                "country", nonNull(country),
+                "onUs", false,
+                "currency", nonNull(debitCurrency));
+        return validResult(applied, creditorResolved, "", debitCurrency);
+    }
+
+    @Override
     public SubprocessResult buildFastResult(String tenantId, RuleOutcomes rules, String debitCurrency,
                                             boolean fastPassed, String fastReasonCode, String bankCode, boolean onUs,
                                             String creditorAccountId, String creditorName) {

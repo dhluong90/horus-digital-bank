@@ -6,6 +6,7 @@ import com.horus.bap.commons.web.ServiceTokenProvider;
 import com.horus.bap.paymentsbff.application.port.out.TokenExchange;
 import com.horus.bap.paymentsbff.application.port.out.PaymentProcess;
 import com.horus.bap.paymentsbff.domain.model.HeldPayment;
+import com.horus.bap.paymentsbff.domain.model.OverseasView;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus;
 import com.horus.bap.paymentsbff.domain.model.PaymentStatus.State;
 import java.time.Instant;
@@ -24,6 +25,9 @@ public class RestPaymentProcess implements PaymentProcess {
     private static final String OWN = "OWN_TRANSFER";
     static final String PAYNOW_PROXY = "PAYNOW_PROXY";
     static final String SGQR = "SGQR";
+    /** A bill, including the bank's own card or loan (#310): the channel type and the payments type of the bank profile. */
+    static final String BILL = "BILL";
+    private static final String BILL_TYPE = "SG_BILL";
     private static final String OTHER_BANK = "SG_FAST_ACCOUNT";
     /** The payments type of a PayNow proxy or SGQR payment; the channel types PAYNOW_PROXY and SGQR both map to it. */
     private static final String PROXY = "SG_P2P";
@@ -36,6 +40,7 @@ public class RestPaymentProcess implements PaymentProcess {
     private final Map<String, String> channelByClient;
     private final String duplicateAnswerScope;
     private final String heldReadScope;
+    private final Map<String, String> proxyPaymentTypes;
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
                               Map<String, String> channelByClient, String duplicateAnswerScope) {
@@ -44,6 +49,14 @@ public class RestPaymentProcess implements PaymentProcess {
 
     public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
                               Map<String, String> channelByClient, String duplicateAnswerScope, String heldReadScope) {
+        this(client, json, tokens, exchange, exchangeRetryAfterSeconds, channelByClient, duplicateAnswerScope, heldReadScope, Map.of());
+    }
+
+    /** @param proxyPaymentTypes configured channel types paid like a PayNow proxy, each with the profile payment type it starts (#340) */
+    public RestPaymentProcess(RestClient client, ObjectMapper json, ServiceTokenProvider tokens, TokenExchange exchange, int exchangeRetryAfterSeconds,
+                              Map<String, String> channelByClient, String duplicateAnswerScope, String heldReadScope,
+                              Map<String, String> proxyPaymentTypes) {
+        this.proxyPaymentTypes = Map.copyOf(proxyPaymentTypes);
         this.duplicateAnswerScope = duplicateAnswerScope;
         this.heldReadScope = heldReadScope;
         this.channelByClient = Map.copyOf(channelByClient);
@@ -60,17 +73,56 @@ public class RestPaymentProcess implements PaymentProcess {
     record Remittance(String unstructured) {
     }
 
-    record CreditorDto(String accountNumber, String bankCode, String name) {
+    /** The creditor as payment-process takes it: an account at another bank, or (kind OVERSEAS) a beneficiary abroad passed through as typed. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record CreditorDto(String kind, String accountNumber, String bankCode, String name, String country, Map<String, Object> beneficiary,
+                       Map<String, Object> bank, String quoteId, MoneyDto creditAmount, String chargeBearer, String purposeCode,
+                       String proxyLookupId) {
+        CreditorDto(String accountNumber, String bankCode, String name) {
+            this(null, accountNumber, bankCode, name, null, null, null, null, null, null, null, null);
+        }
+
+        static CreditorDto of(PaymentProcess.Overseas o) {
+            return new CreditorDto("OVERSEAS", null, null, null, o.country(), o.beneficiary(), o.bank(), o.quoteId(),
+                    new MoneyDto(o.creditAmount().currency().getCurrencyCode(), o.creditAmount().minorUnits()), o.chargeBearer(), o.purposeCode(),
+                    o.proxyLookupId());
+        }
+
+        /** The beneficiary is personal data: never printed. */
+        @Override
+        public String toString() {
+            return "CreditorDto[kind=" + kind + ", country=" + country + ", quoteId=" + quoteId + "]";
+        }
+    }
+
+    /** The masked view of a beneficiary abroad. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record OverseasViewDto(String country, String bank, String nameMasked, String accountMasked, String quoteId, MoneyDto creditAmount) {
+        OverseasView toDomain() {
+            return new OverseasView(country, bank, nameMasked, accountMasked, quoteId,
+                    creditAmount == null ? null : Money.ofMinor(creditAmount.currency(), creditAmount.amountMinor()));
+        }
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record RecurrenceDto(String frequency, Integer interval, Integer count, java.time.LocalDate endDate, String businessDayRule) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record ScheduleDto(RecurrenceDto recurrence) {
     }
 
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Command(String paymentType, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                    MoneyDto instructedAmount, Remittance remittanceInformation, String endToEndId, String payeeId,
-                   String proxyLookupId, String qrPayload, String channel) {
-        /** The scanned QR payload is personal data; it is never printed. */
+                   String proxyLookupId, String qrPayload, String channel, String billerCode, String billReference,
+                   java.time.LocalDate requestedExecutionDate, ScheduleDto schedule) {
+        /** The scanned QR payload and the bill reference are personal data; they are never printed. */
         @Override
         public String toString() {
-            return "Command[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****") + "]";
+            return "Command[paymentType=" + paymentType + ", proxyLookupId=" + proxyLookupId + ", qrPayload=" + (qrPayload == null ? null : "****")
+                    + ", billReference=" + (billReference == null ? null : "****") + "]";
         }
     }
 
@@ -81,7 +133,8 @@ public class RestPaymentProcess implements PaymentProcess {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Case(String paymentId, String paymentType, String status, String debtorAccountId, String creditorAccountId, CreditorDto creditorAccount,
                 MoneyDto instructedAmount, Remittance remittanceInformation, String reasonCode, String reasonMessage, LimitDto limit, Instant createdAt, Instant completedAt, Boolean scannedQr,
-                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate) {
+                AuthenticationDto authentication, Instant opensAt, HoldDto hold, DuplicateDto duplicate, java.time.LocalDate scheduledFor,
+                OverseasViewDto overseasCreditor) {
     }
 
     /** The two times of a call-back hold (#304); the process shows no reason and neither does this. */
@@ -117,15 +170,25 @@ public class RestPaymentProcess implements PaymentProcess {
     @Override
     public Started start(String tenantId, String customerId, String idempotencyKey, Start c) {
         boolean own = OWN.equals(c.type());
-        boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type());
-        if (!own && !proxy && !OTHER_BANK.equals(c.type())) {
+        boolean configuredProxy = proxyPaymentTypes.containsKey(c.type());
+        boolean proxy = PAYNOW_PROXY.equals(c.type()) || SGQR.equals(c.type()) || configuredProxy;
+        boolean bill = BILL.equals(c.type());
+        boolean overseas = PaymentStatus.isOverseas(c.type());
+        if (!own && !proxy && !bill && !overseas && !OTHER_BANK.equals(c.type())) {
             throw new Refused(422, "PAYMENT_TYPE_UNSUPPORTED", "This payment type is not supported.");
         }
-        CreditorDto other = own || proxy ? null : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
-        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? PROXY : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
+        if (overseas && (c.creditor() == null || c.creditor().overseas() == null)) {
+            throw new Refused(422, "VALIDATION_FAILED", "A payment abroad needs its beneficiary.");
+        }
+        CreditorDto other = own || proxy || bill ? null : overseas ? CreditorDto.of(c.creditor().overseas())
+                : new CreditorDto(c.creditor().accountNumber(), c.creditor().bankCode(), c.creditor().name());
+        Command body = new Command(own ? "INTERNAL_TRANSFER" : proxy ? (configuredProxy ? proxyPaymentTypes.get(c.type()) : PROXY) : bill ? BILL_TYPE : overseas ? c.type() : OTHER_BANK, c.fromAccountId(), own ? c.toAccountId() : null, other,
                 new MoneyDto(c.amount().currency().getCurrencyCode(), c.amount().minorUnits()),
                 c.reference() == null || c.reference().isBlank() ? null : new Remittance(c.reference()), null, c.payeeId(),
-                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient());
+                proxy ? c.proxyLookupId() : null, proxy ? c.qrPayload() : null, channelOfSignedInClient(),
+                bill ? c.billerCode() : null, bill ? c.billReference() : null, c.requestedExecutionDate(),
+                c.recurrence() == null ? null : new ScheduleDto(new RecurrenceDto(c.recurrence().frequency(), c.recurrence().interval(),
+                        c.recurrence().count(), c.recurrence().endDate(), c.recurrence().businessDayRule())));
         String exchanged = exchangedToken();
         try {
             // The start call carries the exchanged token only: no service token and no on-behalf headers (ADR-0011).
@@ -201,7 +264,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
                     c.hold() == null || c.hold().callBackBy() == null || c.hold().holdExpiresAt() == null ? null
                             : new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()),
-                    earlierOf(c)));
+                    earlierOf(c), c.scheduledFor(), c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();
@@ -222,15 +285,30 @@ public class RestPaymentProcess implements PaymentProcess {
     }
 
     /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY, a scanned SGQR as SGQR (#441). */
-    private static String typeOf(Case c) {
+    private String typeOf(Case c) {
+        if (proxyPaymentTypes.containsValue(c.paymentType())) {
+            return PAYNOW_PROXY; // a configured PayNow type reads back as a proxy payment: the list of read-back values is fixed
+        }
         if (PROXY.equals(c.paymentType())) {
             return Boolean.TRUE.equals(c.scannedQr()) ? SGQR : PAYNOW_PROXY;
+        }
+        if (BILL_TYPE.equals(c.paymentType())) {
+            return OTHER_BANK;
+        }
+        if (PaymentStatus.isOverseas(c.paymentType())) {
+            return c.paymentType();
         }
         return c.creditorAccount() == null ? OWN : OTHER_BANK;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId) {
+    record StoredCreditorDto(String accountNumber, String bankCode, String proxyLookupId, String creditorRef, OverseasViewDto overseasCreditor,
+                             String billerCode) {
+        /** The keyed digest of a beneficiary abroad is a binding secret: never printed. */
+        @Override
+        public String toString() {
+            return "StoredCreditorDto[bankCode=" + bankCode + ", proxyLookupId=" + proxyLookupId + "]";
+        }
     }
 
     @Override
@@ -238,7 +316,8 @@ public class RestPaymentProcess implements PaymentProcess {
         try {
             StoredCreditorDto c = client.get().uri("/process/v1/payments/{id}/creditor", paymentId)
                     .headers(h -> tokens.apply(h, tenantId, customerId)).retrieve().body(StoredCreditorDto.class);
-            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode(), c.proxyLookupId()));
+            return Optional.of(new StoredCreditor(c.accountNumber(), c.bankCode(), c.proxyLookupId(), c.creditorRef(),
+                    c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain(), c.billerCode()));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();

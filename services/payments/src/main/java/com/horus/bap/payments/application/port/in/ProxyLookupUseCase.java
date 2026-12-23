@@ -20,19 +20,36 @@ public interface ProxyLookupUseCase {
         boolean onUs,
         Instant expiresAt,
         String hubLookupId,
-        QrFacts qr
+        QrFacts qr,
+        String payeeNameRegistered
     ) {
         public Create(String tenantId, String lookupId, String partyId, String method, String proxyType, String proxyValue,
                       String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, Instant expiresAt,
                       String hubLookupId) {
             this(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs,
-                expiresAt, hubLookupId, null);
+                expiresAt, hubLookupId, null, null);
+        }
+
+        public Create(String tenantId, String lookupId, String partyId, String method, String proxyType, String proxyValue,
+                      String bankCode, String accountNumber, String payeeNameMasked, boolean onUs, Instant expiresAt,
+                      String hubLookupId, QrFacts qr) {
+            this(tenantId, lookupId, partyId, method, proxyType, proxyValue, bankCode, accountNumber, payeeNameMasked, onUs,
+                expiresAt, hubLookupId, qr, null);
         }
     }
 
     /** The destination the hub resolved for a resolve-mode lookup; kept in {@code payments}, never returned as such (#292). */
     record Resolution(String method, String proxyType, String hubLookupId, String maskedName, String bankCode, boolean onUs,
-                      Instant expiresAt) {
+                      Instant expiresAt, String registeredName) {
+        public Resolution(String method, String proxyType, String hubLookupId, String maskedName, String bankCode, boolean onUs,
+                          Instant expiresAt) {
+            this(method, proxyType, hubLookupId, maskedName, bankCode, onUs, expiresAt, null);
+        }
+
+        @Override
+        public String toString() {
+            return "Resolution[method=" + method + ", proxyType=" + proxyType + ", bankCode=" + bankCode + "]";
+        }
     }
 
     ProxyLookup create(Create command);
@@ -47,6 +64,14 @@ public interface ProxyLookupUseCase {
      * @throws com.horus.bap.payments.application.service.ProxyLookupRateLimited when the budget of the current window is used up
      */
     void spendLookupBudget(String tenantId, String partyId);
+
+    /**
+     * Counts one submit-time re-check of the proxy payee of an order (#384). The count is kept per order for good, in the
+     * budget store, so it does not reset with a window.
+     *
+     * @return false when the order has used its configured number of re-checks; the caller then refuses without calling the hub
+     */
+    boolean spendRecheck(String tenantId, String paymentId);
 
     /** When a lookup made now expires, from configuration. */
     Instant defaultExpiry();

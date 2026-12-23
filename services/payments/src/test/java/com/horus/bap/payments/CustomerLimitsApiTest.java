@@ -291,7 +291,8 @@ class CustomerLimitsApiTest {
         set(SATISH, "k-1", 20_000, null).andExpect(status().isOk());
         payNow("p-150", 15_000).andExpect(status().isCreated());
 
-        list("bank-a", SATISH).andExpect(status().isOk()).andExpect(jsonPath("$.limits.length()").value(3))
+        list("bank-a", SATISH).andExpect(status().isOk()).andExpect(jsonPath("$.limits.length()").value(4))
+                .andExpect(jsonPath("$.limits[?(@.limitType=='SG_FAMILY_ALLOWANCE')].limitType").exists())
                 .andExpect(jsonPath("$.limits[?(@.limitType=='SG_P2P')].limit.amountMinor").value(20_000))
                 .andExpect(jsonPath("$.limits[?(@.limitType=='SG_P2P')].bankMaximum.amountMinor").value(300_000))
                 .andExpect(jsonPath("$.limits[?(@.limitType=='SG_P2P')].used.amountMinor").value(15_000))

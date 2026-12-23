@@ -1,7 +1,7 @@
 # Bank profile for bank-a (Singapore). Schema: profiles/schema/profile.schema.yaml (ADR-0009).
 # One Payment Order for every payment method: a type is configuration, every method is a plug-in.
 profile: bank-a
-version: 5
+version: 6
 market: SG
 currency: SGD
 timeZone: Asia/Singapore
@@ -41,8 +41,9 @@ paymentTypes:
   SG_INTERNAL_THIRD_PARTY: { family: payment-order, serviceLevel: ONUS, creditorKinds: [ACCOUNT], nameCheck: REQUIRED, schedule: RECURRING }
   SG_FAST_ACCOUNT:   { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT], schedule: RECURRING }
   SG_P2P:            { family: payment-order, serviceLevel: INSTANT, creditorKinds: [ACCOUNT, PROXY], methods: [PAYNOW_MOBILE, PAYNOW_NRIC, PAYNOW_UEN, SGQR], nameCheck: REQUIRED, schedule: ONE_OFF }
+  SG_FAMILY_ALLOWANCE: { family: payment-order, serviceLevel: INSTANT, creditorKinds: [PROXY], methods: [PAYNOW_MOBILE], nameCheck: REQUIRED, schedule: ONE_OFF, limits: { daily: { currency: SGD, amountMinor: 200000 } } }   # #340: added by configuration only; the daily figure is the pay-limits row LIM-FAMILY-ALLOWANCE
   SG_BILL:           { family: payment-order, serviceLevel: INSTANT, creditorKinds: [BILLER], methods: [BILLERS], schedule: RECURRING }
-  SG_XB_PAYNOW:      { family: payment-order, serviceLevel: XB_PAYNOW, creditorKinds: [OVERSEAS], routes: [PAYNOW_XB], methods: [XB_PROXY, FX_HUB], fxQuote: REQUIRED, nameCheck: REQUIRED, limits: { daily: { currency: SGD, amountMinor: 100000 } } }   # D-078; corridor cap to verify per corridor
+  SG_XB_PAYNOW:      { family: payment-order, serviceLevel: XB_PAYNOW, creditorKinds: [OVERSEAS], routes: [PAYNOW_XB], methods: [XB_PROXY, XB_VPA, FX_HUB], fxQuote: REQUIRED, nameCheck: REQUIRED, limits: { daily: { currency: SGD, amountMinor: 100000 } } }   # D-078; the per-payment cap is per corridor, see corridors
   SG_SWIFT_OUT:      { family: payment-order, serviceLevel: SWIFT, creditorKinds: [OVERSEAS], routes: [SWIFT], methods: [FX_HUB], fxQuote: REQUIRED }   # D-078
   SG_INBOUND_CREDIT: { family: payment-inbound-credit, direction: INBOUND }   # alert on the hub credit advice only (ADR-0008)
 methods:
@@ -51,13 +52,42 @@ methods:
   PAYNOW_UEN:    { plugin: PROXY_DIRECTORY, provider: hub, proxyType: UEN }
   SGQR:          { plugin: QR_DECODER, provider: sgqr, resolveWith: { MOBILE: PAYNOW_MOBILE, NRIC: PAYNOW_NRIC, UEN: PAYNOW_UEN } }   # decoded in payments; the proxy type found in the payload picks the method that resolves it through the hub (a merchant QR usually carries a UEN)
   BILLERS:       { plugin: BILLER_DIRECTORY, provider: local }
-  XB_PROXY:      { plugin: PROXY_DIRECTORY, provider: hub, proxyType: FOREIGN }   # foreign proxy name lookup over the PayNow links
-  FX_HUB:        { plugin: FX_QUOTE_PROVIDER, provider: hub, quoteValidity: PT60S }   # POST /hub/v1/fx-quotes
+  XB_PROXY:      { plugin: PROXY_DIRECTORY, provider: hub, proxyType: FOREIGN_MOBILE }   # a foreign mobile number over the PayNow links
+  XB_VPA:        { plugin: PROXY_DIRECTORY, provider: hub, proxyType: VPA }   # an Indian UPI address
+  FX_HUB:        { plugin: FX_QUOTE_PROVIDER, provider: hub }   # POST /hub/v1/fx-quotes; the hold of a quote is per route, see corridors
+corridors:       # M6 (D-131 to D-136). Every figure here is a DEMO value the bank replaces: caps are the simulator's SGD 1,000.00, purposes are sample ISO 20022 codes, fees are placeholders and not a price list (D-134).
+                 # quoteValidity is the hold per route (D-133: PayNow 60 s, SWIFT 120 s, never above 180 s); fees are per route and corridor with the date they start.
+  IN:
+    name: India
+    currency: INR
+    routes:
+      PAYNOW_XB: { cap: { currency: SGD, amountMinor: 100000 }, purposeRequired: false, quoteValidity: PT60S, identifierMethods: [XB_PROXY, XB_VPA], fees: [{ chargeBearer: SHA, fee: { currency: SGD, amountMinor: 50 }, effectiveFrom: "2026-01-01", demo: true }] }
+      SWIFT: { purposeRequired: true, quoteValidity: PT120S, beneficiaryFields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_IFSC], purposes: { EDUC: Education fees, MDCS: Medical treatment, ALMY: Family support, CHAR: Charity or donation, GDDS: Purchase of goods, OTHR: Other }, fees: [{ chargeBearer: OUR, fee: { currency: SGD, amountMinor: 3500 }, effectiveFrom: "2026-01-01", demo: true }, { chargeBearer: SHA, fee: { currency: SGD, amountMinor: 1500 }, effectiveFrom: "2026-01-01", demo: true }, { chargeBearer: BEN, fee: { currency: SGD, amountMinor: 0 }, effectiveFrom: "2026-01-01", demo: true }] }
+  MY:
+    name: Malaysia
+    currency: MYR
+    routes:
+      PAYNOW_XB: { cap: { currency: SGD, amountMinor: 100000 }, purposeRequired: false, quoteValidity: PT60S, identifierMethods: [XB_PROXY], fees: [{ chargeBearer: SHA, fee: { currency: SGD, amountMinor: 50 }, effectiveFrom: "2026-01-01", demo: true }] }
+  TH:
+    name: Thailand
+    currency: THB
+    routes:
+      PAYNOW_XB: { cap: { currency: SGD, amountMinor: 100000 }, purposeRequired: false, quoteValidity: PT60S, identifierMethods: [XB_PROXY], fees: [{ chargeBearer: SHA, fee: { currency: SGD, amountMinor: 50 }, effectiveFrom: "2026-01-01", demo: true }] }
+  US:
+    name: United States
+    currency: USD
+    routes:
+      SWIFT: { purposeRequired: true, quoteValidity: PT120S, beneficiaryFields: [NAME, ADDRESS, ACCOUNT_NUMBER, BANK_BIC, BANK_ABA], purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, SALA: Salary, EDUC: Education fees, OTHR: Other }, fees: [{ chargeBearer: OUR, fee: { currency: SGD, amountMinor: 3500 }, effectiveFrom: "2026-01-01", demo: true }, { chargeBearer: SHA, fee: { currency: SGD, amountMinor: 1500 }, effectiveFrom: "2026-01-01", demo: true }, { chargeBearer: BEN, fee: { currency: SGD, amountMinor: 0 }, effectiveFrom: "2026-01-01", demo: true }] }
+  GB:
+    name: United Kingdom
+    currency: GBP
+    routes:
+      SWIFT: { purposeRequired: true, quoteValidity: PT120S, beneficiaryFields: [NAME, ADDRESS, IBAN, BANK_BIC], purposes: { SUPP: Supplier payment, GDDS: Purchase of goods, SERV: Services, RENT: Rent, TAXS: Tax payment, LOAN: Loan repayment, OTHR: Other }, fees: [{ chargeBearer: OUR, fee: { currency: SGD, amountMinor: 3500 }, effectiveFrom: "2026-01-01", demo: true }, { chargeBearer: SHA, fee: { currency: SGD, amountMinor: 1500 }, effectiveFrom: "2026-01-01", demo: true }, { chargeBearer: BEN, fee: { currency: SGD, amountMinor: 0 }, effectiveFrom: "2026-01-01", demo: true }] }
 serviceLevels:   # ADR-0008: the hub chooses the scheme; replaces rails
   ONUS:      { enabled: true, currencies: [SGD], hours: always, nameCheck: true }
   INSTANT:   { enabled: true, currencies: [SGD], maxAmount: { currency: SGD, amountMinor: 20000000 }, hours: always, statusQuery: true, hubStatusTimeout: PT20S, resolutionDeadline: PT30M }
   XB_PAYNOW: { enabled: true, currencies: [SGD], hours: always, statusQuery: true, hubStatusTimeout: PT60S, resolutionDeadline: PT60M }
-  SWIFT:     { enabled: true, currencies: [SGD, USD], hours: sg-banking, statusQuery: true, hubStatusTimeout: P2D, resolutionDeadline: P5D }
+  SWIFT:     { enabled: true, currencies: [SGD, USD], hours: sg-banking, statusQuery: true, hubStatusTimeout: P2D, resolutionWorkingDays: 5 }   # five working days of the sg-banking calendar, not 120 hours
 duplicateCheck: { windowMinutes: 10, answerSeconds: 300 }   # D-103, #303: same payee, amount and type inside the window waits for a second confirmation
 newDevice:       # D-103, D-104 (#302): after a device is bound, a new payee and a total above this are refused until the period ends.
                  # tools/apply-profile.sh --emit-env turns these into the payment-process environment. Keep the runtime flag OFF outside the demo
@@ -75,6 +105,7 @@ scamHold:        # D-105 (#304): when the bank calls, and when an unanswered hol
   callHoursEnd: 21       # 21:00
   timezone: Asia/Singapore
 moneyLock: { unlockWaitHours: 48 }   # D-102, D-103: unlock needs a step-up, then this wait; cancelling the unlock needs none
+giro: { eddaRequestMaxDays: 7 }   # D-121, #313: an unanswered direct-debit request lapses at the lesser of the organisation's expiry and this
 customerLimits: { raiseWaitHours: 24 }   # D-104, #300: a customer lowers their own limit at once; raising it needs a step-up, then this wait
 holds:           # D-080: thin register in payments; no ledger
   pattern: A     # A: the hub checks funds (default); B: channel hold through core-acl for orders that wait

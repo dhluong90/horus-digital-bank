@@ -230,8 +230,19 @@ public final class SubprocessProcessSteps {
         };
     }
 
+    /** The reference as a variable when a caller passes one (a test or a direct call), else from the case, so a process variable need not hold it. */
+    private static String billRef(com.horus.bap.paymentprocess.application.port.out.BillReferences references, AdapterCall call,
+                                  Map<String, Object> in) {
+        String given = ProcessStepSupport.str(in, "billRef");
+        if (given != null && !given.isBlank()) {
+            return given;
+        }
+        return references.find(ProcessStepSupport.tenantId(call), ProcessStepSupport.str(in, "paymentId")).orElse(null);
+    }
+
     /** Remote step validating a registered biller and bill reference for {@code pay-account-validation-v1}. */
-    public static ServiceAdapter biller(AccountValidationSteps steps) {
+    public static ServiceAdapter biller(AccountValidationSteps steps,
+                                        com.horus.bap.paymentprocess.application.port.out.BillReferences references) {
         return new ServiceAdapter() {
             @Override
             public String name() {
@@ -245,7 +256,7 @@ public final class SubprocessProcessSteps {
                 var view = steps.validateBiller(
                         ProcessStepSupport.tenantId(call),
                         ProcessStepSupport.str(in, "billerCode"),
-                        ProcessStepSupport.str(in, "billRef"));
+                        billRef(references, call, in));
                 return AdapterResult.completed(view.toMap());
             }
         };
@@ -270,6 +281,27 @@ public final class SubprocessProcessSteps {
                         ProcessStepSupport.str(in, "proxyReasonCode"),
                         ProcessStepSupport.str(in, "proxyLookupId"),
                         ProcessStepSupport.str(in, "proxyPayeeNameMasked"));
+                return HandlerResult.completed(result.toMap());
+            }
+        };
+    }
+
+    /** Local step assembling canonical {@link SubprocessResult} for an overseas beneficiary (M6). */
+    public static ServiceTaskHandler validationOverseasResult(AccountValidationSteps steps) {
+        return new ServiceTaskHandler() {
+            @Override
+            public String name() {
+                return "validation.buildOverseasResult";
+            }
+
+            @Override
+            public HandlerResult handle(ServiceCall call) {
+                Map<String, Object> in = call.inputs();
+                SubprocessResult result = steps.buildOverseasResult(
+                        ProcessStepSupport.tenantId(call),
+                        ruleOutcomes(in),
+                        ProcessStepSupport.str(in, "debitCurrency"),
+                        ProcessStepSupport.str(in, "creditorCountry"));
                 return HandlerResult.completed(result.toMap());
             }
         };

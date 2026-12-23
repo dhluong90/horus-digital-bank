@@ -11,8 +11,6 @@ import static org.mockito.Mockito.when;
 
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.adapter.in.process.OrderV2ProcessSteps;
-import com.horus.bap.paymentprocess.adapter.in.process.PaymentProcessSteps;
-import com.horus.bap.paymentprocess.adapter.in.process.SubprocessProcessSteps;
 import com.horus.bap.paymentprocess.application.port.in.OrderV2Steps;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import io.github.dhluong90.bpm.process.spi.AdapterCall;
@@ -58,10 +56,26 @@ class OrderV2TenantFromTokenTest {
         return new ServiceCall(tokenTenant, "inst-1", "node", "pmt_1", "att-1", inputs(variableTenant));
     }
 
-    /** Every public step factory of the three step classes that takes a port, built over a mock port. */
+    private static final String STEP_PACKAGE = "com.horus.bap.paymentprocess.adapter.in.process";
+
+    /**
+     * Every class of the in-process step package that declares step factories, found on the class path, so a new step class is
+     * tested without anyone adding it to a list (#391). The support classes carry no step.
+     */
+    private static List<Class<?>> stepClasses() {
+        List<Class<?>> found = new ArrayList<>();
+        new com.tngtech.archunit.core.importer.ClassFileImporter()
+                .withImportOption(new com.tngtech.archunit.core.importer.ImportOption.DoNotIncludeTests())
+                .importPackages(STEP_PACKAGE).stream()
+                .filter(c -> c.getPackageName().equals(STEP_PACKAGE) && !c.isInnerClass() && !c.isAnonymousClass())
+                .forEach(c -> found.add(c.reflect()));
+        return found;
+    }
+
+    /** Every public step factory of the step classes that takes a port, built over a mock port. */
     private static List<Object[]> steps() throws Exception {
         List<Object[]> found = new ArrayList<>();
-        for (Class<?> c : List.of(OrderV2ProcessSteps.class, PaymentProcessSteps.class, SubprocessProcessSteps.class)) {
+        for (Class<?> c : stepClasses()) {
             for (Method m : c.getDeclaredMethods()) {
                 boolean factory = Modifier.isPublic(m.getModifiers()) && Modifier.isStatic(m.getModifiers())
                         && (ServiceAdapter.class.isAssignableFrom(m.getReturnType())
@@ -97,6 +111,26 @@ class OrderV2TenantFromTokenTest {
         }
         for (Object port : ports) {
             verifyNoInteractions(port);
+        }
+    }
+
+    @Test
+    void everyStepClassOfThePackageIsCovered() throws Exception {
+        List<String> classes = stepClasses().stream().map(Class::getSimpleName).toList();
+        assertThat(classes).contains("OrderV2ProcessSteps", "PaymentProcessSteps", "SubprocessProcessSteps", "ScamProcessSteps",
+                "DuplicateProcessSteps");
+        Set<String> covered = new java.util.TreeSet<>();
+        for (Object[] s : steps()) {
+            covered.add(((String) s[0]).substring(0, ((String) s[0]).indexOf('.')));
+        }
+        // A class with public step factories that the scan did not exercise means a step skipped the guard unnoticed.
+        for (Class<?> c : stepClasses()) {
+            boolean hasFactories = java.util.Arrays.stream(c.getDeclaredMethods()).anyMatch(m -> Modifier.isPublic(m.getModifiers())
+                    && Modifier.isStatic(m.getModifiers()) && (ServiceAdapter.class.isAssignableFrom(m.getReturnType())
+                    || ServiceTaskHandler.class.isAssignableFrom(m.getReturnType())) && !TENANT_FREE.contains(m.getName()));
+            if (hasFactories) {
+                assertThat(covered).as("step class exercised by the tenant test").contains(c.getSimpleName());
+            }
         }
     }
 

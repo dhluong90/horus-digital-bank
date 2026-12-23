@@ -28,7 +28,7 @@ rules:
       reasonCode: "'MANDATE_INSUFFICIENT'"
       reasonMessage: "'Your mandate on this account does not allow single-signer digital payments.'"
   - id: AV-CURRENCY-UNSUPPORTED
-    when: { paymentType: "in ['SG_P2P', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", accountCurrency: "!= 'SGD'" }
+    when: { paymentType: "in ['SG_P2P', 'SG_FAMILY_ALLOWANCE', 'SG_FAST', 'SG_FAST_ACCOUNT', 'BILL_PAYMENT']", accountCurrency: "!= 'SGD'" }
     then:
       outcome: "'REJECTED'"
       reasonCode: "'CURRENCY_MISMATCH'"

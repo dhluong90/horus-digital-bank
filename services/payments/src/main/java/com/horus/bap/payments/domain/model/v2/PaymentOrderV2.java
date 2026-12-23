@@ -51,9 +51,10 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
                                         String debtorAccountId, Money amount, Map<String, Object> creditor, String remittance,
                                         String creditorReference, String uetr, String endToEndId, LocalDate requestedExecutionDate,
                                         LocalDate businessDate, Instant now) {
+        // A later order counts toward the daily total of the day it runs, not of the day it was made.
         boolean later = requestedExecutionDate != null && requestedExecutionDate.isAfter(businessDate);
         return new PaymentOrderV2(tenantId, paymentId, paymentType, partyId, payeeId, debtorAccountId, amount, creditor, remittance,
-                creditorReference, uetr, endToEndId, requestedExecutionDate, businessDate,
+                creditorReference, uetr, endToEndId, requestedExecutionDate, later ? requestedExecutionDate : businessDate,
                 later ? OrderStateV2.SCHEDULED : OrderStateV2.INITIATED, false, null, null, null, false, null, null, null, null,
                 null, null, null, null, now, now, null, null);
     }
@@ -102,6 +103,18 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
         b.reasonCode = code;
         b.reasonMessage = message;
         return b.change(this, "payments.order.rejected.v2");
+    }
+
+    /** The execution date came: SCHEDULED to INITIATED, and every check runs again from the start. */
+    public Change activated(Instant now) {
+        return to(OrderStateV2.INITIATED, now).change(this, "payments.order.activated.v2");
+    }
+
+    /** The customer cancelled a scheduled order before its date. Nothing was reserved or held, so nothing is released. */
+    public Change cancelled(String code, Instant now) {
+        Builder b = to(OrderStateV2.REJECTED, now);
+        b.reasonCode = code;
+        return b.change(this, "payments.order.cancelled.v2");
     }
 
     public Change expired(Instant now) {
@@ -184,7 +197,10 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
                     return unchanged();
                 }
                 b.status = OrderStateV2.RETURNED;
-                b.submission = base.withStatus(s, u.hubReference(), u.hubSequence(), u.statusAt());
+                b.reasonCode = u.reasonCode();
+                b.isoReasonCode = u.isoReasonCode();
+                // The order keeps the hub reference of the payment: the core's debit is booked under it (#322).
+                b.submission = base.withStatus(s, null, u.hubSequence(), u.statusAt());
                 events.add("payments.order.returned.v2");
             }
             case RJCT -> {
@@ -298,6 +314,20 @@ public record PaymentOrderV2(String tenantId, String paymentId, String paymentTy
             return b.change(this, "payments.order.settled.v2");
         }
         b.reasonCode = reason;
+        return b.change(this, "payments.order.failed.v2");
+    }
+
+    /**
+     * Four-eyes repair gives up an order the hub never took (#328): FAILED with the repair's reason, so the reservation and any channel
+     * hold go back. Never a resubmission (D-082). Only a state that is waiting on the hub can be released.
+     */
+    public Change releasedByRepair(String reason, Instant now) {
+        if (status != OrderStateV2.UNKNOWN && status != OrderStateV2.AUTHORISED && status != OrderStateV2.ROUTED && status != OrderStateV2.SENT) {
+            throw new IllegalTransition("order " + paymentId + " is " + status + "; repair releases only an order waiting on the hub");
+        }
+        Builder b = to(OrderStateV2.FAILED, now);
+        b.reasonCode = reason;
+        b.hubPending = false;
         return b.change(this, "payments.order.failed.v2");
     }
 

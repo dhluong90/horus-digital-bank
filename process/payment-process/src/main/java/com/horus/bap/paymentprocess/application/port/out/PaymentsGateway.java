@@ -36,4 +36,22 @@ public interface PaymentsGateway {
     Optional<FastParticipant> fastParticipant(String tenantId, String bankCode);
 
     Optional<Biller> biller(String tenantId, String billerCode);
+
+    /**
+     * The registered account name the hub returned for a resolved proxy or QR lookup, read from {@code payments} by the service
+     * token for screening only. Empty when the lookup is unknown. Personal data: never logged, never returned to a channel.
+     */
+    Optional<ProxyRegisteredName> proxyRegisteredName(String tenantId, String lookupId);
+
+    /**
+     * What payments says about a lookup for screening: whose it is, its tenant, state and life, and the registered name. Screening
+     * checks the binding before it uses the name. The text never prints the name.
+     */
+    record ProxyRegisteredName(String lookupId, String tenantId, String partyId, String status, java.time.Instant expiresAt,
+                               String registeredName) {
+        @Override
+        public String toString() {
+            return "ProxyRegisteredName[lookupId=" + lookupId + ", status=" + status + "]";
+        }
+    }
 }

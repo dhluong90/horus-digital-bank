@@ -68,6 +68,61 @@ properties:
     description: Hub service levels the bank offers (ADR-0008; the hub chooses the scheme). Replaces rails.
     propertyNames: { pattern: '^[A-Z][A-Z0-9_]{1,19}$' }
     additionalProperties: { $ref: '#/$defs/serviceLevel' }
+  corridors:
+    type: object
+    description: |
+      Overseas corridors (M6, D-131 to D-136): the country of the beneficiary's account (ISO 3166 alpha-2) and, per route, what the bank asks and caps.
+      A route not listed for a country is not offered there. The cap is per payment, on the amount converted to the debit currency, and is a refusal
+      (CORRIDOR_CAP_EXCEEDED), never a split. Each route carries what is tenant data: the hold of a quote (D-133), the purpose codes a customer may pick
+      (D-131, a list per corridor), and the fee table with the date each row starts (D-134). The service mirrors these in payments.overseas.
+    propertyNames: { pattern: '^[A-Z]{2}$' }
+    additionalProperties:
+      type: object
+      required: [name, currency, routes]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        currency: { type: string, pattern: '^[A-Z]{3}$', description: The currency the beneficiary receives. }
+        routes:
+          type: object
+          minProperties: 1
+          propertyNames: { enum: [PAYNOW_XB, SWIFT] }
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            properties:
+              cap: { $ref: '#/$defs/money' }
+              purposeRequired: { type: boolean, default: false }
+              quoteValidity:
+                type: string
+                description: How long a firm quote on this route may be held (ISO 8601 duration; D-133 is PT60S for PayNow, PT120S for SWIFT, never above PT180S). A hub expiry beyond it is cut back to it.
+              purposes:
+                type: object
+                description: Purpose code (ISO 20022 external code, four capital letters) to the label the customer reads. Each corridor has its own list (D-131).
+                propertyNames: { pattern: '^[A-Z]{4}$' }
+                additionalProperties: { type: string }
+              fees:
+                type: array
+                description: The bank's fee table for the route (D-134). A quote whose fee differs from the row in force is not used. Rows marked demo are placeholders, not a price list.
+                items:
+                  type: object
+                  required: [chargeBearer, fee, effectiveFrom]
+                  additionalProperties: false
+                  properties:
+                    chargeBearer: { enum: [OUR, SHA, BEN] }
+                    fee: { $ref: '#/$defs/money' }
+                    effectiveFrom: { type: string, format: date }
+                    demo: { type: boolean, default: false }
+              identifierMethods:
+                type: array
+                uniqueItems: true
+                description: For PAYNOW_XB, the PROXY_DIRECTORY methods that name the beneficiary; each must exist in methods.
+                items: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+              beneficiaryFields:
+                type: array
+                uniqueItems: true
+                description: For SWIFT, what the order must carry about the beneficiary (D-136). BANK_ABA is a US routing number (nine digits, checksum), BANK_IFSC an Indian bank branch code (eleven characters); both travel as the bank's local clearing code.
+                items: { enum: [NAME, ADDRESS, ACCOUNT_NUMBER, IBAN, BANK_BIC, BANK_CLEARING_CODE, BANK_ABA, BANK_IFSC] }
   duplicateCheck:
     type: object
     description: Repeat-payment warning (#303, D-103). Payments looks for the customer's own earlier order to the same payee, amount and type inside the window.
@@ -168,6 +223,17 @@ properties:
         minimum: 1
         default: 24
         description: Hours between a confirmed raise of a customer's own limit and the day it counts; until then the lower limit holds. Our choice, not a regulated figure.
+  giro:
+    type: object
+    description: GIRO direct debits (eDDA), #313 and #314.
+    additionalProperties: false
+    properties:
+      eddaRequestMaxDays:
+        type: integer
+        minimum: 1
+        maximum: 30
+        default: 7
+        description: The longest an organisation's request waits for the customer, in days; a request lapses at the lesser of the organisation's own expiry and this (D-121). An assumption for the bank to confirm against the scheme rules.
   holds:
     type: object
     description: Thin hold register in payments (D-080).
@@ -306,7 +372,7 @@ $defs:
         additionalProperties: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
       quoteValidity:
         type: string
-        description: For FX_QUOTE_PROVIDER, how long a firm quote is valid (ISO 8601 duration); validUntil never outlives it.
+        description: Superseded by corridors.*.routes.*.quoteValidity, which is per route (D-133); no bank profile sets it.
   serviceLevel:
     type: object
     required: [enabled]
@@ -319,7 +385,8 @@ $defs:
       nameCheck: { type: boolean }
       statusQuery: { type: boolean }
       hubStatusTimeout: { type: string }
-      resolutionDeadline: { type: string }
+      resolutionDeadline: { type: string, description: ISO 8601 duration of elapsed time after submission. }
+      resolutionWorkingDays: { type: integer, minimum: 1, description: Working days of the bank calendar after submission; wins over resolutionDeadline. }
   aclBinding:
     type: object
     required: [service, backend]

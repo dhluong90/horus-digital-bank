@@ -15,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -32,6 +33,8 @@ class SimulatorController {
 
     private static final Set<String> PROXY_TYPES = Set.of("MOBILE", "NRIC", "UEN", "VPA", "FOREIGN_MOBILE");
 
+    private static final Set<String> SERVICE_LEVELS = Set.of("INSTANT", "GIRO", "HIGH_VALUE", "XB_PAYNOW", "SWIFT");
+
     private static final Set<String> LOOKUP_FAULTS = Set.of("NONE", "TIMEOUT", "UNAVAILABLE", "RATE_LIMITED");
 
     private final HubSimulatorControl control;
@@ -47,7 +50,27 @@ class SimulatorController {
     record WindowDto(String state, Set<String> serviceLevels, Long durationSeconds, String pendingAs) {
     }
 
-    record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode) {
+    record ProxyDto(String proxyType, String proxyValue, String maskedName, String bankCode, String registeredName) {
+    }
+
+    record AmountDto(String currency, Long amountMinor) {
+    }
+
+    record CreditDto(String hubMessageId, String accountId, AmountDto amount, String counterpartyNameMasked, String serviceLevel) {
+    }
+
+    record MandateRequestDto(String customerId, String accountId, String billerId, String billerName, String billerReference,
+                             AmountDto requestedLimit, Long requestTtlSeconds) {
+    }
+
+    record DebitDto(String mandateId, AmountDto amount, String debitId) {
+    }
+
+    record InjectOrderDto(String endToEndId, AmountDto amount, String hubStatus, String serviceLevel, String businessDate,
+                          String settlementCycle) {
+    }
+
+    record ClockDto(Long durationSeconds) {
     }
 
     record LookupFaultDto(String fault) {
@@ -116,11 +139,172 @@ class SimulatorController {
         }
         try {
             boolean added = control.setProxy(Caller.current().tenantId(), body.proxyType(), body.proxyValue(), body.maskedName(),
-                    body.bankCode());
+                    body.bankCode(), body.registeredName());
             return ResponseEntity.status(added ? 201 : 204).build();
         } catch (IllegalArgumentException e) {
             throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", e.getMessage(),
                     List.of(new ProblemBody.Violation("bankCode", "REQUIRED", "is required for a new entry")));
+        }
+    }
+
+    /** One incoming credit into one of the bank's accounts (#275): the hub's camt.054 as one {@code credit.received} event. */
+    @PostMapping("/hub/v1/simulator/credits")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Map<String, String>> credit(@RequestBody CreditDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (body == null || body.accountId() == null || body.accountId().isBlank() || body.accountId().length() > 64) {
+            v.add(new ProblemBody.Violation("accountId", "REQUIRED", "is required, at most 64 characters"));
+        }
+        if (body == null || body.amount() == null || body.amount().currency() == null
+                || !knownCurrency(body.amount().currency()) || body.amount().amountMinor() == null || body.amount().amountMinor() < 1) {
+            v.add(new ProblemBody.Violation("amount", "INVALID", "needs a three-letter currency and amountMinor of at least 1"));
+        }
+        if (body != null && body.serviceLevel() != null && !SERVICE_LEVELS.contains(body.serviceLevel())) {
+            v.add(new ProblemBody.Violation("serviceLevel", "INVALID", "must be INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW or SWIFT"));
+        }
+        if (body != null && body.hubMessageId() != null && !body.hubMessageId().matches("[A-Za-z0-9._:-]{1,64}")) {
+            v.add(new ProblemBody.Violation("hubMessageId", "INVALID", "must be 1 to 64 letters, digits or . _ : -"));
+        }
+        if (body != null && body.counterpartyNameMasked() != null && body.counterpartyNameMasked().length() > 140) {
+            v.add(new ProblemBody.Violation("counterpartyNameMasked", "INVALID", "must be at most 140 characters"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        String id = control.creditAccount(Caller.current().tenantId(), new HubSimulatorControl.Credit(body.hubMessageId(),
+                body.accountId(), com.horus.bap.commons.money.Money.ofMinor(body.amount().currency(), body.amount().amountMinor()),
+                body.counterpartyNameMasked(), body.serviceLevel()));
+        return ResponseEntity.accepted().body(Map.of("hubMessageId", id));
+    }
+
+    /** A biller's eDDA request (#313): the mandate is PENDING_APPROVAL and one {@code mandate.requested} event follows. */
+    @PostMapping("/hub/v1/simulator/mandate-requests")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Map<String, String>> raiseMandateRequest(@RequestBody MandateRequestDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        text(v, "customerId", body == null ? null : body.customerId(), 64);
+        text(v, "accountId", body == null ? null : body.accountId(), 64);
+        text(v, "billerId", body == null ? null : body.billerId(), 64);
+        text(v, "billerName", body == null ? null : body.billerName(), 140);
+        if (body != null && body.billerReference() != null && body.billerReference().length() > 64) {
+            v.add(new ProblemBody.Violation("billerReference", "INVALID", "must be at most 64 characters"));
+        }
+        if (body == null || !positive(body.requestedLimit())) {
+            v.add(new ProblemBody.Violation("requestedLimit", "INVALID", "needs a three-letter currency and amountMinor of at least 1"));
+        }
+        if (body != null && body.requestTtlSeconds() != null && body.requestTtlSeconds() < 1) {
+            v.add(new ProblemBody.Violation("requestTtlSeconds", "INVALID", "must be at least 1"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        String id = control.raiseMandateRequest(Caller.current().tenantId(), new HubSimulatorControl.MandateRequest(body.customerId(),
+                body.accountId(), body.billerId(), body.billerName(), body.billerReference(),
+                com.horus.bap.commons.money.Money.ofMinor(body.requestedLimit().currency(), body.requestedLimit().amountMinor()),
+                body.requestTtlSeconds() == null ? null : Duration.ofSeconds(body.requestTtlSeconds())));
+        return ResponseEntity.status(201).body(Map.of("mandateId", id));
+    }
+
+    @PostMapping("/hub/v1/simulator/mandates/{mandateId}:biller-cancel")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Void> billerCancel(@PathVariable String mandateId) {
+        control.cancelMandateAsBiller(Caller.current().tenantId(), mandateId);
+        return ResponseEntity.noContent().build();
+    }
+
+    /** A biller collects: the hub decides and advises once per debit id. */
+    @PostMapping("/hub/v1/simulator/debits")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    Map<String, String> raiseDebit(@RequestBody DebitDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        text(v, "mandateId", body == null ? null : body.mandateId(), 64);
+        if (body == null || !positive(body.amount())) {
+            v.add(new ProblemBody.Violation("amount", "INVALID", "needs a three-letter currency and amountMinor of at least 1"));
+        }
+        if (body != null && body.debitId() != null && !body.debitId().matches("[A-Za-z0-9._:-]{1,64}")) {
+            v.add(new ProblemBody.Violation("debitId", "INVALID", "must be 1 to 64 letters, digits or . _ : -"));
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        HubSimulatorControl.DebitResult r = control.raiseDebit(Caller.current().tenantId(), body.mandateId(),
+                com.horus.bap.commons.money.Money.ofMinor(body.amount().currency(), body.amount().amountMinor()), body.debitId());
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        out.put("debitId", r.debitId());
+        out.put("outcome", r.outcome());
+        if (r.reasonCode() != null) {
+            out.put("reasonCode", r.reasonCode());
+            out.put("isoReasonCode", r.isoReasonCode());
+        }
+        return out;
+    }
+
+    private static void text(List<ProblemBody.Violation> v, String field, String value, int max) {
+        if (value == null || value.isBlank() || value.length() > max) {
+            v.add(new ProblemBody.Violation(field, "REQUIRED", "is required, at most " + max + " characters"));
+        }
+    }
+
+    private static boolean positive(AmountDto a) {
+        return a != null && a.currency() != null && knownCurrency(a.currency()) && a.amountMinor() != null && a.amountMinor() >= 1;
+    }
+
+    /** An order the ACL never forwarded, for the reconciliation demo (#351). */
+    @PostMapping("/hub/v1/simulator/orders")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    ResponseEntity<Map<String, String>> injectOrder(@RequestBody InjectOrderDto body) {
+        List<ProblemBody.Violation> v = new ArrayList<>();
+        if (body == null || body.endToEndId() == null || body.endToEndId().isBlank() || body.endToEndId().length() > 35) {
+            v.add(new ProblemBody.Violation("endToEndId", "REQUIRED", "is required, at most 35 characters"));
+        }
+        if (body == null || body.amount() == null || body.amount().currency() == null
+                || !knownCurrency(body.amount().currency()) || body.amount().amountMinor() == null || body.amount().amountMinor() < 1) {
+            v.add(new ProblemBody.Violation("amount", "INVALID", "needs a three-letter currency and amountMinor of at least 1"));
+        }
+        if (body != null && body.hubStatus() != null && !Set.of("ACTC", "ACCP", "PDNG", "ACSP", "ACSC", "RJCT").contains(body.hubStatus())) {
+            v.add(new ProblemBody.Violation("hubStatus", "INVALID", "must be ACTC, ACCP, PDNG, ACSP, ACSC or RJCT"));
+        }
+        if (body != null && body.serviceLevel() != null && !SERVICE_LEVELS.contains(body.serviceLevel())) {
+            v.add(new ProblemBody.Violation("serviceLevel", "INVALID", "must be INSTANT, GIRO, HIGH_VALUE, XB_PAYNOW or SWIFT"));
+        }
+        if (body != null && body.settlementCycle() != null && body.settlementCycle().length() > 32) {
+            v.add(new ProblemBody.Violation("settlementCycle", "INVALID", "must be at most 32 characters"));
+        }
+        java.time.LocalDate date = null;
+        if (body != null && body.businessDate() != null) {
+            try {
+                date = java.time.LocalDate.parse(body.businessDate());
+            } catch (java.time.format.DateTimeParseException e) {
+                v.add(new ProblemBody.Violation("businessDate", "INVALID", "must be a date, yyyy-mm-dd"));
+            }
+        }
+        if (!v.isEmpty()) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.", v);
+        }
+        String ref = control.injectOrder(Caller.current().tenantId(), new HubSimulatorControl.InjectedOrder(body.endToEndId(),
+                com.horus.bap.commons.money.Money.ofMinor(body.amount().currency(), body.amount().amountMinor()),
+                body.hubStatus(), body.serviceLevel(), date, body.settlementCycle()));
+        return ResponseEntity.status(201).body(Map.of("hubReference", ref));
+    }
+
+    /** Moves the hub's and the linked core's clock forward and runs what became due (#353). */
+    @PostMapping("/hub/v1/simulator/clock:advance")
+    @PreAuthorize("hasAuthority('SCOPE_svc:payment-hub-acl.simulate')")
+    Map<String, Object> advanceClock(@RequestBody ClockDto body) {
+        if (body == null || body.durationSeconds() == null || body.durationSeconds() < 1 || body.durationSeconds() > 2_678_400L) {
+            throw new ProblemException(400, "VALIDATION_FAILED", "Validation failed", "The request does not match the control API.",
+                    List.of(new ProblemBody.Violation("durationSeconds", "INVALID", "must be between 1 and 2678400")));
+        }
+        HubSimulatorControl.ClockMove m = control.advanceClock(Caller.current().tenantId(), Duration.ofSeconds(body.durationSeconds()));
+        return Map.of("now", m.now().toString(), "businessDate", m.businessDate().toString(), "stepsRun", m.stepsRun());
+    }
+
+    private static boolean knownCurrency(String code) {
+        try {
+            java.util.Currency.getInstance(code);
+            return code.matches("[A-Z]{3}");
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 

@@ -10,6 +10,7 @@ import com.horus.bap.commons.money.Money;
 import java.time.Duration;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
@@ -56,15 +57,24 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      *                              order without the customer's signed step-up (409 CONTROL_OUTCOME_MISSING); omitted leaves the
      *                              decision to the orchestrator's {@code pay-step-up} rule set. Keep it at or below the rule
      *                              set's amount threshold for the type.
+     * @param schedule              profile {@code schedule}: NONE refuses a future date, ONE_OFF accepts a future date, RECURRING
+     *                              also accepts {@code schedule.recurrence} (422 SCHEDULE_NOT_ALLOWED otherwise)
      */
     public record PaymentType(@NotBlank String serviceLevel, @DefaultValue("true") boolean active,
                               @NotNull @Pattern(regexp = "REQUIRED|OPTIONAL") @DefaultValue("OPTIONAL") String nameCheck,
-                              @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String signatureRequiredFrom) {
+                              @Pattern(regexp = "^[0-9]+(\\.[0-9]+)? [A-Z]{3}$") String signatureRequiredFrom,
+                              @NotNull @Pattern(regexp = "NONE|ONE_OFF|RECURRING") @DefaultValue("NONE") String schedule) {
+
+        /** The type without a schedule setting (NONE): for tests and callers that predate scheduling. */
+        public PaymentType(String serviceLevel, boolean active, String nameCheck, String signatureRequiredFrom) {
+            this(serviceLevel, active, nameCheck, signatureRequiredFrom, "NONE");
+        }
 
         /**
          * Startup guard: an omitted floor means none; a floor that is set must be a positive amount in a known currency, so a
          * bad override stops the service instead of loosening the control.
          */
+        @ConstructorBinding
         public PaymentType {
             if (signatureRequiredFrom != null) {
                 String[] parts = signatureRequiredFrom.trim().split(" ");
@@ -137,9 +147,14 @@ public record PaymentsV2Properties(@NotEmpty Map<String, @Valid PaymentType> pay
      * @param tokenUri     token endpoint of the realm; blank turns service sign-in off
      * @param clientId     the client of this service in the realm
      * @param clientSecret its secret, from the environment only
+     * @param iamScope     scopes asked for the token sent to iam only (spend a step-up on behalf of a customer)
+     * @param customerScope scopes asked for the token sent to the customer service only (acting on behalf of a customer)
      */
     public record ServiceAuth(@DefaultValue("") String tokenUri, @DefaultValue("payments-svc") String clientId,
-                              @DefaultValue("") String clientSecret) {
+                              @DefaultValue("") String clientSecret,
+                              @DefaultValue("svc:iam.step-up.consume svc:iam.read svc:on-behalf") @jakarta.validation.constraints.NotBlank String iamScope,
+                              @DefaultValue("svc:customer.read svc:customer.payee.first-payment svc:on-behalf")
+                              @jakarta.validation.constraints.NotBlank String customerScope) {
     }
 
     /**

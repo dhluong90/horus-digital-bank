@@ -19,5 +19,16 @@ public interface PaymentsGateway {
     /** The holder's name of a payable account at this bank. Refused with code ACCOUNT_NAME_UNAVAILABLE when none can be shown. */
     OwnBankName ownBankName(String tenantId, String partyId, String accountNumber);
 
+    /** Payment type of the bank profile to whether it is available now for the tenant (#191). */
+    java.util.Map<String, Boolean> listPaymentTypes(String tenantId, String partyId);
+
     List<FastParticipant> listParticipants(String tenantId, String partyId, Boolean active);
+
+    List<com.horus.bap.paymentsbff.domain.model.Biller> listBillers(String tenantId, String partyId);
+
+    /** Throws {@code ProblemException} 422 BILLER_REFERENCE_INVALID when the reference does not fit the biller. */
+    void checkBillReference(String tenantId, String partyId, String billerCode, String reference);
+
+    /** Empty when payments answers 204: the processor returned nothing for this customer. */
+    Optional<com.horus.bap.paymentsbff.domain.model.BillerFigures> readBillerFigures(String tenantId, String partyId, String billerCode, String reference);
 }
