@@ -133,6 +133,8 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: services/customer }
     environment:
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       DB_URL: jdbc:postgresql://postgres:5432/customer
       # The service connects as customer_app (DML only); Flyway runs as the migrator `customer` (owns the schema). See postgres-init.sh.
       DB_USER: customer_app
@@ -271,6 +273,8 @@ services:
       <<: [*mtls, *mtls-plain-sources]
       HORUS_MTLS_PORT: "8443"
       HORUS_MTLS_ALLOWED_CALLERS: customer-bff,payments-bff,payment-process
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       DB_URL: jdbc:postgresql://postgres:5432/payments
       DB_USER: payments
@@ -401,6 +405,8 @@ services:
       args: { MODULE_DIR: experience/customer-bff, STATIC_DIR: "${PWA_DIST:-deploy/static-empty}" }
     environment:
       <<: *mtls
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       REDIS_HOST: redis
       # Accounts from the customer relationships, balances from payments, which reads the core (D-098). No ledger.
       CUSTOMER_URL: http://customer:8086
@@ -439,6 +445,8 @@ services:
       args: { MODULE_DIR: experience/payments-bff }
     environment:
       <<: *mtls
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       REDIS_HOST: redis
       PAYMENT_PROCESS_URL: https://payment-process:8444
       PAYMENTS_URL: https://payments:8443

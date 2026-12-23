@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.20.0
+  version: 0.21.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -192,6 +192,7 @@ paths:
       - BENEFICIARY_INCOMPLETE
       - NAME_CHECK_REQUIRED
       - PAYMENT_DECLINED
+      - IDENTITY_UNAVAILABLE
   /v1/payments/methods:
     get:
       operationId: listPayMethods
@@ -244,6 +245,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/fast-participants:
     get:
       operationId: listFastParticipants
@@ -277,6 +279,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/billers:
     get:
       operationId: listBillers
@@ -305,6 +308,7 @@ paths:
       x-horus-error-codes:
       - BILLER_DIRECTORY_UNAVAILABLE
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/billers/{billerCode}:check-reference:
     post:
       operationId: checkBillReference
@@ -352,6 +356,7 @@ paths:
       - RATE_LIMITED
       - BILLER_DIRECTORY_UNAVAILABLE
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/billers/{billerCode}:read-figures:
     post:
       operationId: readBillerFigures
@@ -405,6 +410,7 @@ paths:
       - RATE_LIMITED
       - BILLER_DIRECTORY_UNAVAILABLE
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/proxy-lookups:
     post:
       operationId: createProxyLookup
@@ -502,6 +508,7 @@ paths:
       - NAME_CHECK_TIMEOUT
       - NAME_CHECK_UNAVAILABLE
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/proxy-lookups/{lookupId}:confirm:
     post:
       operationId: confirmProxyLookup
@@ -551,6 +558,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/proxy-registrations:
     post:
       operationId: registerProxy
@@ -630,6 +638,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listProxyRegistrations
       tags:
@@ -656,6 +665,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/proxy-registrations/{registrationId}:
     delete:
       operationId: removeProxyRegistration
@@ -696,6 +706,7 @@ paths:
       - PROXY_REGISTRATION_NOT_FOUND
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/direct-debits:
     get:
       operationId: listDirectDebits
@@ -730,6 +741,7 @@ paths:
       - MANDATE_UNAVAILABLE
       - MANDATE_RESULT_UNKNOWN
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/direct-debits/{mandateId}:
     get:
       operationId: getDirectDebit
@@ -765,6 +777,7 @@ paths:
       - MANDATE_UNAVAILABLE
       - MANDATE_RESULT_UNKNOWN
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/direct-debits/{mandateId}:approve:
     post:
       operationId: approveDirectDebit
@@ -831,6 +844,7 @@ paths:
       - STEP_UP_INVALID
       - VALIDATION_FAILED
       - RATE_LIMITED
+      - IDENTITY_UNAVAILABLE
   /v1/payments/direct-debits/{mandateId}:reject:
     post:
       operationId: rejectDirectDebit
@@ -882,6 +896,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/direct-debits/{mandateId}:set-limit:
     post:
       operationId: setDirectDebitLimit
@@ -946,6 +961,7 @@ paths:
       - STEP_UP_INVALID
       - VALIDATION_FAILED
       - RATE_LIMITED
+      - IDENTITY_UNAVAILABLE
   /v1/payments/direct-debits/{mandateId}:cancel:
     post:
       operationId: cancelDirectDebit
@@ -1009,6 +1025,7 @@ paths:
       - STEP_UP_INVALID
       - VALIDATION_FAILED
       - RATE_LIMITED
+      - IDENTITY_UNAVAILABLE
   /v1/payments/limits:
     get:
       operationId: listCustomerLimits
@@ -1044,6 +1061,7 @@ paths:
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/limits/{limitType}:set:
     post:
       operationId: setCustomerLimit
@@ -1110,6 +1128,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/limits/{limitType}:cancel-raise:
     post:
       operationId: cancelCustomerLimitRaise
@@ -1156,6 +1175,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/money-locks:
     post:
       operationId: lockFunds
@@ -1226,6 +1246,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listMoneyLocks
       tags:
@@ -1280,6 +1301,7 @@ paths:
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/money-locks/availability:
     get:
       operationId: getMoneyLockAvailability
@@ -1326,6 +1348,7 @@ paths:
       - FEATURE_NOT_ENABLED
       - ACCOUNT_NOT_FOUND
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/money-locks/policy:
     get:
       operationId: getMoneyLockPolicy
@@ -1359,6 +1382,7 @@ paths:
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/money-locks/{lockId}:
     get:
       operationId: getMoneyLock
@@ -1399,6 +1423,7 @@ paths:
       - FEATURE_NOT_ENABLED
       - MONEY_LOCK_NOT_FOUND
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/money-locks/{lockId}:request-unlock:
     post:
       operationId: requestMoneyLockUnlock
@@ -1462,6 +1487,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/money-locks/{lockId}:cancel-unlock:
     post:
       operationId: cancelMoneyLockUnlock
@@ -1507,6 +1533,7 @@ paths:
       - MONEY_LOCK_STATE_CONFLICT
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/own-bank-accounts/{accountId}/holder-name:
     get:
       operationId: getOwnBankAccountHolderName
@@ -1561,6 +1588,7 @@ paths:
       - ACCOUNT_NAME_UNAVAILABLE
       - RATE_LIMITED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/payees:
     get:
       operationId: listPayees
@@ -1588,6 +1616,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
     post:
       operationId: addPayee
       tags:
@@ -1655,6 +1684,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/payees/{payeeId}:
     get:
       operationId: getPayee
@@ -1690,6 +1720,7 @@ paths:
       x-horus-error-codes:
       - PAYEE_NOT_FOUND
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
     delete:
       operationId: deletePayee
       tags:
@@ -1742,6 +1773,7 @@ paths:
       - PAYEE_NOT_FOUND
       - RATE_LIMITED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/payees/{payeeId}:rename:
     post:
       operationId: renamePayee
@@ -1802,6 +1834,7 @@ paths:
       - PAYEE_NOT_FOUND
       - RATE_LIMITED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/stream:
     get:
       operationId: streamPaymentStatus
@@ -1844,8 +1877,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '429':
           $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - RATE_LIMITED
+      - IDENTITY_UNAVAILABLE
   /v1/payments/held:
     get:
       operationId: listHeldPayments
@@ -1896,6 +1932,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/recall-reasons:
     get:
       operationId: listPaymentRecallReasons
@@ -2289,6 +2326,7 @@ paths:
       - ACCOUNT_NOT_FOUND
       - FX_QUOTE_RATE_LIMITED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/overseas/corridors:
     get:
       operationId: listOverseasCorridors
@@ -2320,6 +2358,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/{paymentId}/tracking:
     get:
       operationId: getOverseasTracking
@@ -2357,6 +2396,7 @@ paths:
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/{paymentId}:cancel:
     post:
       operationId: cancelScheduledPayment
@@ -2398,6 +2438,7 @@ paths:
       - PAYMENT_NOT_SCHEDULED
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/standing-instructions:
     get:
       operationId: listStandingInstructions
@@ -2425,6 +2466,7 @@ paths:
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/standing-instructions/{instructionId}:skip:
     post:
       operationId: skipStandingInstructionOccurrence
@@ -2461,6 +2503,7 @@ paths:
       - STANDING_INSTRUCTION_STATE_CONFLICT
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/standing-instructions/{instructionId}:change-amount:
     post:
       operationId: changeStandingInstructionAmount
@@ -2509,6 +2552,7 @@ paths:
       - STEP_UP_INVALID
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/standing-instructions/{instructionId}:stop:
     post:
       operationId: stopStandingInstruction
@@ -2545,6 +2589,7 @@ paths:
       - STANDING_INSTRUCTION_STATE_CONFLICT
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/{paymentId}:
     get:
       operationId: getPayment
@@ -2621,9 +2666,12 @@ paths:
           $ref: '#/components/responses/Problem404'
         '429':
           $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - RATE_LIMITED
+      - IDENTITY_UNAVAILABLE
   /v1/payments/{paymentId}/step-up:
     post:
       operationId: sendStepUpToken
@@ -2695,6 +2743,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/{paymentId}/duplicate-answer:
     post:
       operationId: answerDuplicateWarning
@@ -2761,6 +2810,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/step-ups:
     post:
       operationId: createStepUp
@@ -2854,6 +2904,7 @@ paths:
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /v1/payments/step-ups/{challengeId}/verify:
     post:
       operationId: verifyStepUp
@@ -2913,6 +2964,7 @@ paths:
       - STEP_UP_EXPIRED
       - STEP_UP_ALREADY_VERIFIED
       - SERVICE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -3055,7 +3107,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem503:
-      description: A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held).
+      description: A downstream service is not available (SERVICE_UNAVAILABLE), or the payment network cannot be reached for a name check (NAME_CHECK_UNAVAILABLE, nothing was sent or held). When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401.
       headers:
         Retry-After:
           schema:

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.4.0
+  version: 0.5.0
   description: >-
     System domain service: device binding facts for cooling-off checks and party step-up authentication, and the catalogue of
     payments operations roles and scopes (D-124, D-128).
@@ -65,8 +65,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - DEVICE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/step-ups:
     post:
       operationId: createStepUpChallenge
@@ -143,6 +146,8 @@ paths:
           $ref: '#/components/responses/Problem423'
         '429':
           $ref: '#/components/responses/Problem429'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - STEP_UP_ACTION_UNSUPPORTED
@@ -152,6 +157,7 @@ paths:
       - STEP_UP_DISPLAY_MISMATCH
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/step-ups/{challengeId}/verify:
     post:
       operationId: verifyStepUpChallenge
@@ -197,6 +203,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - STEP_UP_NOT_FOUND
@@ -204,6 +212,7 @@ paths:
       - STEP_UP_LOCKED
       - STEP_UP_EXPIRED
       - STEP_UP_ALREADY_VERIFIED
+      - IDENTITY_UNAVAILABLE
   /api/v1/step-ups/consume:
     post:
       operationId: consumeStepUp
@@ -245,9 +254,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - STEP_UP_INVALID
+      - IDENTITY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -322,6 +334,16 @@ components:
             $ref: '#/components/schemas/Problem'
     Problem401:
       description: No token, or a bad one.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Problem503:
+      description: The identity provider cannot be reached to check the token (IDENTITY_UNAVAILABLE); a bad token stays 401. Repeat after Retry-After.
+      headers:
+        Retry-After:
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:

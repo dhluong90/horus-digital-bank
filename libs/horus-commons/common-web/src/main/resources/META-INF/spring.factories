@@ -1,0 +1,2 @@
+org.springframework.context.ApplicationListener=\
+com.horus.bap.commons.web.ProductionSecretGuardListener
