@@ -369,6 +369,7 @@
         <horus:input name="currency" value="${instance.currency}"/>
         <horus:input name="amountMinor" value="${instance.amountMinor}"/>
         <horus:input name="dailyLimit" value="${instance.limit.dailyLimit}"/>
+        <horus:input name="perTxnLimit" value="${instance.limit.perTxnLimit}"/>
         <horus:input name="limitChannel" value="${instance.limitChannel}"/>
       </bpmn:extensionElements>
     </bpmn:serviceTask>

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.21.0
+  version: 0.23.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -3464,7 +3464,7 @@ components:
           type: string
         reasonCode:
           type: string
-          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305), HOLD_CANCELLED (the bank cancelled a payment it had held for a call-back, or could not reach the customer in time; no money moved; #304). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
+          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305), HOLD_CANCELLED (the bank cancelled a payment it had held for a call-back, or could not reach the customer in time; no money moved; #304). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). PER_PAYMENT_LIMIT_EXCEEDED (one payment is over the per-payment limit of its payment type; no money moved; #564). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
           example: LIMIT_EXCEEDED
         reasonMessage:
           type: string
@@ -3501,6 +3501,12 @@ components:
           description: The working day the waiting payment runs, after a weekend or holiday moved it. Absent when the payment is not waiting.
         creditor:
           $ref: '#/components/schemas/OverseasCreditorView'
+        channelType:
+          type: string
+          description: >-
+            Present only for a payment of a PayNow type the bank added by configuration (`payments-bff.methods.proxy-types`): the channel
+            type that `GET /v1/payments/methods` lists for it, for example the one the customer chose. `type` stays `PAYNOW_PROXY` for
+            such a payment, because the list of values it may show is fixed. Absent for every other payment.
     OverseasCreditorView:
       type: object
       description: >-
@@ -3564,6 +3570,11 @@ components:
         type:
           type: string
           description: The payment type, as on the payment read. A new value may appear; clients must tolerate unknown values (D-107).
+        channelType:
+          type: string
+          description: >-
+            Present only for a payment of a PayNow type the bank added by configuration: the channel type that `GET /v1/payments/methods` lists
+            for it. Absent for every other payment.
         toAccountId:
           type: string
           description: The receiving account when it is at this bank.

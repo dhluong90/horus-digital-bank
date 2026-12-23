@@ -264,7 +264,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     "COOLING_OFF_ACTIVE".equals(c.reasonCode()) ? c.opensAt() : null,
                     c.hold() == null || c.hold().callBackBy() == null || c.hold().holdExpiresAt() == null ? null
                             : new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()),
-                    earlierOf(c), c.scheduledFor(), c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain()));
+                    earlierOf(c), c.scheduledFor(), c.overseasCreditor() == null ? null : c.overseasCreditor().toDomain(), configuredChannelTypeOf(c)));
         } catch (RestClientResponseException e) {
             if (e.getStatusCode().value() == 404) {
                 return Optional.empty();
@@ -282,6 +282,16 @@ public class RestPaymentProcess implements PaymentProcess {
         }
         EarlierDto e = c.duplicate().earlier();
         return new PaymentStatus.EarlierPayment(e.payeeNameMasked(), Money.ofMinor(e.amount().currency(), e.amount().amountMinor()), e.createdAt());
+    }
+
+    /**
+     * The channel type a bank added by configuration, as {@code GET /v1/payments/methods} lists it, for a payment of that type; null for
+     * every other payment. The payment type behind it is the one the process stored. Two channel types over one payment type answer the first
+     * in the order of the configuration file. Read from {@link #proxyPaymentTypes}, so nothing names a bank's type in code.
+     */
+    private String configuredChannelTypeOf(Case c) {
+        return proxyPaymentTypes.entrySet().stream().filter(e -> e.getValue().equals(c.paymentType())).map(Map.Entry::getKey).findFirst()
+                .orElse(null);
     }
 
     /** The channel type of a case: a proxy or QR payment (SG_P2P) shows as PAYNOW_PROXY, a scanned SGQR as SGQR (#441). */
@@ -352,7 +362,7 @@ public class RestPaymentProcess implements PaymentProcess {
                     .filter(c -> c.hold() != null && c.hold().callBackBy() != null && c.hold().holdExpiresAt() != null && c.instructedAmount() != null)
                     .map(c -> new HeldPayment(c.paymentId(), typeOf(c), c.creditorAccountId(),
                             Money.ofMinor(c.instructedAmount().currency(), c.instructedAmount().amountMinor()), c.createdAt(),
-                            new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt())))
+                            new PaymentStatus.Hold(c.hold().callBackBy(), c.hold().holdExpiresAt()), configuredChannelTypeOf(c)))
                     .toList();
         } catch (RestClientResponseException e) {
             throw refused(e);

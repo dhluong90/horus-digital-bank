@@ -76,9 +76,14 @@ public final class TokenValidators {
                 : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "The token is not meant for this service.", null));
     }
 
+    /** A token without {@code azp}, or with a client not on the list, fails the check; it never throws (#131). */
     static OAuth2TokenValidator<Jwt> authorizedParty(List<String> allowed) {
-        List<String> clients = List.copyOf(allowed);
-        return jwt -> clients.contains(jwt.getClaimAsString(AUTHORIZED_PARTY)) ? OAuth2TokenValidatorResult.success()
-                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "The calling client is not allowed here.", null));
+        List<String> clients = allowed.stream().filter(c -> c != null && !c.isBlank()).toList();
+        return jwt -> {
+            String azp = jwt.getClaimAsString(AUTHORIZED_PARTY);
+            return azp != null && clients.contains(azp) ? OAuth2TokenValidatorResult.success()
+                    : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                            azp == null ? "The token names no calling client." : "The calling client is not allowed here.", null));
+        };
     }
 }
