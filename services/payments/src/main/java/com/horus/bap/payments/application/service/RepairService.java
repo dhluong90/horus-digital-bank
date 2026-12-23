@@ -186,6 +186,10 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
             throw ProblemException.validation("action", "action is required");
         }
         checkText("note", p.note());
+        checkText("reasonCode", p.reasonCode());
+        if (!takesReason(p.action()) && !isBlank(p.reasonCode())) {
+            throw ProblemException.validation("reasonCode", "reasonCode is taken only with RESOLVE_FAILED or RELEASE");
+        }
         return tx.inTransaction(() -> {
             RepairCase c = lock(tenantId, caseId);
             Instant now = store.now();
@@ -194,7 +198,7 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
             RepairCase next = guard(() -> held.prepared(actor, p.action(), blankToNull(p.reasonCode()), blankToNull(p.note()), checkId, now));
             store.update(next);
             store.audit(tenantId, caseId, c.paymentId(), "PREPARED", actor.id(), actor.name(), MAKER, null, null,
-                    p.action() + (p.reasonCode() == null ? "" : " " + p.reasonCode()), now);
+                    p.action() + (isBlank(p.reasonCode()) ? "" : " " + p.reasonCode().strip()), now);
             events.repairPrepared(next, correlationId);
             return next;
         });
@@ -249,6 +253,11 @@ public class RepairService implements RepairUseCase, OrderRepairHooks {
                     "Name the latest hub check of this case (" + latest.checkId() + ").");
         }
         return latest;
+    }
+
+    /** Only a failure or a release names a reason, and the reason is one of the bank's list: no free text reaches the checker. */
+    private static boolean takesReason(Action action) {
+        return action == Action.RESOLVE_FAILED || action == Action.RELEASE;
     }
 
     private void requireFailedReason(String code) {

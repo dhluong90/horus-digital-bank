@@ -2708,7 +2708,7 @@ export interface components {
         PrepareRepair: {
             /** @enum {string} */
             action: "RELEASE" | "RESOLVE_SETTLED" | "RESOLVE_FAILED" | "RAISE_MONEY_CASE";
-            /** @description Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons, listed in `RepairCaseDetail.failedReasons`. */
+            /** @description Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons, listed in `RepairCaseDetail.failedReasons`. Refused with 422 `VALIDATION_FAILED` for `RESOLVE_SETTLED` and `RAISE_MONEY_CASE`, which take no reason. */
             reasonCode?: string;
             note?: string;
             /** @description The latest hub check of the case. Required for every action but `RAISE_MONEY_CASE`. */

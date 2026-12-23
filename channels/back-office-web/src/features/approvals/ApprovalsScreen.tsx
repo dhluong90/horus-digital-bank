@@ -11,6 +11,7 @@ import { formatWhen } from '../../time';
 import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, useRepairAction, useRepairCase } from '../../api/queries';
 import { blockDiff, killSwitchDiff, limitDiff, repairDiff, type ApprovalItem, type ApprovalKind } from './model';
 import { useApprovalItems } from './useApprovalItems';
+import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
 
 const AFTER_APPROVE: Record<ApprovalKind, readonly MessageKey[]> = {
@@ -179,7 +180,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
       {item.kind === 'repair' && hub ? (
         <div className="note" data-testid="hub-evidence">
           <Icon name="check" size="sm" />
-          <span>{t('repair.hubStored', { ref: hub.hubReference ?? '—', status: t(`hub.status.${hub.hubStatus}` as MessageKey), time: formatWhen(hub.checkedAt) })}</span>
+          <span>{hubSentence(hub, hub.checkedAt)}</span>
         </div>
       ) : null}
       {own ? (

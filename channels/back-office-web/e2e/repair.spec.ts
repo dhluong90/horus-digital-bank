@@ -63,7 +63,7 @@ test('AT-19: the maker releases the money with a reason; a refusal reads in word
   await signInAs(page, 'aisha', '/repair/rc_0050');
   await page.getByTestId('claim').click();
   await page.getByTestId('check-hub').click();
-  await expect(page.getByTestId('hub-latest')).toContainText('No record');
+  await expect(page.getByTestId('hub-latest')).toContainText('The hub has no record of this payment, checked today');
 
   // The hub has no such order, so "settled" is refused: the screen says so plainly, never the server's text.
   await page.getByTestId('action-RESOLVE_SETTLED').click();
@@ -73,6 +73,12 @@ test('AT-19: the maker releases the money with a reason; a refusal reads in word
   await expect(problem).toContainText('Not accepted');
   await expect(problem).toContainText('The hub answer does not support this choice.');
   await expect(problem).not.toContainText(/NOT_FOUND|stored answer|Hub evidence required/);
+  // The refusal sits right under the button the maker pressed, inside the 1440x900 fold.
+  await expect(problem).toBeInViewport();
+  const sendBox = await page.getByTestId('send-approval').boundingBox();
+  const problemBox = await problem.boundingBox();
+  expect(problemBox && sendBox && problemBox.y > sendBox.y && problemBox.y - (sendBox.y + sendBox.height) < 40).toBe(true);
+  await expect(page.locator('.tl')).not.toContainText(/[A-Z]{3,}_[A-Z_]+|lease until|hub says/);
 
   // Release asks for a reason from the bank's list, in words, before it can be sent.
   await page.getByTestId('action-RELEASE').click();
@@ -95,7 +101,9 @@ test('AT-19: the maker releases the money with a reason; a refusal reads in word
 
 test('AT-07: bank caps of one payment type name their channel, all channels first', async ({ page }) => {
   await signInAs(page, 'aisha', '/limits');
-  const fast = page.getByTestId('cap-row').filter({ hasText: 'Pay Anyone' });
+  const group = page.getByTestId('cap-group').filter({ hasText: 'Pay Anyone (any kind)' });
+  await expect(group.getByText('Pay Anyone (any kind)')).toHaveCount(1);
+  const fast = group.getByTestId('cap-row');
   await expect(fast).toHaveCount(3);
   await expect(fast.nth(0)).toContainText('All channels');
   await expect(fast.nth(0)).toContainText('S$500.00');

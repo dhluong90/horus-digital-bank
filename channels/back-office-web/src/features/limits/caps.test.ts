@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { appliesTo } from '../approvals/model';
-import { sortCaps } from './LimitsScreen';
+import { groupCaps, sortCaps } from './LimitsScreen';
 
 const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
 const cap = (limitType: string, channel: string, per: number) => ({ limitType, channel, dailyLimit: sgd(100_000), perPaymentLimit: sgd(per), approvedBy: 'u', approvedAt: '2026-12-23T00:00:00Z' });
@@ -12,6 +12,11 @@ describe('bank caps by channel', () => {
   });
 
   it('names the channel so three caps of one type read differently', () => {
-    expect(['ALL', 'WEB', 'MOBILE'].map((ch) => appliesTo({ limitType: 'SG_FAST', channel: ch }))).toEqual(['Pay Anyone, All channels', 'Pay Anyone, Web', 'Pay Anyone, Mobile']);
+    expect(['ALL', 'WEB', 'MOBILE'].map((ch) => appliesTo({ limitType: 'SG_FAST', channel: ch }))).toEqual(['Pay Anyone (any kind), All channels', 'Pay Anyone (any kind), Web', 'Pay Anyone (any kind), Mobile']);
+  });
+
+  it('names a payment type once over its channels', () => {
+    const groups = groupCaps([cap('SG_FAST', 'WEB', 20_000), cap('SG_P2P', 'ALL', 1), cap('SG_FAST', 'ALL', 50_000)]);
+    expect(groups.map((g) => [g.limitType, g.caps.map((c) => c.channel)])).toEqual([['SG_FAST', ['ALL', 'WEB']], ['SG_P2P', ['ALL']]]);
   });
 });

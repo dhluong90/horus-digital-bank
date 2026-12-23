@@ -8,8 +8,9 @@ import { Empty, FourEyes, Kv, LoadError, ProblemNote, Skeleton, Status, type Ton
 import { t, type MessageKey } from '../../i18n';
 import { personName, word } from '../../labels';
 import { formatMoney } from '../../money';
-import { formatClock, formatDuration, formatWhen, secondsUntil } from '../../time';
+import { formatDuration, formatWhen, secondsUntil } from '../../time';
 import { canSend, needsReason, prepareBody } from './prepare';
+import { auditDetail, hubSentence } from './words';
 import { useIntentKey, useRepairAction, useRepairCase, useRepairCases, type PrepareRepair, type RepairCase } from '../../api/queries';
 
 type Tab = 'all' | 'mine' | 'waiting';
@@ -20,12 +21,6 @@ function caseStatus(c: RepairCase): { tone: Tone; text: string } {
   if (c.status === 'AWAITING_APPROVAL') return { tone: 'wait', text: t('repair.waitingCheck') };
   if (c.status === 'DONE') return { tone: 'ok', text: word('repair.outcome', c.outcome) };
   return { tone: 'wait', text: word('repair.reason', c.reasonCode) };
-}
-
-/** One line for a stored hub answer. "No record" has no reference or hub time, so it reads as a sentence of its own. */
-function hubLine(h: { hubStatus: string; hubReference?: string }, time: string): string {
-  if (h.hubStatus === 'NOT_FOUND' && !h.hubReference) return t('repair.hubNoRecord');
-  return t('repair.hubStored', { ref: h.hubReference ?? '—', status: word('hub.status', h.hubStatus), time });
 }
 
 function leaseText(c: RepairCase, me: { subject: string }): string | null {
@@ -54,7 +49,7 @@ export function RepairScreen({ caseId }: { caseId: string | undefined }) {
     <>
       <div className="phead">
         <h2>{t('repair.title')}</h2>
-        <p>{t('repair.count', { n: open.data?.data.length ?? 0 })}</p>
+        <p>{(open.data?.data.length ?? 0) === 1 ? t('repair.countOne') : t('repair.count', { n: open.data?.data.length ?? 0 })}</p>
       </div>
       <div className="tabs" role="tablist" aria-label={t('repair.title')}>
         {(['all', 'mine', 'waiting'] as const).map((k) => (
@@ -135,12 +130,12 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
       at: a.at,
       title: word('repair.audit', a.action),
       // An actor without a name of its own is shown by role words, never by the account id.
-      sub: [personName(a.actor, a.actorName && a.actorName !== a.actor ? a.actorName : undefined, me), a.detail].filter(Boolean).join(' · '),
+      sub: [personName(a.actor, a.actorName, me), auditDetail(a.action, a.detail)].filter(Boolean).join(' · '),
     })),
     ...checks.map((h) => ({
       at: h.checkedAt,
       title: t('repair.hubCheck'),
-      sub: hubLine(h, h.hubStatusAt ? formatClock(h.hubStatusAt) : '—'),
+      sub: hubSentence(h),
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
@@ -205,7 +200,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
             {latest ? (
               <div className="note" data-testid="hub-latest">
                 <Icon name="check" size="sm" />
-                <span>{hubLine(latest, formatWhen(latest.checkedAt))}</span>
+                <span>{hubSentence(latest, latest.checkedAt)}</span>
               </div>
             ) : (
               <p className="hint">{t('repair.hubNone')}</p>
@@ -244,6 +239,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
           >
             {t('action.sendForApproval')}
           </button>
+          <ProblemNote error={act.error} testId="repair-problem" />
           <button type="button" className="btn ghost" disabled={act.isPending} onClick={() => run('release')} data-testid="give-up">
             {t('repair.giveUp')}
           </button>
@@ -266,7 +262,7 @@ function Case({ caseId, summary, list }: { caseId: string; summary: RepairCase |
           ) : null}
         </>
       )}
-      <ProblemNote error={act.error} testId="repair-problem" />
+      {mineLease ? null : <ProblemNote error={act.error} testId="repair-problem" />}
     </>
   );
 
