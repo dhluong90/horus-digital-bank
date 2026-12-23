@@ -555,6 +555,7 @@ export function Sending(props: {
         amount={amount}
         name={name}
         completedAt={status?.completedAt}
+        hubReference={status?.hubReference}
         save={props.savePayee}
         copy={props.copy ? { sent: props.copy.sent } : undefined}
         rows={props.rows}

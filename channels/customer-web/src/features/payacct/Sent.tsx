@@ -42,6 +42,8 @@ interface Props {
   name: string;
   rows: Rows;
   completedAt?: string | undefined;
+  /** The hub's reference of the settled payment, the one the customer quotes to the bank (#597). */
+  hubReference?: string | undefined;
   save?: SavePayee | undefined;
   /** Words for a payment that is not an account payment, for example a bill. */
   copy?: { sent: string } | undefined;
@@ -49,7 +51,7 @@ interface Props {
 }
 
 /** The result of a payment that arrived, with the next steps: save the payee, done. */
-export function Sent({ amount, name, rows, completedAt, save, copy, onDone }: Props) {
+export function Sent({ amount, name, rows, completedAt, hubReference, save, copy, onDone }: Props) {
   const add = useAddPayee();
   const cooldown = useCooldown();
   const [phase, setPhase] = useState<'idle' | 'working' | 'stepup' | 'saved' | 'error'>('idle');
@@ -141,6 +143,7 @@ export function Sent({ amount, name, rows, completedAt, save, copy, onDone }: Pr
         {rows.map(([k, v]) => (
           <Row key={k} k={k} v={v} />
         ))}
+        {hubReference ? <Row k={t('receipt.bankRef')} v={hubReference} /> : null}
       </dl>
     </JourneyView>
   );

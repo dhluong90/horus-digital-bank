@@ -120,6 +120,28 @@ public class RestPaymentsGateway implements PaymentsGateway {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record SubmissionView(String hubReference) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record OrderView(String partyId, SubmissionView submission) {
+    }
+
+    @Override
+    public Optional<String> hubReference(String tenantId, String partyId, String paymentId) {
+        try {
+            OrderView o = client.get().uri("/api/v2/payment-orders/{id}", paymentId).headers(h -> tokens.apply(h, tenantId, partyId))
+                    .retrieve().body(OrderView.class);
+            if (o == null || !partyId.equals(o.partyId()) || o.submission() == null) {
+                return Optional.empty();
+            }
+            return Optional.ofNullable(o.submission().hubReference()).filter(r -> !r.isBlank());
+        } catch (RestClientResponseException | ResourceAccessException e) {
+            return Optional.empty(); // the status is the process's; the reference is payments' detail and may be left out
+        }
+    }
+
     private record PaymentTypeRow(String paymentType, boolean available) {
     }
 

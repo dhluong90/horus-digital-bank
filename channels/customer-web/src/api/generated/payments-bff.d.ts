@@ -1135,6 +1135,11 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             completedAt?: string;
+            /**
+             * @description The bank's reference for a `COMPLETED` payment, as the payment hub gave it when the payment settled (#597): the reference the customer quotes to the bank, and the one the account activity shows for the same payment. Absent before the payment settles, and absent when payments cannot be asked at that moment; the receipt (`GET /v1/payments/{paymentId}/receipt`) then still carries it. The pushed update may leave it out; read the payment once when it is missing.
+             * @example HUB-20261223-000001
+             */
+            hubReference?: string;
             authentication?: components["schemas"]["Authentication"];
             duplicate?: components["schemas"]["DuplicateWarning"];
             /**
