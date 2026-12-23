@@ -74,7 +74,9 @@ function Refused({ code, rejection, amount, onChange, onExit }: Props & { code: 
   const known = isKnown(code) ? code : null;
   const title =
     known === 'PER_PAYMENT_LIMIT_EXCEEDED' && amount
-      ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) })
+      ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', {
+          amount: formatMoneyShort(amount),
+        })
       : t(known ? (`reject.${known}.title` as const) : 'reject.default.title');
   return (
     <>
@@ -84,12 +86,21 @@ function Refused({ code, rejection, amount, onChange, onExit }: Props & { code: 
         <p>{rejection?.message ?? t(known ? (`reject.${known}.body` as const) : 'reject.default.body')}</p>
       </div>
       <div className="opts">
-        <button type="button" className="btn primary" onClick={onChange}>
-          {t('reject.change')}
-        </button>
-        <button type="button" className="btn quiet" onClick={onExit}>
-          {t('reject.close')}
-        </button>
+        {known === 'PAYMENT_BLOCKED' ? (
+          // A new amount would be refused again: home is the only way on.
+          <button type="button" className="btn primary" onClick={onExit}>
+            {t('reject.close')}
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn primary" onClick={onChange}>
+              {t('reject.change')}
+            </button>
+            <button type="button" className="btn quiet" onClick={onExit}>
+              {t('reject.close')}
+            </button>
+          </>
+        )}
       </div>
     </>
   );

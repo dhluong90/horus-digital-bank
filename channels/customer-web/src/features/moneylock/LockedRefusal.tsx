@@ -30,7 +30,7 @@ export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
       <div role="alert">
         <p className="notmoved">
           <span className="dot" aria-hidden="true" />
-          {t('ml.refusal.kicker')}
+          {t('reject.kicker')}
         </p>
         <h1>{t('ml.refusal.title')}</h1>
         {message ? <p>{message}</p> : null}

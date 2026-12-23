@@ -382,7 +382,6 @@ export const en = {
   'ml.refused.back': 'Open Money Lock',
   'ml.loadError': 'We could not load Money Lock. Nothing was changed.',
   'ml.profile.sub': 'Keep some money out of reach.',
-  'ml.refusal.kicker': 'Your money was not moved.',
   'ml.refusal.title': 'Some of your money is locked',
   'ml.refusal.open': 'Open Money Lock',
   'limits.title': 'Limits',

@@ -59,13 +59,14 @@ async function refuseWith(page: Page, reasonCode: string, reasonMessage: string)
   });
 }
 
-async function refusal(page: Page, name: string, digits: string, code: string, message: string, heading: RegExp) {
+async function refusal(page: Page, name: string, digits: string, code: string, message: string, heading: RegExp, check?: () => Promise<void>) {
   await toAmount(page);
   await type(page, digits);
   await page.getByRole('button', { name: 'Review' }).click();
   await refuseWith(page, code, message);
   await page.getByRole('button', { name: /^Move S\$/ }).click();
   await expect(page.getByRole('heading', { name: heading })).toBeVisible({ timeout: 15_000 });
+  if (check) await check();
   await snap(page, name);
   await page.unroute(/\/v1\/payments\/pmt_\w+$/);
   await page.unroute('**/v1/payments/stream');
@@ -113,9 +114,6 @@ async function transferScreens(page: Page) {
   await type(page, '1234567.89');
   await snap(page, '08-amount-long');
   for (let i = 0; i < 10; i++) await keyBack(page).click();
-  await type(page, '20000');
-  await snap(page, '09-amount-over-available');
-  for (let i = 0; i < 5; i++) await keyBack(page).click();
   await type(page, '200');
   await page.getByRole('button', { name: 'Review' }).click();
   await snap(page, '10-review');
@@ -165,9 +163,15 @@ async function refusalScreens(page: Page) {
   await refusal(page, '24-refusal-insufficient', '300', 'INSUFFICIENT_FUNDS', 'Your account does not have enough for this.', /Not enough money/);
   await refusal(page, '25-refusal-paused', '300', 'PAYMENT_BLOCKED', 'Payments are paused on your account.', /paused/);
   await refusal(page, '26-refusal-other', '300', 'SOMETHING_NEW', 'Something stopped this payment.', /could not move it/);
-  // Locked money: a real lock, so the three rows are the customer's own figures.
-  await page.request.post('/v1/payments/money-locks', { data: { accountId: '100-200001-1', amount: { currency: 'SGD', amountMinor: 300000 } }, headers: { 'Idempotency-Key': crypto.randomUUID() } }).catch(() => undefined);
-  await refusal(page, '23-refusal-locked', '2500', 'FUNDS_LOCKED', 'This payment needs money you have locked. No money moved.', /locked/);
+  // Locked money: a real lock, so the three rows are the customer's own figures. Everyday has S$2,000.00 left here.
+  const lock = await page.request.post('/v1/payments/money-locks', { data: { accountId: '100-200001-1', amount: { currency: 'SGD', amountMinor: 100000 } }, headers: { 'Idempotency-Key': crypto.randomUUID() } });
+  expect(lock.status(), await lock.text()).toBe(201);
+  await refusal(page, '23-refusal-locked', '1500', 'FUNDS_LOCKED', 'This payment needs money you have locked. No money moved.', /locked/, async () => {
+    const rows = page.locator('.jrows.plain');
+    await expect(rows.locator('.jrow').filter({ hasText: 'Locked' })).toContainText('S$1,000.00');
+    await expect(rows.locator('.jrow').filter({ hasText: 'Available' })).toContainText('S$1,000.00');
+    await expect(rows.locator('.jrow').filter({ hasText: 'Everyday' })).toContainText('S$2,000.00');
+  });
 }
 
 async function toReview(page: Page, digits: string) {
@@ -193,6 +197,46 @@ async function stepUpScreens(page: Page) {
   await expect(page.getByRole('alert')).toBeVisible();
   await snap(page, '31-stepup-error');
   await page.getByRole('button', { name: 'Cancel' }).click();
+}
+
+/** Pay by account and PayNow: amount, review, sending and sent share the transfer's frame. */
+async function payJourneys(page: Page) {
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /To an account number/ }).click();
+  await page.getByRole('button', { name: /Choose a bank/ }).click();
+  await page.getByRole('button', { name: 'DBS Bank Ltd' }).click();
+  await page.getByLabel('Account number').fill('0123456789');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Name on the account').fill('Lim Mei Ling');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await type(page, '120');
+  await snap(page, '40-acct-amount');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await snap(page, '41-acct-review');
+  await page.route('**/v1/payments/stream', (r) => r.abort());
+  await page.route(/\/v1\/payments\/pmt_\w+$/, (r) => r.fulfill({ json: { paymentId: r.request().url().split('/').pop(), status: 'PENDING', type: 'SG_FAST_ACCOUNT' } }));
+  await page.getByRole('button', { name: /^Send S\$/ }).click();
+  await page.getByText('Moving S$120.00').waitFor();
+  await snap(page, '42-acct-sending');
+  await page.unroute(/\/v1\/payments\/pmt_\w+$/);
+  await page.getByText('Sent', { exact: true }).waitFor({ timeout: 15_000 });
+  await snap(page, '43-acct-sent');
+  await page.unroute('**/v1/payments/stream');
+  await page.getByRole('button', { name: 'Done' }).click();
+
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /^PayNow/ }).click();
+  await page.getByLabel('Mobile', { exact: true }).fill('87654321');
+  await page.getByRole('button', { name: 'Check the name' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await type(page, '45.5');
+  await snap(page, '44-pn-amount');
+  await page.getByRole('button', { name: 'Review' }).click();
+  await snap(page, '45-pn-review');
+  await page.getByRole('button', { name: /^Send S\$/ }).click();
+  await page.getByText('Sent', { exact: true }).waitFor({ timeout: 15_000 });
+  await snap(page, '46-pn-sent');
+  await page.getByRole('button', { name: 'Done' }).click();
 }
 
 async function signingScreen(page: Page) {
@@ -230,5 +274,13 @@ for (const [hour, name, set, shots] of [
     await signIn(page, hour);
     await stepUpScreens(page);
     await signingScreen(page);
+  });
+
+  if (!shots) test(`harbour pay by account and PayNow, ${name} sky`, async ({ page }) => {
+    sizes = set;
+    sky = name;
+    only = null;
+    await signIn(page, hour);
+    await payJourneys(page);
   });
 }

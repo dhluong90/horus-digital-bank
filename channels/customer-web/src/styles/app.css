@@ -250,7 +250,6 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .stepup{padding-top:24px}
 .terminus.soft{background:var(--c-mint);color:var(--c-accent)}
 .codeform{display:grid;gap:8px;margin-top:20px}
-.codebtn{margin-top:12px}
 .notice{display:flex;flex-direction:column;align-items:center;text-align:center;padding:48px 8px 0;gap:8px}
 .notice .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--c-mint-2);color:var(--c-ink-2);margin-bottom:8px}
 .notice.error .mark{background:var(--c-error-soft);color:var(--c-error)}
@@ -498,6 +497,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .jrow.strong dt{color:var(--c-ink);font-size:15px;font-weight:700}
 .jrow.strong dd{font-weight:700}
 .jrows.compact{margin-top:0}
+.jrows>.kv{display:flex;justify-content:space-between;align-items:baseline;gap:16px;min-height:56px;padding:14px 0;border-top:0;border-bottom:1px solid var(--c-line)}
+.jrows>.kv:last-child{border-bottom:0}
+.jrows>.kv dt{flex:none;font-size:13px;font-weight:600;color:var(--c-ink-3)}
 .jrows.compact .jrow{min-height:40px;padding:8px 0;border-bottom:0}
 .jrows.plain{margin-top:var(--s-4)}
 .cap1{display:inline-block}

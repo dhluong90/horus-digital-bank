@@ -131,11 +131,16 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
         ) : null}
         {phase === 'ready' || phase === 'working' ? (
           codeMode ? (
-            challenge && canUseFaceId(challenge) ? (
-              <button type="button" className="btn quiet" onClick={() => setCodeMode(false)}>
-                {t('stepup.faceId')}
+            <>
+              <button type="submit" form="stepup-form" className="btn primary" disabled={busy || blocked || code.trim() === ''}>
+                {phase === 'working' ? t('stepup.working') : t('stepup.codeSend')}
               </button>
-            ) : null
+              {challenge && canUseFaceId(challenge) ? (
+                <button type="button" className="btn quiet" onClick={() => setCodeMode(false)}>
+                  {t('stepup.faceId')}
+                </button>
+              ) : null}
+            </>
           ) : (
             <>
               <button
@@ -189,6 +194,7 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
         {phase === 'ready' || phase === 'working' ? (
           codeMode ? (
             <form
+              id="stepup-form"
               className="codeform"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -204,9 +210,6 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
               <p id="stepup-code-hint" className="hint">
                 {t('stepup.codeHint')}
               </p>
-              <button type="submit" className="btn primary codebtn" disabled={busy || blocked || code.trim() === ''}>
-                {phase === 'working' ? t('stepup.working') : t('stepup.codeSend')}
-              </button>
             </form>
           ) : null
         ) : null}
