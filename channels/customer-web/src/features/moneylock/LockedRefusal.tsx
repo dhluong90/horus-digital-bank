@@ -28,16 +28,17 @@ export function LockedRefusal({ message, onChange, onOpenMoneyLock }: Props) {
   return (
     <>
       <div role="alert">
-        <p className="caps" style={{ marginBottom: 6 }}>
+        <p className="notmoved">
+          <span className="dot" aria-hidden="true" />
           {t('ml.refusal.kicker')}
         </p>
         <h1>{t('ml.refusal.title')}</h1>
         {message ? <p>{message}</p> : null}
       </div>
       {rows.length > 0 ? (
-        <dl className="panelcard" style={{ padding: '4px 16px', marginTop: 16 }}>
+        <dl className="jrows plain">
           {rows.map(([k, v]) => (
-            <div className={k === t('ml.row.available') ? 'kv focus' : 'kv'} key={k}>
+            <div className={k === t('ml.row.available') ? 'jrow strong' : 'jrow'} key={k}>
               <dt>{k}</dt>
               <dd>{v}</dd>
             </div>

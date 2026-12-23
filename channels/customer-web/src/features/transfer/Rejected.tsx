@@ -9,7 +9,8 @@ import type { Rejection } from './flow';
 
 /** The reason code of a payment refused because active Money Locks hold the money (payments-bff contract: `reasonCode`). */
 const FUNDS_LOCKED = 'FUNDS_LOCKED';
-const KNOWN_REJECTIONS = ['LIMIT_EXCEEDED', 'INSUFFICIENT_FUNDS', 'PAYMENT_BLOCKED'] as const;
+/** A single payment above the per-payment limit (payments-bff contract: `reasonCode`, a string). */
+const KNOWN_REJECTIONS = ['LIMIT_EXCEEDED', 'FUNDS_LOCKED', 'PER_PAYMENT_LIMIT_EXCEEDED', 'INSUFFICIENT_FUNDS', 'PAYMENT_BLOCKED'] as const;
 type KnownRejection = (typeof KNOWN_REJECTIONS)[number];
 const isKnown = (code: string | null): code is KnownRejection => KNOWN_REJECTIONS.some((c) => c === code);
 
@@ -49,10 +50,10 @@ export function RejectedStep(props: Props) {
 
 function Kicker() {
   return (
-    <span className="kick">
-      <Icon name="pause" />
+    <p className="notmoved">
+      <span className="dot" aria-hidden="true" />
       {t('reject.kicker')}
-    </span>
+    </p>
   );
 }
 
@@ -69,13 +70,17 @@ function Footer({ onChange, onExit }: Pick<Props, 'onChange' | 'onExit'>) {
   );
 }
 
-function Refused({ code, rejection, onChange, onExit }: Props & { code: string | null }) {
+function Refused({ code, rejection, amount, onChange, onExit }: Props & { code: string | null }) {
   const known = isKnown(code) ? code : null;
+  const title =
+    known === 'PER_PAYMENT_LIMIT_EXCEEDED' && amount
+      ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) })
+      : t(known ? (`reject.${known}.title` as const) : 'reject.default.title');
   return (
     <>
       <div role="alert">
         <Kicker />
-        <h1>{t(known ? (`reject.${known}.title` as const) : 'reject.default.title')}</h1>
+        <h1>{title}</h1>
         <p>{rejection?.message ?? t(known ? (`reject.${known}.body` as const) : 'reject.default.body')}</p>
       </div>
       <div className="opts">
@@ -106,14 +111,14 @@ function OverLimit({ rejection, amount, toName, onSend, onChange, onExit }: Prop
         <Icon name="clock" />
         <span>{limit ? resetLine(limit) : t('limit.reset')}</span>
       </p>
-      {remaining ? (
-        <div className="opts">
+      <div className="opts">
+        {remaining ? (
           <button type="button" className="btn primary" onClick={() => onSend(toAmountInput(remaining))}>
             {t('limit.sendNow', { amount: formatMoneyShort(remaining) })}
           </button>
-        </div>
-      ) : null}
-      <Footer onChange={onChange} onExit={onExit} />
+        ) : null}
+        <Footer onChange={onChange} onExit={onExit} />
+      </div>
     </>
   );
 }

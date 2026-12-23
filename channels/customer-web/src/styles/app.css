@@ -225,8 +225,6 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .result .scene{height:250px}
 .back{position:absolute;z-index:4;top:18px;left:14px;width:44px;height:44px;border-radius:50%;background:rgba(255,253,248,.88);display:grid;place-items:center;color:var(--c-ink)}
 .lsheet{position:relative;z-index:3;flex:1 0 auto;margin-top:196px;background:var(--c-paper);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:24px 22px max(24px,env(safe-area-inset-bottom));box-shadow:0 -10px 30px -20px rgba(13,42,30,.35)}
-.kick{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;line-height:1.4;color:var(--c-amber);background:var(--c-amber-tint);padding:6px 11px 6px 9px;border-radius:12px}
-.kick .ic{width:16px;height:16px;stroke-width:2}
 .lsheet h1{font-size:27px;line-height:1.2;font-weight:800;letter-spacing:-.025em;margin:12px 0 8px}
 .lsheet p{font-size:15.5px;color:var(--c-ink-2);line-height:1.5}
 .lsheet p b{color:var(--c-ink);font-variant-numeric:tabular-nums}
@@ -242,10 +240,9 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .glabels dd{font-size:15px;color:var(--c-ink);font-weight:700;font-variant-numeric:tabular-nums}
 .glabels div:nth-child(2){text-align:center}
 .glabels .r{text-align:right}
-.lsheet .reset{display:flex;align-items:center;gap:8px;margin-top:16px;font-size:14px;color:var(--c-ink-2);padding:12px 14px;border-radius:16px;background:var(--c-note)}
-.reset .ic{width:18px;height:18px;color:var(--c-accent)}
+.lsheet .reset{display:flex;align-items:center;gap:8px;margin-top:16px;font-size:14px;line-height:1.45;color:var(--c-ink-2)}
+.reset .ic{width:18px;height:18px;color:var(--c-ink-3)}
 .opts{margin-top:20px;display:flex;flex-direction:column;gap:10px}
-.opts .btn.primary{border-radius:18px}
 .foot{display:flex;justify-content:space-between;margin-top:8px}
 .link{color:var(--c-accent);font-weight:700;font-size:14px;line-height:1.4;padding:12px 4px;min-height:44px}
 
@@ -451,3 +448,126 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .statehead h2{font-weight:800;font-size:22px;line-height:1.3}
 .statehead p{font-size:15px;color:var(--c-ink-2);margin-top:4px;line-height:1.5}
 .stepup .terminus.soft{margin-bottom:16px}
+
+/* ---------- Harbour hours: the payment journey (#57) ----------
+   One frame: painted scene on top, cream sheet over it, action pinned in a dock.
+   Only the title and the back button sit on the sky. Figures sit on the sheet. */
+.jv{--jh:168px;background:var(--c-paper)}
+.jv-receipt{--jh:200px}
+.jv-sending{--jh:260px}
+@media (max-height:700px){.jv,.jv-receipt,.jv-sending{--jh:clamp(120px,20svh,200px)}}
+.jv .scene{height:var(--jh);z-index:0}
+.jbar{position:relative;z-index:2;flex:none;height:56px;display:flex;align-items:center;gap:10px;padding:0 var(--s-4) 0 var(--s-3);color:var(--on-sky)}
+.jbar h1{font-size:17px;font-weight:700;line-height:1.4;letter-spacing:-.01em;min-width:0}
+.jbar.root{padding-left:var(--s-5)}
+.jbar.root h1{font-size:24px;font-weight:800;letter-spacing:-.015em}
+.sbtn{width:44px;height:44px;border-radius:50%;background:rgba(255,253,248,.88);display:grid;place-items:center;color:var(--c-ink);flex:none}
+.jv .jsheet{position:relative;z-index:3;margin-top:calc(var(--jh) - 56px - 28px);flex:1;min-height:0;background:var(--c-paper);border-radius:var(--r-sheet) var(--r-sheet) 0 0;box-shadow:var(--e5);padding:24px var(--s-5) var(--s-6)}
+.jv .dock,.jv .keypad{position:relative;z-index:3;background:var(--c-paper)}
+.jv .btn.primary:disabled{background:var(--c-arch-line);color:var(--c-ink-2)}
+.jv .btn.primary .spin{border-color:var(--c-on-accent-2);border-top-color:var(--c-on-accent)}
+.jv .btn.quiet{border-radius:var(--r-round)}
+.jv .banner{margin-top:var(--s-4)}
+.jmark{position:absolute;z-index:4;left:50%;top:calc(var(--jh) - 56px);width:56px;height:56px;margin-left:-28px;border-radius:50%;background:var(--c-accent);color:var(--c-on-accent);display:grid;place-items:center;box-shadow:0 0 0 6px var(--c-paper)}
+.jmark .ic{width:28px;height:28px;stroke-width:3}
+
+/* Pay: grouped rows on the sheet */
+.prows{display:flex;flex-direction:column}
+.prow{display:flex;align-items:center;gap:14px;width:100%;min-height:68px;padding:10px 0;border-bottom:1px solid var(--c-line)}
+.prow .ic-arch{width:40px;height:40px;background:var(--c-arch);border:1px solid var(--c-arch-line);color:var(--c-accent)}
+.prow .tx{flex:1;min-width:0}
+.prow .tx b{display:block;font-size:16px;font-weight:700;line-height:1.4}
+.prow .tx span{display:block;font-size:14px;line-height:1.4;color:var(--c-ink-3)}
+.prow>.ic{color:var(--c-ink-3)}
+.prow[disabled]{cursor:default}
+.prow[disabled] .tx b{color:var(--c-ink-3);font-weight:600}
+.prow[disabled] .ic-arch{background:var(--c-tag);border-color:var(--c-tag);color:var(--c-ink-3)}
+.prows .sec-h{margin:24px 0 0}
+.prow.skel{pointer-events:none}
+.prow.skel .ic-arch{background:var(--c-tag);border-color:var(--c-tag)}
+.prow.skel .bar{display:block;height:12px;width:60%;margin:4px 0;border-radius:6px;background:var(--c-tag)}
+.prow.skel .bar.short{width:38%}
+
+/* rows on hairlines: label left, value right */
+.jrows{margin-top:var(--s-4)}
+.jrow{display:flex;justify-content:space-between;align-items:baseline;gap:16px;min-height:56px;padding:14px 0;border-bottom:1px solid var(--c-line);font-size:15px;line-height:1.45}
+.jrow:last-child{border-bottom:0}
+.jrow dt{flex:none;font-size:13px;font-weight:600;color:var(--c-ink-3)}
+.jrow dd{min-width:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.jrow dd small.sub{display:block;font-size:13px;font-weight:400;color:var(--c-ink-3)}
+.jrow.strong dt{color:var(--c-ink);font-size:15px;font-weight:700}
+.jrow.strong dd{font-weight:700}
+.jrows.compact{margin-top:0}
+.jrows.compact .jrow{min-height:40px;padding:8px 0;border-bottom:0}
+.jrows.plain{margin-top:var(--s-4)}
+.cap1{display:inline-block}
+.cap1::first-letter{text-transform:uppercase}
+
+/* accounts */
+.acctrow+.acctrow{border-top:1px solid var(--c-line);margin-top:var(--s-3);padding-top:var(--s-3)}
+.jv .legrow{margin:0;min-height:44px}
+.jv .swapbtn{background:none;padding:0 4px;border-radius:var(--r-round)}
+.jv .acct{border:0;border-radius:0;background:none;padding:6px 0;margin-top:0;min-height:56px}
+.jlist{list-style:none}
+.jlist li+li{border-top:1px solid var(--c-line)}
+.jlist .radio.on{background:var(--c-accent);border-color:var(--c-accent)}
+.jv .lrow:active{background:none}
+
+/* amount */
+.amtlabel{margin-top:var(--s-5)}
+.jv .amount{display:inline-block;min-width:50%;max-width:100%;margin:4px 0 0;padding:4px 0 6px;border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;font-size:48px;line-height:1.15;color:var(--c-ink)}
+.jv .amount.long{font-size:40px}
+.jv .amount small{font-size:.58em}
+.jv .amount .zero{color:var(--c-ink-3)}
+.jv .keypad{padding:0 var(--s-5) var(--s-1);margin-bottom:0}
+.jv .key:active{background:var(--c-arch)}
+.jv .key:disabled{opacity:.35}
+@media (max-height:700px){.jv .key{height:46px}.jv .jsheet{padding-top:20px}}
+
+/* review and receipt */
+.jv .big{font-size:48px;line-height:1.1;margin-top:var(--s-1)}
+.jv .big small{font-size:.58em}
+.jv-receipt .jsheet{padding-top:44px}
+.rcpthead{text-align:center}
+.rcpthead .kicker{font-size:15px;font-weight:700}
+.rcpthead .big{margin-top:4px}
+.sendto{font-size:16px;line-height:1.45;color:var(--c-ink-2);margin-top:4px}
+.sendto b{color:var(--c-ink);font-weight:700}
+.jv-receipt .jrows{margin-top:var(--s-5)}
+
+/* sending */
+.sendsheet{padding-top:28px}
+.sendsheet .kicker{font-size:13px;font-weight:700}
+.sendhead{font-size:27px;line-height:1.2;font-weight:800;letter-spacing:-.025em;margin-top:6px}
+.steps{list-style:none;position:relative;margin:var(--s-8) 0 var(--s-6);display:grid;gap:22px}
+.steps::before{content:"";position:absolute;left:8px;top:10px;bottom:10px;width:2px;background:var(--c-line)}
+.steps li{position:relative;padding-left:36px;font-size:15px;line-height:1.4;font-weight:600;color:var(--c-ink-3)}
+.steps li::before{content:"";position:absolute;left:0;top:1px;width:18px;height:18px;box-sizing:border-box;border-radius:50%;background:var(--c-paper);border:2px solid var(--c-arch-line)}
+.steps li.done,.steps li.here{color:var(--c-ink)}
+.steps li.done::before{background:var(--c-accent);border-color:var(--c-accent)}
+.steps li.here::before{border-color:var(--c-accent);animation:jpulse 1.2s ease-in-out infinite}
+.sendsheet .live{font-weight:500}
+.slow{margin-top:var(--s-3);font-size:15px;line-height:1.5;color:var(--c-ink-2)}
+
+/* step-up */
+.steplead{font-size:15.5px;line-height:1.5;color:var(--c-ink-2)}
+.stepnote{margin-top:var(--s-4)}
+.stepnote h2{font-size:17px;font-weight:700;line-height:1.4}
+.stepnote p{margin-top:2px;font-size:15px;line-height:1.5;color:var(--c-ink-2)}
+.jv .codeform .field{border:0;border-bottom:2px solid var(--c-accent);border-radius:0;background:none;box-shadow:none;padding:0}
+.jv .codeform .field:focus-within{box-shadow:none}
+
+/* refusals: a dot and plain text, no box */
+.notmoved{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;line-height:1.4;color:var(--c-ink-2)}
+.notmoved .dot{width:8px;height:8px;border-radius:50%;background:var(--c-amber);flex:none}
+.result .opts{position:sticky;bottom:0;z-index:2;background:var(--c-paper);margin:0 -22px;padding:12px 22px max(24px,env(safe-area-inset-bottom))}
+.result .foot{margin-top:0}
+.jrows.plain .jrow{padding:14px 0}
+@keyframes jpulse{50%{box-shadow:0 0 0 7px var(--c-arch-line)}}
+.result .lsheet{padding-bottom:0}
+.jv .hb-birds{display:none}
+.result .lsheet{display:flex;flex-direction:column}
+.result .opts{margin-top:auto}
+.jv .codeform{margin-top:var(--s-4);gap:4px}
+.jv .codeform .field{min-height:44px;margin-top:0}
+.jv .codeform .field input{height:44px}

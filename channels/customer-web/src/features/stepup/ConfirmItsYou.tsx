@@ -4,8 +4,7 @@ import { sendPaymentStepUp, startStepUp, verifyStepUp } from '../../api/payeesAp
 import type { Money, StepUpChallenge } from '../../api/types';
 import { MoneyInline } from '../../components/Money';
 import { formatMoney } from '../../money';
-import { AppBar, Dock } from '../../components/Chrome';
-import { Icon } from '../../components/Icon';
+import { Dock, JRow, JourneyView } from '../../components/Chrome';
 import { t } from '../../i18n';
 import { noticeFor, retryAfterOf } from '../payacct/problems';
 import { canUseFaceId, faceIdProof } from './proof';
@@ -123,71 +122,8 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
 
   const busy = phase === 'working' || phase === 'starting';
   const blocked = secondsLeft > 0;
-  return (
-    <div className="view">
-      <AppBar title={t(signing ? 'stepup.sign.title' : 'stepup.title')} onBack={onCancel} />
-      <div className="content">
-        <div className="oc stepup">
-          <div className="terminus soft">
-            <Icon name="shield" />
-          </div>
-          <p className="to">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p>
-        </div>
-        {signing ? (
-          <dl className="panelcard signcard" aria-label={formatMoney(signing.amount)}>
-            <div className="kv">
-              <dt>{t('stepup.sign.amount')}</dt>
-              <dd>
-                <MoneyInline money={signing.amount} />
-              </dd>
-            </div>
-            <div className="kv">
-              <dt>{t('stepup.sign.to')}</dt>
-              <dd>{signing.to}</dd>
-            </div>
-            {signing.account ? (
-              <div className="kv">
-                <dt>{t('stepup.sign.account')}</dt>
-                <dd>{signing.account}</dd>
-              </div>
-            ) : null}
-          </dl>
-        ) : null}
-        {problem ? (
-          <div className="banner" role="alert">
-            <Icon name="info" />
-            <span>
-              <b>{problem.title}</b>
-              {blocked ? t('stepup.err.RATE.body', { seconds: String(secondsLeft) }) : problem.body}
-            </span>
-          </div>
-        ) : null}
-        {phase === 'ready' || phase === 'working' ? (
-          codeMode ? (
-            <form
-              className="codeform"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void confirm(() => Promise.resolve(code.trim()));
-              }}
-            >
-              <label className="caps" htmlFor="stepup-code">
-                {t('stepup.code')}
-              </label>
-              <div className="field">
-                <input id="stepup-code" inputMode="numeric" autoComplete="one-time-code" aria-describedby="stepup-code-hint" value={code} onChange={(e) => setCode(e.target.value)} />
-              </div>
-              <p id="stepup-code-hint" className="hint">
-                {t('stepup.codeHint')}
-              </p>
-              <button type="submit" className="btn primary codebtn" disabled={busy || blocked || code.trim() === ''}>
-                {phase === 'working' ? t('stepup.working') : t('stepup.codeSend')}
-              </button>
-            </form>
-          ) : null
-        ) : null}
-      </div>
-      <Dock>
+  const dock = (
+<Dock>
         {phase === 'expired' ? (
           <button type="button" className="btn primary" disabled={blocked} onClick={begin}>
             {t('stepup.again')}
@@ -225,7 +161,56 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
           {t('stepup.cancel')}
         </button>
       </Dock>
-    </div>
+  );
+
+  return (
+    <JourneyView
+      title={t(signing ? 'stepup.sign.title' : 'stepup.title')}
+      onBack={onCancel}
+      sheetClass="stepsheet"
+      after={dock}
+    >
+        <p className="steplead">{t(signing ? 'stepup.sign.line' : 'stepup.line')}</p>
+        {signing ? (
+          <dl className="jrows" aria-label={formatMoney(signing.amount)}>
+            <JRow label={t('stepup.sign.amount')}>
+              <MoneyInline money={signing.amount} />
+            </JRow>
+            <JRow label={t('stepup.sign.to')}>{signing.to}</JRow>
+            {signing.account ? <JRow label={t('stepup.sign.account')}>{signing.account}</JRow> : null}
+          </dl>
+        ) : null}
+        {problem ? (
+          <div className="stepnote" role="alert">
+            <h2>{problem.title}</h2>
+            <p>{blocked ? t('stepup.err.RATE.body', { seconds: String(secondsLeft) }) : problem.body}</p>
+          </div>
+        ) : null}
+        {phase === 'ready' || phase === 'working' ? (
+          codeMode ? (
+            <form
+              className="codeform"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void confirm(() => Promise.resolve(code.trim()));
+              }}
+            >
+              <label className="caps" htmlFor="stepup-code">
+                {t('stepup.code')}
+              </label>
+              <div className="field">
+                <input id="stepup-code" inputMode="numeric" autoComplete="one-time-code" aria-describedby="stepup-code-hint" value={code} onChange={(e) => setCode(e.target.value)} />
+              </div>
+              <p id="stepup-code-hint" className="hint">
+                {t('stepup.codeHint')}
+              </p>
+              <button type="submit" className="btn primary codebtn" disabled={busy || blocked || code.trim() === ''}>
+                {phase === 'working' ? t('stepup.working') : t('stepup.codeSend')}
+              </button>
+            </form>
+          ) : null
+        ) : null}
+    </JourneyView>
   );
 }
 
