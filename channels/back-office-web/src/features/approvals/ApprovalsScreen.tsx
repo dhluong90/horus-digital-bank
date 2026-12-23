@@ -5,7 +5,7 @@ import { Panes } from '../../components/Shell';
 import { Diff, Empty, FourEyes, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
 import { Icon } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
-import { personName } from '../../labels';
+import { personName, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatWhen } from '../../time';
 import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, useRepairAction, useRepairCase } from '../../api/queries';
@@ -140,7 +140,9 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
             ? blockDiff(item.block)
             : [];
   const waiting = (item.kind === 'limit' && caps.isLoading) || (item.kind === 'killSwitch' && switches.isLoading) || (item.kind === 'repair' && repair.isLoading);
-  const reasonText = item.repair?.preparedNote ?? item.limit?.reason ?? item.killSwitch?.reason ?? item.block?.reason ?? '';
+  const repairReason = item.repair?.preparedReasonCode ? word('repair.failedReason', item.repair.preparedReasonCode) : undefined;
+  const repairText = item.repair ? [repairReason, item.repair.preparedNote].filter(Boolean).join('. ') || undefined : undefined;
+  const reasonText = repairText ?? item.limit?.reason ?? item.killSwitch?.reason ?? item.block?.reason ?? '';
   const preparer = personName(item.preparedBy, item.preparedByName, me, item.preparerFallback);
   const pending = control.isPending || repairAction.isPending;
   const error = control.error ?? repairAction.error;

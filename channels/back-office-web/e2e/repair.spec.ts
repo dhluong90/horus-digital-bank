@@ -44,6 +44,7 @@ test('a checker sends a repair back with a reason; it returns to the queue uncla
   await signInAs(page, 'aisha', '/repair/rc_0048');
   await page.getByTestId('claim').click();
   await page.getByTestId('action-RESOLVE_FAILED').click();
+  await page.getByLabel('Reason', { exact: true }).selectOption('REJECTED_BY_HUB');
   await page.getByTestId('send-approval').click();
   await expect(page.getByTestId('case-waiting')).toBeVisible();
   await signOut(page);
@@ -56,6 +57,52 @@ test('a checker sends a repair back with a reason; it returns to the queue uncla
   await expect(page.getByTestId('decided')).toContainText('Sent back with your reason.');
   await page.goto('/repair/rc_0048');
   await expect(page.locator('.kv .v', { hasText: 'The hub answer is older than the case. Check again.' })).toBeVisible();
+});
+
+test('AT-19: the maker releases the money with a reason; a refusal reads in words; the checker sees the reason and approves', async ({ page }) => {
+  await signInAs(page, 'aisha', '/repair/rc_0050');
+  await page.getByTestId('claim').click();
+  await page.getByTestId('check-hub').click();
+  await expect(page.getByTestId('hub-latest')).toContainText('No record');
+
+  // The hub has no such order, so "settled" is refused: the screen says so plainly, never the server's text.
+  await page.getByTestId('action-RESOLVE_SETTLED').click();
+  await expect(page.getByTestId('reason-code')).toHaveCount(0);
+  await page.getByTestId('send-approval').click();
+  const problem = page.getByTestId('repair-problem');
+  await expect(problem).toContainText('Not accepted');
+  await expect(problem).toContainText('The hub answer does not support this choice.');
+  await expect(problem).not.toContainText(/NOT_FOUND|stored answer|Hub evidence required/);
+
+  // Release asks for a reason from the bank's list, in words, before it can be sent.
+  await page.getByTestId('action-RELEASE').click();
+  await expect(page.getByTestId('send-approval')).toBeDisabled();
+  const reason = page.getByLabel('Reason', { exact: true });
+  await expect(reason.locator('option')).toHaveText(['Choose a reason', 'The hub never received it', 'The hub refused it', 'The customer cancelled it', 'Released by operations']);
+  await reason.selectOption({ label: 'The hub never received it' });
+  await page.getByLabel('Note for the checker').fill('Hub has no record after the receipt deadline.');
+  await page.getByTestId('send-approval').click();
+  await expect(page.getByTestId('case-waiting')).toContainText('Release the money, prepared by Aisha Tan.');
+  await expect(page.getByText(/reasonCode|VALIDATION_FAILED|must be one of/)).toHaveCount(0);
+  await signOut(page);
+
+  await signInAs(page, 'daniel', '/approvals');
+  await page.getByTestId('approval-row').filter({ hasText: 'pay_01JH0050' }).click();
+  await expect(page.locator('.kv', { hasText: 'The hub never received it. Hub has no record after the receipt deadline.' })).toBeVisible();
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided')).toContainText('Approved. Two people agreed.');
+});
+
+test('AT-07: bank caps of one payment type name their channel, all channels first', async ({ page }) => {
+  await signInAs(page, 'aisha', '/limits');
+  const fast = page.getByTestId('cap-row').filter({ hasText: 'Pay Anyone' });
+  await expect(fast).toHaveCount(3);
+  await expect(fast.nth(0)).toContainText('All channels');
+  await expect(fast.nth(0)).toContainText('S$500.00');
+  await expect(fast.nth(1)).toContainText('Mobile');
+  await expect(fast.nth(1)).toContainText('S$100.00');
+  await expect(fast.nth(2)).toContainText('Web');
+  await expect(fast.nth(2)).toContainText('S$200.00');
 });
 
 test('a case held by another maker shows who and for how long, and offers no claim', async ({ page }) => {

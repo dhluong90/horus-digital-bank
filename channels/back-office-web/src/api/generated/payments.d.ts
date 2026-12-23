@@ -430,7 +430,7 @@ export interface paths {
         put?: never;
         /**
          * Sign the order with the customer's step-up
-         * @description PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010). The caller sends only the one-time `stepUpToken`. `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once: a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order, expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers 5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key. A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay with the same key answers the first result and does not call iam again.
+         * @description PENDING_AUTH to VALIDATED with the customer's verified step-up (#381, ADR-0010). The caller sends only the one-time `stepUpToken`. `payments` rebuilds the binding from the stored order (paymentId, debtorAccountId, creditorRef, currency, amountMinor) and spends the token at iam `consumeStepUp` with its own service token (`svc:iam.step-up.consume`, the order's party on behalf). It records the `authorisationRef` and `authMethod` that iam answers; no caller supplies them. An `authorisationRef` signs one order once: a second use, on this or any other order, answers `422 STEP_UP_INVALID`. A token iam refuses (another amount, another order, expired, already used) answers `422 STEP_UP_INVALID` and the order stays PENDING_AUTH. When iam cannot be reached or answers 5xx, nothing is signed: `503 STEP_UP_UNAVAILABLE`, the order stays PENDING_AUTH and the call may be repeated with the same key. For an overseas order `creditorRef` is the keyed digest stored when the order was accepted (`OVERSEAS1:<kid>:<hex>`, ADR-0014), never the beneficiary's account or IBAN; when the key it was made with is no longer held, or the order holds no digest, the answer is the same `503 STEP_UP_UNAVAILABLE` and there is no fallback to a plain binding. A finished order answers `409 PAYMENT_STATE_CONFLICT` and the token is not spent. Emits `payments.order.signed.v2`. A replay with the same key answers the first result and does not call iam again.
          */
         post: operations["signPaymentOrderV2"];
         delete?: never;
@@ -1003,7 +1003,7 @@ export interface paths {
         put?: never;
         /**
          * Record that an own-account payment skipped name screening
-         * @description Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
+         * @description Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. The rule id and the product allow-list in the record are the own configuration of payments (`payments.screening-exemption`); the caller cannot set them. Needs the scope `svc:payments.screening-exempt`, held by payment-process only; a token with `svc:payments.write` alone is refused with `403`. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
          */
         post: operations["recordScreeningExemption"];
         delete?: never;
@@ -1380,6 +1380,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/proxy-lookups/{lookupId}/registered-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the registered name of a resolved proxy lookup (service use)
+         * @description Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
+         */
+        get: operations["getProxyLookupRegisteredName"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proxy-lookups/{lookupId}:confirm": {
         parameters: {
             query?: never;
@@ -1439,6 +1459,126 @@ export interface paths {
          * @description Unlinks the proxy in the scheme directory through the hub; lookups answer "not found" from then on. A registration of another customer, one already removed, or an unknown id answers the same `404 PROXY_REGISTRATION_NOT_FOUND`. A hub that cannot be reached answers `503 HUB_UNAVAILABLE` and the registration stays active; repeat with the same key. A replay with the same key answers 204 again. Emits `payments.proxy-registration.removed.v1`.
          */
         delete: operations["removeProxyRegistration"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mandates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my direct debits
+         * @description The calling customer's direct debits in every status, newest request first, read through from the hub (nothing is copied here), each with the last few debits the hub advised. `cancelling` is true while a cancel the customer asked for is not yet confirmed by the hub. Another customer's are never listed. A hub that cannot be reached answers `503 HUB_UNAVAILABLE`; there is no stale copy to show.
+         */
+        get: operations["listMandates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mandates/{mandateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of my direct debits
+         * @description A direct debit of the calling customer. Another customer's, or an unknown id, answers the same `404 MANDATE_NOT_FOUND`.
+         */
+        get: operations["getMandate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mandates/{mandateId}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a direct-debit request with a per-collection limit
+         * @description Approves the organisation's request (eDDA) at a limit per collection, never above what the organisation asked (D-112, `422 MANDATE_LIMIT_EXCEEDS_REQUEST`). The customer's one-time `stepUpToken` is spent here at iam `consumeStepUp` with the action `MANDATE_APPROVE` and the binding mandateId, currency and amountMinor built from this request; it is not stored, and a step-up iam or this service has already used for something else answers `422 STEP_UP_INVALID`. A request nobody answered in time is `422 MANDATE_REQUEST_EXPIRED`; a mandate not waiting for an answer is `409 MANDATE_STATE_CONFLICT`. Another customer's mandate is `404 MANDATE_NOT_FOUND`. A hub that gives no answer in time is `504 HUB_TIMEOUT`: the result is not known, so the caller reads the direct debit and repeats the request with the same key. Emits `payments.mandate.approved.v1`.
+         */
+        post: operations["approveMandate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mandates/{mandateId}:reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a direct-debit request
+         * @description Declines the organisation's request. It needs no step-up: refusing is always safe. A request already rejected answers the same result; one that lapsed is `422 MANDATE_REQUEST_EXPIRED`. Emits `payments.mandate.rejected.v1`.
+         */
+        post: operations["rejectMandate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mandates/{mandateId}:set-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the limit per collection
+         * @description Sets a new limit per collection on an active direct debit, never above the organisation's request. Lowering it needs no step-up (D-112). Raising it needs the customer's `stepUpToken`, spent with the action `MANDATE_LIMIT_RAISE` and the binding mandateId, currency and amountMinor of the new limit; its reference goes to the hub as the proof of the raise. The new limit applies from the next collection. The same limit answers the current result. Emits `payments.mandate.limit-changed.v1`.
+         */
+        post: operations["setMandateLimit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mandates/{mandateId}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a direct debit
+         * @description Cancels an active direct debit. It needs the customer's `stepUpToken`, spent with the action `MANDATE_CANCEL` and the binding mandateId. A collection the hub had already accepted when the cancel arrived stands: the hub turns it into a dispute claim (`disputeClaim` on that debit), and the customer disputes or asks for a refund through the usual routes. While the hub has not answered, the direct debit shows `cancelling`. A direct debit already cancelled answers the same result and spends nothing. Emits `payments.mandate.cancelled.v1`.
+         */
+        post: operations["cancelMandate"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1998,7 +2138,7 @@ export interface paths {
         };
         /**
          * List the activity of one account
-         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response is `Cache-Control: no-store`.
+         * @description Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
          */
         get: operations["listAccountActivity"];
         put?: never;
@@ -2357,7 +2497,7 @@ export interface paths {
         put?: never;
         /**
          * Record a rule decision
-         * @description For the process (scope `svc:payments.write`): payments cannot call upward (D-022), so the process reports each decision with its rule set and version. One record per `decisionKey`, which is the natural idempotency key; the header is accepted for the standard, and a repeat is `200` with `recorded: false`. Shown in the trace.
+         * @description For the process (scope `svc:payments.trace-write`, held by the payment process only; it grants nothing else): payments cannot call upward (D-022), so the process reports each decision with its rule set and version. One record per `decisionKey`, which is the natural idempotency key; the header is accepted for the standard, and a repeat is `200` with `recorded: false`. Shown in the trace.
          */
         post: operations["recordRuleDecision"];
         delete?: never;
@@ -2568,7 +2708,7 @@ export interface components {
         PrepareRepair: {
             /** @enum {string} */
             action: "RELEASE" | "RESOLVE_SETTLED" | "RESOLVE_FAILED" | "RAISE_MONEY_CASE";
-            /** @description Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons. */
+            /** @description Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons, listed in `RepairCaseDetail.failedReasons`. */
             reasonCode?: string;
             note?: string;
             /** @description The latest hub check of the case. Required for every action but `RAISE_MONEY_CASE`. */
@@ -2640,6 +2780,8 @@ export interface components {
             hubChecks: components["schemas"]["RepairHubCheck"][];
             audit: components["schemas"]["RepairAuditLine"][];
             moneyCase?: components["schemas"]["MoneyCase"];
+            /** @description The reason codes a maker may give with `RELEASE` or `RESOLVE_FAILED`, from the bank profile. The screen offers these and nothing else. */
+            failedReasons?: string[];
         };
         /** @description One search hit. Names are masked. */
         OpsPaymentHit: {
@@ -3834,6 +3976,16 @@ export interface components {
              * @enum {string}
              */
             chargeBearer?: "DEBT" | "CRED" | "SHAR";
+            /**
+             * @description The keyed digest `payment-process` made when it accepted the payment (ADR-0014): `OVERSEAS1:<kid>:<HMAC-SHA256 hex>` over the tenant,
+             *     the payment id, the payment type and exactly the creditor sent here (country, beneficiary, bank, `fxQuoteRef`, `creditAmount`,
+             *     `chargeBearer`, `purposeCode`), under the tenant's key `kid`. Required for an overseas order. The service makes the digest again from
+             *     what it receives, with the same `kid`, and refuses the order with `422 CREDITOR_BINDING_MISMATCH` when it differs (one message, no
+             *     field named) or when a beneficiary or bank field is not one the digest binds. An unknown or retired `kid` is `503
+             *     CREDITOR_BINDING_UNAVAILABLE`. The order keeps the digest; the customer's step-up is bound to it, and no reply returns it.
+             *     After this the beneficiary, bank, quote, amount and type of the order cannot change.
+             */
+            creditorRef?: string;
             /** @description On a PAYNOW_XB order, the confirmed proxy lookup that names the beneficiary; the hub is sent the destination the lookup kept. Set by the service from `beneficiary.proxy.proxyLookupId`. */
             readonly proxyLookupId?: string;
         };
@@ -4354,6 +4506,67 @@ export interface components {
             /** Format: date-time */
             registeredAt: string;
         };
+        /**
+         * @example {
+         *       "perDebitLimit": {
+         *         "currency": "SGD",
+         *         "amountMinor": 30000
+         *       },
+         *       "stepUpToken": "sut_mandateapprovemandateapprovemandateapprove"
+         *     }
+         */
+        MandateLimitRequest: {
+            perDebitLimit: components["schemas"]["Money"];
+            /** @description The one-time token from a verified step-up. Required to approve and to raise the limit; not needed to lower it. */
+            stepUpToken?: string;
+        };
+        MandateCancelRequest: {
+            /** @description The one-time token from a verified `MANDATE_CANCEL` step-up. */
+            stepUpToken: string;
+        };
+        MandateDebit: {
+            debitId: string;
+            amount: components["schemas"]["Money"];
+            /** @enum {string} */
+            outcome: "ACCEPTED" | "REFUSED";
+            /** @description Why the hub refused it - NO_MANDATE, LIMIT_EXCEEDED or INSUFFICIENT_FUNDS; absent when accepted. */
+            reasonCode?: string;
+            /** @description true when the collection was in flight as the customer cancelled and the hub turned it into a dispute claim. */
+            disputeClaim?: boolean;
+            /** Format: date-time */
+            advisedAt: string;
+        };
+        Mandate: {
+            mandateId: string;
+            /** @enum {string} */
+            status: "PENDING_APPROVAL" | "ACTIVE" | "REJECTED" | "EXPIRED" | "CANCELLED";
+            accountId: string;
+            billerId: string;
+            billerName: string;
+            /** @description The customer's own reference with the organisation, for example a policy number. */
+            billerReference?: string;
+            requestedLimit: components["schemas"]["Money"];
+            perDebitLimit?: components["schemas"]["Money"];
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description When an unanswered request lapses. An approved direct debit has no expiry (D-117).
+             */
+            requestExpiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** @description CUSTOMER, BILLER, BANK or EXPIRY once the direct debit is rejected, cancelled or lapsed. */
+            endedBy?: string;
+            /** @description true while the debit account is frozen or restricted; the hub refuses every collection until it resumes. */
+            suspended: boolean;
+            /** @description true while a cancel the customer asked for is not yet confirmed by the hub. */
+            cancelling: boolean;
+            recentDebits: components["schemas"]["MandateDebit"][];
+        };
+        MandateList: {
+            mandates: components["schemas"]["Mandate"][];
+        };
         ProxyRegistrationList: {
             registrations: components["schemas"]["ProxyRegistration"][];
         };
@@ -4485,7 +4698,7 @@ export interface components {
                 "application/json": components["schemas"]["PaymentOrderV2"];
             };
         };
-        /** @description The payment hub is unavailable and nothing was sent (HUB_UNAVAILABLE); the order is unchanged and the call may be repeated with the same key. */
+        /** @description The payment hub is unavailable and nothing was sent (HUB_UNAVAILABLE); the order is unchanged and the call may be repeated with the same key. When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401. */
         Problem503: {
             headers: {
                 "Retry-After"?: string;
@@ -4504,9 +4717,10 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description iam could not be reached or answered 5xx (STEP_UP_UNAVAILABLE); nothing was signed, the order is unchanged and the call may be repeated with the same key. */
+        /** @description iam could not be reached or answered 5xx (STEP_UP_UNAVAILABLE); nothing was signed, the order is unchanged and the call may be repeated with the same key. When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401. */
         Problem503StepUp: {
             headers: {
+                "Retry-After"?: string;
                 [name: string]: unknown;
             };
             content: {
@@ -4543,6 +4757,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The direct debit's id, as the hub gave it. */
+        MandateId: string;
         /** @description The customer's current device, from the session. Used to find the cooling-off of a newly bound device; without it no cooling-off applies. */
         DeviceId: string;
         /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. */
@@ -4625,6 +4841,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentOrder: {
@@ -4654,6 +4871,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     completePaymentOrder: {
@@ -4691,6 +4909,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     rejectPaymentOrder: {
@@ -4728,6 +4947,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     requestOrderAuthorisation: {
@@ -4762,6 +4982,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     authorisePaymentOrder: {
@@ -4800,6 +5021,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listPaymentOrdersV2: {
@@ -4834,6 +5056,7 @@ export interface operations {
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     createPaymentOrderV2: {
@@ -4897,6 +5120,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentOrderV2: {
@@ -4926,6 +5150,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     requestFxQuoteV2: {
@@ -4985,6 +5210,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     getOverseasTrackingV2: {
@@ -5020,6 +5246,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     checkPaymentOrderDuplicateV2: {
@@ -5049,6 +5276,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     activatePaymentOrderV2: {
@@ -5074,6 +5302,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     validatePaymentOrderV2: {
@@ -5103,6 +5332,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     holdPaymentOrderForReviewV2: {
@@ -5132,6 +5362,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     clearPaymentOrderReviewV2: {
@@ -5161,6 +5392,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     blockPaymentOrderV2: {
@@ -5190,6 +5422,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     requestPaymentOrderAuthorisationV2: {
@@ -5215,6 +5448,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     signPaymentOrderV2: {
@@ -5270,6 +5504,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     authorisePaymentOrderV2: {
@@ -5299,6 +5534,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     rejectPaymentOrderV2: {
@@ -5328,6 +5564,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     cancelPaymentOrderV2: {
@@ -5357,6 +5594,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listScheduledPayments: {
@@ -5387,6 +5625,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listStandingInstructions: {
@@ -5416,6 +5655,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getStandingInstruction: {
@@ -5438,6 +5678,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     skipStandingInstruction: {
@@ -5465,6 +5706,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
         };
     };
     changeStandingInstructionAmount: {
@@ -5521,6 +5763,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
         };
     };
     reportMissedOccurrence: {
@@ -5549,6 +5792,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
         };
     };
     readStandingInstructionBillReference: {
@@ -5577,6 +5821,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     submitPaymentOrderToHubV2: {
@@ -5654,6 +5899,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     resolvePaymentOrderV2: {
@@ -5683,6 +5929,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentControls: {
@@ -5714,6 +5961,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     updatePaymentControls: {
@@ -5752,6 +6000,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     evaluatePaymentControls: {
@@ -5785,6 +6034,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listPaymentBlocks: {
@@ -5812,6 +6062,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     createPaymentBlock: {
@@ -5857,6 +6108,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentBlock: {
@@ -5887,6 +6139,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     approvePaymentBlock: {
@@ -5925,6 +6178,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     liftPaymentBlock: {
@@ -5967,6 +6221,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     listBankLimitChanges: {
@@ -5994,6 +6249,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     proposeBankLimitChange: {
@@ -6038,6 +6294,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getBankLimitChange: {
@@ -6068,6 +6325,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     approveBankLimitChange: {
@@ -6106,6 +6364,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     rejectBankLimitChange: {
@@ -6148,6 +6407,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     listBankLimitCaps: {
@@ -6173,6 +6433,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     recordScreeningExemption: {
@@ -6218,6 +6479,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listCallBackHolds: {
@@ -6248,6 +6510,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     openCallBackHold: {
@@ -6292,6 +6555,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getCallBackHold: {
@@ -6321,6 +6585,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     settleCallBackHold: {
@@ -6352,6 +6617,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     releaseCallBackHold: {
@@ -6390,6 +6656,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     cancelCallBackHold: {
@@ -6428,6 +6695,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listKillSwitchChanges: {
@@ -6455,6 +6723,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     proposeKillSwitchChange: {
@@ -6499,6 +6768,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getKillSwitchChange: {
@@ -6529,6 +6799,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     approveKillSwitchChange: {
@@ -6567,6 +6838,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     rejectKillSwitchChange: {
@@ -6609,6 +6881,7 @@ export interface operations {
             412: components["responses"]["Problem412"];
             422: components["responses"]["Problem422"];
             428: components["responses"]["Problem428"];
+            503: components["responses"]["Problem503"];
         };
     };
     listKillSwitches: {
@@ -6634,6 +6907,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     listControlAudits: {
@@ -6662,6 +6936,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     reserveLimit: {
@@ -6705,6 +6980,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getLimitReservation: {
@@ -6734,6 +7010,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     releaseLimitById: {
@@ -6768,6 +7045,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     releaseLimitByKey: {
@@ -6802,6 +7080,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getLimitCounter: {
@@ -6832,6 +7111,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     createProxyLookup: {
@@ -6908,6 +7188,48 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+        };
+    };
+    getProxyLookupRegisteredName: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description Proxy lookup id, pxl_-prefixed ULID. */
+                lookupId: components["parameters"]["LookupId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registered name, or null when the hub gave none. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`; the body is personal data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        lookupId: string;
+                        tenantId?: string;
+                        partyId?: string | null;
+                        /** @enum {string} */
+                        status?: "PENDING" | "CONFIRMED" | "EXPIRED";
+                        /** Format: date-time */
+                        expiresAt?: string;
+                        registeredName?: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     confirmProxyLookup: {
@@ -6942,6 +7264,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listProxyRegistrations: {
@@ -6967,6 +7290,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     registerProxy: {
@@ -7048,6 +7372,224 @@ export interface operations {
             503: components["responses"]["Problem503"];
         };
     };
+    listMandates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's direct debits; empty when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MandateList"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    getMandate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as the hub gave it. */
+                mandateId: components["parameters"]["MandateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The direct debit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mandate"];
+                };
+            };
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    approveMandate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as the hub gave it. */
+                mandateId: components["parameters"]["MandateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mandate"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503StepUp"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    rejectMandate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as the hub gave it. */
+                mandateId: components["parameters"]["MandateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mandate"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    setMandateLimit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as the hub gave it. */
+                mandateId: components["parameters"]["MandateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mandate"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503StepUp"];
+            504: components["responses"]["Problem504"];
+        };
+    };
+    cancelMandate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description One key per user intent or engine job (AP-08). A replay with the same key and body returns the original result with Idempotency-Replayed true. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Set by the edge, passed unchanged (AP-15). */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The direct debit's id, as the hub gave it. */
+                mandateId: components["parameters"]["MandateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MandateCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description The direct debit as the hub now holds it. A replay of the same key answers the first result (`Idempotency-Replayed`). */
+            200: {
+                headers: {
+                    "Idempotency-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mandate"];
+                };
+            };
+            400: components["responses"]["Problem400"];
+            401: components["responses"]["Problem401"];
+            403: components["responses"]["Problem403"];
+            404: components["responses"]["Problem404"];
+            409: components["responses"]["Problem409"];
+            422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503StepUp"];
+            504: components["responses"]["Problem504"];
+        };
+    };
     listCustomerLimits: {
         parameters: {
             query?: never;
@@ -7072,6 +7614,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     setCustomerLimit: {
@@ -7144,6 +7687,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
         };
     };
     listMoneyLocks: {
@@ -7273,6 +7817,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     getMoneyLock: {
@@ -7302,6 +7847,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     requestMoneyLockUnlock: {
@@ -7374,6 +7920,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
+            503: components["responses"]["Problem503"];
         };
     };
     listFastParticipants: {
@@ -7401,6 +7948,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     getFastParticipant: {
@@ -7430,6 +7978,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     getAccountFacts: {
@@ -7556,6 +8105,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     getBiller: {
@@ -7585,6 +8135,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     findPaymentRecall: {
@@ -7684,6 +8235,7 @@ export interface operations {
             };
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentRecall: {
@@ -7709,6 +8261,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentRecallState: {
@@ -7734,6 +8287,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     sendPaymentRecall: {
@@ -7789,6 +8343,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
+            503: components["responses"]["Problem503"];
         };
     };
     approvePaymentRecall: {
@@ -7826,6 +8381,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     rejectPaymentRecall: {
@@ -7863,6 +8419,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listPaymentRecallsForOperator: {
@@ -7889,6 +8446,7 @@ export interface operations {
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     listPaymentAlerts: {
@@ -7915,6 +8473,7 @@ export interface operations {
             400: components["responses"]["Problem400"];
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
+            503: components["responses"]["Problem503"];
         };
     };
     listAccountActivity: {
@@ -8111,6 +8670,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     openRepairCase: {
@@ -8146,6 +8706,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getRepairCase: {
@@ -8176,6 +8737,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     claimRepairCase: {
@@ -8210,6 +8772,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     releaseRepairLease: {
@@ -8244,6 +8807,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     checkRepairHubStatus: {
@@ -8317,6 +8881,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     approveRepairAction: {
@@ -8394,6 +8959,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     searchOpsPayments: {
@@ -8431,6 +8997,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     getPaymentTrace: {
@@ -8461,6 +9028,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     exportPaymentEvidence: {
@@ -8498,6 +9066,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     recordRuleDecision: {
@@ -8534,6 +9103,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listMatchRuns: {
@@ -8565,6 +9135,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     runMatch: {
@@ -8630,6 +9201,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listMatchItems: {
@@ -8665,6 +9237,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     openRepairFromMatch: {
@@ -8699,6 +9272,7 @@ export interface operations {
             404: components["responses"]["Problem404"];
             409: components["responses"]["Problem409"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     openMoneyCaseFromMatch: {
@@ -8736,6 +9310,7 @@ export interface operations {
             403: components["responses"]["Problem403"];
             404: components["responses"]["Problem404"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
     listMoneyCases: {
@@ -8766,6 +9341,7 @@ export interface operations {
             401: components["responses"]["Problem401"];
             403: components["responses"]["Problem403"];
             422: components["responses"]["Problem422"];
+            503: components["responses"]["Problem503"];
         };
     };
 }

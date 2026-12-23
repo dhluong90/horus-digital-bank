@@ -9,6 +9,7 @@ export interface Problem {
   code?: string;
   detail?: string;
   correlationId?: string;
+  violations?: { field?: string; code?: string; message?: string }[];
 }
 
 export class ApiError extends Error {

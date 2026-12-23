@@ -6965,7 +6965,7 @@ components:
           - RAISE_MONEY_CASE
         reasonCode:
           type: string
-          description: Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons.
+          description: Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons, listed in `RepairCaseDetail.failedReasons`.
         note:
           type: string
           maxLength: 500
@@ -7143,6 +7143,11 @@ components:
             $ref: '#/components/schemas/RepairAuditLine'
         moneyCase:
           $ref: '#/components/schemas/MoneyCase'
+        failedReasons:
+          type: array
+          description: The reason codes a maker may give with `RELEASE` or `RESOLVE_FAILED`, from the bank profile. The screen offers these and nothing else.
+          items:
+            type: string
     OpsPaymentHit:
       type: object
       description: One search hit. Names are masked.

@@ -21,6 +21,12 @@ const USERS = {
   mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer'], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
 };
 
+// The bank profile's failure reasons (payments.ops.repair.failed-reasons); the case detail lists them as `failedReasons`.
+const FAILED_REASONS = ['NOT_RECEIVED_BY_HUB', 'REJECTED_BY_HUB', 'CUSTOMER_CANCELLED', 'OPERATOR_RELEASED'];
+// The hub's answer to "Check the hub", by case: settled, rejected, or no such order.
+const HUB_ANSWER = { rc_0048: { hubStatus: 'RJCT', hubReference: 'HUB-7748-C' }, rc_0050: { hubStatus: 'NOT_FOUND' } };
+const SUPPORTS = { RESOLVE_SETTLED: 'ACSC', RELEASE: 'NOT_FOUND' };
+
 let S;
 function seed() {
   const now = Date.now();
@@ -30,10 +36,12 @@ function seed() {
     cases: [
       { caseId: 'rc_0042', paymentId: 'pay_01JH0042', kind: 'PAYMENT_UNKNOWN', reasonCode: 'HUB_NO_ANSWER', reasonText: 'We sent this payment once at 11:02 pm. The hub did not answer within 30 seconds.', status: 'OPEN', amount: sgd(25000), openedAt: iso(now - 10.5 * HOUR), rejectCount: 0, flaggedForSupervisor: false, hubChecks: [], audit: [{ action: 'OPENED', actor: 'system', actorName: 'System', actorRole: 'SYSTEM', at: iso(now - 10.5 * HOUR) }] },
       { caseId: 'rc_0048', paymentId: 'pay_01JH0048', kind: 'PAYMENT_UNKNOWN', reasonCode: 'HUB_NO_ANSWER', status: 'OPEN', amount: sgd(4800), openedAt: iso(now - 65 * MIN), rejectCount: 0, flaggedForSupervisor: false, hubChecks: [], audit: [{ action: 'OPENED', actor: 'system', actorName: 'System', actorRole: 'SYSTEM', at: iso(now - 65 * MIN) }] },
+      { caseId: 'rc_0050', paymentId: 'pay_01JH0050', kind: 'PAYMENT_UNKNOWN', reasonCode: 'HUB_NO_ANSWER', reasonText: 'We sent this payment once at 9:40 pm. The hub never acknowledged it.', status: 'OPEN', amount: sgd(12500), openedAt: iso(now - 3 * HOUR), rejectCount: 0, flaggedForSupervisor: false, hubChecks: [], audit: [{ action: 'OPENED', actor: 'system', actorName: 'System', actorRole: 'SYSTEM', at: iso(now - 3 * HOUR) }] },
       { caseId: 'rc_3000', paymentId: 'pay_01JH3000', kind: 'PAYMENT_UNKNOWN', reasonCode: 'HUB_NO_ANSWER', status: 'OPEN', amount: sgd(300000), openedAt: iso(now - 14 * HOUR), claimedBy: 'usr_rina.lau', claimedByName: 'Rina Lau', leaseUntil: iso(now + 12 * MIN), rejectCount: 0, flaggedForSupervisor: false, hubChecks: [], audit: [{ action: 'OPENED', actor: 'system', actorName: 'System', actorRole: 'SYSTEM', at: iso(now - 14 * HOUR) }] },
     ],
     payments: [
       { paymentId: 'pay_01JH0042', paymentType: 'SG_P2P', partyId: 'party_satish', status: 'UNKNOWN', currency: 'SGD', amountMinor: 25000, endToEndId: 'E2E0042', hubReference: 'HB 1215 0011 0042', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 10.5 * HOUR), repairCaseId: 'rc_0042' },
+      { paymentId: 'pay_01JH0050', paymentType: 'SG_FAST', partyId: 'party_satish', status: 'UNKNOWN', currency: 'SGD', amountMinor: 12500, endToEndId: 'E2E0050', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 3 * HOUR), repairCaseId: 'rc_0050' },
       { paymentId: 'pay_01JH0377', paymentType: 'SG_P2P', partyId: 'party_satish', status: 'SENT', currency: 'SGD', amountMinor: 7500, endToEndId: 'E2E0377', hubReference: 'HB 1215 0011 0377', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 20 * HOUR) },
       { paymentId: 'pay_01JH0951', paymentType: 'SG_BILL', partyId: 'party_satish', status: 'COMPLETED', currency: 'SGD', amountMinor: 4800, endToEndId: 'E2E0951', hubReference: 'HB 1210 0011 0951', debtorName: 'Satish K****', creditorName: 'Island Telco', createdAt: iso(now - 5 * 24 * HOUR) },
     ],
@@ -52,7 +60,13 @@ function seed() {
       ],
       mr_1214: [{ itemId: 'mi_9', outcome: 'MATCHED', paymentId: 'pay_01JH0900', ourStatus: 'COMPLETED', hubStatus: 'ACSC', amount: sgd(9900), needsWork: false }],
     },
-    caps: [{ limitType: 'SG_P2P', channel: 'ALL', dailyLimit: sgd(500000), perPaymentLimit: sgd(200000), approvedBy: 'usr_daniel.koh', approvedAt: iso(now - 9 * 24 * HOUR) }],
+    caps: [
+      { limitType: 'SG_P2P', channel: 'ALL', dailyLimit: sgd(500000), perPaymentLimit: sgd(200000), approvedBy: 'usr_daniel.koh', approvedAt: iso(now - 9 * 24 * HOUR) },
+      // AT-07: three caps of one payment type, one per channel; the stricter applies.
+      { limitType: 'SG_FAST', channel: 'MOBILE', dailyLimit: sgd(100000), perPaymentLimit: sgd(10000), approvedBy: 'usr_daniel.koh', approvedAt: iso(now - 2 * HOUR) },
+      { limitType: 'SG_FAST', channel: 'ALL', dailyLimit: sgd(100000), perPaymentLimit: sgd(50000), approvedBy: 'usr_daniel.koh', approvedAt: iso(now - 2 * HOUR) },
+      { limitType: 'SG_FAST', channel: 'WEB', dailyLimit: sgd(100000), perPaymentLimit: sgd(20000), approvedBy: 'usr_daniel.koh', approvedAt: iso(now - 2 * HOUR) },
+    ],
     limitChanges: [{ changeId: 'lc_1', limitType: 'SG_P2P', channel: 'ALL', dailyLimit: sgd(300000), perPaymentLimit: sgd(200000), status: 'PENDING_APPROVAL', reason: 'Lower limit while the new proxy checks settle in.', proposedBy: 'usr_aisha.tan', proposedAt: iso(now - 20 * HOUR), version: 1 }],
     switches: [],
     switchChanges: [],
@@ -62,7 +76,7 @@ function seed() {
 seed();
 
 const sessions = new Map(); // code -> { user, challenge }
-const problem = (res, status, code, title, detail) => json(res, status, { type: `urn:horus:problem:${code.toLowerCase()}`, title, status, code, detail }, { 'Content-Type': 'application/problem+json' });
+const problem = (res, status, code, title, detail, violations) => json(res, status, { type: `urn:horus:problem:${code.toLowerCase()}`, title, status, code, detail, ...(violations ? { violations } : {}) }, { 'Content-Type': 'application/problem+json' });
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
@@ -122,7 +136,7 @@ async function api(req, res, url) {
     if (!verb && method === 'GET') {
       if (!need(res, u, READ)) return;
       if (!c) return problem(res, 404, 'REPAIR_CASE_NOT_FOUND', 'Not found', 'No such repair case.');
-      return json(res, 200, { repairCase: view(c), hubChecks: c.hubChecks, audit: c.audit });
+      return json(res, 200, { repairCase: view(c), hubChecks: c.hubChecks, audit: c.audit, failedReasons: FAILED_REASONS });
     }
     if (verb && method === 'POST') {
       const body = await readBody(req);
@@ -143,15 +157,23 @@ async function api(req, res, url) {
       }
       if (verb === 'check-hub') {
         if (!need(res, u, MAKE)) return;
-        const settled = c.caseId !== 'rc_0048';
-        const check = { checkId: nextId('chk'), hubStatus: settled ? 'ACSC' : 'RJCT', hubReference: settled ? 'HUB-7731-A' : 'HUB-7748-C', hubStatusAt: iso(Date.now() - 9 * HOUR), submissionSeen: true, finalStatus: true, checkedAt: iso(Date.now()), checkedBy: u.sub, source: 'OPERATOR_CHECK' };
+        const answer = HUB_ANSWER[c.caseId] ?? { hubStatus: 'ACSC', hubReference: 'HUB-7731-A' };
+        const found = answer.hubStatus !== 'NOT_FOUND';
+        const check = { checkId: nextId('chk'), ...answer, ...(found ? { hubStatusAt: iso(Date.now() - 9 * HOUR) } : {}), submissionSeen: found, finalStatus: true, checkedAt: iso(Date.now()), checkedBy: u.sub, source: 'OPERATOR_CHECK' };
         c.hubChecks.push(check);
         return json(res, 200, check);
       }
       if (verb === 'prepare') {
         if (!need(res, u, MAKE)) return;
         if (c.claimedBy !== u.sub || !leaseLive(c)) return problem(res, 409, 'REPAIR_STATE_CONFLICT', 'Claim the case first', 'You do not hold this case.');
-        Object.assign(c, { status: 'AWAITING_APPROVAL', preparedAction: body.action, preparedBy: u.sub, preparedByName: u.name, preparedAt: iso(Date.now()), preparedNote: body.note, preparedCheckId: body.hubCheckId });
+        // As `payments` does: the stored hub answer must support the action, and a release or a failed resolution names a reason.
+        const last = c.hubChecks[c.hubChecks.length - 1];
+        if (last && SUPPORTS[body.action] && last.hubStatus !== SUPPORTS[body.action]) return problem(res, 422, 'HUB_EVIDENCE_REQUIRED', 'Hub evidence required', `The hub's stored answer is ${last.hubStatus}; it does not support this action.`);
+        if (['RELEASE', 'RESOLVE_FAILED'].includes(body.action) && !FAILED_REASONS.includes(body.reasonCode)) {
+          const detail = `reasonCode must be one of [${FAILED_REASONS.join(', ')}]`;
+          return problem(res, 422, 'VALIDATION_FAILED', 'Validation failed', detail, [{ field: 'reasonCode', code: 'INVALID', message: detail }]);
+        }
+        Object.assign(c, { status: 'AWAITING_APPROVAL', preparedAction: body.action, ...(body.reasonCode ? { preparedReasonCode: body.reasonCode } : {}), preparedBy: u.sub, preparedByName: u.name, preparedAt: iso(Date.now()), preparedNote: body.note, preparedCheckId: body.hubCheckId });
         logAudit(c, 'PREPARED', u, 'MAKER', body.note);
         return json(res, 200, view(c));
       }
@@ -171,7 +193,7 @@ async function api(req, res, url) {
         if (!body.reason) return problem(res, 400, 'VALIDATION_FAILED', 'A reason is required', 'reason must not be empty');
         if (c.preparedBy === u.sub) return fourEyes(res);
         Object.assign(c, { status: 'OPEN', rejectCount: c.rejectCount + 1, lastRejectReason: body.reason, lastRejectedAt: iso(Date.now()) });
-        for (const k of ['preparedAction', 'preparedBy', 'preparedByName', 'preparedAt', 'claimedBy', 'claimedByName', 'leaseUntil']) delete c[k];
+        for (const k of ['preparedAction', 'preparedReasonCode', 'preparedBy', 'preparedByName', 'preparedAt', 'claimedBy', 'claimedByName', 'leaseUntil']) delete c[k];
         logAudit(c, 'REJECTED', u, 'CHECKER', body.reason);
         return json(res, 200, view(c));
       }

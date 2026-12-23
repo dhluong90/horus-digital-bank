@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useSession } from '../../auth/AuthContext';
-import { ApiError } from '../../api/client';
+import { ApiError, type Schemas } from '../../api/client';
 import { appConfig, SCOPE } from '../../config';
 import { Icon } from '../../components/Icon';
 import { Link } from '../../components/Link';
@@ -14,6 +14,13 @@ import { formatWhen } from '../../time';
 import { useIntentKey, useKillSwitches, useLimitCaps, useProposeKillSwitch, useProposeLimit } from '../../api/queries';
 
 type Form = 'limit' | 'switch';
+type Cap = Schemas['BankLimitCap'];
+
+/** Caps of one payment type sit together, the all-channels cap first, then each channel by name. */
+export function sortCaps(caps: readonly Cap[]): Cap[] {
+  const rank = (c: Cap) => (c.channel === 'ALL' ? 0 : 1);
+  return [...caps].sort((a, b) => a.limitType.localeCompare(b.limitType) || rank(a) - rank(b) || a.channel.localeCompare(b.channel));
+}
 
 /** Current caps and switches, and the two requests a maker can raise. Nothing changes until a second person approves. */
 export function LimitsScreen() {
@@ -72,18 +79,20 @@ export function LimitsScreen() {
           <table className="t">
             <thead>
               <tr>
-                <th>{t('limits.colType')}</th>
-                <th className="r">{t('diff.daily')}</th>
-                <th className="r">{t('diff.perPayment')}</th>
-                <th>{t('limits.colApproved')}</th>
+                <th scope="col">{t('limits.colType')}</th>
+                <th scope="col">{t('limits.colChannel')}</th>
+                <th scope="col" className="r">{t('diff.daily')}</th>
+                <th scope="col" className="r">{t('diff.perPayment')}</th>
+                <th scope="col">{t('limits.colApproved')}</th>
               </tr>
             </thead>
             <tbody>
-              {caps.data?.data.map((c) => (
-                <tr key={`${c.limitType}/${c.channel}`}>
+              {sortCaps(caps.data?.data ?? []).map((c) => (
+                <tr key={`${c.limitType}/${c.channel}`} data-testid="cap-row">
                   <td>
                     <b>{word('paymentType', c.limitType)}</b>
                   </td>
+                  <td>{word('channel', c.channel)}</td>
                   <td className="r num">{formatMoney(c.dailyLimit)}</td>
                   <td className="r num">{formatMoney(c.perPaymentLimit)}</td>
                   <td>

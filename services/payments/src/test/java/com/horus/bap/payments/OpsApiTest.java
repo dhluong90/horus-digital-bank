@@ -564,7 +564,8 @@ class OpsApiTest {
         String seededOrder = "pmt_01JD0000000000000000SEED01";
         String seededCase = "rpr_01JD0000000000000000SEED01";
         mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder));
+                .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder))
+                .andExpect(jsonPath("$.failedReasons").value(org.hamcrest.Matchers.hasItem("NOT_RECEIVED_BY_HUB")));
         mvc.perform(get("/api/v1/ops/match-runs").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].mismatched").value(1)).andExpect(jsonPath("$.data[0].hubOnly").value(1))
                 .andExpect(jsonPath("$.data[0].oursOnlyExceptions").value(1)).andExpect(jsonPath("$.data[0].totalsAgree").value(false));

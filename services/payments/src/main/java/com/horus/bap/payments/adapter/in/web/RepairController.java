@@ -12,6 +12,7 @@ import com.horus.bap.payments.adapter.in.web.OpsDtos.MoneyCaseDto;
 import com.horus.bap.payments.adapter.in.web.OpsDtos.Page;
 import com.horus.bap.payments.application.port.in.RepairUseCase;
 import com.horus.bap.payments.config.OpsAccess;
+import com.horus.bap.payments.config.OpsProperties;
 import com.horus.bap.payments.config.OpsSla;
 import com.horus.bap.payments.domain.model.ops.OpsActor;
 import com.horus.bap.payments.domain.model.ops.RepairCase;
@@ -40,9 +41,11 @@ class RepairController {
     private final OpsIdempotency outside;
     private final OpsAccess access;
     private final OpsSla sla;
+    private final OpsProperties props;
 
-    RepairController(RepairUseCase repair, IdempotentExecutor idempotent, OpsIdempotency outside, OpsAccess access, OpsSla sla) {
+    RepairController(RepairUseCase repair, IdempotentExecutor idempotent, OpsIdempotency outside, OpsAccess access, OpsSla sla, OpsProperties props) {
         this.sla = sla;
+        this.props = props;
         this.repair = repair;
         this.idempotent = idempotent;
         this.outside = outside;
@@ -100,7 +103,7 @@ class RepairController {
         return new CaseDetailDto(CaseDto.of(d.repairCase(), sla), d.hubChecks().stream().map(HubCheckDto::of).toList(),
                 d.audit().stream().map(a -> new AuditDto(a.action(), a.actor(), a.actorName(), a.actorRole(), a.otherActor(), a.otherName(),
                         a.detail(), a.at())).toList(),
-                d.moneyCase() == null ? null : MoneyCaseDto.of(d.moneyCase(), sla));
+                d.moneyCase() == null ? null : MoneyCaseDto.of(d.moneyCase(), sla), props.repair().failedReasons());
     }
 
     @PostMapping("/{caseId}:claim")
