@@ -3159,14 +3159,14 @@ paths:
       - proxy-lookups
       summary: Read the registered name of a resolved proxy lookup (service use)
       description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
-        full name. The customer is only ever shown the masked name; this operation needs a service scope (`svc:payments.read` or `svc:payments.write`), and a customer token is refused
+        full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused
         (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
         closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
       security:
       - oidc:
-        - svc:payments.read
+        - payments:read
       - oidc:
-        - svc:payments.write
+        - payments:write
       parameters:
       - $ref: '#/components/parameters/LookupId'
       - $ref: '#/components/parameters/CorrelationId'
@@ -6213,7 +6213,6 @@ components:
             svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
-            svc:payments.read: The process layer's read scope, here for reading the registered name of a proxy lookup to screen it
             svc:payments.write: The process layer's service scope, here for opening repair cases and recording rule decisions
             svc:payments.trace-write: Record rule decisions for the trace; held by the payment process only and grants nothing else (D-142)
   parameters:
