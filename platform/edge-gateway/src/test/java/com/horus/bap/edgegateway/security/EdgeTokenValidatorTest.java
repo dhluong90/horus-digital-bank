@@ -60,4 +60,32 @@ class EdgeTokenValidatorTest {
             assertEquals(SecurityConfig.GENERIC_DESCRIPTION, errors.iterator().next().getDescription());
         }
     }
+
+    @Test
+    void aBadTokenStaysA401KindOfFailureAndAnOutageDoesNot() {
+        var bad = SecurityConfig.generic(t -> reactor.core.publisher.Mono.error(new org.springframework.security.oauth2.jwt.BadJwtException("Signed JWT rejected: Invalid signature")));
+        var outage = SecurityConfig.generic(t -> reactor.core.publisher.Mono.error(new org.springframework.security.oauth2.jwt.JwtException("Couldn't retrieve remote JWK set")));
+        var b = assertThrows(org.springframework.security.oauth2.jwt.BadJwtException.class, () -> bad.decode("x").block());
+        assertEquals(SecurityConfig.GENERIC_DESCRIPTION, b.getMessage());
+        var o = assertThrows(org.springframework.security.oauth2.jwt.JwtException.class, () -> outage.decode("x").block());
+        assertFalse(o instanceof org.springframework.security.oauth2.jwt.BadJwtException);
+        assertFalse(o.getMessage().contains("JWK"));
+    }
+
+    @Test
+    void anOutageAnswers503AndABadTokenAnswers401() {
+        var entry = SecurityConfig.entryPoint();
+        var out = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.get("/v1/x"));
+        entry.commence(out, new org.springframework.security.authentication.AuthenticationServiceException("JWK set unreachable")).block();
+        assertEquals(503, out.getResponse().getStatusCode().value());
+        var bad = org.springframework.mock.web.server.MockServerWebExchange.from(org.springframework.mock.http.server.reactive.MockServerHttpRequest.get("/v1/x"));
+        entry.commence(bad, new org.springframework.security.oauth2.server.resource.InvalidBearerTokenException("Jwt expired at 2026-01-01")).block();
+        assertEquals(401, bad.getResponse().getStatusCode().value());
+        assertFalse(String.valueOf(bad.getResponse().getHeaders().getFirst("WWW-Authenticate")).contains("expired"));
+    }
+
+    @Test
+    void logTextHasNoControlCharacters() {
+        assertEquals("a b", SecurityConfig.logSafe("a\nb"));
+    }
 }

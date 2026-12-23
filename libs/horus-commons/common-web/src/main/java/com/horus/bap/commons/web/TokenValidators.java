@@ -16,6 +16,9 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
  * Token checks beyond signature and expiry: issuer, audience and authorised party (#48). The audience and the client
  * allow-list are required (#130): a blank value stops the start instead of switching a check off. Whatever check fails,
  * the caller gets one generic error and the real reason goes to the server log only (#132).
+ *
+ * <p>The edge gateway repeats these rules in {@code com.horus.bap.edgegateway.security.SecurityConfig} because it is reactive and
+ * does not use common-web. Change both together.
  */
 public final class TokenValidators {
 
@@ -62,7 +65,7 @@ public final class TokenValidators {
                 return result;
             }
             LOG.warn("Token refused: " + result.getErrors().stream()
-                    .map(e -> e.getErrorCode() + (e.getDescription() == null ? "" : " (" + e.getDescription() + ")"))
+                    .map(e -> LogSafe.clean(e.getErrorCode() + (e.getDescription() == null ? "" : " (" + e.getDescription() + ")")))
                     .collect(Collectors.joining("; ")));
             return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", GENERIC_DESCRIPTION, null));
         };

@@ -54,4 +54,19 @@
       </dependency>
     </dependencies>
   </dependencyManagement>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <environmentVariables>
+            <!-- The production-secret guard (common-web) runs unless a dev profile is active; tests that name no profile run as test. -->
+            <SPRING_PROFILES_ACTIVE>test</SPRING_PROFILES_ACTIVE>
+          </environmentVariables>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>

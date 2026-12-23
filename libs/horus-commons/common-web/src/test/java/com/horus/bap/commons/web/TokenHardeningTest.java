@@ -79,8 +79,26 @@ class TokenHardeningTest {
         JwtDecoder failing = t -> {
             throw new BadJwtException("An error occurred while attempting to decode the Jwt: Signed JWT rejected: Invalid signature");
         };
-        var e = assertThrows(JwtException.class, () -> new GenericErrorJwtDecoder(failing).decode("x"));
+        var e = assertThrows(BadJwtException.class, () -> new GenericErrorJwtDecoder(failing).decode("x"));
         assertEquals(TokenValidators.GENERIC_DESCRIPTION, e.getMessage());
-        assertFalse(e.getMessage().contains("signature"));
+    }
+
+    // Follow-up: a key-set outage is not a bad token.
+    @Test
+    void anIdentityProviderOutageStaysAnInfrastructureFailure() {
+        JwtDecoder down = t -> {
+            throw new JwtException("An error occurred while attempting to decode the Jwt: Couldn't retrieve remote JWK set: Connection refused");
+        };
+        var e = assertThrows(JwtException.class, () -> new GenericErrorJwtDecoder(down).decode("x"));
+        assertFalse(e instanceof BadJwtException);
+        assertFalse(e.getMessage().contains("JWK"));
+    }
+
+    // Follow-up: the log line carries no control characters from a caller-chosen claim.
+    @Test
+    void logTextIsStrippedOfControlCharactersAndCapped() {
+        assertEquals("a b c", LogSafe.clean("a\nb\r\tc"));
+        assertTrue(LogSafe.clean("x".repeat(1000)).length() <= 300);
+        assertEquals("", LogSafe.clean(null));
     }
 }

@@ -64,18 +64,17 @@ public class HorusWebAutoConfiguration {
             throw new IllegalStateException("horus.security is enabled but no JwtDecoder exists. Set horus.security.jwks-uri "
                     + "(OIDC_JWKS_URI) or provide a JwtDecoder bean. The service fails closed.");
         }
+        var entryPoint = new TokenAuthenticationEntryPoint(json);
         http.csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults())
-                        .authenticationEntryPoint((req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
-                                "A valid token is required.", req.getRequestURI()))
+                        .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())))
                 .exceptionHandling(e -> e
-                        .authenticationEntryPoint((req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
-                                "A valid token is required.", req.getRequestURI()))
+                        .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())));
         return http.build();

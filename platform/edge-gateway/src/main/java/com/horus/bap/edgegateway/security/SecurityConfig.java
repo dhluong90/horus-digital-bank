@@ -7,6 +7,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationServiceException;
+import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
@@ -57,6 +60,7 @@ class SecurityConfig {
 
     private static final Log LOG = LogFactory.getLog(SecurityConfig.class);
 
+    // Same rules as com.horus.bap.commons.web.TokenValidators in common-web; the edge is reactive and does not use it. Change both together.
     static OAuth2TokenValidator<Jwt> tokenValidator(String issuer, String audience, List<String> clients) {
         if (audience == null || audience.isBlank()) {
             throw new IllegalStateException("The token audience is blank. Set edge.audience (OIDC_AUDIENCE); the gateway will not "
@@ -75,19 +79,50 @@ class SecurityConfig {
         return jwt -> {
             OAuth2TokenValidatorResult result = all.validate(jwt);
             if (result.hasErrors()) {
-                LOG.warn("Token refused: " + result.getErrors());
+                LOG.warn("Token refused: " + logSafe(String.valueOf(result.getErrors())));
                 return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", GENERIC_DESCRIPTION, null));
             }
             return result;
         };
     }
 
-    /** Decode failures (signature, format) keep their reason in the log and show the caller the generic text. */
+    /**
+     * Decode failures (signature, format) keep their reason in the log and show the caller the generic text. A bad token stays a
+     * {@link BadJwtException} (401); an outage of the key set stays an infrastructure failure, answered 503 by {@link #entryPoint()}.
+     */
     static ReactiveJwtDecoder generic(ReactiveJwtDecoder inner) {
         return token -> inner.decode(token).onErrorMap(JwtException.class, e -> {
-            LOG.warn("Token refused: " + e.getMessage());
-            return new BadJwtException(GENERIC_DESCRIPTION);
+            if (e instanceof BadJwtException) {
+                LOG.warn("Token refused: " + logSafe(e.getMessage()));
+                return new BadJwtException(GENERIC_DESCRIPTION);
+            }
+            LOG.error("Token could not be checked: " + logSafe(e.getMessage()));
+            return new JwtException("The token could not be checked.");
         });
+    }
+
+    /** 401 with a bare Bearer challenge for a bad token (no reason in the header); 503 when the identity provider is out. */
+    static ServerAuthenticationEntryPoint entryPoint() {
+        return (exchange, ex) -> {
+            var response = exchange.getResponse();
+            if (ex instanceof AuthenticationServiceException) {
+                response.setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
+                response.getHeaders().set("Retry-After", "5");
+            } else {
+                response.setStatusCode(HttpStatus.UNAUTHORIZED);
+                response.getHeaders().set("WWW-Authenticate", "Bearer");
+            }
+            return response.setComplete();
+        };
+    }
+
+    /** Control characters of a caller-chosen value become spaces and the length is capped, so one refusal is one log line. */
+    static String logSafe(String text) {
+        if (text == null) {
+            return "";
+        }
+        String flat = text.replaceAll("[\\p{Cntrl}\\u0085\\u2028\\u2029]+", " ");
+        return flat.length() > 300 ? flat.substring(0, 300) : flat;
     }
 
     @Bean
@@ -103,7 +138,7 @@ class SecurityConfig {
                                 .defaultIfEmpty(new AuthorizationDecision(false))
                                 .map(d -> d.isGranted() || ctx.getExchange().getRequest().getCookies().containsKey(cookie)
                                         ? new AuthorizationDecision(true) : d)))
-                .oauth2ResourceServer(o -> o.jwt(j -> { }))
+                .oauth2ResourceServer(o -> o.jwt(j -> { }).authenticationEntryPoint(entryPoint()))
                 .build();
     }
 }
