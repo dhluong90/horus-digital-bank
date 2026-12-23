@@ -33,12 +33,13 @@ class ScreeningServiceTest {
     private AccountFactsGateway owner = (t, id) -> Optional.of(new AccountFacts(id, "C-1001", "SGD", "ACTIVE", "SAVINGS", List.of()));
     private boolean partyActive = true;
     private String mandate = "SINGLE";
+    private String segment = "PRESTIGE";
 
     private CustomerGateway customers() {
         CustomerGateway c = org.mockito.Mockito.mock(CustomerGateway.class);
         org.mockito.Mockito.when(c.partyFacts(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenAnswer(i -> Optional.of(new CustomerGateway.PartyFacts("C-1001", "Satish Kumar", partyActive ? "ACTIVE" : "SUSPENDED",
-                        "CURRENT", "PRESTIGE", false, "PWA")));
+                        "CURRENT", segment, false, "PWA")));
         org.mockito.Mockito.when(c.accountRelationship(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any())).thenAnswer(i -> new CustomerGateway.AccountRelationship("C-1001", i.getArgument(2),
                         true, "OWNER", mandate, true));
@@ -49,11 +50,11 @@ class ScreeningServiceTest {
     private String paymentType = "OWN_TRANSFER";
     private final List<String> audited = new ArrayList<>();
     private boolean auditDown;
-    private final ScreeningExemptionGateway audit = (tenant, key, payment, customer, debtor, creditor, rule, products) -> {
+    private final ScreeningExemptionGateway audit = (tenant, key, payment, customer, debtor, creditor) -> {
         if (auditDown) {
             throw new IllegalStateException("payments down");
         }
-        audited.add(key + "|" + payment + "|" + customer + "|" + debtor + "|" + creditor + "|" + rule + "|" + products);
+        audited.add(key + "|" + payment + "|" + customer + "|" + debtor + "|" + creditor);
     };
 
     private ScreeningService.Answer screen(String creditorAccountId, String name) {
@@ -64,8 +65,7 @@ class ScreeningServiceTest {
     @Test
     void theExemptionIsRecordedBeforeItIsGivenWithBothAccountsTheCustomerAndTheProductList() {
         assertThat(screen(SAVINGS, "").status()).isEqualTo("EXEMPT_OWN_ACCOUNT");
-        assertThat(audited).containsExactly("screening-exempt:pmt_1|pmt_1|C-1001|" + EVERYDAY + "|" + SAVINGS
-                + "|SCR-OWN-ACCOUNT-EXEMPT|[EVERYDAY, SAVINGS]");
+        assertThat(audited).containsExactly("screening-exempt:pmt_1|pmt_1|C-1001|" + EVERYDAY + "|" + SAVINGS);
     }
 
     @Test
@@ -148,6 +148,22 @@ class ScreeningServiceTest {
         bankCode = "DBSSSGSG";
         assertThat(screen(SAVINGS, "Lim Mei Ling").status()).isEqualTo("CLEAR");
         assertThat(screened).hasValue(1);
+    }
+
+    /** A move from an account to itself is not a transfer between two accounts, so it is not proven own-account and is screened. */
+    @Test
+    void aMoveFromAnAccountToItselfIsScreenedAndNotRecorded() {
+        assertThat(screen(EVERYDAY, "Satish Kumar").status()).isEqualTo("CLEAR");
+        assertThat(screened).hasValue(1);
+        assertThat(audited).isEmpty();
+    }
+
+    /** The customer segment does not decide the exemption; a record with no segment is still handled and stays exempt. */
+    @Test
+    void aCustomerRecordWithNoSegmentIsStillExemptForAPlainOwnTransfer() {
+        segment = null;
+        assertThat(screen(SAVINGS, "").status()).isEqualTo("EXEMPT_OWN_ACCOUNT");
+        assertThat(screened).hasValue(0);
     }
 
     // M6 overseas: each bank identifier is its own subject; a subject that could not be screened is never hidden by a hit on another.

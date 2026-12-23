@@ -18,13 +18,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Records that an own-account payment skipped name screening (#309, D-110). Called by payment-process with {@code svc:payments.write}. */
+/** Records that an own-account payment skipped name screening (#309, D-110). Called by payment-process with {@code svc:payments.screening-exempt}, held by no other client; ruleId and products are payments' own config. */
 @RestController
 @RequestMapping("/api/v1/screening-exemptions")
 class ScreeningExemptionController {
 
-    private static final String PROCESS = "hasAuthority('SCOPE_svc:payments.write')";
-    private static final int MAX_PRODUCTS = 50;
+    private static final String PROCESS = "hasAuthority('SCOPE_svc:payments.screening-exempt')";
 
     private final ScreeningExemptionUseCase exemptions;
     private final IdempotentExecutor idempotent;
@@ -34,8 +33,7 @@ class ScreeningExemptionController {
         this.idempotent = idempotent;
     }
 
-    record RecordRequest(String paymentId, String customerId, String debtorAccountId, String creditorAccountId, String ruleId,
-                         List<String> ownAccountProducts) {
+    record RecordRequest(String paymentId, String customerId, String debtorAccountId, String creditorAccountId) {
     }
 
     record ExemptionState(String paymentId, String screening, String customerId, String debtorAccountId, String creditorAccountId,
@@ -53,17 +51,13 @@ class ScreeningExemptionController {
         require(b.customerId(), "customerId");
         require(b.debtorAccountId(), "debtorAccountId");
         require(b.creditorAccountId(), "creditorAccountId");
-        require(b.ruleId(), "ruleId");
-        if (b.ownAccountProducts() == null || b.ownAccountProducts().isEmpty() || b.ownAccountProducts().size() > MAX_PRODUCTS) {
-            throw ProblemException.validation("ownAccountProducts", "ownAccountProducts must list 1 to " + MAX_PRODUCTS + " products");
-        }
         Caller caller = Caller.current();
         String actor = caller.subject() != null && !caller.subject().isBlank() ? caller.subject() : "unknown";
         String fingerprint = String.join("|", "recordScreeningExemption", b.paymentId(), b.customerId(), b.debtorAccountId(),
-                b.creditorAccountId(), b.ruleId(), String.join(",", b.ownAccountProducts()));
+                b.creditorAccountId());
         Result<ExemptionState> res = idempotent.execute(caller.tenantId(), "recordScreeningExemption", key, fingerprint, 201,
                 ExemptionState.class, () -> ExemptionState.of(exemptions.record(new Record(caller.tenantId(), b.paymentId(), b.customerId(),
-                        b.debtorAccountId(), b.creditorAccountId(), b.ruleId(), b.ownAccountProducts(), actor, Correlation.current()))));
+                        b.debtorAccountId(), b.creditorAccountId(), actor, Correlation.current()))));
         ResponseEntity.BodyBuilder builder = ResponseEntity.status(res.status());
         if (res.replay()) {
             builder.header("Idempotency-Replayed", "true");

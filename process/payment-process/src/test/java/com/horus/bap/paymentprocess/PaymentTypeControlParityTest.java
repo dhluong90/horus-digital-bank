@@ -173,4 +173,21 @@ class PaymentTypeControlParityTest {
             }
         }
     }
+
+    @Test
+    void PAR_006_every_configured_type_is_in_the_declared_set_of_the_limits() throws IOException {
+        // Given the row that declines a payment type outside the declared set (#309)
+        Object declared = rules(Path.of("src/main/resources/rules/pay-limits.yaml")).stream()
+                .filter(r -> "LIM-UNKNOWN-TYPE".equals(r.get("id")))
+                .map(r -> ((Map<?, ?>) r.get("when")).get("paymentType")).findFirst().orElseThrow();
+        List<String> missing = new ArrayList<>();
+        for (String[] t : configuredTypes()) {
+            // When a profile runs a type the row does not list
+            if (!literals(declared).contains(t[1])) {
+                missing.add(t[0] + ":" + t[1]);
+            }
+        }
+        // Then the type would be declined by its limit; the build fails until the type is declared
+        assertThat(missing).as("configured payment types missing from LIM-UNKNOWN-TYPE").isEmpty();
+    }
 }
