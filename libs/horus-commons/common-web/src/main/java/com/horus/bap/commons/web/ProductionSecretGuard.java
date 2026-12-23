@@ -20,24 +20,26 @@ import org.springframework.core.env.PropertySource;
 /**
  * Refuses to start while a secret still holds a known dev or demo value (#132).
  *
- * <p><b>Fails closed.</b> The guard runs unless a dev, demo, simulator or test profile is explicitly active, so no profile,
+ * <p><b>Fails closed.</b> The guard runs unless a dev, demo or simulator profile is explicitly active, so no profile,
  * {@code staging}, {@code uat}, {@code live} or any unknown profile is checked. A production-like profile beside a dev
  * profile is checked too. Nothing in the environment can switch it off: the profile lists, the known values and the markers
  * are constants of this class (the environment it checks is the one an attacker or a mistake could change).
  *
- * <p><b>Positive identification.</b> A setting whose name has a secret word as one of its tokens (password, secret, key,
- * pepper, salt, token, hmac, credential) is refused when its value is on {@link #KNOWN_DEV_SECRETS} or carries a dev marker.
- * A setting whose last name token is a secret word is also refused when empty or shorter than {@link #MIN_SECRET_LENGTH}.
+ * <p><b>Positive identification.</b> Every setting is scanned, whatever it is called: a value that is on
+ * {@link #KNOWN_DEV_SECRETS}, holds one of those values as a delimited part (a JDBC URL {@code password=horus-demo}, a JAAS
+ * {@code password="horus-demo";}), or carries a dev marker is refused. A setting whose last name token is a secret word is also
+ * refused when empty or shorter than {@link #MIN_SECRET_LENGTH}.
  * A key file named by a {@code ...keys-file} setting is read and refused when it carries a dev marker or a known dev key.
  * {@code horus.security.enabled=false} is refused. The message names the setting, never the value or the file path.
  *
  * <p>This is a safety net, not a secret policy: a weak secret of 12 characters or more that is not on the list passes. Keycloak's
- * own admin password and realm client secrets are not Spring settings of a service; the services hold the client secrets, which
- * are on the list.
+ * own admin password and the client secrets of the demo realm are not settings of a service, so the guard does not see them; it
+ * covers only the service's own copy of a secret (docs/THREAT-MODEL.md, R-05). {@link ProductionSecretGuardListener} runs it when
+ * the environment is prepared, before any bean is created and before Flyway or a datasource connects.
  */
 public final class ProductionSecretGuard {
 
-    static final Set<String> DEV_PROFILES = Set.of("dev", "demo", "simulator", "test");
+    static final Set<String> DEV_PROFILES = Set.of("dev", "demo", "simulator");
     static final Set<String> PRODUCTION_LIKE_PROFILES = Set.of("prod", "production", "live", "staging", "uat", "preprod");
     static final int MIN_SECRET_LENGTH = 12;
 
@@ -58,8 +60,6 @@ public final class ProductionSecretGuard {
             "b1865ee0979d5db110429041de0db256605520b53670613fe665875514054b76",
             "43f2b2a7161c3be1f554e71a6c26cfb5a2b72377d3bebcb81397ea2c51f9dfe1");
 
-    private static final Set<String> SECRET_TOKENS = Set.of("password", "passwd", "passphrase", "secret", "key", "pepper", "salt",
-            "token", "credential", "credentials", "hmac");
     private static final Set<String> STRONG_LAST_TOKENS = Set.of("password", "passwd", "passphrase", "secret", "key", "pepper", "salt",
             "credential", "credentials", "hmac");
     private static final String SECURITY_SWITCH = "horus.security.enabled";
@@ -106,19 +106,39 @@ public final class ProductionSecretGuard {
             }
             return;
         }
-        if (tokens.stream().noneMatch(SECRET_TOKENS::contains)) {
-            return;
-        }
         String value = valueOf(env, name);
         if (value == null) {
             return;
         }
-        String lower = value.toLowerCase(Locale.ROOT);
-        boolean dev = KNOWN_DEV_SECRETS.contains(value) || DEV_MARKERS.stream().anyMatch(lower::contains);
-        boolean strong = STRONG_LAST_TOKENS.contains(tokens.get(tokens.size() - 1));
-        if (dev || (strong && value.trim().length() < MIN_SECRET_LENGTH)) {
+        boolean strong = STRONG_LAST_TOKENS.contains(tokens.isEmpty() ? "" : tokens.get(tokens.size() - 1));
+        if (isDevValue(value) || (strong && value.trim().length() < MIN_SECRET_LENGTH)) {
             offenders.add(name);
         }
+    }
+
+    /** True when the value is a known dev secret, holds one as a delimited part, or carries a dev marker. */
+    static boolean isDevValue(String value) {
+        if (KNOWN_DEV_SECRETS.contains(value)) {
+            return true;
+        }
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (DEV_MARKERS.stream().anyMatch(lower::contains)) {
+            return true;
+        }
+        for (String secret : KNOWN_DEV_SECRETS) {
+            for (int at = value.indexOf(secret); at >= 0; at = value.indexOf(secret, at + 1)) {
+                int end = at + secret.length();
+                if ((at == 0 || !isWordChar(value.charAt(at - 1))) && (end == value.length() || !isWordChar(value.charAt(end)))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Letters, digits and the joiners of a host name or an identifier: a known value inside such a run is a different word. */
+    private static boolean isWordChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '.';
     }
 
     private static boolean isKeyFileSetting(List<String> tokens) {

@@ -62,8 +62,8 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <environmentVariables>
-            <!-- The production-secret guard (common-web) runs unless a dev profile is active; tests that name no profile run as test. -->
-            <SPRING_PROFILES_ACTIVE>test</SPRING_PROFILES_ACTIVE>
+            <!-- The production-secret guard (common-web) runs unless a dev profile is active; tests that name no profile run as simulator. There is no test profile: it would be one variable that switches the guard off. -->
+            <SPRING_PROFILES_ACTIVE>simulator</SPRING_PROFILES_ACTIVE>
           </environmentVariables>
         </configuration>
       </plugin>

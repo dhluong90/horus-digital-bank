@@ -12,7 +12,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
@@ -68,10 +67,16 @@ class ProductionSecretGuardTest {
 
     @Test
     void devDemoAndSimulatorProfilesKeepTheirDemoSecrets() {
-        for (String profile : new String[] {"dev", "demo", "simulator", "test"}) {
+        for (String profile : new String[] {"dev", "demo", "simulator"}) {
             var env = env(Map.of("spring.datasource.password", "horus-demo", "horus.demo.password", "ops-demo-1"), profile);
             assertDoesNotThrow(() -> ProductionSecretGuard.check(env), profile);
         }
+    }
+
+    // An, should-fix 1: one environment variable (SPRING_PROFILES_ACTIVE=test) must not switch the guard off in a deployment.
+    @Test
+    void theTestProfileDoesNotSwitchTheGuardOff() {
+        assertTrue(message(env(Map.of("spring.datasource.password", "horus-demo"), "test")).contains("spring.datasource.password"));
     }
 
     @Test
@@ -106,8 +111,42 @@ class ProductionSecretGuardTest {
     }
 
     @Test
-    void aNameThatOnlyContainsKeyAsPartOfAnotherWordIsNotScanned() {
+    void aNameThatOnlyContainsKeyAsPartOfAnotherWordIsNotJudgedForLength() {
         assertDoesNotThrow(() -> ProductionSecretGuard.check(env(Map.of("keycloak.base-uri", "http://demo-host", "monkey.name", "demo"))));
+    }
+
+    // An, should-fix 2: every value is scanned, whatever the setting is called.
+    @Test
+    void aKnownDevValueIsRefusedWhateverTheSettingIsCalled() {
+        for (String name : new String[] {"app.apikey", "app.privatekey", "APIKEY", "notify.gateway.auth", "x.y"}) {
+            assertTrue(message(env(Map.of(name, "horus-services-demo"))).contains(name), name);
+        }
+        assertTrue(message(env(Map.of("vendor.signing", "abc-CHANGE-ME-xyz"))).contains("vendor.signing"));
+    }
+
+    @Test
+    void aDevSecretInsideAJdbcUrlOrAJaasStringIsRefused() {
+        var props = new HashMap<String, Object>();
+        props.put("spring.datasource.url", "jdbc:postgresql://db:5432/payments?user=payments&password=horus-demo");
+        props.put("spring.kafka.properties.sasl.jaas.config",
+                "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"svc\" password=\"horus-acl-demo\";");
+        props.put("app.broker-uri", "amqp://svc:horus-demo@mq:5672");
+        String m = message(env(props, "prod"));
+        assertTrue(m.contains("spring.datasource.url") && m.contains("spring.kafka.properties.sasl.jaas.config") && m.contains("app.broker-uri"), m);
+        assertFalse(m.contains("horus-demo"), "the secret itself must not be printed");
+    }
+
+    @Test
+    void publicValuesThatShareAWordWithADevSecretStart() {
+        var props = new HashMap<String, Object>();
+        props.put("spring.datasource.url", "jdbc:postgresql://horus-demo-db.bank.internal:5432/payments?user=payments");
+        props.put("spring.datasource.username", "horus");
+        props.put("oidc.issuer", "https://login.bank.example/realms/horus-bank");
+        props.put("spring.application.name", "payments");
+        props.put("app.host", "admin-demo.bank.example");
+        props.put("app.label", "horus-demo-1");
+        props.put("spring.datasource.password", "x7Qm2-real-vault-value");
+        assertDoesNotThrow(() -> ProductionSecretGuard.check(env(props, "prod")));
     }
 
     @Test
@@ -172,8 +211,9 @@ class ProductionSecretGuardTest {
     // Every secret default the compose stack ships is on the list, so a new demo secret cannot slip past it.
     @Test
     void everyComposeSecretDefaultIsOnTheKnownList() throws IOException {
+        // Runs in every build (tools/ci-local.sh, java job): a missing compose file fails instead of skipping the check.
         Path compose = Path.of("../../../deploy/compose.yml");
-        Assumptions.assumeTrue(Files.exists(compose), "compose file not found from the module directory");
+        assertTrue(Files.exists(compose), "deploy/compose.yml not found from the module directory");
         Matcher m = Pattern.compile("([A-Z0-9_]*(?:PASSWORD|SECRET|KEY)[A-Z0-9_]*):\\s*\\$\\{[A-Z0-9_]+:-([^}]+)\\}").matcher(Files.readString(compose));
         int seen = 0;
         while (m.find()) {
