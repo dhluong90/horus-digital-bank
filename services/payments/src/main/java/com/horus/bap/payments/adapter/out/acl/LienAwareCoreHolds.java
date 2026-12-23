@@ -5,8 +5,6 @@ import com.horus.bap.payments.application.port.out.CoreAccounts;
 import com.horus.bap.payments.application.port.out.CoreHolds;
 import com.horus.bap.payments.application.port.out.CoreLiens;
 import java.time.Instant;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Tells "not enough money" from "the money is locked". The core refuses a hold on the available balance and answers
@@ -18,8 +16,6 @@ public class LienAwareCoreHolds implements CoreHolds {
 
     /** The reason code of an order refused because liens hold the money; part of the payments contract. */
     public static final String FUNDS_LOCKED = "FUNDS_LOCKED";
-
-    private static final Logger LOG = LoggerFactory.getLogger(LienAwareCoreHolds.class);
 
     private final CoreHolds holds;
     private final CoreAccounts accounts;
@@ -37,22 +33,8 @@ public class LienAwareCoreHolds implements CoreHolds {
         if (!(outcome instanceof Insufficient)) {
             return outcome;
         }
-        try {
-            Money balance = accounts.balance(tenantId, accountId).map(b -> b.balance()).orElse(null);
-            if (balance == null || balance.compareTo(amount) < 0) {
-                return outcome;
-            }
-            Money locked = Money.zero(amount.currency().getCurrencyCode());
-            for (CoreLiens.Lien l : liens.list(tenantId, accountId)) {
-                if (l.active()) {
-                    locked = locked.plus(l.amount());
-                }
-            }
-            if (!locked.isZero() && balance.minus(locked).compareTo(amount) < 0) {
-                return new Insufficient(FUNDS_LOCKED, "The balance covers the amount, but active liens hold the money.");
-            }
-        } catch (RuntimeException e) {
-            LOG.warn("order {}: could not tell locked funds from low funds ({}); answering INSUFFICIENT_FUNDS", paymentId, e.getMessage());
+        if (LockedFunds.onlyTheLockedMoneyIsShort(accounts, liens, tenantId, accountId, amount)) {
+            return new Insufficient(FUNDS_LOCKED, "The balance covers the amount, but active liens hold the money.");
         }
         return outcome;
     }
