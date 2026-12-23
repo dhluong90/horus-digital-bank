@@ -78,7 +78,7 @@ class ScreeningExemptionApiTest {
 
     static RequestPostProcessor process() {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payment-process-svc"))
-                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"));
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.screening-exempt"));
     }
 
     private void order(String type, String party, String debtor, String creditor) {
@@ -91,8 +91,7 @@ class ScreeningExemptionApiTest {
 
     private ResultActions record(String key, String debtor, String creditor) throws Exception {
         String body = """
-                {"paymentId":"%s","customerId":"C-1001","debtorAccountId":"%s","creditorAccountId":"%s",
-                 "ruleId":"SCR-OWN-ACCOUNT-EXEMPT","ownAccountProducts":["EVERYDAY","SAVINGS"]}""".formatted(payment, debtor, creditor);
+                {"paymentId":"%s","customerId":"C-1001","debtorAccountId":"%s","creditorAccountId":"%s"}""".formatted(payment, debtor, creditor);
         return mvc.perform(post("/api/v1/screening-exemptions").with(process()).header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(openApi().isValid(SPEC));
     }
@@ -104,6 +103,36 @@ class ScreeningExemptionApiTest {
     private int events() {
         return jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.screening-exempted.v1' AND event_key LIKE ?")
                 .param("%" + payment).query(Integer.class).single();
+    }
+
+    /** Security review M1: payments-bff-svc holds svc:payments.write but not the screening-exempt scope; it cannot forge an exemption. */
+    @Test
+    void aTokenWithPaymentsWriteAloneIsRefused() throws Exception {
+        order("OWN_TRANSFER", "C-1001", "acc-everyday", "acc-savings");
+        RequestPostProcessor bff = jwt().jwt(j -> j.claim("tenant_id", "bank-a").subject("payments-bff-svc"))
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"));
+
+        mvc.perform(post("/api/v1/screening-exemptions").with(bff).header("Idempotency-Key", "k-bff").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"paymentId\":\"%s\",\"customerId\":\"C-1001\",\"debtorAccountId\":\"acc-everyday\",\"creditorAccountId\":\"acc-savings\"}"
+                        .formatted(payment))).andExpect(status().isForbidden());
+
+        assertThat(rows()).isZero();
+        assertThat(events()).isZero();
+    }
+
+    /** Security review M2: whatever the caller sends for the rule and the products is ignored; payments writes its own configured values. */
+    @Test
+    void theRuleAndTheProductListComeFromPaymentsNotTheCaller() throws Exception {
+        order("OWN_TRANSFER", "C-1001", "acc-everyday", "acc-savings");
+        String body = """
+                {"paymentId":"%s","customerId":"C-1001","debtorAccountId":"acc-everyday","creditorAccountId":"acc-savings",
+                 "ruleId":"FORGED-RULE","ownAccountProducts":["GOLD_TRUST"]}""".formatted(payment);
+
+        mvc.perform(post("/api/v1/screening-exemptions").with(process()).header("Idempotency-Key", "k-forged")
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.ruleId").value("SCR-OWN-ACCOUNT-EXEMPT"))
+                .andExpect(jsonPath("$.ownAccountProducts[0]").value("EVERYDAY"))
+                .andExpect(jsonPath("$.ownAccountProducts[1]").value("SAVINGS"));
     }
 
     @Test

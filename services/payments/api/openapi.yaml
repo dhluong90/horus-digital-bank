@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.25.0
+  version: 0.28.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -120,10 +120,13 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}:
     get:
       operationId: getPaymentOrder
@@ -152,8 +155,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}:complete:
     post:
       operationId: completePaymentOrder
@@ -194,11 +200,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}:reject:
     post:
       operationId: rejectPaymentOrder
@@ -243,11 +252,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}:request-authorisation:
     post:
       operationId: requestOrderAuthorisation
@@ -285,11 +297,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}:authorise:
     post:
       operationId: authorisePaymentOrder
@@ -337,6 +352,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
@@ -344,6 +361,7 @@ paths:
       - IDEMPOTENCY_IN_FLIGHT
       - AUTHORISATION_REF_NOT_ACCEPTED
       - STEP_UP_REQUIRED
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders:
     post:
       operationId: createPaymentOrderV2
@@ -441,6 +459,7 @@ paths:
       - CREDITOR_BINDING_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listPaymentOrdersV2
       tags:
@@ -499,8 +518,11 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-types:
     get:
       operationId: listPaymentTypesV2
@@ -533,6 +555,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v2/payment-orders/{paymentId}:
     get:
       operationId: getPaymentOrderV2
@@ -560,8 +584,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v2/fx-quotes:
     post:
       operationId: requestFxQuoteV2
@@ -631,6 +658,7 @@ paths:
       - FX_QUOTE_RATE_LIMITED
       - HUB_UNAVAILABLE
       - HUB_TIMEOUT
+      - IDENTITY_UNAVAILABLE
   /api/v2/overseas/corridors:
     get:
       operationId: listOverseasCorridorsV2
@@ -655,6 +683,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v2/payment-orders/{paymentId}/tracking:
     get:
       operationId: getOverseasTrackingV2
@@ -692,8 +722,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}/duplicate:
     get:
       operationId: checkPaymentOrderDuplicateV2
@@ -725,8 +758,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:activate:
     post:
       operationId: activatePaymentOrderV2
@@ -756,11 +792,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:validate:
     post:
       operationId: validatePaymentOrderV2
@@ -796,11 +835,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:hold-for-review:
     post:
       operationId: holdPaymentOrderForReviewV2
@@ -836,11 +878,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:clear-review:
     post:
       operationId: clearPaymentOrderReviewV2
@@ -876,11 +921,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:block:
     post:
       operationId: blockPaymentOrderV2
@@ -916,11 +964,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:request-authorisation:
     post:
       operationId: requestPaymentOrderAuthorisationV2
@@ -950,11 +1001,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:sign:
     post:
       operationId: signPaymentOrderV2
@@ -1009,6 +1063,7 @@ paths:
       - STEP_UP_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:expire:
     post:
       operationId: expirePaymentOrderV2
@@ -1038,11 +1093,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:authorise:
     post:
       operationId: authorisePaymentOrderV2
@@ -1086,6 +1144,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
@@ -1094,6 +1154,7 @@ paths:
       - FUNDS_LOCKED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:reject:
     post:
       operationId: rejectPaymentOrderV2
@@ -1129,11 +1190,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:cancel:
     post:
       operationId: cancelPaymentOrderV2
@@ -1171,11 +1235,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/scheduled-payments:
     get:
       operationId: listScheduledPayments
@@ -1226,8 +1293,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions:
     get:
       operationId: listStandingInstructions
@@ -1269,8 +1339,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions/{instructionId}:
     get:
       operationId: getStandingInstruction
@@ -1300,8 +1373,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions/{instructionId}:skip:
     post:
       operationId: skipStandingInstruction
@@ -1336,11 +1412,14 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
       - STANDING_INSTRUCTION_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions/{instructionId}:change-amount:
     post:
       operationId: changeStandingInstructionAmount
@@ -1394,6 +1473,7 @@ paths:
       - STEP_UP_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions/{instructionId}:stop:
     post:
       operationId: stopStandingInstruction
@@ -1428,11 +1508,14 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
       - STANDING_INSTRUCTION_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions/{instructionId}/occurrences/{occurrence}:miss:
     post:
       operationId: reportMissedOccurrence
@@ -1474,11 +1557,14 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
       - STANDING_INSTRUCTION_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/standing-instructions/{instructionId}/bill-reference:
     get:
       operationId: readStandingInstructionBillReference
@@ -1518,8 +1604,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - STANDING_INSTRUCTION_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:submit-to-hub:
     post:
       operationId: submitPaymentOrderToHubV2
@@ -1559,6 +1648,7 @@ paths:
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:query-hub-status:
     post:
       operationId: queryPaymentOrderHubStatusV2
@@ -1596,6 +1686,7 @@ paths:
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:mark-status-unknown:
     post:
       operationId: markPaymentOrderStatusUnknownV2
@@ -1625,11 +1716,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v2/payment-orders/{paymentId}:resolve:
     post:
       operationId: resolvePaymentOrderV2
@@ -1665,12 +1759,15 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYMENT_NOT_FOUND
       - PAYMENT_STATE_CONFLICT
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-controls/{partyId}:
     get:
       operationId: getPaymentControls
@@ -1704,6 +1801,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
     put:
       operationId: updatePaymentControls
       tags:
@@ -1744,10 +1843,13 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-controls/{partyId}:evaluate:
     post:
       operationId: evaluatePaymentControls
@@ -1781,9 +1883,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - DIGITAL_PAYMENTS_FROZEN
       - PAYMENT_BLOCKED
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-blocks:
     get:
       operationId: listPaymentBlocks
@@ -1812,6 +1917,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
     post:
       operationId: createPaymentBlock
       tags:
@@ -1862,10 +1969,13 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-blocks/{blockId}:
     get:
       operationId: getPaymentBlock
@@ -1896,8 +2006,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BLOCK_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-blocks/{blockId}:approve:
     post:
       operationId: approvePaymentBlock
@@ -1938,6 +2051,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BLOCK_NOT_FOUND
       - BLOCK_STATE_CONFLICT
@@ -1946,6 +2061,7 @@ paths:
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-blocks/{blockId}:lift:
     post:
       operationId: liftPaymentBlock
@@ -1992,6 +2108,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BLOCK_NOT_FOUND
       - BLOCK_STATE_CONFLICT
@@ -1999,6 +2117,7 @@ paths:
       - PRECONDITION_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/bank-limit-changes:
     get:
       operationId: listBankLimitChanges
@@ -2029,6 +2148,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes: []
     post:
       operationId: proposeBankLimitChange
@@ -2079,10 +2200,13 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/bank-limit-changes/{changeId}:
     get:
       operationId: getBankLimitChange
@@ -2115,8 +2239,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BANK_LIMIT_CHANGE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/bank-limit-changes/{changeId}:approve:
     post:
       operationId: approveBankLimitChange
@@ -2159,6 +2286,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BANK_LIMIT_CHANGE_NOT_FOUND
       - BANK_LIMIT_CHANGE_STATE_CONFLICT
@@ -2167,6 +2296,7 @@ paths:
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/bank-limit-changes/{changeId}:reject:
     post:
       operationId: rejectBankLimitChange
@@ -2215,6 +2345,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BANK_LIMIT_CHANGE_NOT_FOUND
       - BANK_LIMIT_CHANGE_STATE_CONFLICT
@@ -2223,6 +2355,7 @@ paths:
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/bank-limit-caps:
     get:
       operationId: listBankLimitCaps
@@ -2248,6 +2381,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes: []
   /api/v1/screening-exemptions:
     post:
@@ -2255,12 +2390,12 @@ paths:
       tags:
       - payment-orders-v2
       summary: Record that an own-account payment skipped name screening
-      description: 'Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
+      description: 'Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. The rule id and the product allow-list in the record are the own configuration of payments (`payments.screening-exemption`); the caller cannot set them. Needs the scope `svc:payments.screening-exempt`, held by payment-process only; a token with `svc:payments.write` alone is refused with `403`. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
 
         '
       security:
       - oidc:
-        - payments:write
+        - svc:payments.screening-exempt
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -2299,12 +2434,15 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - ORDER_NOT_FOUND
       - SCREENING_EXEMPTION_NOT_APPLICABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/callback-holds:
     post:
       operationId: openCallBackHold
@@ -2355,10 +2493,13 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listCallBackHolds
       tags:
@@ -2401,8 +2542,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/callback-holds/{paymentId}:
     get:
       operationId: getCallBackHold
@@ -2429,8 +2573,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CALLBACK_HOLD_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/callback-holds/{paymentId}:settle:
     post:
       operationId: settleCallBackHold
@@ -2460,8 +2607,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CALLBACK_HOLD_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/callback-holds/{paymentId}:release:
     post:
       operationId: releaseCallBackHold
@@ -2503,11 +2653,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CALLBACK_HOLD_NOT_FOUND
       - CALLBACK_HOLD_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/callback-holds/{paymentId}:cancel:
     post:
       operationId: cancelCallBackHold
@@ -2549,12 +2702,15 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CALLBACK_HOLD_NOT_FOUND
       - CALLBACK_HOLD_STATE_CONFLICT
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/kill-switch-changes:
     get:
       operationId: listKillSwitchChanges
@@ -2583,6 +2739,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes: []
     post:
       operationId: proposeKillSwitchChange
@@ -2634,11 +2792,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_TYPE_UNKNOWN
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/kill-switch-changes/{changeId}:
     get:
       operationId: getKillSwitchChange
@@ -2669,8 +2830,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - KILL_SWITCH_CHANGE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/kill-switch-changes/{changeId}:approve:
     post:
       operationId: approveKillSwitchChange
@@ -2713,6 +2877,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - KILL_SWITCH_CHANGE_NOT_FOUND
       - KILL_SWITCH_CHANGE_STATE_CONFLICT
@@ -2721,6 +2887,7 @@ paths:
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/kill-switch-changes/{changeId}:reject:
     post:
       operationId: rejectKillSwitchChange
@@ -2767,6 +2934,8 @@ paths:
           $ref: '#/components/responses/Problem422'
         '428':
           $ref: '#/components/responses/Problem428'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - KILL_SWITCH_CHANGE_NOT_FOUND
       - KILL_SWITCH_CHANGE_STATE_CONFLICT
@@ -2775,6 +2944,7 @@ paths:
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/kill-switches:
     get:
       operationId: listKillSwitches
@@ -2798,6 +2968,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes: []
   /api/v1/payment-control-audits:
     get:
@@ -2836,6 +3008,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v1/limit-reservations:
     post:
       operationId: reserveLimit
@@ -2880,11 +3054,14 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - LIMIT_EXCEEDED
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/limit-reservations/{reservationId}:
     get:
       operationId: getLimitReservation
@@ -2911,8 +3088,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - LIMIT_RESERVATION_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/limit-reservations/{reservationId}:release:
     post:
       operationId: releaseLimitById
@@ -2948,10 +3128,13 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - LIMIT_RESERVATION_NOT_FOUND
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/limit-reservations:release-by-key:
     post:
       operationId: releaseLimitByKey
@@ -2990,10 +3173,13 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/limit-counters:
     get:
       operationId: getLimitCounter
@@ -3040,6 +3226,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v1/proxy-lookups:
     post:
       operationId: createProxyLookup
@@ -3123,6 +3311,7 @@ paths:
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/proxy-lookups/{lookupId}:
     get:
       operationId: getProxyLookup
@@ -3150,8 +3339,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/proxy-lookups/{lookupId}/registered-name:
     get:
       operationId: getProxyLookupRegisteredName
@@ -3159,10 +3351,12 @@ paths:
       - proxy-lookups
       summary: Read the registered name of a resolved proxy lookup (service use)
       description: Returns the registered account name the payment hub gave for a resolved lookup, so the bank can screen the payee on the
-        full name. The customer is only ever shown the masked name; this operation needs a service scope, and a customer token is refused
+        full name. The customer is only ever shown the masked name; this operation needs a service scope (contract scope `payments:read` or `payments:write`, which a service token carries as `svc:payments.read` or `svc:payments.write`), and a customer token is refused
         (`403`). The name is personal data and is never logged. `registeredName` is null when the hub gave none; the caller then fails
-        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant.
+        closed (`SCREENING_NAME_UNAVAILABLE`). 404 when the lookup is unknown or belongs to another tenant. Every read is audited (caller, tenant, lookup, time; never the name), found or not. The response carries the header `Cache-Control` with the value `no-store`. `tenantId`, `partyId`, `status` and `expiresAt` let the caller check that the lookup is its order's own, confirmed and not expired before it uses the name.
       security:
+      - oidc:
+        - payments:read
       - oidc:
         - payments:write
       parameters:
@@ -3171,6 +3365,11 @@ paths:
       responses:
         '200':
           description: The registered name, or null when the hub gave none.
+          headers:
+            Cache-Control:
+              description: Always `no-store`; the body is personal data.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -3180,6 +3379,21 @@ paths:
                 properties:
                   lookupId:
                     type: string
+                  tenantId:
+                    type: string
+                  partyId:
+                    type:
+                    - string
+                    - 'null'
+                  status:
+                    type: string
+                    enum:
+                    - PENDING
+                    - CONFIRMED
+                    - EXPIRED
+                  expiresAt:
+                    type: string
+                    format: date-time
                   registeredName:
                     type:
                     - string
@@ -3190,8 +3404,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/proxy-lookups/{lookupId}:confirm:
     post:
       operationId: confirmProxyLookup
@@ -3229,12 +3446,15 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PROXY_LOOKUP_NOT_FOUND
       - PROXY_LOOKUP_ALREADY_CONFIRMED
       - PROXY_LOOKUP_EXPIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/proxy-registrations:
     post:
       operationId: registerProxy
@@ -3314,6 +3534,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listProxyRegistrations
       tags:
@@ -3336,8 +3557,11 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/proxy-registrations/{registrationId}:
     delete:
       operationId: removeProxyRegistration
@@ -3385,6 +3609,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/mandates:
     get:
       operationId: listMandates
@@ -3419,6 +3644,7 @@ paths:
       - HUB_UNAVAILABLE
       - HUB_TIMEOUT
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/mandates/{mandateId}:
     get:
       operationId: getMandate
@@ -3454,6 +3680,7 @@ paths:
       - HUB_UNAVAILABLE
       - HUB_TIMEOUT
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/mandates/{mandateId}:approve:
     post:
       operationId: approveMandate
@@ -3521,6 +3748,7 @@ paths:
       - STEP_UP_INVALID
       - STEP_UP_UNAVAILABLE
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/mandates/{mandateId}:reject:
     post:
       operationId: rejectMandate
@@ -3573,6 +3801,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/mandates/{mandateId}:set-limit:
     post:
       operationId: setMandateLimit
@@ -3636,6 +3865,7 @@ paths:
       - STEP_UP_INVALID
       - STEP_UP_UNAVAILABLE
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/mandates/{mandateId}:cancel:
     post:
       operationId: cancelMandate
@@ -3699,6 +3929,7 @@ paths:
       - STEP_UP_INVALID
       - STEP_UP_UNAVAILABLE
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/customer-limits:
     get:
       operationId: listCustomerLimits
@@ -3730,9 +3961,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/customer-limits/{limitType}:set:
     post:
       operationId: setCustomerLimit
@@ -3798,6 +4032,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/customer-limits/{limitType}:cancel-raise:
     post:
       operationId: cancelCustomerLimitRaise
@@ -3834,6 +4069,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - LIMIT_TYPE_UNKNOWN
@@ -3842,6 +4079,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-locks:
     post:
       operationId: lockFunds
@@ -3913,6 +4151,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listMoneyLocks
       tags:
@@ -3947,6 +4186,7 @@ paths:
       - FEATURE_NOT_ENABLED
       - CORE_UNAVAILABLE
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-locks/availability:
     get:
       operationId: getMoneyLockAvailability
@@ -3989,6 +4229,7 @@ paths:
       - ACCOUNT_NOT_FOUND
       - CORE_UNAVAILABLE
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-locks/policy:
     get:
       operationId: getMoneyLockPolicy
@@ -4016,9 +4257,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-locks/{lockId}:
     get:
       operationId: getMoneyLock
@@ -4047,10 +4291,13 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - MONEY_LOCK_NOT_FOUND
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-locks/{lockId}:request-unlock:
     post:
       operationId: requestMoneyLockUnlock
@@ -4111,6 +4358,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-locks/{lockId}:cancel-unlock:
     post:
       operationId: cancelMoneyLockUnlock
@@ -4148,6 +4396,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - FEATURE_NOT_ENABLED
       - MONEY_LOCK_NOT_FOUND
@@ -4155,6 +4405,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/fast-participants:
     get:
       operationId: listFastParticipants
@@ -4185,6 +4436,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v1/fast-participants/{bankCode}:
     get:
       operationId: getFastParticipant
@@ -4213,8 +4466,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - FAST_PARTICIPANT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/accounts/{accountId}/facts:
     get:
       operationId: getAccountFacts
@@ -4247,6 +4503,7 @@ paths:
       x-horus-error-codes:
       - ACCOUNT_NOT_FOUND
       - CORE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/accounts/{accountId}/holder-name:
     get:
       operationId: getAccountHolderName
@@ -4294,6 +4551,7 @@ paths:
       - ACCOUNT_NAME_UNAVAILABLE
       - PROXY_LOOKUP_RATE_LIMITED
       - CORE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/accounts/balances:query:
     post:
       operationId: queryAccountBalances
@@ -4360,6 +4618,7 @@ paths:
       - CUSTOMER_MISSING
       - CUSTOMER_MISMATCH
       - CORE_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/billers:
     get:
       operationId: listBillers
@@ -4388,6 +4647,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v1/billers/{billerCode}:
     get:
       operationId: getBiller
@@ -4414,8 +4675,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - BILLER_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls:
     post:
       operationId: requestPaymentRecall
@@ -4492,6 +4756,7 @@ paths:
       - CUSTOMER_MISSING
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: findPaymentRecall
       tags:
@@ -4526,6 +4791,7 @@ paths:
       x-horus-error-codes:
       - RECALL_NOT_FOUND
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/reasons:
     get:
       operationId: listPaymentRecallReasons
@@ -4551,6 +4817,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v1/payment-recalls/{recallId}:
     parameters:
     - name: recallId
@@ -4581,9 +4849,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - RECALL_NOT_FOUND
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/{recallId}/state:
     parameters:
     - name: recallId
@@ -4614,8 +4885,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - RECALL_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/{recallId}:send:
     parameters:
     - name: recallId
@@ -4665,6 +4939,7 @@ paths:
       - RECALL_NOT_FOUND
       - RECALL_STATE_CONFLICT
       - HUB_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/{recallId}/case:
     parameters:
     - name: recallId
@@ -4695,8 +4970,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - RECALL_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/{recallId}:approve:
     parameters:
     - name: recallId
@@ -4745,6 +5023,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - RECALL_NOT_FOUND
@@ -4753,6 +5033,7 @@ paths:
       - RECALL_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/{recallId}:reject:
     parameters:
     - name: recallId
@@ -4801,6 +5082,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - RECALL_NOT_FOUND
@@ -4809,6 +5092,7 @@ paths:
       - RECALL_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-recalls/queue:
     get:
       operationId: listPaymentRecallsForOperator
@@ -4847,8 +5131,11 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-alerts:
     get:
       operationId: listPaymentAlerts
@@ -4888,9 +5175,12 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/accounts/{accountId}/activity:
     parameters:
     - name: accountId
@@ -4906,7 +5196,7 @@ paths:
       description: >-
         Entries of the calling customer's own account, read from the core through core-acl (contract 1.4.0), newest first, 20 per page and 12 months back by default
         (D-116); no direction filter (D-117) and per account (D-118). Each entry is joined to its payment order for the payee, status and reference; orders still in progress are
-        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response is `Cache-Control: no-store`.
+        shown above the first page. Nothing is copied. A core that cannot answer is `503 CORE_UNAVAILABLE`, never an empty or an old list. The response carries the header `Cache-Control` with the value `no-store`.
       security:
       - oidc:
         - payments:read
@@ -4946,6 +5236,7 @@ paths:
       - ACCOUNT_NOT_FOUND
       - CORE_UNAVAILABLE
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/accounts/{accountId}/activity/entry:
     parameters:
     - name: accountId
@@ -4992,6 +5283,7 @@ paths:
       - ACCOUNT_NOT_FOUND
       - CORE_UNAVAILABLE
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}/receipt:
     parameters:
     - name: paymentId
@@ -5033,6 +5325,7 @@ paths:
       - PAYMENT_NOT_FOUND
       - CORE_UNAVAILABLE
       - CUSTOMER_MISSING
+      - IDENTITY_UNAVAILABLE
   /api/v1/billers/{billerCode}:check-reference:
     post:
       operationId: checkBillerReference
@@ -5075,6 +5368,7 @@ paths:
       - BILLER_NOT_FOUND
       - BILLER_REFERENCE_INVALID
       - BILLER_DIRECTORY_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/billers/{billerCode}:read-figures:
     post:
       operationId: readBillerFigures
@@ -5127,6 +5421,7 @@ paths:
       - BILLER_REFERENCE_INVALID
       - BILLER_LOOKUPS_LIMITED
       - BILLER_DIRECTORY_UNAVAILABLE
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases:
     get:
       operationId: listRepairCases
@@ -5183,9 +5478,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
     post:
       operationId: openRepairCase
       tags:
@@ -5226,11 +5524,14 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:
     parameters:
     - name: caseId
@@ -5267,9 +5568,12 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:claim:
     parameters:
     - name: caseId
@@ -5313,6 +5617,8 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
@@ -5320,6 +5626,7 @@ paths:
       - REPAIR_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:release-lease:
     parameters:
     - name: caseId
@@ -5364,12 +5671,15 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
       - REPAIR_CASE_HELD
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:check-hub:
     parameters:
     - name: caseId
@@ -5423,6 +5733,7 @@ paths:
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:prepare:
     parameters:
     - name: caseId
@@ -5472,6 +5783,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
@@ -5481,6 +5794,7 @@ paths:
       - PAYMENT_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:approve:
     parameters:
     - name: caseId
@@ -5541,6 +5855,7 @@ paths:
       - HUB_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/repair-cases/{caseId}:reject:
     parameters:
     - name: caseId
@@ -5590,12 +5905,15 @@ paths:
           $ref: '#/components/responses/Problem404'
         '409':
           $ref: '#/components/responses/Problem409'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - REPAIR_CASE_NOT_FOUND
       - REPAIR_STATE_CONFLICT
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/payments:
     get:
       operationId: searchOpsPayments
@@ -5679,8 +5997,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/payments/{paymentId}/trace:
     parameters:
     - name: paymentId
@@ -5717,9 +6038,12 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/payments/{paymentId}:export-evidence:
     parameters:
     - name: paymentId
@@ -5767,12 +6091,15 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
       - UNMASKED_EXPORT_FORBIDDEN
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/payment-orders/{paymentId}/rule-decisions:
     parameters:
     - name: paymentId
@@ -5816,9 +6143,12 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PAYMENT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-runs:
     post:
       operationId: runMatch
@@ -5867,6 +6197,7 @@ paths:
       - HUB_REPORT_INCOMPLETE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
     get:
       operationId: listMatchRuns
       tags:
@@ -5914,8 +6245,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-runs/{runId}:
     parameters:
     - name: runId
@@ -5952,9 +6286,12 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - MATCH_RUN_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-runs/{runId}/items:
     parameters:
     - name: runId
@@ -6020,9 +6357,12 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - MATCH_RUN_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-items/{itemId}:open-repair:
     parameters:
     - name: itemId
@@ -6066,6 +6406,8 @@ paths:
           $ref: '#/components/responses/Problem409'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - MATCH_ITEM_NOT_FOUND
@@ -6073,6 +6415,7 @@ paths:
       - MATCH_ITEM_NEEDS_NO_WORK
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/ops/match-items/{itemId}:open-money-case:
     parameters:
     - name: itemId
@@ -6120,12 +6463,15 @@ paths:
           $ref: '#/components/responses/Problem404'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - MATCH_ITEM_NOT_FOUND
       - NOT_HUB_ONLY
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/money-cases:
     get:
       operationId: listMoneyCases
@@ -6168,8 +6514,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '422':
           $ref: '#/components/responses/Problem422'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
+      - IDENTITY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -6188,6 +6537,7 @@ components:
             payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
+            svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
             svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
@@ -6409,7 +6759,7 @@ components:
           schema:
             $ref: '#/components/schemas/PaymentOrderV2'
     Problem503:
-      description: The payment hub is unavailable and nothing was sent (HUB_UNAVAILABLE); the order is unchanged and the call may be repeated with the same key.
+      description: The payment hub is unavailable and nothing was sent (HUB_UNAVAILABLE); the order is unchanged and the call may be repeated with the same key. When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401.
       headers:
         Retry-After:
           schema:
@@ -6425,7 +6775,11 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem503StepUp:
-      description: iam could not be reached or answered 5xx (STEP_UP_UNAVAILABLE); nothing was signed, the order is unchanged and the call may be repeated with the same key.
+      description: iam could not be reached or answered 5xx (STEP_UP_UNAVAILABLE); nothing was signed, the order is unchanged and the call may be repeated with the same key. When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401.
+      headers:
+        Retry-After:
+          schema:
+            type: string
       content:
         application/problem+json:
           schema:
@@ -8192,8 +8546,6 @@ components:
       - customerId
       - debtorAccountId
       - creditorAccountId
-      - ruleId
-      - ownAccountProducts
       properties:
         paymentId:
           type: string
@@ -8204,16 +8556,6 @@ components:
           type: string
         creditorAccountId:
           type: string
-        ruleId:
-          type: string
-          description: The rule that allowed the exemption, for example SCR-OWN-ACCOUNT-EXEMPT.
-        ownAccountProducts:
-          type: array
-          minItems: 1
-          maxItems: 50
-          description: The product allow-list in force when the exemption was decided.
-          items:
-            type: string
     ScreeningExemptionState:
       type: object
       required:

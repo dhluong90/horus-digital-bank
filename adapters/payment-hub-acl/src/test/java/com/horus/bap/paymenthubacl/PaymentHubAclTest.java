@@ -461,6 +461,111 @@ class PaymentHubAclTest {
                 .andExpect(status().isAccepted()).andExpect(contract()).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
     }
 
+    /** The same SGD 125.00 order with no channel hold named. */
+    ResultActions submitWithoutHold() throws Exception {
+        return mvc.perform(post("/hub/v1/payment-orders").with(payments(tenant)).header("Idempotency-Key", paymentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(instruction(paymentId, e2e, validUntil, 12500).replace(",\"holdReference\":\"HLD-0001\"", "")))
+                .andExpect(status().isAccepted()).andExpect(contract());
+    }
+
+    /** The hub holds the order pending, shown as the acknowledgement, so the first event is the pending one. */
+    void holdPending() throws Exception {
+        mvc.perform(post("/hub/v1/simulator/windows").with(operator(tenant)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"state\":\"STAND_IN\",\"serviceLevels\":[\"INSTANT\"],\"durationSeconds\":600,\"pendingAs\":\"ACK\"}"))
+                .andExpect(status().isNoContent());
+    }
+
+    void releasePending() throws Exception {
+        mvc.perform(delete("/hub/v1/simulator/windows").with(operator(tenant))).andExpect(status().isOk());
+    }
+
+    /** The hold flag of every event of the given type, as it sits in the outbox; "absent" when the key is missing. */
+    List<String> holdFlags(String eventType) {
+        return jdbc.sql("SELECT coalesce(payload->'data'->>'holdConsumedByHub', 'absent') FROM pha_outbox WHERE tenant_id = ? AND event_type = ?")
+                .params(tenant, eventType).query(String.class).list();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theStatusAnswerSaysWhetherTheHubConsumedTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.holdConsumedByHub").value(consumesHold));
+    }
+
+    @Test
+    void theStatusAnswerForAnOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        submitWithoutHold();
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        query().andExpect(jsonPath("$.hubStatus").value("ACSC")).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theAcceptedEventSaysWhetherTheHubConsumedTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        assertThat(holdFlags(ACCEPTED)).containsExactly(String.valueOf(consumesHold));
+    }
+
+    @Test
+    void theAcceptedEventForAnOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        submitWithoutHold();
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED);
+        assertThat(holdFlags(ACCEPTED)).containsExactly("absent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void thePendingEventSaysWhetherTheHubConsumedTheChannelHold(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        holdPending();
+        submit().andExpect(status().isAccepted()).andExpect(jsonPath("$.ackStatus").value("PDNG"));
+        awaitEvents(PENDING);
+        assertThat(holdFlags(PENDING)).containsExactly(String.valueOf(consumesHold));
+        query().andExpect(jsonPath("$.hubStatus").value("PDNG")).andExpect(jsonPath("$.holdConsumedByHub").value(consumesHold));
+        releasePending();
+        awaitEvents(PENDING, ACCEPTED, SENT, SETTLED);
+    }
+
+    @Test
+    void thePendingEventForAnOrderWithoutAChannelHoldCarriesNoHoldAnswer() throws Exception {
+        holdPending();
+        submitWithoutHold().andExpect(jsonPath("$.ackStatus").value("PDNG"));
+        awaitEvents(PENDING);
+        assertThat(holdFlags(PENDING)).containsExactly("absent");
+        query().andExpect(jsonPath("$.hubStatus").value("PDNG")).andExpect(jsonPath("$.holdConsumedByHub").doesNotExist());
+        releasePending();
+        awaitEvents(PENDING, ACCEPTED, SENT, SETTLED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void noOtherEventTypeEverCarriesTheHoldAnswer(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        // Acknowledged, sent, settled and returned on one order; the order named a hold, so a leak would show.
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"RETURN_AFTER_SETTLEMENT\",\"isoReasonCode\":\"AC04\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, SENT, SETTLED, RETURNED);
+        assertThat(holdFlags(ACCEPTED)).containsExactly(String.valueOf(consumesHold));
+        for (String type : List.of(ACK, SENT, SETTLED, RETURNED)) {
+            assertThat(holdFlags(type)).as(type).containsExactly("absent");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aRejectedEventNeverCarriesTheHoldAnswer(boolean consumesHold) throws Exception {
+        mode("{\"consumesHold\":%s}".formatted(consumesHold));
+        script("{\"endToEndId\":\"%s\",\"scenario\":\"REJECT_AFTER_ACCEPT\",\"isoReasonCode\":\"AC04\"}".formatted(e2e));
+        submit().andExpect(status().isAccepted());
+        awaitEvents(ACK, ACCEPTED, REJECTED);
+        assertThat(holdFlags(REJECTED)).containsExactly("absent");
+    }
+
     // ---- idempotency, validUntil, tenancy, access --------------------------------------------------------------------
 
     @Test

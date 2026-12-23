@@ -7,6 +7,21 @@ x-service: &service
   environment: &service-env
     SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
 
+# Service to service mTLS (#129). Every service presents its own certificate on outgoing calls and trusts the dev CA next to the JVM's CAs.
+# payments and payment-process also open an HTTPS port that needs a client certificate whose name is in HORUS_MTLS_ALLOWED_CALLERS.
+# Certificates come from tools/gen-dev-mtls-certs.sh (make demo runs it), are mounted read-only and are git-ignored. The store password
+# is a file in the mounted folder, never an environment variable or a JVM option, so it is not echoed to the logs. A bank mounts its own.
+x-mtls: &mtls
+  HORUS_MTLS_ENABLED: "true"
+  HORUS_MTLS_KEY_STORE: /run/horus/tls/keystore.p12
+  HORUS_MTLS_TRUST_STORE: /run/horus/tls/truststore.p12
+  HORUS_MTLS_PASSWORD_FILE: /run/horus/tls/password
+
+# The plain port of a money service is for the operator console, the laptop's published ports and the container's own health check.
+# Only the `ops` network (and loopback) may use it; a peer on the default network is refused with 403, so it must use mTLS.
+x-mtls-plain-sources: &mtls-plain-sources
+  HORUS_MTLS_PLAIN_ALLOWED_SOURCES: 10.250.77.0/24
+
 x-health: &health
   interval: 5s
   timeout: 3s
@@ -118,6 +133,8 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: services/customer }
     environment:
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       DB_URL: jdbc:postgresql://postgres:5432/customer
       # The service connects as customer_app (DML only); Flyway runs as the migrator `customer` (owns the schema). See postgres-init.sh.
       DB_USER: customer_app
@@ -253,6 +270,11 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: services/payments }
     environment:
+      <<: [*mtls, *mtls-plain-sources]
+      HORUS_MTLS_PORT: "8443"
+      HORUS_MTLS_ALLOWED_CALLERS: customer-bff,payments-bff,payment-process
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       DB_URL: jdbc:postgresql://postgres:5432/payments
       DB_USER: payments
@@ -286,6 +308,7 @@ services:
       # (make demo runs it); a bank mounts its own from its secret store.
       PAYMENTS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
     volumes:
+      - ./compose/tls/payments:/run/horus/tls:ro
       - ./compose/keys:/run/horus/keys:ro
     depends_on:
       postgres: { condition: service_healthy }
@@ -297,6 +320,9 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health/readiness"]
       <<: *health
       start_period: 20s
+    networks:
+      default: {}
+      ops: { gw_priority: 100 }
 
   payment-process:
     <<: *service
@@ -305,10 +331,13 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: process/payment-process }
     environment:
+      <<: [*mtls, *mtls-plain-sources]
+      HORUS_MTLS_PORT: "8444"
+      HORUS_MTLS_ALLOWED_CALLERS: payments-bff
       DB_URL: jdbc:postgresql://postgres:5432/payment_process
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
-      PAYMENTS_URL: http://payments:8082
+      PAYMENTS_URL: https://payments:8443
       CUSTOMER_URL: http://customer:8086
       # A bill reference can be a card number: sealed under this key. A laptop default here; a bank sets it from its vault.
       PROCESS_BILL_REFERENCE_KEY: ${PROCESS_BILL_REFERENCE_KEY:-horus-demo-process-bill-reference-key-change-me}
@@ -348,6 +377,7 @@ services:
       # The same DEV creditor-binding keys as payments (ADR-0014); see tools/gen-dev-creditor-keys.sh.
       PROCESS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
     volumes:
+      - ./compose/tls/payment-process:/run/horus/tls:ro
       - ./compose/keys:/run/horus/keys:ro
     # Demo only: the engine cockpit lives on the internal ingress (service catalogue). Published on the laptop's loopback.
     ports: ["127.0.0.1:8081:8081"]
@@ -363,6 +393,9 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/actuator/health/readiness"]
       <<: *health
       start_period: 40s
+    networks:
+      default: {}
+      ops: { gw_priority: 100 }
 
   customer-bff:
     <<: *service
@@ -371,10 +404,13 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: experience/customer-bff, STATIC_DIR: "${PWA_DIST:-deploy/static-empty}" }
     environment:
+      <<: *mtls
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       REDIS_HOST: redis
       # Accounts from the customer relationships, balances from payments, which reads the core (D-098). No ledger.
       CUSTOMER_URL: http://customer:8086
-      PAYMENTS_URL: http://payments:8082
+      PAYMENTS_URL: https://payments:8443
       SESSION_COOKIE_SECURE: "false"
       # POC sign-in: the BFF exchanges username and password for tokens server-side and keeps them in the Redis session.
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/token
@@ -389,6 +425,8 @@ services:
       SESSION_COOKIE_NAME: hb_session
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
+    volumes:
+      - ./compose/tls/customer-bff:/run/horus/tls:ro
     depends_on:
       redis: { condition: service_healthy }
       customer: { condition: service_healthy }
@@ -406,9 +444,12 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: experience/payments-bff }
     environment:
+      <<: *mtls
+      # The production-secret guard runs unless a dev profile is active; this stack uses demo secrets.
+      SPRING_PROFILES_ACTIVE: demo
       REDIS_HOST: redis
-      PAYMENT_PROCESS_URL: http://payment-process:8081
-      PAYMENTS_URL: http://payments:8082
+      PAYMENT_PROCESS_URL: https://payment-process:8444
+      PAYMENTS_URL: https://payments:8443
       CUSTOMER_URL: http://customer:8086
       IAM_URL: http://iam:8087
       # The call to payment-process is made with the service client of payments-bff, never with the customer's token (#48).
@@ -418,6 +459,8 @@ services:
       KAFKA_BOOTSTRAP: kafka:9092
       OIDC_ISSUER: http://localhost:8180/realms/horus-bank
       OIDC_JWKS_URI: http://keycloak:8080/realms/horus-bank/protocol/openid-connect/certs
+    volumes:
+      - ./compose/tls/payments-bff:/run/horus/tls:ro
     depends_on:
       redis: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -469,6 +512,14 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
       <<: *health
       start_period: 5s
+    networks: [ops]
+
+networks:
+  default: {}
+  # The operator path to the plain ports of payments and payment-process (see x-mtls-plain-sources). Fixed subnet so the services can name it.
+  ops:
+    ipam:
+      config: [{ subnet: 10.250.77.0/24 }]
 
 volumes:
   pgdata:

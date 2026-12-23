@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: customer
-  version: 0.3.0
+  version: 0.4.0
   description: 'System domain service: customer parties, KYC/eligibility facts, account relationships, payees and alerts.'
 tags:
 - name: parties
@@ -42,8 +42,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PARTY_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/contact:
     get:
       operationId: getPartyContact
@@ -83,10 +86,13 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CUSTOMER_MISSING
       - CUSTOMER_MISMATCH
       - CONTACT_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/account-relationships:
     get:
       operationId: listAccountRelationships
@@ -120,9 +126,12 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CUSTOMER_MISSING
       - CUSTOMER_MISMATCH
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/account-relationships/{accountId}:
     get:
       operationId: getAccountRelationship
@@ -158,6 +167,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
   /api/v1/parties/{partyId}/payees:
     get:
       operationId: listPartyPayees
@@ -187,6 +198,8 @@ paths:
           $ref: '#/components/responses/Problem401'
         '403':
           $ref: '#/components/responses/Problem403'
+        '503':
+          $ref: '#/components/responses/Problem503'
     post:
       operationId: addPayee
       tags:
@@ -264,6 +277,7 @@ paths:
       - PAYEE_LIMIT_REACHED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/payees/{payeeId}:
     delete:
       operationId: deletePayee
@@ -321,6 +335,7 @@ paths:
       - STEP_UP_UNAVAILABLE
       - CUSTOMER_MISMATCH
       - PAYEE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/payees/{payeeId}:rename:
     post:
       operationId: renamePayee
@@ -385,6 +400,7 @@ paths:
       - STEP_UP_UNAVAILABLE
       - CUSTOMER_MISMATCH
       - PAYEE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/payees/{payeeId}/first-payment:
     post:
       operationId: recordFirstPayeePayment
@@ -424,9 +440,12 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - CUSTOMER_MISMATCH
       - PAYEE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/parties/{partyId}/proxy-ownership-checks:
     post:
       operationId: checkProxyOwnership
@@ -469,9 +488,12 @@ paths:
           $ref: '#/components/responses/Problem422'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - VALIDATION_FAILED
       - PARTY_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/payees/{payeeId}/facts:
     get:
       operationId: getPayeeFacts
@@ -512,8 +534,11 @@ paths:
           $ref: '#/components/responses/Problem403'
         '404':
           $ref: '#/components/responses/Problem404'
+        '503':
+          $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
       - PAYEE_NOT_FOUND
+      - IDENTITY_UNAVAILABLE
   /api/v1/alerts:
     post:
       operationId: sendAlert
@@ -567,6 +592,7 @@ paths:
       - NOTIFY_UNAVAILABLE
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
+      - IDENTITY_UNAVAILABLE
 components:
   securitySchemes:
     oidc:
@@ -639,7 +665,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Problem503:
-      description: Notification gateway unavailable.
+      description: Notification gateway unavailable. When the identity provider cannot be reached to check the token, the answer is 503 IDENTITY_UNAVAILABLE with Retry-After; a bad token stays 401.
       content:
         application/problem+json:
           schema:

@@ -10,7 +10,16 @@ import java.time.Instant;
 public record PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
                             String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
                             Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf,
-                            java.time.LocalDate scheduledFor, OverseasView overseas) {
+                            java.time.LocalDate scheduledFor, OverseasView overseas, String channelType) {
+
+    /** A status with no configured channel type: every payment but one of a PayNow type the bank added by configuration (AT-22). */
+    public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
+                         String reference, String reasonCode, String reasonMessage, LimitDetail limit, Instant createdAt,
+                         Instant completedAt, String authKind, Instant opensAt, Hold hold, EarlierPayment duplicateOf,
+                         java.time.LocalDate scheduledFor, OverseasView overseas) {
+        this(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode, reasonMessage, limit, createdAt,
+                completedAt, authKind, opensAt, hold, duplicateOf, scheduledFor, overseas, null);
+    }
 
     /** A status with no beneficiary abroad: every payment but one to an overseas beneficiary (M6). */
     public PaymentStatus(String paymentId, State status, String type, String fromAccountId, String toAccountId, Money amount,
@@ -63,7 +72,7 @@ public record PaymentStatus(String paymentId, State status, String type, String 
     /** The same status with the hold's contact set; unchanged when there is no hold. */
     public PaymentStatus withHoldContact(CallBackContact contact) {
         return hold == null ? this : new PaymentStatus(paymentId, status, type, fromAccountId, toAccountId, amount, reference, reasonCode,
-                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf, scheduledFor, overseas);
+                reasonMessage, limit, createdAt, completedAt, authKind, opensAt, hold.withContact(contact), duplicateOf, scheduledFor, overseas, channelType);
     }
 
     /** A status with no cooling-off end (#302): every status but a payment refused with COOLING_OFF_ACTIVE. */

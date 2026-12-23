@@ -68,6 +68,8 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
    To change another type, edit its row in the same way. The example lowers `LIM-P2P-RETAIL-PWA` to S$800 a payment and rewrites its message.
 
+   A change to an existing row does not need a build. On a running stack, the rule engine takes a new `pay-limits` version through its import, request-publish and approve routes, with a second person approving (`/api/bpm/rules/v1/rule-sets/pay-limits`, cockpit users `maker` and `checker` on the dev profile only). `tools/demo-payments.sh scene config-change` plays it: a payment goes through, the daily limit of the type is lowered to S$10 by a new version of the rule set, the next payment is refused, and the original version is published again.
+
 6. Validate and record the change.
 
    ```
@@ -81,7 +83,7 @@ The listed step-up rows in `pay-step-up.yaml` treat the new type like `SG_P2P` (
 
 ## What the customer sees
 
-`GET /v1/payments/methods` lists `FAMILY_ALLOWANCE` after the types before it, `available: true` when the profile has the type on and an operator has not switched it off. The app sends `type: FAMILY_ALLOWANCE` with the `lookupId` of the name check to `POST /v1/payments`. A payment read back shows `PAYNOW_PROXY`, because the list of read-back values is fixed.
+`GET /v1/payments/methods` lists `FAMILY_ALLOWANCE` after the types before it, `available: true` when the profile has the type on and an operator has not switched it off. The app sends `type: FAMILY_ALLOWANCE` with the `lookupId` of the name check to `POST /v1/payments`. A payment read back shows `type: PAYNOW_PROXY`, because the list of read-back values is fixed, and `channelType: FAMILY_ALLOWANCE` beside it, taken from the same configuration. A payment refused for its daily limit says which limit applied and what is left today, from the figures of the pay-limits row of the type.
 
 ## Limits of this guide
 

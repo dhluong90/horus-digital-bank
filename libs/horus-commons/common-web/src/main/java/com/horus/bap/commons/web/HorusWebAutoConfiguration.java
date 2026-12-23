@@ -1,6 +1,8 @@
 package com.horus.bap.commons.web;
 
+import jakarta.servlet.DispatcherType;
 import java.io.IOException;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -44,7 +46,14 @@ public class HorusWebAutoConfiguration {
     JwtDecoder horusJwtDecoder(HorusSecurityProperties props) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(props.jwksUri()).build();
         decoder.setJwtValidator(TokenValidators.of(props.issuer(), props.audience(), props.allowedClients()));
-        return decoder;
+        return new GenericErrorJwtDecoder(decoder);
+    }
+
+    /** With the resource server on, a blank audience or client list stops the start, whichever decoder is in use (#130). */
+    @Bean
+    @ConditionalOnProperty(prefix = "horus.security", name = "enabled", havingValue = "true", matchIfMissing = true)
+    InitializingBean horusTokenSettingsGuard(HorusSecurityProperties props) {
+        return () -> TokenValidators.requireConfigured(props);
     }
 
     @Bean
@@ -56,18 +65,20 @@ public class HorusWebAutoConfiguration {
             throw new IllegalStateException("horus.security is enabled but no JwtDecoder exists. Set horus.security.jwks-uri "
                     + "(OIDC_JWKS_URI) or provide a JwtDecoder bean. The service fails closed.");
         }
+        var entryPoint = new TokenAuthenticationEntryPoint(json);
         http.csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                // The error dispatch keeps the status the request already has; refusing it would turn any failure into 401 (#131).
+                .authorizeHttpRequests(a -> a.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults())
-                        .authenticationEntryPoint((req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
-                                "A valid token is required.", req.getRequestURI()))
+                        .withObjectPostProcessor(entryPoint.onBearerFilter())
+                        .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())))
                 .exceptionHandling(e -> e
-                        .authenticationEntryPoint((req, res, ex) -> write(json, res, 401, "UNAUTHENTICATED", "Unauthorised",
-                                "A valid token is required.", req.getRequestURI()))
+                        .authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler((req, res, ex) -> write(json, res, 403, "FORBIDDEN", "Forbidden",
                                 "The token does not allow this operation.", req.getRequestURI())));
         return http.build();

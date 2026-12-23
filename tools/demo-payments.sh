@@ -5,11 +5,11 @@
 #   tools/demo-payments.sh reset              drop every volume and start again from the seed data (down -v, then up)
 #   tools/demo-payments.sh check              the readiness check alone: Satish signs in, op-maker and op-checker get tokens, the hub answers
 #   tools/demo-payments.sh hub-reset          the cheap reset: the hub forgets its orders, scripts, windows and mandates; the payments data stays
-#   tools/demo-payments.sh scene <name>       play one fault scene (names below); `scene list` prints them, `scene all` plays the six
+#   tools/demo-payments.sh scene <name>       play one scene (names below); `scene list` prints them, `scene all` plays all seven
 #   tools/demo-payments.sh suite [--fresh]    run demo-m3, demo-m4, demo-m5, demo-m6 (m6 last: it moves the hub clock for good); --fresh resets the stack first
-#   tools/demo-payments.sh full               reset, the six scenes, then the suite: the acceptance run from a clean state
+#   tools/demo-payments.sh full               reset, the seven scenes, then the suite: the acceptance run from a clean state
 #
-# Scenes. Each is driven by the hub's simulator control API (/hub/v1/simulator, client acl-demo) and the app's own calls; no data is edited.
+# Scenes. Six are fault scenes driven by the hub's simulator control API (/hub/v1/simulator, client acl-demo) and the app's own calls; no data is edited.
 #   no-answer       the hub never answers a submission (NOT_RECEIVED): the payment is not shown as sent and lands in the repair queue
 #   hub-reject      the hub rejects at submission (REJECT_AT_SUBMIT, AM04): the customer sees a rejection in words
 #   return-after-settle   the hub settles, then returns the money (RETURN_AFTER_SETTLEMENT, AC04): a RETURN entry, an alert, the receipt in words
@@ -17,6 +17,9 @@
 #   edda-request    a biller asks Satish for a direct debit (eDDA mandate request): it reaches him as PENDING_APPROVAL
 #   fx-expiry       a firm rate lapses while a SWIFT order waits for the signature: REJECTED with FX_QUOTE_EXPIRED (about 2 minutes of waiting; the
 #                   simulator has no control over the FX rate, so the rate's own life runs out)
+#   config-change   acceptance case AT-23 (#344): a payment type's limit and wording are changed in the pay-limits rule set at run time (the
+#                   rule engine's import, request-publish and approve, by maker then checker; no code, no rebuild, no restart); the next
+#                   payment follows the new version; the original version is then published again
 # A hub script is keyed by the end-to-end id, which is only known once the payment exists. So a scene creates a payment that waits for the
 # customer's signature, reads its end-to-end id from the operator payment search, scripts the hub, then signs.
 #
@@ -26,10 +29,19 @@
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo-lib.sh"
 
-compose=(docker compose -f "$demo_root/deploy/compose.yml" -f "$demo_root/deploy/compose.operator-port.yml")
-scenes="no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry"
+# The trap of demo-lib.sh runs this by name. Here a cleanup hook that fails (a rule set that could not be put back) says so on stderr and
+# makes the script exit non-zero, where the shared helper stays quiet.
+demo_cleanup() {
+  local h bad=0
+  for h in $demo_cleanup_hooks; do "$h" >/dev/null || { printf 'FAIL: cleanup %s did not complete\n' "$h" >&2; bad=1; }; done
+  rm -rf "$work"
+  (( bad == 0 )) || exit 1
+}
 
-usage() { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+compose=(docker compose -f "$demo_root/deploy/compose.yml" -f "$demo_root/deploy/compose.operator-port.yml")
+scenes="no-answer hub-reject return-after-settle inbound-credit edda-request fx-expiry config-change"
+
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # ---- the stack ----------------------------------------------------------------------------------------------------------
 stack_up() {
@@ -232,6 +244,100 @@ scene_fx_expiry() {
   expect_re "the customer reads it in fixed words" "$(jq -r '.reasonMessage // ""' <<<"$s")" '^The rate has run out' "$(jq -r .reasonMessage <<<"$s")"
 }
 
+# ---- the rule engine's version flow, for the config-change scene --------------------------------------------------------
+# The engine cockpit of payment-process (dev profile, published on 127.0.0.1:8081 for the demo) serves the rule engine's REST API at
+# /api/bpm/rules/v1 to a signed-in operator session only. The demo users are `maker` (rules:author) and `checker` (rules:approve), both with
+# HORUS_DEMO_PASSWORD. Nothing here is granted outside the dev profile.
+rules_base="${PAYMENT_PROCESS_COCKPIT_URL:-http://127.0.0.1:8081}"
+rules_api="$rules_base/api/bpm/rules/v1/rule-sets/pay-limits"
+rules_signin() { # user -> a session cookie file in $work
+  local cj="$work/rj-$1" x me
+  : > "$cj"
+  curl -sS -c "$cj" -b "$cj" -o /dev/null "$rules_base/login" || die "payment-process cockpit is not reachable at $rules_base"
+  x="$(awk '$6=="XSRF-TOKEN"{print $7}' "$cj")"
+  curl -sS -c "$cj" -b "$cj" -o /dev/null --data-urlencode "username=$1" --data-urlencode "password=${HORUS_DEMO_PASSWORD:-ops-demo-1}" \
+    --data-urlencode "_csrf=$x" "$rules_base/login"
+  curl -sS -c "$cj" -b "$cj" -o /dev/null "$rules_base/bpm/cockpit/"   # this page hands out the CSRF cookie of the signed-in session
+  me="$(curl -sS -b "$cj" "$rules_base/api/bpm/me" | jq -r '.user.id // empty')"
+  [[ "$me" == "$1" ]] || die "$1 did not sign in to the engine cockpit (got '${me:-nobody}'). Needs the dev profile and HORUS_DEMO_PASSWORD."
+}
+rules() { # user method path-after-the-rule-set [curl args] -> body; sets $http. Never paced: it does not go through the edge
+  local nopace=1 u="$1" m="$2" pth="$3"; shift 3
+  call -X "$m" -b "$work/rj-$u" -H "X-XSRF-TOKEN: $(awk '$6=="XSRF-TOKEN"{print $7}' "$work/rj-$u")" -H "Idempotency-Key: at23-$run-$RANDOM" "$@" "$rules_api$pth"
+}
+rules_publish() { # draft-version-json -> 0 once that version is PUBLISHED: maker requests, a different user, checker, approves
+  local v lv h
+  v="$(jq -r .version <<<"$1")"; lv="$(jq -r .lockVersion <<<"$1")"; h="$(jq -r .canonicalHash <<<"$1")"
+  [[ "$v" =~ ^[0-9]+$ ]] || { say "      no draft to publish: $1" >&2; return 1; }
+  rules maker POST "/versions/$v:request-publish" -H "If-Match: \"$lv\"" >/dev/null
+  [[ "$http" == 200 ]] || { say "      request-publish of version $v answered http $http: $body" >&2; return 1; }
+  lv="$(jq -r .lockVersion <<<"$body")"
+  rules checker POST "/versions/$v:approve" -H "If-Match: \"$lv\"" -H 'Content-Type: application/json' \
+    -d "{\"expectedCanonicalHash\":\"$h\",\"acknowledgedWarnings\":[]}" >/dev/null
+  [[ "$http" == 200 && "$(jq -r .status <<<"$body")" == PUBLISHED ]] || { say "      approval of version $v answered http $http: $body" >&2; return 1; }
+}
+rule_version_of() { # paymentId -> the pay-limits version the payment was decided with, read from the process's own case table
+  docker compose -f "$demo_root/deploy/compose.yml" exec -T postgres psql -U postgres -d payment_process -tAc \
+    "select limit_rule_version from payment_process.prc_payment_case where payment_id = '$1'" 2>&1 | tr -d '[:space:]'
+}
+rules_in_force() { rules maker GET "" >/dev/null; jq -r '.publishedVersion // empty' <<<"$body"; }
+cc_orig=""; cc_orig_hash=""
+restore_rules() { # puts back, byte for byte, the version that was in force before the scene (a copy of it, so the same canonical hash)
+  [[ -n "$cc_orig" ]] || return 0
+  [[ -f "$work/rj-maker" && -f "$work/rj-checker" ]] || return 1
+  local now h
+  now="$(rules_in_force)"
+  if [[ "$now" != "$cc_orig" ]]; then
+    rules maker POST "/versions?copyOf=$cc_orig" >/dev/null
+    [[ "$http" == 201 ]] || { printf 'FAIL: the original pay-limits could not be restored (copy of version %s answered http %s: %s)\n' "$cc_orig" "$http" "$body" >&2; return 1; }
+    rules_publish "$body" || { printf 'FAIL: the restored pay-limits copy of version %s was not published\n' "$cc_orig" >&2; return 1; }
+  fi
+  rules maker GET "/versions/$(rules_in_force)" >/dev/null; h="$(jq -r .canonicalHash <<<"$body")"
+  [[ "$h" == "$cc_orig_hash" ]] || { printf 'FAIL: the pay-limits in force differ from the original (hash %s, was %s)\n' "$h" "$cc_orig_hash" >&2; return 1; }
+}
+scene_config_change() {
+  step "Scene config-change (AT-23): a payment type's limit is changed in the rule set, at run time, by two people"
+  begin_scene
+  hub_reset
+  rules_signin maker; rules_signin checker
+  local id s1 s2 s3 now draft before_tree after_tree newv edit="$work/pay-limits-edit.json"
+  # The build of the stack may leave its own tracked files changed (a tsbuildinfo), so the scene compares the tree before and after.
+  before_tree="$(git -C "$demo_root" diff 2>/dev/null | cksum)"
+  cc_orig="$(rules_in_force)"; [[ -n "$cc_orig" ]] || die "pay-limits has no published version"
+  rules maker GET "/versions/$cc_orig" >/dev/null; cc_orig_hash="$(jq -r .canonicalHash <<<"$body")"
+  rules maker GET "/versions/$cc_orig/export?format=json" >/dev/null
+  # One type, one rule: the daily limit of SG_FAST (rule LIM-FAST-PRESTIGE, the one that applies to Satish, a PRESTIGE customer; it also limits
+  # SG_FAST_ACCOUNT) goes from the seeded S$200,000 to S$10, and its message changes with it. A rule set says money as "<amount> SGD", in dollars.
+  jq '(.rules[] | select(.id == "LIM-FAST-PRESTIGE") | .then) |= (.dailyLimit = "10.00 SGD" | .perTxnLimit = "10.00 SGD" | .reasonMessage = "'"'"'Within the prestige FAST limit of S$10 a day.'"'"'")' <<<"$body" > "$edit"
+  jq -e '.rules[] | select(.id == "LIM-FAST-PRESTIGE")' "$edit" >/dev/null || die "pay-limits version $cc_orig has no rule LIM-FAST-PRESTIGE"
+  demo_cleanup_hooks="$demo_cleanup_hooks restore_rules"
+  say "      pay-limits version $cc_orig is in force (hash ${cc_orig_hash:0:12}). Nothing in the repository, the jars or the images is touched in this scene."
+
+  id="$(pay_dbs "pp-$run-cc1" $((4000 + c1)))"; [[ -n "$id" ]] || die "the first payment was not accepted (http $http $body)"
+  s1="$(finish "$id")"
+  expect "before the change: S\$$(( (4000 + c1) / 100 )).$(( (4000 + c1) % 100 )) goes through" "$(brief "$s1")" COMPLETED "$id, decided with pay-limits version $(rule_version_of "$id")"
+
+  rules maker POST "/versions" -H 'Content-Type: application/yaml' --data-binary "@$edit" >/dev/null
+  draft="$body"; newv="$(jq -r '.version // empty' <<<"$draft")"
+  expect "maker imports the changed rule set as a draft (limit S\$10 a day, new wording)" "$http" 201 "version ${newv:-none}, created by $(jq -r '.createdBy // empty' <<<"$draft")"
+  rules_publish "$draft" || die "pay-limits version $newv was not published"
+  expect "checker approves what maker requested: the new version is in force" "$(rules_in_force)" "$newv" "requested by $(jq -r .requestedBy <<<"$body"), approved by $(jq -r .approvedBy <<<"$body"); no build, no restart"
+
+  id="$(pay_dbs "pp-$run-cc2" $((4100 + c1)))"; [[ -n "$id" ]] || die "the second payment was not accepted (http $http $body)"
+  s2="$(finish "$id")"
+  expect "the next payment follows the new version: refused LIMIT_EXCEEDED" "$(brief "$s2")" "REJECTED LIMIT_EXCEEDED" "$id $(jq -c '{status,reasonCode}' <<<"$s2")"
+  expect "the refused payment was decided with the new version" "$(rule_version_of "$id")" "$newv" "pay-limits version $newv"
+  expect_re "the customer reads the refusal in words" "$(jq -r '.reasonMessage // ""' <<<"$s2")" '.' "$(jq -r '.reasonMessage // ""' <<<"$s2")"
+
+  restore_rules; expect "the original pay-limits is back in force, same content hash (a copy of version $cc_orig)" "$?" 0 "now version $(rules_in_force), hash ${cc_orig_hash:0:12}"
+  demo_cleanup_hooks="${demo_cleanup_hooks// restore_rules/}"; cc_orig=""
+  id="$(pay_dbs "pp-$run-cc3" $((4200 + c1)))"; [[ -n "$id" ]] || die "the payment after the restore was not accepted (http $http $body)"
+  s3="$(finish "$id")"
+  expect "after the restore the same kind of payment goes through again" "$(brief "$s3")" COMPLETED "$id, decided with pay-limits version $(rule_version_of "$id")"
+  after_tree="$(git -C "$demo_root" diff 2>/dev/null | cksum)"
+  expect "the git tree is the same after the scene as before it" "$after_tree" "$before_tree" "git diff is byte for byte unchanged"
+}
+
 run_scene() {
   case "$1" in
     no-answer) scene_no_answer ;;
@@ -240,6 +346,7 @@ run_scene() {
     inbound-credit) scene_inbound_credit ;;
     edda-request) scene_edda_request ;;
     fx-expiry) scene_fx_expiry ;;
+    config-change) scene_config_change ;;
     *) die "unknown scene '$1'. Scenes: $scenes" ;;
   esac
 }

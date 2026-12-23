@@ -3255,10 +3255,6 @@ export interface components {
             customerId: string;
             debtorAccountId: string;
             creditorAccountId: string;
-            /** @description The rule that allowed the exemption, for example SCR-OWN-ACCOUNT-EXEMPT. */
-            ruleId: string;
-            /** @description The product allow-list in force when the exemption was decided. */
-            ownAccountProducts: string[];
         };
         ScreeningExemptionState: {
             paymentId: string;

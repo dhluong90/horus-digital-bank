@@ -24,9 +24,6 @@ public class ScreeningService implements ScreeningSteps {
     /** The answer for a credit to the payer's own account; the {@code pay-screening} rule SCR-OWN-ACCOUNT-EXEMPT reads it (D-110). */
     static final String EXEMPT_OWN_ACCOUNT = "EXEMPT_OWN_ACCOUNT";
 
-    /** The rule of {@code pay-screening} that lets an exempt payment through; written to the audit record. */
-    static final String EXEMPTION_RULE_ID = "SCR-OWN-ACCOUNT-EXEMPT";
-
     private static final String CLEAR = "CLEAR";
     private static final String POSSIBLE_HIT = "POSSIBLE_HIT";
     private static final String TRUE_HIT = "TRUE_HIT";
@@ -42,6 +39,7 @@ public class ScreeningService implements ScreeningSteps {
     private final Set<String> exemptPaymentTypes;
 
     private final PaymentsGateway billers;
+    private final java.time.Clock clock;
 
     public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
                             Set<String> exemptProducts, Set<String> exemptPaymentTypes) {
@@ -50,6 +48,12 @@ public class ScreeningService implements ScreeningSteps {
 
     public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
                             Set<String> exemptProducts, Set<String> exemptPaymentTypes, PaymentsGateway billers) {
+        this(screening, accounts, customers, audit, exemptProducts, exemptPaymentTypes, billers, java.time.Clock.systemUTC());
+    }
+
+    public ScreeningService(ScreeningPort screening, AccountFactsGateway accounts, CustomerGateway customers, ScreeningExemptionGateway audit,
+                            Set<String> exemptProducts, Set<String> exemptPaymentTypes, PaymentsGateway billers, java.time.Clock clock) {
+        this.clock = clock;
         this.billers = billers;
         this.screening = screening;
         this.accounts = accounts;
@@ -98,16 +102,29 @@ public class ScreeningService implements ScreeningSteps {
 
     @Override
     public Answer screenProxy(String tenantId, String paymentId, String customerId, String proxyLookupId, Money amount) {
-        java.util.Optional<String> name;
+        java.util.Optional<PaymentsGateway.ProxyRegisteredName> found;
         try {
-            name = billers == null || blank(proxyLookupId) ? java.util.Optional.empty() : billers.proxyRegisteredName(tenantId, proxyLookupId.trim());
+            found = billers == null || blank(proxyLookupId) ? java.util.Optional.empty() : billers.proxyRegisteredName(tenantId, proxyLookupId.trim());
         } catch (RuntimeException e) {
             return new Answer(ScreeningStatus.ERROR.name(), ""); // a lookup that fails is not a clear answer
         }
-        if (name.isEmpty() || blank(name.get())) {
+        if (found.isPresent() && !usable(found.get(), tenantId, customerId)) {
+            // Someone else's, unconfirmed or stale lookup: its name proves nothing about this order's payee. Fail closed.
+            return new Answer(ScreeningStatus.ERROR.name(), "");
+        }
+        String name = found.map(PaymentsGateway.ProxyRegisteredName::registeredName).orElse(null);
+        if (blank(name)) {
             return new Answer(NAME_UNAVAILABLE, ""); // nothing to screen: fail closed with a reason of its own
         }
-        return ask(tenantId, "screen:" + paymentId, customerId, name.get().trim(), null, amount);
+        return ask(tenantId, "screen:" + paymentId, customerId, name.trim(), null, amount);
+    }
+
+    /** The lookup is the order's own: same tenant, same customer, confirmed, and not past its expiry. Anything missing counts as not usable. */
+    private boolean usable(PaymentsGateway.ProxyRegisteredName l, String tenantId, String customerId) {
+        return !blank(tenantId) && tenantId.equals(l.tenantId())
+                && !blank(customerId) && customerId.equals(l.partyId())
+                && "CONFIRMED".equals(l.status())
+                && l.expiresAt() != null && clock.instant().isBefore(l.expiresAt());
     }
 
     /**
@@ -171,8 +188,7 @@ public class ScreeningService implements ScreeningSteps {
 
     private boolean recorded(String tenantId, String paymentId, String customerId, String debtorAccountId, String creditorAccountId) {
         try {
-            audit.record(tenantId, "screening-exempt:" + paymentId, paymentId, customerId, debtorAccountId, creditorAccountId,
-                    EXEMPTION_RULE_ID, List.copyOf(new TreeSet<>(exemptProducts)));
+            audit.record(tenantId, "screening-exempt:" + paymentId, paymentId, customerId, debtorAccountId, creditorAccountId);
             return true;
         } catch (RuntimeException e) {
             return false;
@@ -186,31 +202,39 @@ public class ScreeningService implements ScreeningSteps {
      * marks beyond {@code restricted}. Any doubt or failed lookup means screen.
      */
     private boolean isPlainOwnTransfer(String tenantId, String customerId, String debtorAccountId, String creditorAccountId) {
-        if (blank(customerId) || blank(debtorAccountId) || blank(creditorAccountId) || exemptProducts.isEmpty()) {
+        // Cheapest first: what the call already carries, then the two account reads, then the customer reads. Each step that fails ends
+        // the check, so a refused payment costs as few downstream calls as possible.
+        if (blank(customerId) || blank(debtorAccountId) || blank(creditorAccountId) || exemptProducts.isEmpty()
+                || debtorAccountId.equals(creditorAccountId)) {
             return false;
         }
         try {
+            if (!plainAccount(tenantId, customerId, debtorAccountId) || !plainAccount(tenantId, customerId, creditorAccountId)) {
+                return false;
+            }
             var party = customers.partyFacts(tenantId, customerId);
             if (party.isEmpty() || !"ACTIVE".equals(party.get().status()) || party.get().restricted()) {
                 return false;
             }
-            return soleOwned(tenantId, customerId, debtorAccountId) && soleOwned(tenantId, customerId, creditorAccountId);
+            return soleOwner(tenantId, customerId, debtorAccountId) && soleOwner(tenantId, customerId, creditorAccountId);
         } catch (RuntimeException e) {
             return false;
         }
     }
 
-    private boolean soleOwned(String tenantId, String customerId, String accountId) {
+    /** The account is the customer's, active, unrestricted and of a listed personal product (one read of payments). */
+    private boolean plainAccount(String tenantId, String customerId, String accountId) {
         var facts = accounts.accountFacts(tenantId, accountId);
         if (facts.isEmpty()) {
             return false;
         }
         var f = facts.get();
-        boolean plain = customerId.equals(f.partyId()) && "ACTIVE".equals(f.status())
+        return customerId.equals(f.partyId()) && "ACTIVE".equals(f.status())
                 && (f.restrictions() == null || f.restrictions().isEmpty()) && exemptProducts.contains(f.productCode());
-        if (!plain) {
-            return false;
-        }
+    }
+
+    /** The customer record shows the customer as the OWNER with a SINGLE mandate on the account. */
+    private boolean soleOwner(String tenantId, String customerId, String accountId) {
         var rel = customers.accountRelationship(tenantId, customerId, accountId);
         return rel != null && rel.linked() && "OWNER".equals(rel.relationshipType()) && "SINGLE".equals(rel.mandateType());
     }

@@ -61,7 +61,10 @@ class HostSecurityConfiguration {
     @Bean
     SecurityFilterChain hostSecurity(HttpSecurity http, ObjectProvider<JwtDecoder> jwtDecoder, Environment environment,
                                      BpmProblemAuthenticationEntryPoint problemEntryPoint,
-                                     BpmProblemAccessDeniedHandler problemAccessDenied) throws Exception {
+                                     BpmProblemAccessDeniedHandler problemAccessDenied,
+                                     tools.jackson.databind.ObjectMapper json) throws Exception {
+        // A bad token keeps the engine's own problem body (401); an identity provider outage answers 503 (#132).
+        var tokenEntryPoint = new com.horus.bap.commons.web.TokenAuthenticationEntryPoint(json, problemEntryPoint);
         boolean acceptsTokens = jwtDecoder.getIfAvailable() != null;
         if (!acceptsTokens) {
             throw new IllegalStateException("No JwtDecoder: set horus.security.jwks-uri (OIDC_JWKS_URI). The service fails closed.");
@@ -69,6 +72,8 @@ class HostSecurityConfiguration {
         var api = PathPatternRequestMatcher.withDefaults().matcher("/api/bpm/**");
         var processApi = PathPatternRequestMatcher.withDefaults().matcher("/process/**");
         http.authorizeHttpRequests(requests -> requests
+                        // The error dispatch keeps the status the request already has; refusing it would turn any failure into 401 (#131).
+                        .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         // The engine routes take the operator's session only. A bearer token, including the one the payments BFF exchanged
                         // for a customer's (#455), never starts or reads an engine process directly: it reaches the engine only through
@@ -82,12 +87,14 @@ class HostSecurityConfiguration {
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
                         .ignoringRequestMatchers(HostSecurityConfiguration::bearerRequest))
                 .exceptionHandling(e -> e
-                        .defaultAuthenticationEntryPointFor(problemEntryPoint, api)
-                        .defaultAuthenticationEntryPointFor(problemEntryPoint, processApi)
+                        .defaultAuthenticationEntryPointFor(tokenEntryPoint, api)
+                        .defaultAuthenticationEntryPointFor(tokenEntryPoint, processApi)
                         .defaultAccessDeniedHandlerFor(problemAccessDenied, api)
                         .defaultAccessDeniedHandlerFor(problemAccessDenied, processApi))
+                // The bearer filter answers an outage through the entry point (503) instead of rethrowing it to the container (#131).
                 .oauth2ResourceServer(server -> server.jwt(jwt -> jwt.jwtAuthenticationConverter(scopesAndChannelRole()))
-                        .authenticationEntryPoint(problemEntryPoint));
+                        .withObjectPostProcessor(tokenEntryPoint.onBearerFilter())
+                        .authenticationEntryPoint(tokenEntryPoint));
         return http.build();
     }
 
