@@ -251,11 +251,14 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         if (onUs == null || answeredWithoutTheCore(th, in)) {
             return null;
         }
-        if (onUs.accountId() == null || onUs.accountId().equals(in.debtorAccountId())) {
-            return refuseAtSubmit(th, in, "AC01"); // no account behind the proxy, or the debtor paying itself
+        if (onUs.accountId() != null && onUs.accountId().equals(in.debtorAccountId())) {
+            return refuseAtSubmit(th, in, "AC01"); // the debtor paying its own account
         }
         if (core == SimulatedCoreLink.OFF) {
-            return null;
+            return null; // without the core link nothing is booked, so an on-us proxy needs no account behind it
+        }
+        if (onUs.accountId() == null) {
+            return refuseAtSubmit(th, in, "AC01"); // nothing stands behind the proxy to credit
         }
         return switch (core.checkAccount(tenantId, onUs.accountId(), in.amount().currency().getCurrencyCode())) {
             case KNOWN -> null;
