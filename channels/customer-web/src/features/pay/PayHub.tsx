@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { JourneyView } from '../../components/Chrome';
 import { Icon, type IconName } from '../../components/Icon';
 import { t, type MessageKey } from '../../i18n';
 import type { PayMethod } from '../../api/methodsApi';
@@ -8,7 +9,6 @@ type RowId = 'transfer' | 'account' | 'payees' | 'paynow' | 'qr' | 'receive' | '
 interface Row {
   id: RowId;
   icon: IconName;
-  tile: '' | 'sky' | 'sand';
   title: MessageKey;
   sub: MessageKey;
   live: boolean;
@@ -17,16 +17,16 @@ interface Row {
 }
 
 const ROWS: Record<RowId, Row> = {
-  transfer: { id: 'transfer', icon: 'swap', tile: '', title: 'pay.transfer', sub: 'pay.transfer.sub', live: true },
-  account: { id: 'account', icon: 'send', tile: '', title: 'pay.account', sub: 'pay.account.sub', live: true },
-  paynow: { id: 'paynow', icon: 'plane', tile: 'sky', title: 'pay.paynow', sub: 'pay.paynow.sub', live: true },
-  qr: { id: 'qr', icon: 'scan', tile: 'sky', title: 'pay.qr', sub: 'pay.qr.sub', live: true },
-  payees: { id: 'payees', icon: 'people', tile: 'sky', title: 'pay.payees', sub: 'pay.payees.sub', live: true },
-  receive: { id: 'receive', icon: 'wallet', tile: 'sand', title: 'pay.receive', sub: 'pay.receive.sub', live: true },
-  bills: { id: 'bills', icon: 'bill', tile: 'sand', title: 'pay.bills', sub: 'pay.bills.sub2', live: true },
-  upcoming: { id: 'upcoming', icon: 'clock', tile: '', title: 'pay.upcoming', sub: 'pay.upcoming.sub', live: true, heading: 'pay.manage' },
-  overseas: { id: 'overseas', icon: 'plane', tile: 'sand', title: 'pay.overseas', sub: 'pay.overseas.sub', live: true },
-  giro: { id: 'giro', icon: 'wallet', tile: '', title: 'pay.giro', sub: 'pay.giro.sub', live: true },
+  transfer: { id: 'transfer', icon: 'swap', title: 'pay.transfer', sub: 'pay.transfer.sub', live: true },
+  account: { id: 'account', icon: 'send', title: 'pay.account', sub: 'pay.account.sub', live: true },
+  paynow: { id: 'paynow', icon: 'plane', title: 'pay.paynow', sub: 'pay.paynow.sub', live: true },
+  qr: { id: 'qr', icon: 'scan', title: 'pay.qr', sub: 'pay.qr.sub', live: true },
+  payees: { id: 'payees', icon: 'people', title: 'pay.payees', sub: 'pay.payees.sub', live: true },
+  receive: { id: 'receive', icon: 'wallet', title: 'pay.receive', sub: 'pay.receive.sub', live: true },
+  bills: { id: 'bills', icon: 'bill', title: 'pay.bills', sub: 'pay.bills.sub2', live: true },
+  upcoming: { id: 'upcoming', icon: 'clock', title: 'pay.upcoming', sub: 'pay.upcoming.sub', live: true, heading: 'pay.manage' },
+  overseas: { id: 'overseas', icon: 'plane', title: 'pay.overseas', sub: 'pay.overseas.sub', live: true },
+  giro: { id: 'giro', icon: 'wallet', title: 'pay.giro', sub: 'pay.giro.sub', live: true },
 };
 
 /** Which screen draws each channel type the bank can list. A type with no screen here is not shown. */
@@ -59,23 +59,34 @@ export function hubRows(methods: readonly PayMethod[] | null, options: { giro?: 
   return [...once, ...ALWAYS.map((id) => ROWS[id]), ...(options.giro ? [ROWS.giro] : [])];
 }
 
-/** A row that is not available is plain muted text: no chip, no chevron, nothing to tap. */
+/** A row that is not available is plain muted text: no tag, no chevron, nothing to tap. */
 export function PayHub({ onAction, methods, loading = false, giro = false, giroWaiting = 0 }: { onAction: (a: HubAction) => void; methods: readonly PayMethod[] | null; loading?: boolean; giro?: boolean; giroWaiting?: number }) {
   if (loading) {
     return (
-      <div className="content">
-        <p className="muted" role="status">{t('pay.loading')}</p>
-      </div>
+      <JourneyView title={t('pay.title')} root>
+        <div role="status" className="prows">
+          <span className="sr-only">{t('pay.loading')}</span>
+          {[0, 1, 2].map((i) => (
+            <div className="prow skel" aria-hidden="true" key={i}>
+              <span className="ic-arch" />
+              <span className="tx">
+                <span className="bar" />
+                <span className="bar short" />
+              </span>
+            </div>
+          ))}
+        </div>
+      </JourneyView>
     );
   }
   return (
-    <div className="content">
-      <div className="hub">
+    <JourneyView title={t('pay.title')} root>
+      <div className="prows">
         {hubRows(methods, { giro }).map((r) => (
           <Fragment key={r.id}>
-            {r.heading ? <div className="caps grouphead">{t(r.heading)}</div> : null}
-            <button type="button" className="vst" disabled={!r.live} onClick={r.live ? () => onAction(r.id) : undefined}>
-              <span className={`tile ${r.tile}`.trim()}>
+            {r.heading ? <h2 className="sec-h">{t(r.heading)}</h2> : null}
+            <button type="button" className="prow" disabled={!r.live} onClick={r.live ? () => onAction(r.id) : undefined}>
+              <span className="ic-arch">
                 <Icon name={r.icon} />
               </span>
               <span className="tx">
@@ -87,6 +98,6 @@ export function PayHub({ onAction, methods, loading = false, giro = false, giroW
           </Fragment>
         ))}
       </div>
-    </div>
+    </JourneyView>
   );
 }

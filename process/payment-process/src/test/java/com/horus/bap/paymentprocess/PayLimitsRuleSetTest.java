@@ -7,6 +7,7 @@ import io.github.dhluong90.bpm.rules.api.DecisionResult;
 import io.github.dhluong90.bpm.rules.test.RuleSetTest;
 import io.github.dhluong90.bpm.rules.test.RuleSetUnderTest;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -29,9 +30,12 @@ class PayLimitsRuleSetTest {
     @Test
     void allRuleRowsAreDeclared(RuleSetUnderTest rules) {
         assertThat(rules.ruleIds()).containsExactly(
+                "LIM-UNKNOWN-TYPE",
+                "LIM-UNKNOWN-CHANNEL",
                 "LIM-OWN-TRANSFER",
                 "LIM-P2P-MINOR",
                 "LIM-P2P-BASIC",
+                "LIM-P2P-UNKNOWN-SEGMENT",
                 "LIM-P2P-PRESTIGE-PWA",
                 "LIM-P2P-RETAIL-PWA",
                 "LIM-P2P-API",
@@ -162,7 +166,7 @@ class PayLimitsRuleSetTest {
 
     @Test
     void internalTransferOverDailyLimitDeclinesAndPreservesSlice0InputContract(RuleSetUnderTest rules) {
-        DecisionResult slice0Decline = rules.evaluate(Map.of("projectedDailyTotal", Money.ofMinor("SGD", 350_000)));
+        DecisionResult slice0Decline = rules.evaluate(inputs("INTERNAL_TRANSFER", "PWA", null, 350_000));
         assertThat(slice0Decline.matchedRuleIds()).containsExactly("LIM-INT-DAILY");
         assertThat(slice0Decline.output("outcome", String.class)).isEqualTo("DECLINE");
         assertThat(slice0Decline.output("reasonCode", String.class)).isEqualTo("LIMIT_EXCEEDED");
@@ -181,12 +185,50 @@ class PayLimitsRuleSetTest {
     }
 
     @Test
-    void defaultRowPreservesSlice0AllowWhenOnlyProjectedDailyTotalProvided(RuleSetUnderTest rules) {
-        DecisionResult slice0Allow = rules.evaluate(Map.of("projectedDailyTotal", Money.ofMinor("SGD", 20_000)));
-        assertThat(slice0Allow.matchedRuleIds()).containsExactly("LIM-DEFAULT");
-        assertThat(slice0Allow.output("outcome", String.class)).isEqualTo("ALLOW");
-        assertThat(slice0Allow.output("reasonCode", String.class)).isEqualTo("OK");
-        assertThat(slice0Allow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
+    void defaultRowCatchesADeclaredTypeAndChannelNoRowNames(RuleSetUnderTest rules) {
+        DecisionResult allow = rules.evaluate(inputs("BILL_PAYMENT", "BRANCH", "RETAIL", 20_000));
+        assertThat(allow.matchedRuleIds()).containsExactly("LIM-DEFAULT");
+        assertThat(allow.output("outcome", String.class)).isEqualTo("ALLOW");
+        assertThat(allow.output("reasonCode", String.class)).isEqualTo("OK");
+        assertThat(allow.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 300_000));
+    }
+
+    /** #309 (security review): a missing, null or blank payment type or channel is declined, never given the 3000 SGD default. */
+    @Test
+    void aMissingNullOrBlankPaymentTypeOrChannelIsDeclined(RuleSetUnderTest rules) {
+        for (String type : new String[] {null, "", "  "}) {
+            DecisionResult r = rules.evaluate(inputs(type, "PWA", "RETAIL", 5_000));
+            assertThat(r.matchedRuleIds()).as("paymentType=" + type).containsExactly("LIM-UNKNOWN-TYPE");
+            assertThat(r.output("outcome", String.class)).isEqualTo("DECLINE");
+            assertThat(r.output("reasonCode", String.class)).isEqualTo("PAYMENT_TYPE_NOT_SUPPORTED");
+        }
+        for (String channel : new String[] {null, "", "  "}) {
+            DecisionResult r = rules.evaluate(inputs("SG_P2P", channel, "RETAIL", 5_000));
+            assertThat(r.matchedRuleIds()).as("channel=" + channel).containsExactly("LIM-UNKNOWN-CHANNEL");
+            assertThat(r.output("outcome", String.class)).isEqualTo("DECLINE");
+            assertThat(r.output("reasonCode", String.class)).isEqualTo("CHANNEL_NOT_SUPPORTED");
+        }
+        // Both keys absent, as the old Slice 0 callers sent it: declined too.
+        DecisionResult none = rules.evaluate(Map.of("projectedDailyTotal", Money.ofMinor("SGD", 20_000)));
+        assertThat(none.matchedRuleIds()).containsExactly("LIM-UNKNOWN-TYPE");
+        assertThat(none.output("outcome", String.class)).isEqualTo("DECLINE");
+    }
+
+    /**
+     * A null or absent segment gets the lowest tier of the payment type, as an unknown one does: the engine finds a null target in no
+     * list, so {@code segment not in [...]} is true for null.
+     */
+    @Test
+    void aNullSegmentGetsTheLowestTier(RuleSetUnderTest rules) {
+        var absent = inputs("SG_P2P", "PWA", null, 5_000);
+        absent.remove("segment");
+        for (Map<String, Object> in : List.of(inputs("SG_P2P", "PWA", null, 5_000), absent)) {
+            DecisionResult r = rules.evaluate(in);
+            assertThat(r.matchedRuleIds()).as("segment key present=" + in.containsKey("segment")).containsExactly("LIM-P2P-UNKNOWN-SEGMENT");
+            assertThat(r.output("outcome", String.class)).isEqualTo("ALLOW");
+            assertThat(r.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 20_000));
+            assertThat(r.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 10_000));
+        }
     }
 
     /** #379: a payment to another bank's account (profile type SG_FAST_ACCOUNT) gets exactly the FAST limits of SG_FAST. */
@@ -213,11 +255,38 @@ class PayLimitsRuleSetTest {
         }
     }
 
-    /** #309: the customer record gave no segment; the limit falls to the retail row, never to a higher one. */
+    /**
+     * #309 (security review M3): the customer record gave no segment, or one the limits do not know. The payment gets the lowest tier of
+     * its type, never retail. For PayNow that is MINOR (S$200 a day, S$100 each), tighter than BASIC_ONLY (S$500, S$200).
+     */
     @Test
-    void anEmptySegmentFallsToTheRetailRow(RuleSetUnderTest rules) {
-        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
+    void anEmptyOrUnknownSegmentGetsTheLowestTier(RuleSetUnderTest rules) {
+        for (String segment : new String[] {"", "VIP_GOLD"}) {
+            DecisionResult p2p = rules.evaluate(inputs("SG_P2P", "PWA", segment, 5_000));
+            assertThat(p2p.matchedRuleIds()).containsExactly("LIM-P2P-UNKNOWN-SEGMENT");
+            assertThat(p2p.output("dailyLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 20_000));
+            assertThat(p2p.output("perTxnLimit", Money.class)).isEqualTo(Money.ofMinor("SGD", 10_000));
+        }
+        // FAST has no tier below the retail row, so the retail row is already the lowest.
         assertThat(rules.evaluate(inputs("SG_FAST", "PWA", "", 5_000)).matchedRuleIds()).containsExactly("LIM-FAST-RETAIL");
+        // A known segment is untouched.
+        assertThat(rules.evaluate(inputs("SG_P2P", "PWA", "NON_RESIDENT", 5_000)).matchedRuleIds()).containsExactly("LIM-P2P-RETAIL-PWA");
+    }
+
+    /** Security review: a payment type or channel outside the declared set is declined with its own reason, not given the default limit. */
+    @Test
+    void aPaymentTypeOrChannelOutsideTheDeclaredSetIsDeclined(RuleSetUnderTest rules) {
+        DecisionResult type = rules.evaluate(inputs("CRYPTO_TRANSFER", "PWA", "RETAIL", 5_000));
+        assertThat(type.matchedRuleIds()).containsExactly("LIM-UNKNOWN-TYPE");
+        assertThat(type.output("outcome", String.class)).isEqualTo("DECLINE");
+        assertThat(type.output("reasonCode", String.class)).isEqualTo("PAYMENT_TYPE_NOT_SUPPORTED");
+
+        DecisionResult channel = rules.evaluate(inputs("SG_P2P", "ATM", "RETAIL", 5_000));
+        assertThat(channel.matchedRuleIds()).containsExactly("LIM-UNKNOWN-CHANNEL");
+        assertThat(channel.output("outcome", String.class)).isEqualTo("DECLINE");
+        assertThat(channel.output("reasonCode", String.class)).isEqualTo("CHANNEL_NOT_SUPPORTED");
+        // BRANCH is declared and still reaches a limit row.
+        assertThat(rules.evaluate(inputs("SG_P2P", "BRANCH", "RETAIL", 5_000)).output("outcome", String.class)).isEqualTo("ALLOW");
     }
 
     /** M6: Satish sends USD 1,000 by SWIFT (about SGD 1,341) and SGD 300 to a number in India; each type has its own counter. */

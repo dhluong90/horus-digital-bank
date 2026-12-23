@@ -3,15 +3,14 @@ import { ApiError } from '../../api/client';
 import { createLookup, QR_METHOD, type ProxyMethod } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Payee, ProxyLookup } from '../../api/types';
-import { AmountPad } from '../../components/AmountPad';
-import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { AppBar, Dock, ErrorBanner, JourneyView } from '../../components/Chrome';
 import { MoneyDisplay } from '../../components/Money';
 import { NoticeView } from '../../components/NoticeView';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
 import { useCooldown } from '../../components/useCooldown';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
-import { REJECTIONS, Sending, Who } from '../payacct/PayAccount';
+import { PayAmount, REJECTIONS, Sending } from '../payacct/PayAccount';
 import { CoolingOff, COOLING_OFF_ACTIVE } from '../payacct/CoolingOff';
 import { noticeFor, type Notice } from '../payacct/problems';
 import { Row, type SavePayee } from '../payacct/Sent';
@@ -158,26 +157,20 @@ export function PayProxy({ mode, accounts, payee, onExit }: Props) {
       );
     case 'amount':
       return (
-        <div className="view">
-          <AppBar title={t('acct.amount')} onBack={() => setStep('name')} />
-          <div className="content amountwrap">
-            <Who name={shownName} sub={lookup?.proxyValueMasked ?? ''} />
-            <AmountPad
-              text={text}
-              currency={currency}
-              onChange={(v) => {
-                setText(v);
-                intentKey.current = null;
-              }}
-            />
-            <p className="hint">{t('transfer.availableIn', { amount: formatMoney(from.availableBalance), name: from.name })}</p>
-          </div>
-          <Dock>
-            <button type="button" className="btn primary" disabled={!amount} onClick={() => setStep('review')}>
-              {t('acct.review')}
-            </button>
-          </Dock>
-        </div>
+        <PayAmount
+          name={shownName}
+          sub={lookup?.proxyValueMasked ?? ''}
+          from={from}
+          text={text}
+          currency={currency}
+          canReview={!!amount}
+          onText={(v) => {
+            setText(v);
+            intentKey.current = null;
+          }}
+          onBack={() => setStep('name')}
+          onReview={() => setStep('review')}
+        />
       );
     case 'source':
       return (
@@ -317,12 +310,24 @@ function Review(props: {
   };
 
   return (
-    <div className="view">
-      <AppBar title={t('acct.review')} onBack={props.onBack} />
-      <div className="content">
+    <JourneyView
+      title={t('acct.review')}
+      onBack={props.onBack}
+      after={
+        <Dock>
+          <button type="button" className="btn primary" disabled={busy || create.isPending || cooldown.active} onClick={() => {
+              setBusy(true);
+              setError(null);
+              pay();
+            }}>
+            {busy || create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
+          </button>
+        </Dock>
+      }
+    >
         <div className="caps">{t('acct.paying')}</div>
         <MoneyDisplay money={amount} className="big disp" />
-        <dl className="panelcard oc-body" style={{ padding: '4px 16px', marginTop: 20 }}>
+        <dl className="jrows">
           <Row k={t('acct.rowTo')} v={props.name} />
           <Row k={t(props.mode === 'qr' ? 'qr.rowFor' : 'pn.rowTo')} v={props.masked} />
           {props.reference ? <Row k={t('receipt.reference')} v={props.reference} /> : null}
@@ -334,16 +339,6 @@ function Review(props: {
             {error.title}. {error.body}
           </ErrorBanner>
         ) : null}
-      </div>
-      <Dock>
-        <button type="button" className="btn primary" disabled={busy || create.isPending || cooldown.active} onClick={() => {
-            setBusy(true);
-            setError(null);
-            pay();
-          }}>
-          {busy || create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
-        </button>
-      </Dock>
-    </div>
+    </JourneyView>
   );
 }
