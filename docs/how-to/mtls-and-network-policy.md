@@ -31,16 +31,22 @@ tools/gen-dev-mtls-certs.sh           # create what is missing
 tools/gen-dev-mtls-certs.sh --force   # new CA and certificates; then `docker compose ... up -d --force-recreate`
 ```
 
-Prove it from inside a container (the service name is the host, the port is the mTLS port):
+Prove it from inside a container (`customer-bff` is an allowed caller; the image has `openssl`). The PEM files are made from the mounted stores:
 
 ```
-# no client certificate: refused in the handshake
-docker compose -f deploy/compose.yml exec -T payments-bff sh -c 'wget -q -O - --no-check-certificate https://payments:8443/actuator/health/readiness; echo exit=$?'
-# the caller's own certificate: answered (401 without a token is the service answering; it means the TLS layer let you in)
-docker compose -f deploy/compose.yml exec -T payments-bff sh -c 'cd /run/horus/tls && openssl s_client -connect payments:8443 -servername payments ...'
+docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml exec -T customer-bff sh -c '
+cd /tmp; P=horus-dev-mtls
+openssl pkcs12 -in /run/horus/tls/truststore.p12 -nokeys -passin pass:$P -out ca.pem
+openssl pkcs12 -in /run/horus/tls/keystore.p12 -clcerts -nokeys -passin pass:$P -out c.pem
+openssl pkcs12 -in /run/horus/tls/keystore.p12 -nocerts -nodes -passin pass:$P -out c.key
+REQ="GET /api/v1/ping HTTP/1.1\r\nHost: payments\r\nConnection: close\r\n\r\n"
+S="openssl s_client -connect payments:8443 -servername payments -CAfile ca.pem -verify_return_error -quiet"
+printf "$REQ" | $S 2>&1 | grep -E "HTTP/|alert"                         # no certificate: refused
+printf "$REQ" | $S -cert c.pem -key c.key 2>&1 | grep -E "HTTP/|alert"   # own certificate: answered
+rm -f c.key'
 ```
 
-The exact commands and their output are in the pull request of #129.
+Expected: the first call prints `tlsv13 alert certificate required` and no HTTP line. The second prints `HTTP/1.1 401` with the problem body `A valid token is required.`: the TLS layer let the caller in, and the service then asks for the token, as it does for every call. A self-signed certificate gets `alert certificate unknown`.
 
 ## Kubernetes
 
