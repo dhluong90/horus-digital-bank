@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.21.0
+  version: 0.22.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
