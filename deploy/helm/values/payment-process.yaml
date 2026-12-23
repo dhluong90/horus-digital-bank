@@ -1,5 +1,0 @@
-name: payment-process
-port: 8081
-mtls: { port: 8444, secretName: payment-process-mtls }
-networkPolicy:
-  allowedCallers: [payments-bff]

@@ -1,0 +1,16 @@
+# No service calls the ledger in the demo stack yet. The three callers named in the issue are listed so the first client works at once; tighten when the real clients are known.
+# Everything not set here has the default of the horus-service library chart (deploy/helm/horus-service/templates/_defaults.tpl).
+name: ledger
+# Set at install: --set image.repository=... --set image.tag=...
+image: { repository: "", tag: "" }
+port: 8083
+mtls:
+  # Secret with keystore.p12, truststore.p12 and password for this service, from the bank's PKI or cert-manager.
+  secretName: ledger-mtls
+  port: 8445
+networkPolicy:
+  allowedCallers: [customer-bff, payments-bff, payment-process]
+  egress:
+    - { name: postgres, port: 5432 }
+    - { name: kafka, port: 9092 }
+    - { name: core-acl, port: 8091 }

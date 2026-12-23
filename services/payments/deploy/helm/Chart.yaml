@@ -1,0 +1,12 @@
+apiVersion: v2
+name: payments
+description: Chart of the payments service of the HORUS digital bank. Thin, the templates come from the horus-service library chart.
+type: application
+# Chart version: raise it when this chart changes. appVersion is the service version in this directory's pom.xml, without -SNAPSHOT.
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: horus-service
+    version: 0.2.0
+    # Local path until the library chart is published to the chart registry; then use the registry URL with the same pinned version.
+    repository: file://../../../../deploy/helm/horus-service

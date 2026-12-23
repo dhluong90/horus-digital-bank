@@ -7,19 +7,20 @@ x-service: &service
   environment: &service-env
     SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
 
-# Service to service mTLS (#129). Every caller presents its own certificate, from the JVM default key store, and trusts only the dev CA.
-# A server (payments, payment-process) also opens an HTTPS port that requires a client certificate. Certificates come from
-# tools/gen-dev-mtls-certs.sh (make demo runs it), are mounted read-only, and are git-ignored. A bank mounts its own from its PKI.
-x-mtls-jvm: &mtls-jvm
-  JAVA_TOOL_OPTIONS: >-
-    -Djavax.net.ssl.keyStoreType=PKCS12 -Djavax.net.ssl.keyStore=/run/horus/tls/keystore.p12
-    -Djavax.net.ssl.keyStorePassword=${MTLS_STORE_PASSWORD:-horus-dev-mtls}
-    -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStore=/run/horus/tls/truststore.p12
-    -Djavax.net.ssl.trustStorePassword=${MTLS_STORE_PASSWORD:-horus-dev-mtls}
+# Service to service mTLS (#129). Every service presents its own certificate on outgoing calls and trusts the dev CA next to the JVM's CAs.
+# payments and payment-process also open an HTTPS port that needs a client certificate whose name is in HORUS_MTLS_ALLOWED_CALLERS.
+# Certificates come from tools/gen-dev-mtls-certs.sh (make demo runs it), are mounted read-only and are git-ignored. The store password
+# is a file in the mounted folder, never an environment variable or a JVM option, so it is not echoed to the logs. A bank mounts its own.
+x-mtls: &mtls
+  HORUS_MTLS_ENABLED: "true"
   HORUS_MTLS_KEY_STORE: /run/horus/tls/keystore.p12
-  HORUS_MTLS_KEY_STORE_PASSWORD: ${MTLS_STORE_PASSWORD:-horus-dev-mtls}
   HORUS_MTLS_TRUST_STORE: /run/horus/tls/truststore.p12
-  HORUS_MTLS_TRUST_STORE_PASSWORD: ${MTLS_STORE_PASSWORD:-horus-dev-mtls}
+  HORUS_MTLS_PASSWORD_FILE: /run/horus/tls/password
+
+# The plain port of a money service is for the operator console, the laptop's published ports and the container's own health check.
+# Only the `ops` network (and loopback) may use it; a peer on the default network is refused with 403, so it must use mTLS.
+x-mtls-plain-sources: &mtls-plain-sources
+  HORUS_MTLS_PLAIN_ALLOWED_SOURCES: 10.250.77.0/24
 
 x-health: &health
   interval: 5s
@@ -267,9 +268,9 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: services/payments }
     environment:
-      <<: *mtls-jvm
-      HORUS_MTLS_ENABLED: "true"
+      <<: [*mtls, *mtls-plain-sources]
       HORUS_MTLS_PORT: "8443"
+      HORUS_MTLS_ALLOWED_CALLERS: customer-bff,payments-bff,payment-process
       SPRING_FLYWAY_LOCATIONS: classpath:db/migration,classpath:db/seed
       DB_URL: jdbc:postgresql://postgres:5432/payments
       DB_USER: payments
@@ -315,6 +316,9 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health/readiness"]
       <<: *health
       start_period: 20s
+    networks:
+      default: {}
+      ops: { gw_priority: 100 }
 
   payment-process:
     <<: *service
@@ -323,9 +327,9 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: process/payment-process }
     environment:
-      <<: *mtls-jvm
-      HORUS_MTLS_ENABLED: "true"
+      <<: [*mtls, *mtls-plain-sources]
       HORUS_MTLS_PORT: "8444"
+      HORUS_MTLS_ALLOWED_CALLERS: payments-bff
       DB_URL: jdbc:postgresql://postgres:5432/payment_process
       DB_USER: payment_process
       DB_PASSWORD: ${SERVICE_DB_PASSWORD:-horus-demo}
@@ -385,6 +389,9 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/actuator/health/readiness"]
       <<: *health
       start_period: 40s
+    networks:
+      default: {}
+      ops: { gw_priority: 100 }
 
   customer-bff:
     <<: *service
@@ -393,7 +400,7 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: experience/customer-bff, STATIC_DIR: "${PWA_DIST:-deploy/static-empty}" }
     environment:
-      <<: *mtls-jvm
+      <<: *mtls
       REDIS_HOST: redis
       # Accounts from the customer relationships, balances from payments, which reads the core (D-098). No ledger.
       CUSTOMER_URL: http://customer:8086
@@ -431,7 +438,7 @@ services:
       dockerfile: deploy/Dockerfile.service
       args: { MODULE_DIR: experience/payments-bff }
     environment:
-      <<: *mtls-jvm
+      <<: *mtls
       REDIS_HOST: redis
       PAYMENT_PROCESS_URL: https://payment-process:8444
       PAYMENTS_URL: https://payments:8443
@@ -497,6 +504,14 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
       <<: *health
       start_period: 5s
+    networks: [ops]
+
+networks:
+  default: {}
+  # The operator path to the plain ports of payments and payment-process (see x-mtls-plain-sources). Fixed subnet so the services can name it.
+  ops:
+    ipam:
+      config: [{ subnet: 10.250.77.0/24 }]
 
 volumes:
   pgdata:

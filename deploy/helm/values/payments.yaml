@@ -1,8 +1,0 @@
-name: payments
-port: 8082
-mtls: { port: 8443, secretName: payments-mtls }
-networkPolicy:
-  # Callers found in deploy/compose.yml: both BFFs and the process service call over mTLS.
-  allowedCallers: [customer-bff, payments-bff, payment-process]
-  # The operator console proxies the payments operator API (user token, plain port).
-  allowedPlainCallers: [back-office]

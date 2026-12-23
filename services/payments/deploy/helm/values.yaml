@@ -1,0 +1,20 @@
+# Callers found in deploy/compose.yml: both BFFs and the process service call over mTLS. The operator console proxies the operator API (user token) on the plain port.
+# Everything not set here has the default of the horus-service library chart (deploy/helm/horus-service/templates/_defaults.tpl).
+name: payments
+# Set at install: --set image.repository=... --set image.tag=...
+image: { repository: "", tag: "" }
+port: 8082
+mtls:
+  # Secret with keystore.p12, truststore.p12 and password for this service, from the bank's PKI or cert-manager.
+  secretName: payments-mtls
+  port: 8443
+networkPolicy:
+  allowedCallers: [customer-bff, payments-bff, payment-process]
+  allowedPlainCallers: [back-office]
+  egress:
+    - { name: postgres, port: 5432 }
+    - { name: kafka, port: 9092 }
+    - { name: payment-hub-acl, port: 8092 }
+    - { name: core-acl, port: 8091 }
+    - { name: iam, port: 8087 }
+    - { name: customer, port: 8086 }

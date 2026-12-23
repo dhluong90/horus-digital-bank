@@ -1,7 +1,0 @@
-name: ledger
-port: 8083
-mtls: { port: 8445, secretName: ledger-mtls }
-networkPolicy:
-  # No service calls the ledger in the demo stack yet. The three callers of the issue are listed so the first client works at once.
-  # Tighten this list when the ledger has its real clients.
-  allowedCallers: [customer-bff, payments-bff, payment-process]

@@ -1,10 +1,14 @@
-# One command to a running demo: `make demo`. Needs JDK 25, Maven 3.9, Node 22, Docker with Compose v2, curl, jq.
+# One command to a running demo: `make demo`. Needs JDK 25, Maven 3.9, Node 22, Docker with Compose v2, curl, jq, openssl.
+# (keytool comes with the JDK; both are used by tools/gen-dev-mtls-certs.sh.)
 COMPOSE := docker compose -f deploy/compose.yml
 # The PWA bundle is baked into the customer-bff image when channels/customer-web exists.
 WEB := channels/customer-web
 export PWA_DIST := $(if $(wildcard $(WEB)/package.json),$(WEB)/dist,deploy/static-empty)
 
-.PHONY: build web jars demo demo-up demo-reset down smoke e2e test engines ci profile-check
+.PHONY: check-tls-tools build web jars demo demo-up demo-reset down smoke e2e test engines ci profile-check
+
+check-tls-tools:   ## the dev mTLS certificates need openssl and keytool
+	@command -v openssl >/dev/null && command -v keytool >/dev/null || { echo "make demo needs openssl and keytool on the PATH to make the dev mTLS certificates. keytool comes with the JDK (JDK 25); install openssl with your package manager (brew install openssl, apt install openssl)." >&2; exit 1; }
 
 engines:           ## install the Process Engine and Rule Engine into ~/.m2 (public release, no credentials)
 	tools/install-engines.sh
@@ -26,14 +30,14 @@ web:               ## build the PWA bundle (skipped while channels/customer-web 
 jars: engines
 	mvn -B -ntp -q package -DskipTests
 
-demo: jars web     ## build, start every container, wait until all are healthy, run the smoke calls
+demo: check-tls-tools jars web     ## build, start every container, wait until all are healthy, run the smoke calls
 	tools/gen-dev-creditor-keys.sh
 	tools/gen-dev-mtls-certs.sh
 	$(COMPOSE) up -d --build --wait --wait-timeout 300
 	$(COMPOSE) ps
 	tools/smoke.sh
 
-demo-up:           ## fresh clone to a running stack for the milestone scripts: jars, PWA, dev keys, compose up --build --wait, operator port, no smoke
+demo-up: check-tls-tools ## fresh clone to a running stack for the milestone scripts: jars, PWA, dev keys and certificates, compose up --build --wait, operator port, no smoke
 	$(MAKE) jars web
 	tools/gen-dev-creditor-keys.sh
 	tools/gen-dev-mtls-certs.sh

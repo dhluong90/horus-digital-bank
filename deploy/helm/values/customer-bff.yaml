@@ -1,7 +1,0 @@
-name: customer-bff
-port: 8084
-# A caller only: it presents its certificate to payments and opens no mTLS port.
-mtls: { listener: false, secretName: customer-bff-mtls }
-networkPolicy:
-  # The edge gateway forwards the channel traffic (plain port, user session).
-  allowedPlainCallers: [edge-gateway]

@@ -41,3 +41,7 @@ deploy/compose/keys/
 
 # Dev mTLS CA and service certificates made by tools/gen-dev-mtls-certs.sh (#129)
 deploy/compose/tls/
+
+# Helm dependency build output (helm dependency build)
+**/deploy/helm/charts/
+**/deploy/helm/Chart.lock
