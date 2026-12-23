@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.27.0
+  version: 0.28.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -2390,12 +2390,12 @@ paths:
       tags:
       - payment-orders-v2
       summary: Record that an own-account payment skipped name screening
-      description: 'Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
+      description: 'Called by `payment-process` when it decides `EXEMPT_OWN_ACCOUNT` (D-110, condition 8). payments checks the claim against the order (same customer, same two accounts, a payment type that credits only the creditor account), then writes the append-only audit row and emits `payments.order.screening-exempted.v1` in one transaction. The rule id and the product allow-list in the record are the own configuration of payments (`payments.screening-exemption`); the caller cannot set them. Needs the scope `svc:payments.screening-exempt`, held by payment-process only; a token with `svc:payments.write` alone is refused with `403`. One row per payment: a retry returns the stored row and writes nothing twice. If this call fails, `payment-process` screens the payment instead.
 
         '
       security:
       - oidc:
-        - payments:write
+        - svc:payments.screening-exempt
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/CorrelationId'
@@ -6537,6 +6537,7 @@ components:
             payments:recall-approve: Read the recall queue and approve or reject recalls (D-113, #319); held by the operator sign-in client only, never by a BFF client
             payments:operator: Operator API of the kill switch, operator blocks and their audit; a signed-in operator only (D-101, #305)
             payments:balances-read: Read the balances of a customer's core accounts; held by customer-bff only (D-098)
+            svc:payments.screening-exempt: Service token scope (#309, D-110). Records that an own-account payment skipped name screening. Held by payment-process-svc only, never by a BFF client.
             svc:payments.ops.read: Search, trace and read the repair queue and the match; a payments operations role (viewer, maker or checker) on an operator session (D-124, D-128)
             svc:payments.ops.make: Claim, check the hub, prepare, open money cases, run a match; the maker role
             svc:payments.ops.check: Approve or reject what another person prepared, export unmasked evidence; the checker role
@@ -8545,8 +8546,6 @@ components:
       - customerId
       - debtorAccountId
       - creditorAccountId
-      - ruleId
-      - ownAccountProducts
       properties:
         paymentId:
           type: string
@@ -8557,16 +8556,6 @@ components:
           type: string
         creditorAccountId:
           type: string
-        ruleId:
-          type: string
-          description: The rule that allowed the exemption, for example SCR-OWN-ACCOUNT-EXEMPT.
-        ownAccountProducts:
-          type: array
-          minItems: 1
-          maxItems: 50
-          description: The product allow-list in force when the exemption was decided.
-          items:
-            type: string
     ScreeningExemptionState:
       type: object
       required:

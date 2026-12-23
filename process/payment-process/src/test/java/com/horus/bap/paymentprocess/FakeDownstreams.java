@@ -287,11 +287,11 @@ class FakeDownstreams implements PaymentsGateway, AccountFactsGateway, AccountDi
 
     @Override
     public void record(String tenantId, String idempotencyKey, String paymentId, String customerId, String debtorAccountId,
-                       String creditorAccountId, String ruleId, List<String> ownAccountProducts) {
+                       String creditorAccountId) {
         if (exemptionAuditDown) {
             throw new IllegalStateException("payments is down");
         }
-        exemptionAudits.putIfAbsent(paymentId, List.of(customerId, debtorAccountId, creditorAccountId, ruleId, String.join(",", ownAccountProducts)));
+        exemptionAudits.putIfAbsent(paymentId, List.of(customerId, debtorAccountId, creditorAccountId));
     }
     final List<String> screened = new ArrayList<>();
 
