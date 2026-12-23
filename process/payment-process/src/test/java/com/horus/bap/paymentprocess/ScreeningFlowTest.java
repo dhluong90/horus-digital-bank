@@ -213,4 +213,15 @@ class ScreeningFlowTest {
         assertThat(downstream.screened).isEmpty();
         assertThat(downstream.calls).doesNotContain("submitToHub");
     }
+
+    /** #549: a lookup that belongs to another customer is never screened; the order is rejected fail closed. */
+    @Test
+    void aProxyPaymentOnAnotherCustomersLookupIsRejectedAndNothingIsScreened() throws Exception {
+        downstream.proxyLookupParty = "C-9999";
+        JsonNode c = awaitFinished(startProxyPayment("k-scr-proxy-other"));
+        assertThat(c.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(c.get("reasonCode").asString()).isEqualTo("SCREENING_UNAVAILABLE");
+        assertThat(downstream.screened).isEmpty();
+        assertThat(downstream.calls).doesNotContain("submitToHub");
+    }
 }

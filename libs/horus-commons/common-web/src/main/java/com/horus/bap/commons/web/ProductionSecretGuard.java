@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
+import com.horus.bap.commons.web.mtls.DevCertificateCheck;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.Environment;
@@ -30,7 +31,9 @@ import org.springframework.core.env.PropertySource;
  * {@code password="horus-demo";}), or carries a dev marker is refused. A setting whose last name token is a secret word is also
  * refused when empty or shorter than {@link #MIN_SECRET_LENGTH}.
  * A key file named by a {@code ...keys-file} setting is read and refused when it carries a dev marker or a known dev key.
- * {@code horus.security.enabled=false} is refused. The message names the setting, never the value or the file path.
+ * {@code horus.security.enabled=false} is refused. With {@code horus.mtls.enabled=true}, a key or trust store holding a
+ * certificate of {@code tools/gen-dev-mtls-certs.sh} ({@code OU=DEV-ONLY}) is refused, see {@link DevCertificateCheck} (#575).
+ * The message names the setting, never the value or the file path.
  *
  * <p>This is a safety net, not a secret policy: a weak secret of 12 characters or more that is not on the list passes. Keycloak's
  * own admin password and the client secrets of the demo realm are not settings of a service, so the guard does not see them; it
@@ -84,8 +87,10 @@ public final class ProductionSecretGuard {
         if ("false".equalsIgnoreCase(valueOf(env, SECURITY_SWITCH))) {
             offenders.add(SECURITY_SWITCH);
         }
+        offenders.addAll(DevCertificateCheck.offenders(env));
         if (!offenders.isEmpty()) {
-            throw new IllegalStateException("The service refuses to start here with demo or empty secrets or with security switched off. "
+            throw new IllegalStateException("The service refuses to start here with demo or empty secrets, dev certificates or with "
+                    + "security switched off. "
                     + "Set a real value from the secret store for: " + String.join(", ", offenders) + ".");
         }
     }

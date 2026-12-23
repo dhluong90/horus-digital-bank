@@ -1,0 +1,7 @@
+# Turns on Keycloak's client secret rotation (a preview feature of Keycloak 26) so a service client keeps its previous secret valid for
+# a while after a new one is made. Used by the rotation runbook: docs/runbooks/rotate-service-secrets-and-certificates.md.
+# Add it to the compose command: docker compose -f deploy/compose.yml -f deploy/compose.operator-port.yml -f deploy/compose.rotation.yml up -d keycloak
+# A bank turns the feature on in its own Keycloak with `--features=client-secret-rotation` and keeps the policy of the runbook.
+services:
+  keycloak:
+    command: ["start-dev", "--import-realm", "--health-enabled=true", "--features=client-secret-rotation"]

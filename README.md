@@ -64,7 +64,7 @@ The scripted demo is in [docs/demo/POC-DEMO.md](docs/demo/POC-DEMO.md).
 make demo-up
 ```
 
-`make demo-up` builds the jars and the PWA bundle, writes the dev creditor keys, runs `docker compose up --build --wait` and publishes the payments operator API on `127.0.0.1:8082` (`deploy/compose.operator-port.yml`, demo only). It does not run the smoke calls; `make demo` does. Then run a milestone script, each of which prints one PASS or FAIL line per check and exits non-zero on a failure:
+`make demo-up` builds the jars and the PWA bundle, writes the dev creditor keys and the dev mTLS certificates (needs `openssl` and `keytool` on the PATH; `keytool` comes with the JDK; the target stops with a message when one is missing), runs `docker compose up --build --wait` and publishes the payments operator API on `127.0.0.1:8082` (`deploy/compose.operator-port.yml`, demo only). It does not run the smoke calls; `make demo` does. Then run a milestone script, each of which prints one PASS or FAIL line per check and exits non-zero on a failure:
 
 | Script | Shows | Needs |
 |---|---|---|

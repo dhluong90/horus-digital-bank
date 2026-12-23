@@ -487,7 +487,7 @@ class PaymentProcessConfig {
                                                                                 ScreeningExemptionProperties exemption, Clock clock,
                                                                                 com.horus.bap.paymentprocess.application.port.out.PaymentsGateway payments) {
         return new com.horus.bap.paymentprocess.application.service.ScreeningService(screening, accountFacts, customers, exemptionAudit, exemption.ownAccountProducts(),
-                exemption.paymentTypes(), payments);
+                exemption.paymentTypes(), payments, clock);
     }
 
     @Bean
