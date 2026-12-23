@@ -10,10 +10,10 @@ The step-by-step run of the 26 acceptance cases of the payments goal (the list i
 | Clone | `git clone https://github.com/dhluong90/horus-digital-bank && cd horus-digital-bank` |
 | Customer app | http://localhost:8080 (one origin: app and API through the edge) |
 | Customer | `satish`, password `Satish-demo-1`. Accounts: Everyday `100-200001-1` S$5,000.00, Savings S$10,000.00. Second customer: `rohan`, `Rohan-demo-1` |
-| Step-up code | `246810` (demo verifier, field "Code") |
+| Step-up code | `246810` (demo verifier). The step-up sheet opens with "Approve with Face ID" and "Use a code instead". Tap "Use a code instead"; only then the field "Code" appears. Every "enter `246810`" below means: tap "Use a code instead", type the code, Confirm |
 | Back office | http://localhost:8083. Operators `op-maker` / `Maker-demo-1` (maker) and `op-checker` / `Checker-demo-1` (checker). The scripts call the same operator API on `127.0.0.1:8082` (published for the demo only) |
 | Simulated bank | Payment hub control API on `127.0.0.1:8092` (client `acl-demo`). Seeded payees: PayNow mobile `+6591112222` (registered name shown masked as `T** W** M***`); SGQR of Kopi Corner Pte Ltd, S$12.50 fixed |
-| Edge rate limit | 10 commands (POST) a minute per caller. A `429 RATE_LIMITED` means wait the seconds it names and repeat |
+| Edge rate limit | 10 commands (POST) a minute per caller. Name checks have their own limit: the app says "Too many name checks. Wait 52 seconds" (the number varies). A `429 RATE_LIMITED` means wait the seconds it names and repeat |
 
 Check the two tools the mTLS certificates need:
 
@@ -58,7 +58,7 @@ flowchart LR
 | R3 | `tools/demo-m2.sh` | AT-07, AT-08, AT-10, AT-11 | It builds its own fresh stack (`down -v`), takes 10 to 20 minutes, and leaves a lowered customer limit that holds for 24 hours |
 | R4 | `tools/demo-payments.sh full` | AT-13 to AT-18, AT-20 (match), AT-21, AT-23 to AT-26 | Resets, plays seven scenes (AT-23 is one of them), then `demo-m3`, `demo-m4`, `demo-m5`, `demo-m6`. `demo-m6` moves the hub clock for good, so it runs last |
 
-The edge allows 10 commands a minute per caller. Leave about 90 seconds between two scripts that sign in as Satish (for example `demo-pay-proxy-qr.sh` and `demo-step-up.sh`). A `429 RATE_LIMITED` names the seconds to wait.
+The edge allows 10 commands a minute per caller, and limits name checks on their own. Leave about 60 to 90 seconds between any two customer cases that sign in as Satish, whether each is a script or a screen case (for example `demo-pay-proxy-qr.sh` and `demo-step-up.sh`, or AT-03 and AT-06 in the app). A `429 RATE_LIMITED` names the seconds to wait.
 
 ### Evidence
 
@@ -79,6 +79,8 @@ Every refusal in the app opens with the line "Nothing was sent", then a title in
 
 ## R1. Customer app (run after `tools/demo-payments.sh reset`)
 
+Requires: #600 (AT-01 credits Savings), #601 (AT-02 "Bank reference" row), #607 (AT-06 payment to an on-us PayNow number). Without them the lines marked with the number differ on `main`.
+
 Open http://localhost:8080. Sign in as `satish` / `Satish-demo-1` (fields "Username" and "Password", button "Log in").
 
 ### AT-01 Own transfer
@@ -89,7 +91,7 @@ Steps:
 2. Pay, then "Between my accounts". Check From Everyday and To Savings. Continue.
 3. Type `100` on the keypad. Review. The review reads "You are moving" S$100.00, Arrives instantly, Fee none. Tap "Move S$100.00".
 
-Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, a Note row with the payment reference, "Everyday now S$4,900.00" and "Savings now S$10,100.00". Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
+Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, a Note row with the payment reference, "Everyday now S$4,900.00" and "Savings now S$10,100.00" (needs #600; before it Savings stays S$10,000.00 and the Savings activity is empty). Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
 
 ### AT-02 Pay another bank's account
 Capability: the customer pays an account at another bank and the receipt shows the hub's reference.
@@ -97,9 +99,9 @@ Scene: customer UI.
 Steps:
 1. Pay, then "To an account number". "Choose a bank": "DBS Bank Ltd". Account number `0123456789`. Continue. "Name on the account" `Lim Mei Ling`. Continue.
 2. Type `120`. Review. "Send S$120.00".
-3. This is a new payee, so "Confirm it's you" opens. Enter Code `246810`, Confirm.
+3. No step-up opens: an account number that is not a saved payee goes straight to "Sent" (`channels/customer-web/e2e/payanyone.spec.ts` asserts this).
 
-Expected: the screen reads "Sent" to Lim Mei Ling with the hub reference and "Save Lim Mei Ling as a payee". Everyday falls by S$120.00.
+Expected: the screen reads "Sent" to Lim Mei Ling with a "Bank reference" row (needs #601; before it the receipt shows only Time, Bank, Account, From) and "Save Lim Mei Ling as a payee". Everyday falls by S$120.00.
 
 ### AT-03 PayNow proxy with name check
 Capability: the customer sees the registered name, masked, before he confirms; an unknown mobile is refused in words.
@@ -128,7 +130,7 @@ Expected: the merchant name Kopi Corner Pte Ltd is shown, with "The code sets th
 Capability: the first payment to a new payee asks "Confirm it's you"; the second does not.
 Scene: customer UI.
 Steps:
-1. Payees, "Add a payee". Name `Rohan at DBS`, bank "DBS Bank Ltd", account `5550001112`. Save payee. Enter `246810`.
+1. Payees, "Add a payee". Name `Rohan at DBS`, bank "DBS Bank Ltd", account `5550001112`. Save payee. Enter `246810` (see the step-up code row).
 2. Pay that payee S$30.00. Review shows "New payee. We will ask you to confirm it is you." Send. Enter `246810`.
 3. Pay the same payee S$31.00. Send.
 
@@ -139,21 +141,23 @@ Terminal proof (in R1 part 2): `tools/demo-step-up.sh`. A S$1,000.00 payment to 
 ### AT-06 PayNow registration
 Capability: the customer links his mobile so others can pay him, and removes it again.
 Scene: customer UI, two sessions.
+Requires: #607 for step 4 only (a payment to an on-us number credits the payee). Steps 1 to 3 and 5 to 6 run on `main`.
 Steps:
-1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `81110001` in "Your mobile number or NRIC", "Link it", code `246810`.
-2. See "PayNow is linked". Done. The page shows `Mobile ****0001`.
-3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `81110001`, "Check the name".
-4. As satish: "Remove link", confirm with `246810`.
-5. As rohan: check the same number again.
+1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `91234567` in "Your mobile number or NRIC" (this is Satish's own number; any other number is refused "This is not your number"). "Link it", then enter `246810`.
+2. See "PayNow is linked". Done. The page shows `Mobile ****4567`.
+3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `91234567`, "Check the name".
+4. Optional, needs #607: as rohan continue, type `5`, Review, send, confirm with `246810` if asked. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
+5. As satish: "Remove link". It removes the link at once, with no step-up.
+6. As rohan: check the same number again.
 
-Expected: step 3 shows Satish's masked name. After step 4 the page reads "Nothing linked yet." Step 5 finds no registered name.
+Expected: step 3 shows Satish's masked name. After step 5 the page reads "Nothing linked yet." Step 6 finds no registered name: "This is not registered with PayNow."
 
 ### AT-09 Step-up and signing
 Capability: a large payment is signed by the customer; a token signed for one amount is refused for another.
 Scene: customer UI, then terminal.
 Steps (UI):
 1. Pay, "To an account number", DBS Bank Ltd, `0123456789`, `Lim Mei Ling`, type `3000`, Review, "Send S$3,000.00".
-2. The sheet "Approve this payment" shows Amount S$3,000.00 and To Lim Mei Ling, and the text "Your approval covers these details." Code `246810`, Confirm.
+2. The sheet "Approve this payment" shows Amount S$3,000.00 and To Lim Mei Ling, and the text "Your approval covers these details." Tap "Use a code instead", enter Code `246810`, Confirm.
 
 Expected (UI): the order ends "Sent". The sheet shows no reason for the check (no word about scam or risk).
 
@@ -223,18 +227,19 @@ The type runs through the same process as every other PayNow payment.
 ### AT-19 Repair with four eyes (back-office screens, same stack)
 Capability: an UNKNOWN payment is resolved with hub evidence by one operator and approved by a second.
 Scene: back-office UI at http://localhost:8083. The terminal version is `tools/demo-m5.sh` checks 1 to 8 in R4.
+Requires: #603 for step 2 (a release reason). Until it merges "Release the money" cannot be sent from the screen (#592): show steps 1, 3 and 4 and the claim and evidence of step 2, then play `tools/demo-m5.sh` checks 1 to 8 for the release.
 Steps:
 1. Sign in as `op-checker` and open Repair. The seed case `rpr_01JD0000000000000000SEED01` (payment `pmt_01JD0000000000000000SEED01`, S$250.00) is listed with reason, age and amount. Try to claim it: the checker has no claim button.
-2. Sign in as `op-maker` (private window). Claim the case, store a hub status check as evidence, prepare RELEASE.
+2. Sign in as `op-maker` (private window). Claim the case and store a hub status check as evidence (the hub answers NOT_FOUND). "Resolve as failed" is refused with "Hub evidence required" until the check is stored. Then "Release the money": pick a reason from the list (Send stays disabled until one is picked; needs #603), Send.
 3. Open Approvals. As `op-maker` there is no approve button for the case.
-4. As `op-checker` open Approvals, read the diff, approve.
+4. As `op-checker` open Approvals, read the diff and the reason in words, approve.
 
 Expected: the case is `DONE`, the order `FAILED NOT_RECEIVED_BY_HUB`, nothing is sent to the hub. The audit holds both users. The seed case resolves once. Do not run `demo-m5.sh` on this stack; R4 resets first.
 
 ### AT-20 Search and trace (back-office screens, same stack)
 Capability: an operator finds a payment and reads each step with rule versions, and exports evidence with a reason and masked names.
 Scene: back-office UI. The match view is in R4.
-Steps: as `op-maker` open Search, filter on the S$120.00 payment of AT-02 or a Reference of the seed order, open its trace, export evidence with a reason.
+Steps: as `op-maker` open Search, search by the full reference of the seed order, `pmt_01JD0000000000000000SEED01` (a partial reference such as `SEED01` finds nothing; the search needs the full id), open its trace, export evidence with a reason.
 Expected: the trace lists process, hub and audit steps in time order with rule set and version on each decision. The evidence file shows masked names and the reason.
 
 ---
@@ -252,8 +257,8 @@ Steps:
 
 Expected:
 - Step 1 prints 10 `PASS` lines and `RESULT: PASS`: the lock is `201 LOCKED` for S$3,000.00; availability reads balance S$5,000.00 and available S$2,000.00; S$10.00 completes; a payment above what is left is `REJECTED FUNDS_LOCKED` with "This payment needs money you have locked. No money moved. Lower the amount or unlock the money first."; unlock without step-up is `422 STEP_UP_REQUIRED`; with step-up it is `200 UNLOCKING`, 48 hours away, and the money stays locked.
-- Step 3: "Unlock requested", "It unlocks on" a date 48 hours away, "Until then it stays locked." The wait itself is not shown running.
-- Step 4: the refusal reads "Nothing was sent", then "Some of your money is locked" and the sentence that the payment needs money you have locked, with rows Everyday S$4,990.00, Locked S$3,000.00, Available S$1,990.00, and two buttons: "Change amount" and "Open Money Lock". No money moves.
+- Step 3: "Money Lock is on", rows Everyday S$4,990.00, Locked S$3,000.00, Available S$1,990.00, then "It unlocks on" a date and time 48 hours after the script ran (for example "25 Dec, 7:00 pm") and "Until then it stays locked." The words "Unlock requested" do not appear. The wait itself is not shown running.
+- Step 4: the refusal reads "Nothing was sent", then "Some of your money is locked" and "Locked money cannot be sent.", with rows Everyday S$4,990.00, Locked S$3,000.00, Available S$1,990.00, and two buttons: "Change amount" and "Open Money Lock". No money moves.
 
 Do not lock money in the app before step 1: the script would stop at `409 MONEY_LOCK_ALREADY_ON`. The script shows the lock; the app shows its result.
 
@@ -261,12 +266,14 @@ Do not lock money in the app before step 1: the script would stop at `409 MONEY_
 
 ## R3. Controls (run `tools/demo-m2.sh`)
 
+Requires: #603 for AT-07 (the Limits screen has a Channel column).
+
 One command runs every control and prints one PASS or FAIL line per check. The summary reads 55 PASS, 0 FAIL. The section numbers below are the script's own (see the header of `tools/demo-m2.sh`).
 
 ### AT-07 Bank cap by four eyes
 Capability: a cap lowered by one operator and approved by a second refuses the next payment above it; self-approval is refused.
 Scene: terminal, then back-office UI at http://localhost:8083 (the stack `demo-m2.sh` leaves running).
-Steps: in the `tools/demo-m2.sh` output read section 2, "bank caps with four-eyes". Then in the back office: as `op-maker` open Limits, propose a lower cap for one channel; as `op-checker` open Approvals and read the cap before and after; try approving as `op-maker` first.
+Steps: in the `tools/demo-m2.sh` output read section 2, "bank caps with four-eyes". Then in the back office: as `op-maker` open Limits ("Bank limits in force" has a Channel column: All channels, Web, Mobile; needs #603, before it the rows name no channel, #594), propose a lower cap for one channel; as `op-checker` open Approvals and read the cap before and after; try approving as `op-maker` first.
 Expected: the proposer cannot approve their own cap (`422 FOUR_EYES_REQUIRED`). No cap holds before approval. After approval a S$250.00 payment on the web is refused by the S$200.00 web cap (`REJECTED LIMIT_EXCEEDED`); the stricter of the channel cap and the ALL cap wins.
 
 ### AT-08 Own lower limit
@@ -292,6 +299,8 @@ R4 resets the stack itself.
 ---
 
 ## R4. Status, repair, overseas, faults (run `tools/demo-payments.sh full`)
+
+Requires: #599 for AT-23 (the scene lowers only the daily limit); without it a full run ends `RESULT: FAIL`.
 
 One command: reset, seven scenes, then the suite. To record cases one at a time, run `tools/demo-payments.sh reset`, then `tools/demo-payments.sh scene <name>` for a scene. For the recording run the four scripts one at a time (`tools/demo-m3.sh`, `demo-m4`, `demo-m5`, then the back-office match screen, then `demo-m6` last) in place of `suite`. `tools/demo-payments.sh scene list` prints the scene names. Expected end of a full run:
 
@@ -373,8 +382,9 @@ Expected: three PASS lines: one `RETURN` entry is booked; one `PAYMENT_RETURNED`
 ### AT-23 Changed type by configuration
 Capability: a payment type's limit and wording change at run time by a maker and a checker, the next payment follows, and the original is restored.
 Scene: terminal.
+Requires: #599. It makes the scene lower only the daily limit. Without it the scene lowers both limits, the next payment is refused `PER_PAYMENT_LIMIT_EXCEEDED` and check 21 fails (`== 26 checks: 25 PASS, 1 FAIL`, #595).
 Steps: `tools/demo-payments.sh scene config-change` (a scene of the full run, no rebuild and no restart).
-Expected: PASS lines for: a payment before the change completes; the maker imports a changed `pay-limits` rule set as a draft (rule `LIM-FAST-PRESTIGE`, S$10 a day, new wording); the checker approves and the new version is in force; the next payment is `REJECTED LIMIT_EXCEEDED`, decided with the new version, with the new wording; the original version is published again with the same content hash; the same kind of payment completes; the git tree is unchanged. No Java, BPMN or TypeScript changes. Back-office screen for the approval: Approvals, as `op-checker`.
+Expected: PASS lines for: a payment before the change completes; the maker imports a changed `pay-limits` rule set as a draft (rule `LIM-FAST-PRESTIGE`, daily limit lowered to S$10, nothing else changed); the checker approves and the new version is in force; the next payment is `REJECTED LIMIT_EXCEEDED`, decided with the new version, and the customer reads "This payment is over your daily limit of SGD 10.00 for this type of payment. You have SGD 0.00 left today. No money moved."; the original version is published again with the same content hash; the same kind of payment completes; the git tree is unchanged. No Java, BPMN or TypeScript changes. Back-office screen for the approval: Approvals, as `op-checker`.
 
 ---
 
