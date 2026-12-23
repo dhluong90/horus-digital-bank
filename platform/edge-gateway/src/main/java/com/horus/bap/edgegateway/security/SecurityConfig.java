@@ -25,6 +25,8 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.authentication.ServerAuthenticationEntryPointFailureHandler;
+import org.springframework.security.web.server.authentication.ServerAuthenticationFailureHandler;
 import reactor.core.publisher.Mono;
 
 /**
@@ -73,8 +75,14 @@ class SecurityConfig {
         OAuth2TokenValidator<Jwt> aud = jwt -> jwt.getAudience() != null && jwt.getAudience().contains(audience)
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "The token is not meant for this service.", null));
-        OAuth2TokenValidator<Jwt> azp = jwt -> clients.contains(jwt.getClaimAsString("azp")) ? OAuth2TokenValidatorResult.success()
-                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "The calling client is not allowed here.", null));
+        // A token without azp fails the check; it never throws, whatever list type the clients come in (#131).
+        List<String> allowed = clients.stream().filter(c -> c != null && !c.isBlank()).toList();
+        OAuth2TokenValidator<Jwt> azp = jwt -> {
+            String party = jwt.getClaimAsString("azp");
+            return party != null && allowed.contains(party) ? OAuth2TokenValidatorResult.success()
+                    : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                            party == null ? "The token names no calling client." : "The calling client is not allowed here.", null));
+        };
         var all = new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer), aud, azp);
         return jwt -> {
             OAuth2TokenValidatorResult result = all.validate(jwt);
@@ -116,6 +124,16 @@ class SecurityConfig {
         };
     }
 
+    /**
+     * Answers every bearer failure through {@link #entryPoint()}, an outage included. The default handler rethrows an
+     * {@link AuthenticationServiceException}, which would escape the chain as a server error instead of a 503 (#131).
+     */
+    static ServerAuthenticationFailureHandler failureHandler() {
+        var handler = new ServerAuthenticationEntryPointFailureHandler(entryPoint());
+        handler.setRethrowAuthenticationServiceException(false);
+        return handler;
+    }
+
     /** Control characters of a caller-chosen value become spaces and the length is capped, so one refusal is one log line. */
     static String logSafe(String text) {
         if (text == null) {
@@ -126,7 +144,8 @@ class SecurityConfig {
     }
 
     @Bean
-    SecurityWebFilterChain edgeSecurity(ServerHttpSecurity http, @Value("${edge.session-cookie:hb_session}") String cookie) {
+    SecurityWebFilterChain edgeSecurity(ServerHttpSecurity http, @Value("${edge.session-cookie:hb_session}") String cookie,
+                                        ReactiveJwtDecoder edgeJwtDecoder) {
         return http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable) // SameSite cookie plus JSON-only API; the BFF owns CSRF for cookie calls
                 .authorizeExchange(x -> x
@@ -138,7 +157,8 @@ class SecurityConfig {
                                 .defaultIfEmpty(new AuthorizationDecision(false))
                                 .map(d -> d.isGranted() || ctx.getExchange().getRequest().getCookies().containsKey(cookie)
                                         ? new AuthorizationDecision(true) : d)))
-                .oauth2ResourceServer(o -> o.jwt(j -> { }).authenticationEntryPoint(entryPoint()))
+                .oauth2ResourceServer(o -> o.jwt(j -> j.jwtDecoder(edgeJwtDecoder)).authenticationEntryPoint(entryPoint())
+                        .authenticationFailureHandler(failureHandler()))
                 .build();
     }
 }
