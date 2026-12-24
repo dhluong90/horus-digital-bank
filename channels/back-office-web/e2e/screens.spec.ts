@@ -57,7 +57,7 @@ test('every screen', async ({ page }) => {
   await shoot(page, 'approve-own-waiting');
   await page.goto('/limits');
   await page.getByTestId('form-switch').click();
-  await page.getByLabel('Payment type').selectOption('SG_FAST');
+  await page.getByLabel('Payment type').selectOption({ label: 'Pay Anyone to an account' });
   await page.locator('#switch-reason').fill('Hub maintenance window.');
   await page.getByTestId('send-switch').click();
   await expect(page.getByTestId('sent')).toBeVisible();
@@ -84,7 +84,7 @@ test('every screen', async ({ page }) => {
   await expect(page.getByTestId('diff')).toContainText('S$3,000.00');
   await shoot(page, 'approve-limit');
   await page.goto('/approvals');
-  await page.getByTestId('approval-row').filter({ hasText: 'Stop Pay Anyone payments' }).click();
+  await page.getByTestId('approval-row').filter({ hasText: 'Stop: Pay Anyone to an account' }).click();
   await expect(page.getByTestId('diff')).toContainText('Stopped');
   await shoot(page, 'approve-switch');
   await page.goto('/approvals/block/pb_1');
@@ -94,7 +94,7 @@ test('every screen', async ({ page }) => {
   await expect(page.getByTestId('decided')).toBeVisible();
   await shoot(page, 'approve-done');
   await page.goto('/limits');
-  await expect(page.getByRole('cell', { name: 'PayNow' }).first()).toBeVisible();
+  await expect(page.getByRole('rowheader', { name: 'PayNow' }).first()).toBeVisible();
   await shoot(page, 'limits-checker');
   await signOut(page);
 

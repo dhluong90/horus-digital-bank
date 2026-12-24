@@ -75,6 +75,12 @@ public record PaymentBlock(
         );
     }
 
+    /** @return the same block, for the payment type under this name */
+    public PaymentBlock named(String type) {
+        return new PaymentBlock(tenantId, blockId, partyId, type, status, reason, createdBy, createdAt, expiresAt, approvedBy, approvedAt,
+            liftedBy, liftedAt, liftedReason, version);
+    }
+
     public boolean appliesTo(String targetPartyId, String targetPaymentType) {
         boolean partyMatches = partyId == null || partyId.equals(targetPartyId);
         boolean typeMatches = paymentType == null || targetPaymentType == null || paymentType.equals(targetPaymentType);
