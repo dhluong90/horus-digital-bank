@@ -14,11 +14,14 @@ const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const READ = 'svc:payments.ops.read';
 const MAKE = 'svc:payments.ops.make';
 const CHECK = 'svc:payments.ops.check';
-const OPERATOR = ['payments:operator', 'payments:write', 'payments:read'];
+// Limits, switches, blocks, held payments and recalls: the realm gives these to the maker and the checker, not the viewer (scopeMappings).
+const OPERATOR = ['payments:operator', 'svc:payments.callback-ops', 'svc:payments.recall-approve'];
+// The realm role the API asks for on every call, whatever the scope.
+const SESSION = 'payments-operator';
 const USERS = {
-  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker'], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
-  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker'], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
-  mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer'], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
+  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker', SESSION], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
+  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker', SESSION], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
+  mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer', SESSION], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
 };
 
 // The bank profile's failure reasons (payments.ops.repair.failed-reasons); the case detail lists them as `failedReasons`.
@@ -111,7 +114,7 @@ const logAudit = (c, action, u, role, detail) => c.audit.push({ action, actor: u
 const roleOf = (u) => (u.scopes.has(CHECK) ? 'CHECKER' : 'MAKER');
 const need = (res, u, ...scopes) => {
   if (!u) { problem(res, 401, 'UNAUTHENTICATED', 'Sign in again', 'The token is missing or not valid.'); return false; }
-  if (!scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
+  if (!u.roles.includes(SESSION) || !scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
   return true;
 };
 const fourEyes = (res) => problem(res, 422, 'FOUR_EYES_REQUIRED', 'A second person is required', 'The person who prepared this cannot approve it. Another operator must decide.');
@@ -266,9 +269,9 @@ async function api(req, res, url) {
   }
 
   // ---- M2 controls
-  if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:read', 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
+  if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
   if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
-  if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:read')) return; return json(res, 200, { data: S.blocks }); }
+  if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.blocks }); }
   for (const [base, list, idKey, scope] of [['bank-limit-changes', 'limitChanges', 'changeId', 'payments:operator'], ['kill-switch-changes', 'switchChanges', 'changeId', 'payments:operator']]) {
     if (path === `/api/v1/${base}` && method === 'GET') {
       if (!need(res, u, scope)) return;
@@ -310,7 +313,7 @@ async function api(req, res, url) {
     }
   }
   if ((m = /^\/api\/v1\/payment-blocks\/([^/:]+):(approve|lift)$/.exec(path)) && method === 'POST') {
-    if (!need(res, u, 'payments:write')) return;
+    if (!need(res, u, 'payments:operator')) return;
     const b = S.blocks.find((x) => x.blockId === m[1]);
     if (!b) return problem(res, 404, 'NOT_FOUND', 'Not found', 'No such block.');
     const im = req.headers['if-match'];

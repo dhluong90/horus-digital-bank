@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: iam
-  version: 0.5.0
+  version: 0.6.0
   description: >-
     System domain service: device binding facts for cooling-off checks and party step-up authentication, and the catalogue of
     payments operations roles and scopes (D-124, D-128).
@@ -10,13 +10,16 @@ info:
       The roles of a back-office person on payments operations, one sign-in and one audit trail (D-093). A role is a Keycloak realm
       role and each scope is a client scope of the operator client; the API checks both the scope and the role. The maker prepares,
       the checker approves what someone else prepared, the viewer reads. Repair, trace and match (#328 to #330) enforce them.
+      Maker and checker also handle limits, switches and blocks, where one asks and a different person approves, and decide held
+      payments and recalls (#665). Every person also holds the realm role payments-operator, and the operator client must have
+      that role in its own scope: the API refuses a token without it.
     roles:
     - name: payments-ops-maker
-      scopes: [svc:payments.ops.read, svc:payments.ops.make]
-      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match.
+      scopes: [svc:payments.ops.read, svc:payments.ops.make, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve]
+      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match. Ask for or approve limits, switches and blocks; decide held payments and recalls.
     - name: payments-ops-checker
-      scopes: [svc:payments.ops.read, svc:payments.ops.check]
-      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Cannot claim.
+      scopes: [svc:payments.ops.read, svc:payments.ops.check, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve]
+      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Ask for or approve limits, switches and blocks; decide held payments and recalls. Cannot claim.
     - name: payments-ops-viewer
       scopes: [svc:payments.ops.read]
       can: Search, read a trace, read the match, export evidence with masked names and a reason.

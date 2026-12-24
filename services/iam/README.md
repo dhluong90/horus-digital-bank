@@ -39,7 +39,7 @@ sequenceDiagram
 
 ## Payments operations roles (D-124, D-128)
 
-The contract (`info.x-horus-operator-roles`, 0.4.0) catalogues the three back-office roles and their scopes: maker `payments-ops-maker` (`svc:payments.ops.read`, `svc:payments.ops.make`), checker `payments-ops-checker` (`read`, `svc:payments.ops.check`) and viewer `payments-ops-viewer` (`read`). The demo realm defines them as realm roles and maps each scope to exactly those roles; `OperatorRolesRealmTest` fails if the realm and the contract disagree. `payments` enforces them (scope and role).
+The contract (`info.x-horus-operator-roles`, 0.6.0) catalogues the three back-office roles and their scopes: maker `payments-ops-maker` (`svc:payments.ops.read`, `svc:payments.ops.make`), checker `payments-ops-checker` (`read`, `svc:payments.ops.check`) and viewer `payments-ops-viewer` (`read`). Maker and checker also hold `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (#665). The demo realm defines them as realm roles and maps each scope to exactly those roles; `OperatorRolesRealmTest` fails if the realm and the contract disagree, and `OperatorTokenTest` signs each demo operator in at a real Keycloak and compares the roles and scopes of the token. Every operator also holds the realm role `payments-operator`; it is mapped on the client `payments-operator` itself, because the client does not allow full scope and the API refuses a token without the role. `payments` enforces them (scope and role).
 
 ## Step-up methods
 
