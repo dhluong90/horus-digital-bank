@@ -79,8 +79,6 @@ Every refusal in the app opens with the line "Nothing was sent", then a title in
 
 ## R1. Customer app (run after `tools/demo-payments.sh reset`)
 
-Requires: #600 (AT-01 credits Savings), #601 (AT-02 "Bank reference" row), #607 (AT-06 payment to an on-us PayNow number). Without them the lines marked with the number differ on `main`.
-
 Open http://localhost:8080. Sign in as `satish` / `Satish-demo-1` (fields "Username" and "Password", button "Log in").
 
 ### AT-01 Own transfer
@@ -91,7 +89,7 @@ Steps:
 2. Pay, then "Between my accounts". Check From Everyday and To Savings. Continue.
 3. Type `100` on the keypad. Review. The review reads "You are moving" S$100.00, Arrives instantly, Fee none. Tap "Move S$100.00".
 
-Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, a Note row with the payment reference, "Everyday now S$4,900.00" and "Savings now S$10,100.00" (needs #600; before it Savings stays S$10,000.00 and the Savings activity is empty). Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
+Expected: "Moving S$100.00" shows Checked, Sent, Arrived as they happen, then the receipt without a refresh: "Moved" S$100.00 to Savings, a Note row with the payment reference, "Everyday now S$4,900.00" and "Savings now S$10,100.00". Done returns Home with the same balances. The hub settled the order and the balances are read from the core.
 
 ### AT-02 Pay another bank's account
 Capability: the customer pays an account at another bank and the receipt shows the hub's reference.
@@ -101,7 +99,7 @@ Steps:
 2. Type `120`. Review. "Send S$120.00".
 3. No step-up opens: an account number that is not a saved payee goes straight to "Sent" (`channels/customer-web/e2e/payanyone.spec.ts` asserts this).
 
-Expected: the screen reads "Sent" to Lim Mei Ling with a "Bank reference" row (needs #601; before it the receipt shows only Time, Bank, Account, From) and "Save Lim Mei Ling as a payee". Everyday falls by S$120.00.
+Expected: the screen reads "Sent" to Lim Mei Ling with a "Bank reference" row and "Save Lim Mei Ling as a payee". Everyday falls by S$120.00.
 
 ### AT-03 PayNow proxy with name check
 Capability: the customer sees the registered name, masked, before he confirms; an unknown mobile is refused in words.
@@ -141,12 +139,11 @@ Terminal proof (in R1 part 2): `tools/demo-step-up.sh`. A S$1,000.00 payment to 
 ### AT-06 PayNow registration
 Capability: the customer links his mobile so others can pay him, and removes it again.
 Scene: customer UI, two sessions.
-Requires: #607 for step 4 only (a payment to an on-us number credits the payee). Steps 1 to 3 and 5 to 6 run on `main`.
 Steps:
 1. As satish: Profile, "Receive with PayNow". "Nothing linked yet." Enter `91234567` in "Your mobile number or NRIC" (this is Satish's own number; any other number is refused "This is not your number"). "Link it", then enter `246810`.
 2. See "PayNow is linked". Done. The page shows `Mobile ****4567`.
 3. In a second private window sign in as `rohan` / `Rohan-demo-1`. Pay, PayNow, mobile `91234567`, "Check the name".
-4. Optional, needs #607: as rohan continue, type `5`, Review, send, confirm with `246810` if asked. Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
+4. As rohan continue, type `5`, Review, send, confirm with `246810` if asked. The receipt reads "Sent via PayNow". Then as satish Home: Everyday rises by S$5.00. No on-us PayNow number is seeded (issue #611), so this works only after step 2.
 5. As satish: "Remove link". It removes the link at once, with no step-up.
 6. As rohan: check the same number again.
 
@@ -227,10 +224,9 @@ The type runs through the same process as every other PayNow payment.
 ### AT-19 Repair with four eyes (back-office screens, same stack)
 Capability: an UNKNOWN payment is resolved with hub evidence by one operator and approved by a second.
 Scene: back-office UI at http://localhost:8083. The terminal version is `tools/demo-m5.sh` checks 1 to 8 in R4.
-Requires: #603 for step 2 (a release reason). Until it merges "Release the money" cannot be sent from the screen (#592): show steps 1, 3 and 4 and the claim and evidence of step 2, then play `tools/demo-m5.sh` checks 1 to 8 for the release.
 Steps:
 1. Sign in as `op-checker` and open Repair. The seed case `rpr_01JD0000000000000000SEED01` (payment `pmt_01JD0000000000000000SEED01`, S$250.00) is listed with reason, age and amount. Try to claim it: the checker has no claim button.
-2. Sign in as `op-maker` (private window). Claim the case and store a hub status check as evidence (the hub answers NOT_FOUND). "Resolve as failed" is refused with "Hub evidence required" until the check is stored. Then "Release the money": pick a reason from the list (Send stays disabled until one is picked; needs #603), Send.
+2. Sign in as `op-maker` (private window). Press "Claim this case", then "Check the hub" to store a hub status check as evidence (the hub answers NOT_FOUND). "Resolve as failed" is refused ("The hub answer does not support this choice. Check the hub again or pick another.") until the check is stored. Then pick "Release the money". The field "Reason" appears with "Choose a reason" open: pick "Released by operations". "Send for approval" stays disabled until a reason is picked. Press it.
 3. Open Approvals. As `op-maker` there is no approve button for the case.
 4. As `op-checker` open Approvals, read the diff and the reason in words, approve.
 
@@ -266,14 +262,12 @@ Do not lock money in the app before step 1: the script would stop at `409 MONEY_
 
 ## R3. Controls (run `tools/demo-m2.sh`)
 
-Requires: #603 for AT-07 (the Limits screen has a Channel column).
-
 One command runs every control and prints one PASS or FAIL line per check. The summary reads 55 PASS, 0 FAIL. The section numbers below are the script's own (see the header of `tools/demo-m2.sh`).
 
 ### AT-07 Bank cap by four eyes
 Capability: a cap lowered by one operator and approved by a second refuses the next payment above it; self-approval is refused.
 Scene: terminal, then back-office UI at http://localhost:8083 (the stack `demo-m2.sh` leaves running).
-Steps: in the `tools/demo-m2.sh` output read section 2, "bank caps with four-eyes". Then in the back office: as `op-maker` open Limits ("Bank limits in force" has a Channel column: All channels, Web, Mobile; needs #603, before it the rows name no channel, #594), propose a lower cap for one channel; as `op-checker` open Approvals and read the cap before and after; try approving as `op-maker` first.
+Steps: in the `tools/demo-m2.sh` output read section 2, "bank caps with four-eyes". Then in the back office: as `op-maker` open Limits ("Bank limits in force" has a Channel column: All channels, Web, Mobile), propose a lower cap for one channel; as `op-checker` open Approvals and read the cap before and after; try approving as `op-maker` first.
 Expected: the proposer cannot approve their own cap (`422 FOUR_EYES_REQUIRED`). No cap holds before approval. After approval a S$250.00 payment on the web is refused by the S$200.00 web cap (`REJECTED LIMIT_EXCEEDED`); the stricter of the channel cap and the ALL cap wins.
 
 ### AT-08 Own lower limit
@@ -299,8 +293,6 @@ R4 resets the stack itself.
 ---
 
 ## R4. Status, repair, overseas, faults (run `tools/demo-payments.sh full`)
-
-Requires: #599 for AT-23 (the scene lowers only the daily limit); without it a full run ends `RESULT: FAIL`.
 
 One command: reset, seven scenes, then the suite. To record cases one at a time, run `tools/demo-payments.sh reset`, then `tools/demo-payments.sh scene <name>` for a scene. For the recording run the four scripts one at a time (`tools/demo-m3.sh`, `demo-m4`, `demo-m5`, then the back-office match screen, then `demo-m6` last) in place of `suite`. `tools/demo-payments.sh scene list` prints the scene names. Expected end of a full run:
 
@@ -382,7 +374,6 @@ Expected: three PASS lines: one `RETURN` entry is booked; one `PAYMENT_RETURNED`
 ### AT-23 Changed type by configuration
 Capability: a payment type's limit and wording change at run time by a maker and a checker, the next payment follows, and the original is restored.
 Scene: terminal.
-Requires: #599. It makes the scene lower only the daily limit. Without it the scene lowers both limits, the next payment is refused `PER_PAYMENT_LIMIT_EXCEEDED` and check 21 fails (`== 26 checks: 25 PASS, 1 FAIL`, #595).
 Steps: `tools/demo-payments.sh scene config-change` (a scene of the full run, no rebuild and no restart).
 Expected: PASS lines for: a payment before the change completes; the maker imports a changed `pay-limits` rule set as a draft (rule `LIM-FAST-PRESTIGE`, daily limit lowered to S$10, nothing else changed); the checker approves and the new version is in force; the next payment is `REJECTED LIMIT_EXCEEDED`, decided with the new version, and the customer reads "This payment is over your daily limit of SGD 10.00 for this type of payment. You have SGD 0.00 left today. No money moved."; the original version is published again with the same content hash; the same kind of payment completes; the git tree is unchanged. No Java, BPMN or TypeScript changes. Back-office screen for the approval: Approvals, as `op-checker`.
 
