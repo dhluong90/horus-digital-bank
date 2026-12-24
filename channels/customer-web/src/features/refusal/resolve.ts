@@ -11,24 +11,21 @@ const RETRY_AFTER_CAP_MS = 2000;
 export const REFUSAL_DEADLINE_MS = 6000;
 
 /**
- * The refusal of a REJECTED payment, the same whether it was pushed or read. The pushed update carries the status and reason only,
- * so a limit refusal without its position takes it from the payment read, once that read is REJECTED too. When no such read comes
- * in time the refusal is given without figures. Once `signal` is aborted nothing more is read.
+ * The refused payment as the payment read gives it, once that read is REJECTED too; null when no such read comes in time.
+ * Once `signal` is aborted nothing more is read.
  */
-export async function rejectionOf(paymentId: string, status: PaymentStatus | null | undefined, signal?: AbortSignal): Promise<Rejection> {
-  const known: Rejection = { code: status?.reasonCode ?? null, message: status?.reasonMessage ?? null, limit: dailyLimitOf(status) };
-  if (known.code === null || !LIMIT_CODES.has(known.code) || known.limit) return known;
+export function closedPayment(paymentId: string, signal?: AbortSignal): Promise<PaymentStatus | null> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let over = false;
-    const settle = (rejection: Rejection) => {
+    const settle = (payment: PaymentStatus | null) => {
       over = true;
       clearTimeout(timer);
       clearTimeout(deadline);
       signal?.removeEventListener('abort', giveUp);
-      resolve(rejection);
+      resolve(payment);
     };
-    const giveUp = () => settle(known);
+    const giveUp = () => settle(null);
     const deadline = setTimeout(giveUp, REFUSAL_DEADLINE_MS);
     signal?.addEventListener('abort', giveUp);
 
@@ -40,14 +37,22 @@ export async function rejectionOf(paymentId: string, status: PaymentStatus | nul
     };
     const read = (attempt: number) => {
       fetchPayment(paymentId).then(
-        ({ payment, retryAfterSeconds }) => {
-          if (payment.status !== 'REJECTED') return readAgain(attempt, retryAfterSeconds);
-          settle({ code: payment.reasonCode ?? known.code, message: payment.reasonMessage ?? known.message, limit: dailyLimitOf(payment) });
-        },
+        ({ payment, retryAfterSeconds }) => (payment.status === 'REJECTED' ? settle(payment) : readAgain(attempt, retryAfterSeconds)),
         () => readAgain(attempt, null),
       );
     };
     if (signal?.aborted) giveUp();
     else read(0);
   });
+}
+
+/**
+ * The refusal of a REJECTED payment, the same whether it was pushed or read. The pushed update carries the status and reason only,
+ * so a limit refusal without its position takes it from the closed payment, and is given without figures when that cannot be read.
+ */
+export async function rejectionOf(paymentId: string, status: PaymentStatus | null | undefined, signal?: AbortSignal): Promise<Rejection> {
+  const known: Rejection = { code: status?.reasonCode ?? null, message: status?.reasonMessage ?? null, limit: dailyLimitOf(status) };
+  if (known.code === null || !LIMIT_CODES.has(known.code) || known.limit) return known;
+  const payment = await closedPayment(paymentId, signal);
+  return payment ? { code: payment.reasonCode ?? known.code, message: payment.reasonMessage ?? known.message, limit: dailyLimitOf(payment) } : known;
 }
