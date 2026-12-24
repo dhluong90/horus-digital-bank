@@ -1,4 +1,4 @@
-import type { AppConfig } from '../config';
+import { appConfig, type AppConfig, type AreaId } from '../config';
 
 /** What the screens read from the access token. The API reads the same token and decides; this only shapes the screen. */
 export interface Session {
@@ -43,4 +43,9 @@ export function sessionFromToken(accessToken: string, cfg: AppConfig): Session {
 
 export function hasAnyScope(session: Session, anyScope: readonly string[]): boolean {
   return anyScope.length === 0 || anyScope.some((s) => session.scopes.has(s));
+}
+
+/** Whether the person may read an area; without it a count or an empty list would be untrue. */
+export function opensArea(session: Session, id: AreaId): boolean {
+  return hasAnyScope(session, appConfig().areas.find((a) => a.id === id)?.anyScope ?? []);
 }

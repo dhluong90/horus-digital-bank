@@ -51,18 +51,21 @@ export function ProblemNote({ error, testId }: { error: unknown; testId?: string
   );
 }
 
+/** An area the person's role does not open. */
+export function Blocked() {
+  return (
+    <div className="empty" role="alert" data-testid="blocked">
+      <Icon name="lock" />
+      <b>{t('state.forbidden')}</b>
+      <span>{t('state.forbiddenText')}</span>
+    </div>
+  );
+}
+
 /** A list or page that could not load. A 403 reads "Blocked": the API refused the role, whatever the navigation showed. */
 export function LoadError({ error }: { error: unknown }) {
   const words = problemWords(error);
-  if (words.forbidden) {
-    return (
-      <div className="empty" role="alert" data-testid="blocked">
-        <Icon name="lock" />
-        <b>{t('state.forbidden')}</b>
-        <span>{t('state.forbiddenText')}</span>
-      </div>
-    );
-  }
+  if (words.forbidden) return <Blocked />;
   return (
     <div className="empty" role="alert">
       <Icon name="warn" />

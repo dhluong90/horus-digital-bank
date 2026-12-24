@@ -16,10 +16,10 @@ info:
     roles:
     - name: payments-ops-maker
       scopes: [svc:payments.ops.read, svc:payments.ops.make, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve, svc:payments.held-decisions]
-      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match.
+      can: Claim a repair case for a 15-minute lease, check the hub, prepare a repair, open a money case, run a match. Ask for or approve limits, switches and blocks; decide call-back holds and recalls; propose what happens to a payment held for a check.
     - name: payments-ops-checker
       scopes: [svc:payments.ops.read, svc:payments.ops.check, payments:operator, svc:payments.callback-ops, svc:payments.recall-approve, svc:payments.held-decisions]
-      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Cannot claim.
+      can: Approve or reject what another person prepared, release a lease that has run out, export unmasked evidence with a reason. Ask for or approve limits, switches and blocks; decide call-back holds and recalls; decide what another person proposed for a payment held for a check. Cannot claim.
     - name: payments-ops-viewer
       scopes: [svc:payments.ops.read]
       can: Search, read a trace, read the match, export evidence with masked names and a reason.
