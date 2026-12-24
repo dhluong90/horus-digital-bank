@@ -24,7 +24,7 @@ process.on('exit', stopServers);
 const up = async (address) => { for (let i = 0; i < 80; i++) { if (await fetch(address).then(() => true, () => false)) return; await sleep(250); } throw new Error(`${address} did not start`); };
 if (mock) {
   const side = (/** @type {string} */ dir, /** @type {string} */ api, /** @type {number} */ port) => {
-    const cwd = resolve(repo, 'channels', dir);
+    const cwd = resolve(process.env['MOCK_REPO'] ?? repo, 'channels', dir); // MOCK_REPO: another checkout, to try a scene on a change that is not merged
     servers.push(spawn(process.execPath, [api], { cwd, env: { ...process.env, MOCK_PORT: String(port) }, stdio: 'ignore' }));
     servers.push(spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--strictPort', '--port', String(port + 1)], { cwd, env: { ...process.env, EDGE_URL: `http://127.0.0.1:${port}` }, stdio: 'ignore' }));
     return `http://127.0.0.1:${port + 1}`;

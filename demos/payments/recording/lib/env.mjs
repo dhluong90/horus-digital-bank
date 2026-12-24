@@ -1,7 +1,7 @@
 // @ts-check
 // Paths and addresses of the recording kit. Playwright comes from the customer channel, so the kit has no packages of its own.
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,3 +33,9 @@ export const url = {
 export const build = () => execFileSync(resolve(kit, 'build-id.sh'), { encoding: 'utf8' }).trim();
 /** @param {number} ms */
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Runs a check script during a scene and keeps its log for the check pages, as run-all.sh does. @param {string} log @param {string} script @returns {Promise<void>} */
+export const runScript = (log, script) => new Promise((ok, no) => {
+  const p = spawn(resolve(kit, 'capture.sh'), [log, script], { cwd: repo, stdio: 'inherit' });
+  p.on('error', no);
+  p.on('exit', (code) => (code === 0 ? ok() : no(new Error(`${script} ended with ${code}`))));
+});

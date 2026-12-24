@@ -18,7 +18,7 @@ export const scenes = [
   { id: 'trace', run: 'R1', ids: 'AT-20', play: b.trace },
   { id: 'pay-bill', run: 'R1', ids: 'AT-13', play: c.payBill },
   { id: 'bill-cap', run: 'R1', ids: 'AT-13', play: b.billCap, check: 'the words of the refusal, on a build with #646' },
-  { id: 'type-switch', run: 'R1', ids: 'AT-11', play: b.payAnyoneSwitch, check: '#650 must be merged: names of the type, the words of the refusal, resume by two people' },
+  { id: 'type-switch', run: 'R1', ids: 'AT-11', play: b.payAnyoneSwitch, check: 'needs #652 in the product: the refusal of the open payment, and the Pay page without the type' },
   { id: 'held-payment', run: 'R1', ids: 'AT-10', play: c.heldPayment, optional: true },
   { id: 'try-again', run: 'R1', ids: 'AT-16', play: c.tryAgain, check: 'the refusal and the countdown come from the real edge' },
   { id: 'direct-debit', run: 'R1b', ids: 'AT-15', play: c.directDebit },
@@ -32,7 +32,7 @@ export const scenes = [
   { id: 'match', run: 'R4', ids: 'AT-20', play: b.match, group: 'after-m5' },
   { id: 'schedule', run: 'R4', ids: 'AT-14', play: c.schedule, optional: true, group: 'after-m5' },
   { id: 'recall-request', run: 'R4', ids: 'AT-17', play: c.recallRequest, optional: true, group: 'after-m5' },
-  { id: 'overseas-quote', run: 'R4', ids: 'AT-21', play: c.overseasQuote, optional: true, group: 'after-m5' },
+  { id: 'overseas', run: 'R4', ids: 'AT-21', play: c.overseas, group: 'last', check: 'the words of the tracking, and that demo-m6 passed while its page was open' },
 ];
 
 /** @typedef {{ id: string, log: string, command: string, ids: string, title: string, caption: string, lines: [RegExp, string][] }} Checks */
@@ -144,5 +144,5 @@ export const video = {
   8: ['repeat-warning', 'held-payment', 'c-scam'], 9: ['type-switch', 'paused-customer', 'c-screening'], 10: ['money-lock', 'c-lock'],
   11: ['pay-bill', 'bill-cap', 'c-bills'], 12: ['schedule', 'c-later'], 13: ['direct-debit', 'c-debit'],
   14: ['c-lost', 'c-window', 'try-again'], 15: ['recall-request', 'c-recall'], 16: ['money-received', 'c-credit'],
-  17: ['repair', 'trace', 'match', 'c-ops'], 18: ['overseas-quote', 'c-overseas'], 19: ['c-new-type', 'c-change'], 20: ['returned-money', 'c-fails'],
+  17: ['repair', 'trace', 'match', 'c-ops'], 18: ['overseas', 'c-overseas'], 19: ['c-new-type', 'c-change'], 20: ['returned-money', 'c-fails'],
 };

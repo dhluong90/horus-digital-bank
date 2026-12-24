@@ -18,15 +18,16 @@ Needs what `make demo-up` needs, plus `ffmpeg` and the internet (for the typefac
 | R1b | Approvals that run out, the family allowance type, direct debit, the bank's limit, the customer's own limit |
 | R2 | Money Lock, then a customer whose payments are paused |
 | R3 | `tools/demo-m2.sh` on its own stack, then the limits by channel |
-| R4 | The hub's faults, a rule change, bills, scheduled payments, recall, matching, payments abroad. `demo-m6.sh` is last because it moves the clock of the hub |
+| R4 | The hub's faults, a rule change, bills, scheduled payments, recall, matching, one payment abroad from quote to arrival. That scene is last: it runs `demo-m6.sh`, which moves the clock of the hub two days |
 
 If a scene fails, the run stops and leaves a screenshot in `raw/real`. Fix the cause and repeat that run from its own reset, for example `run-all.sh R1b`, then `run-all.sh assemble`. Do not repeat a single scene on a used stack: the bank warns about repeated payments and the balances differ. Optional scenes are skipped when they fail. All clips must come from the same product, or the assembly stops. A commit that changes only `demos/` does not count, so a fix to a scene needs only its own run again.
 
 ## Check on the first real run
 
-`plan.mjs` marks three scenes with `check`:
+`plan.mjs` marks four scenes with `check`:
 
-- `type-switch` needs the fix of #650.
+- `type-switch` needs #652. Satish starts his payment before the stop, because after it the Pay page no longer offers the type.
+- `overseas` keeps the tracking page open while `demo-m6.sh` moves the clock. The page reads the steps again when the customer comes back to it, and the kit sends that signal of the browser.
 - `bill-cap` shows the refusal of a bill over the bank's limit.
 - `try-again` uses up the ten commands of the minute with requests that book nothing, then shows the refusal and the countdown of the edge.
 
@@ -48,6 +49,8 @@ npm ci --prefix channels/back-office-web && npm run build --prefix channels/back
 node demos/payments/recording/record.mjs --mock --scene paynow
 node demos/payments/recording/assemble.mjs --draft --card 2
 ```
+
+`MOCK_REPO=<another checkout>` takes the channels of that checkout, to try a scene on a change that is not merged.
 
 | File | Holds |
 |---|---|

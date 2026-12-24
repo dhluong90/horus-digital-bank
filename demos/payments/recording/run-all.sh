@@ -43,7 +43,8 @@ r4() {
   log m4 tools/demo-m4.sh; pause 60
   log m5 tools/demo-m5.sh; pause 60
   film --run R4 --group after-m5; pause 60
-  log m6 tools/demo-m6.sh   # last: it moves the clock of the hub two days ahead for good
+  # Last: this scene runs tools/demo-m6.sh while its payment is on the way, and that moves the clock of the hub two days ahead for good.
+  film --run R4 --group last
 }
 ready() {
   for c in node docker ffmpeg jq curl openssl python3 mvn; do command -v "$c" >/dev/null || { echo "$c is not installed"; exit 1; }; done

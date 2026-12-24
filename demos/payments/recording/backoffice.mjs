@@ -5,18 +5,20 @@ import * as customer from './customer.mjs';
 
 const id = (/** @type {Actor} */ a, /** @type {string} */ name) => a.page.getByTestId(name);
 
-/** @param {Stage} s @param {RegExp} title */
-async function secondPerson(s, title) {
+/** @param {Stage} s @param {RegExp} title @param {{ reads?: string, sees?: string, then?: string }} [o]  `sees`: a part of the request to point at; `then`: the words after the approval */
+async function secondPerson(s, title, { reads = 'The second operator reads what changes, before and after.', sees, then = 'Approved. It works at once.' } = {}) {
   await s.camera.off();
   const c = await s.person('checker', { path: '/approvals' });
   await c.film();
-  await s.say('The second operator reads what changes, before and after.');
+  await s.say(reads);
   await c.click(id(c, 'approval-row').filter({ hasText: title }).first());
   await c.see(id(c, 'diff'));
+  if (sees) await c.point(id(c, sees).first());
   await c.look(1900);
+  await s.hold();
   await c.click(id(c, 'approve'));
   await c.see(id(c, 'decided'));
-  await s.say('Approved. It works at once.');
+  await s.say(then);
   await c.look(700);
   await s.camera.off();
 }
@@ -69,23 +71,30 @@ export async function capsByChannel(s) {
 async function askSwitch(s, stop) {
   const m = await s.person('maker', { path: '/limits' });
   await m.film();
-  await s.say(stop ? 'An incident. An operator asks to stop “Pay Anyone”.' : 'The incident is over. She asks to switch it on again.');
+  await s.say(stop ? 'An incident. An operator asks to stop payments to accounts at other banks.' : 'The incident is over. She asks to resume them.');
   await m.click(id(m, 'form-switch'));
-  await m.choose(m.page.locator('#switch-type'), /^Pay Anyone/);
+  await m.choose(m.page.locator('#switch-type'), 'Pay Anyone to an account');
   await m.click(m.page.getByRole('radio', { name: stop ? /Stop this payment type/ : /Resume this payment type/ }));
+  if (stop) {
+    await s.say('The form says what a stop does not reach.');
+    await m.point(id(m, 'stop-leaves').first());
+    await m.look(1800);
+  }
   await m.type(m.page.locator('#switch-reason'), stop ? 'Payments to other banks are under attack' : 'The incident is closed');
   await m.click(id(m, 'send-switch'));
   await m.see(id(m, 'sent'));
+  await m.look(700);
 }
-/** #650. Written against the plan and the open change; check it on the first real run. @param {Stage} s */
+/** The words are those of #652. Satish starts his payment before the stop: after it his Pay page no longer offers the type. @param {Stage} s */
 export async function payAnyoneSwitch(s) {
+  const satish = await customer.startAnyone(s);
   await askSwitch(s, true);
-  await secondPerson(s, /^\s*Stop.*Pay Anyone/);
-  await customer.payAnyone(s, '18', false);
-  await s.camera.off();
+  await secondPerson(s, /Stop: Pay Anyone to an account/, { then: 'Approved. “Pay Anyone to an account” is stopped.' });
+  await customer.stoppedAnyone(s, satish);
+  await s.breathe(6);
   await askSwitch(s, false);
-  await secondPerson(s, /^\s*Resume.*Pay Anyone/);
-  await customer.payAnyone(s, '19', true);
+  await secondPerson(s, /Resume: Pay Anyone to an account/, { reads: 'The second operator sees which stop this lifts, and why it was set.', sees: 'stop-in-force', then: 'Approved. It is running again.' });
+  await customer.resumedAnyone(s);
 }
 /** @param {Stage} s */
 export async function repair(s) {

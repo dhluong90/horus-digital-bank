@@ -1,7 +1,8 @@
 // @ts-check
 // Scenes in the customer app. The steps are those of ../SCRIPT.md; the selectors are those of the acceptance run (docs/acceptance/mvp-run).
 /** @typedef {import('./lib/stage.mjs').Stage} Stage @typedef {import('./lib/stage.mjs').Actor} Actor */
-import { sleep, url } from './lib/env.mjs';
+import { room } from './lib/budget.mjs';
+import { runScript, sleep, url } from './lib/env.mjs';
 
 const text = (/** @type {Actor} */ a, /** @type {string | RegExp} */ t, exact = typeof t === 'string') => a.page.getByText(t, { exact }).first();
 const heading = (/** @type {Actor} */ a, /** @type {string | RegExp} */ name) => a.page.getByRole('heading', { name }).first();
@@ -326,18 +327,42 @@ export async function overTheCap(s) {
   await receipt(a);
   await a.look(1500);
 }
-/** @param {Stage} s @param {string} amount @param {boolean} works */
-export async function payAnyone(s, amount, works) {
+/** Satish fills in a payment to another bank before the bank stops the type, and leaves it open. Off camera. @param {Stage} s */
+export async function startAnyone(s) {
   const a = await s.person('satish');
   await accountForm(a);
+  return a;
+}
+/** He goes on with that payment after the stop. Then the Pay page no longer offers the type. @param {Stage} s @param {Actor} a */
+export async function stoppedAnyone(s, a) {
   await a.film();
-  await s.say(works ? 'Satish can pay again.' : 'Satish tries to pay an account at another bank.');
-  const [digits, button] = works ? [amount, `Send S$${amount}.00`] : s.pick([amount, `Send S$${amount}.00`], ['5500', 'Send S$5,500.00']);
-  await send(a, digits, button);
-  if (works) { await receipt(a); await a.look(1700); return; }
+  await s.say('Satish is about to pay an account at another bank.');
+  await s.hold();
+  await send(a, s.pick('18', '5500'), s.pick('Send S$18.00', 'Send S$5,500.00'));
   await refused(a);
   await s.say('The bank refuses it. No money moves.');
   await a.look(2400);
+  await s.offCamera(async () => {
+    // The mock does not know the switch: this stands in for the bank's list, in a dry run only.
+    if (s.mock) await a.page.route('**/v1/payments/methods', async (r) => { const b = await (await r.fetch()).json(); for (const m of b.data) if (m.type === 'SG_FAST_ACCOUNT') m.available = false; await r.fulfill({ json: b }); });
+    await a.open('/');
+    await pay(a);
+    await a.see(text(a, 'Not available at your bank'));
+  });
+  await s.say('His Pay page now says it is not available. The other ways stay.');
+  await a.point(a.button(/To an account number/));
+  await a.look(2200);
+}
+/** @param {Stage} s */
+export async function resumedAnyone(s) {
+  const a = await s.person('satish');
+  if (s.mock) { await a.page.unroute('**/v1/payments/methods'); await a.open('/'); }
+  await accountForm(a);
+  await a.film();
+  await s.say('Satish can pay an account again.');
+  await send(a, '19', 'Send S$19.00');
+  await receipt(a);
+  await a.look(1700);
 }
 /** @param {Stage} s */
 export async function heldPayment(s) {
@@ -499,33 +524,71 @@ export async function returnedMoney(s) {
   await s.say('A payment with no answer says so. It never says “sent”.');
   await a.look(1800);
 }
-/** Stops at the quote: going on would make an order. @param {Stage} s */
-export async function overseasQuote(s) {
+/**
+ * One payment abroad from the first tap to the end of its tracking. The tracking moves with the clock of the simulated hub, and only
+ * tools/demo-m6.sh may move it (it stops when the clock is ahead already). So the payment is sent first, demo-m6 runs off camera while
+ * the tracking page stays open, and then the page shows where the money is. @param {Stage} s
+ */
+export async function overseas(s) {
   const a = await s.person('satish');
   await pay(a);
   await a.film();
-  await s.say('Satish sends money to the United States.');
+  await s.say('Satish sends US$500.00 to the United States.');
   await a.press(/Overseas/);
   await a.press(/United States/);
   const fill = async (/** @type {string} */ label, /** @type {string} */ value) => a.type(a.page.getByLabel(label), value);
+  await fill('Full name, as on their account', 'Maria Gonzalez');
   await s.offCamera(async () => {
-    await fill('Full name, as on their account', 'Maria Gonzalez');
     await fill('Town or city', 'Miami');
     await fill('Account number', '0012 3456 7890');
     await fill('Bank code (SWIFT)', 'BOFAUS3N');
     await fill('Routing number', '026009593');
-    await a.press('Continue');
-    await a.click(a.page.getByRole('radio', { name: 'Family support' }));
-    await a.press('Continue');
   });
-  await a.digits('1000');
+  await s.say('He gives the bank details and the purpose.');
+  await a.look(1500);
+  await a.press('Continue');
+  await a.click(a.page.getByRole('radio', { name: 'Education fees' }));
+  await s.hold();
+  await a.press('Continue');
+  await a.digits('500');
   await a.press('Get my rate');
+  // From here the rate holds for two minutes, and the bank looks at it again when he approves.
   await a.see(heading(a, 'Your quote'));
-  await s.say('He sees a firm rate, the time it holds, and every fee.');
-  await a.look(2400);
+  await s.say('He sees the rate, how long it holds, and every fee.');
+  await a.look(1500);
+  await a.point(text(a, 'Overseas banks'));
+  await a.look(1500);
   await a.click(a.page.getByRole('radio', { name: /I pay all the fees/ }));
-  await s.say('He chooses who pays the fees before he sends.');
-  await a.look(2200);
+  await s.say('He chooses to pay all the fees himself.');
+  await s.hold();
+  await a.press('Continue');
+  await a.see(heading(a, 'Check who gets it'));
+  await s.say('He checks who gets it. The bank shows only part of the details.');
+  await a.point(a.page.locator('.maskedview'));
+  await s.hold();
+  await a.press('Confirm and pay');
+  await a.see(sheet(a));
+  await s.say('He approves this payment.');
+  await s.hold();
+  await confirm(a);
+  await a.see(a.button('Track this payment'));
+  await s.say('The bank says when it should arrive.');
+  await s.hold();
+  await a.press('Track this payment');
+  const step = (/** @type {string | RegExp} */ title) => a.page.locator('.tline li').filter({ hasText: title }).first();
+  await a.see(step(/^Sent/));
+  await s.say('He can follow it. First step: sent.');
+  await a.look(1800);
+  await s.offCamera(async () => {
+    if (s.mock) for (let i = 0; i < 2; i++) await fetch('http://127.0.0.1:18110/__m6/advance', { method: 'POST' });
+    else { await room(10); await runScript('m6', 'tools/demo-m6.sh'); }
+    // The page reads the steps again when the customer comes back to it, as a browser tells it here.
+    await a.page.evaluate(() => { window.dispatchEvent(new Event('visibilitychange')); });
+    await step(/^Credited/).waitFor({ timeout: 30_000 });
+  });
+  await s.say('The demo clock moves on two days. The money was credited.');
+  await a.point(step(/^Credited/));
+  await a.look(2600);
 }
 /** The minute's commands are used up before the camera starts, with requests that book nothing. The refusal is the edge's own. @param {Stage} s */
 export async function tryAgain(s) {
