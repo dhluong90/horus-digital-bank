@@ -32,9 +32,10 @@ interface Props {
   onExit: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
+  onOpenLimits?: (() => void) | undefined;
 }
 
-export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock }: Props) {
+export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const banks = useBanks();
   const [fromId, setFromId] = useState<string | null>(null);
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
@@ -209,6 +210,7 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock }: Props) 
           onAgain={restart}
           onExit={onExit}
           onOpenMoneyLock={onOpenMoneyLock}
+          onOpenLimits={onOpenLimits}
         />
       );
   }

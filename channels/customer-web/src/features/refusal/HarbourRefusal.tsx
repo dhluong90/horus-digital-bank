@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { fetchPayment } from '../../api/queries';
 import { HarbourScene } from '../../components/Harbour';
 import { Icon } from '../../components/Icon';
@@ -31,16 +32,27 @@ export interface RefusalProps {
   onExit: () => void;
   /** Opens Money Lock from the refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
+  /** Opens Limits from a refusal by the customer's own limit. */
+  onOpenLimits?: (() => void) | undefined;
 }
 
 /** A payment the bank refused, the same screen on every payment route. Calm, specific, and always with a next step. */
 export function HarbourRefusal(props: RefusalProps) {
   const limit = props.rejection?.limit ?? null;
+  const sheet = useRef<HTMLDivElement>(null);
+  // The button that sent the payment is gone: a keyboard or screen reader user starts at the heading, not at the top of the page.
+  useEffect(() => {
+    const heading = sheet.current?.querySelector('h1');
+    heading?.setAttribute('tabindex', '-1');
+    heading?.focus({ preventScroll: true });
+  }, []);
   const plan = refusalFor(props.rejection?.code ?? null, props.route, {
     amountEditable: props.amountEditable ?? true,
     canOpenMoneyLock: !!props.onOpenMoneyLock,
     noLimitLeft: limit !== null && canSend(limit) === null,
     sendableKnown: !!limit?.sendable,
+    onePaymentZero: limit !== null && canSend(limit) === null && limit.remaining.amountMinor > 0,
+    canChangeLimit: !!limit?.ownLimit && !!props.onOpenLimits,
   });
   return (
     <div className="view result">
@@ -48,11 +60,13 @@ export function HarbourRefusal(props: RefusalProps) {
       <button type="button" className="back" onClick={props.onExit} aria-label={t('common.back')}>
         <Icon name="back" />
       </button>
-      <div className="lsheet">
+      <div className="lsheet" ref={sheet}>
         {plan.kind === 'dailyLimit' ? (
           <OverLimit plan={plan} {...props} />
         ) : plan.kind === 'onePayment' ? (
           <OverOnePayment plan={plan} {...props} />
+        ) : plan.kind === 'limitZero' ? (
+          <LimitZero plan={plan} {...props} />
         ) : plan.kind === 'locked' ? (
           <LockedRefusal message={t(bodyKey(plan))}>
             <Actions plan={plan} props={props} />
@@ -82,6 +96,7 @@ const LABEL: Record<Step, MessageKey> = {
   scanAgain: 'reject.scanAgain',
   payAgain: 'reject.holdAgain',
   moneyLock: 'ml.refusal.open',
+  changeLimit: 'limit.change',
   home: 'reject.close',
   done: 'common.done',
 };
@@ -97,6 +112,8 @@ function handlerOf(action: Step, p: RefusalProps): () => void {
       return p.onAgain ?? p.onChange;
     case 'moneyLock':
       return p.onOpenMoneyLock ?? p.onExit;
+    case 'changeLimit':
+      return p.onOpenLimits ?? p.onExit;
     case 'home':
     case 'done':
       return p.onExit;
@@ -209,11 +226,24 @@ function OverOnePayment(props: RefusalProps & { plan: RefusalPlan }) {
             <b>{formatMoneyShort(most)}</b>
             {t('limit.one.after')}
           </p>
-        ) : (
-          <p>{t('limit.one.none')}</p>
-        )}
+        ) : null}
       </div>
       <Actions plan={plan} props={props} remaining={most} />
+    </>
+  );
+}
+
+/** The limit for one payment is zero: no amount would go, so the asked amount is not what to talk about. */
+function LimitZero(props: RefusalProps & { plan: RefusalPlan }) {
+  const zero = props.rejection?.limit?.sendable;
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{t('limit.zero.title')}</h1>
+        {zero ? <p>{t('limit.zero.body', { limit: formatMoneyShort(zero) })}</p> : null}
+      </div>
+      <Actions plan={props.plan} props={props} />
     </>
   );
 }

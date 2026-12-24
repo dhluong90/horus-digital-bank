@@ -184,7 +184,9 @@ test('a bank cap names what can really be sent', async ({ page }) => {
   await again();
 
   await refuse(page, 'account', 'PER_PAYMENT_LIMIT_EXCEEDED', 'x', { daily: sgd(500000), usedToday: sgd(0), remaining: sgd(500000), resetsAt: resetsAt(), perPayment: sgd(0), sendable: sgd(0) });
-  await expect(sheet).toContainText('You cannot pay this way for now.', { timeout: 15_000 });
+  await expect(page.getByRole('heading', { level: 1, name: 'You cannot make this kind of payment now' })).toBeFocused({ timeout: 15_000 });
+  await expect(sheet).toContainText('Your limit for one payment is S$0. Contact us for help.');
+  await expect(sheet).not.toContainText(/above|today|midnight/i);
   await expect(opts(page)).toHaveText(['Back to home']);
   await snap(page, '81-refusal-cap-one-payment-zero');
   await again();
@@ -199,4 +201,21 @@ test('a bank cap names what can really be sent', async ({ page }) => {
   await expect(sheet).toContainText('You have used all of today’s limit.', { timeout: 15_000 });
   await expect(opts(page)).toHaveText(['Back to home']);
   await snap(page, '83-refusal-cap-daily-zero');
+  await again();
+
+  // The payment type's own limit: no lower cap, S$50 of the day left.
+  await refuse(page, 'account', 'LIMIT_EXCEEDED', 'x', { daily: sgd(200000), usedToday: sgd(195000), remaining: sgd(5000), resetsAt: resetsAt(), sendable: sgd(5000) });
+  await expect(sheet).toContainText('You can still send S$50 to', { timeout: 15_000 });
+  await expect(opts(page)).toHaveText(['Send S$50 now', 'Change amount', 'Back to home']);
+  await snap(page, '84-refusal-type-daily');
+  await again();
+
+  // The customer's own limit: the same figures, and the one limit they can change.
+  await refuse(page, 'account', 'LIMIT_EXCEEDED', 'x', { daily: sgd(3000), usedToday: sgd(1000), remaining: sgd(2000), resetsAt: resetsAt(), sendable: sgd(2000), ownLimit: true });
+  await expect(sheet).toContainText('You can still send S$20 to', { timeout: 15_000 });
+  await expect(opts(page)).toHaveText(['Send S$20 now', 'Change amount', 'Change my limit', 'Back to home']);
+  await snap(page, '85-refusal-own-limit');
+  await release(page);
+  await page.getByRole('button', { name: 'Change my limit' }).click();
+  await expect(page.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
 });

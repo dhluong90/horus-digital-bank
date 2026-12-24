@@ -226,6 +226,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .back{position:absolute;z-index:4;top:18px;left:14px;width:44px;height:44px;border-radius:50%;background:rgba(255,253,248,.88);display:grid;place-items:center;color:var(--c-ink)}
 .lsheet{position:relative;z-index:3;flex:1 0 auto;margin-top:196px;background:var(--c-paper);border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:24px 22px max(24px,env(safe-area-inset-bottom));box-shadow:0 -10px 30px -20px rgba(13,42,30,.35)}
 .lsheet h1{font-size:27px;line-height:1.2;font-weight:800;letter-spacing:-.025em;margin:12px 0 8px}
+.lsheet h1:focus{outline:none}
 .lsheet p{font-size:15.5px;color:var(--c-ink-2);line-height:1.5}
 .lsheet p b{color:var(--c-ink);font-variant-numeric:tabular-nums}
 .gauge{margin:34px 0 4px}

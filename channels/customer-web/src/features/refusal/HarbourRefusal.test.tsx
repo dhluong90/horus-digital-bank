@@ -34,11 +34,12 @@ interface Options {
   withAmount?: Money | null;
   amountEditable?: boolean;
   moneyLock?: boolean;
+  limitsScreen?: boolean;
 }
 
-function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true }: Options = {}) {
-  const handlers = { onSend: vi.fn(), onChange: vi.fn(), onAgain: vi.fn(), onExit: vi.fn(), onOpenMoneyLock: vi.fn() };
-  const { onOpenMoneyLock, ...rest } = handlers;
+function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true, limitsScreen = true }: Options = {}) {
+  const handlers = { onSend: vi.fn(), onChange: vi.fn(), onAgain: vi.fn(), onExit: vi.fn(), onOpenMoneyLock: vi.fn(), onOpenLimits: vi.fn() };
+  const { onOpenMoneyLock, onOpenLimits, ...rest } = handlers;
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <HarbourRefusal
@@ -50,6 +51,7 @@ function show(route: PayRoute, code: string | null, { message = null, limit = nu
         amountEditable={amountEditable}
         {...rest}
         {...(moneyLock ? { onOpenMoneyLock } : {})}
+        {...(limitsScreen ? { onOpenLimits } : {})}
       />
     </QueryClientProvider>,
   );
@@ -238,9 +240,46 @@ describe('the figures a limit refusal shows (#628)', () => {
 
   it('a cap for one payment of zero offers no amount', () => {
     show('account', 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: { ...onePayment, perPayment: sgd(0), sendable: sgd(0) } });
-    expect(shown()).toContain(t('limit.one.none'));
-    expect(shown()).not.toMatch(/today|midnight|Send S\$/i);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('You cannot make this kind of payment now');
+    expect(shown()).toContain('Your limit for one payment is S$0. Contact us for help.');
+    // the headline does not blame the amount: every amount is refused
+    expect(shown()).not.toMatch(/S\$210|above|today|midnight|Send S\$/i);
     expect(actions()).toEqual([t('reject.close')]);
+  });
+
+  it('a daily refusal that leaves nothing to send although the day is not used up does not say it is', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(1500), limit: { daily: sgd(20000), usedToday: sgd(19000), remaining: sgd(1000), resetsAt, perPayment: sgd(0), sendable: sgd(0) } });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('You cannot make this kind of payment now');
+    expect(shown()).not.toMatch(/today|midnight/i);
+    expect(actions()).toEqual([t('reject.close')]);
+  });
+
+  const own: DailyLimit = { daily: sgd(3000), usedToday: sgd(1000), remaining: sgd(2000), resetsAt, sendable: sgd(2000), ownLimit: true };
+
+  it.each(PAY_ROUTES)('%s: the customer’s own limit can be changed from the refusal', async (route) => {
+    const h = show(route, 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: own });
+    expect(actions()).toEqual([send(2000), t('reject.change'), 'Change my limit', t('reject.close')]);
+    await userEvent.click(screen.getByRole('button', { name: 'Change my limit' }));
+    expect(h.onOpenLimits).toHaveBeenCalledTimes(1);
+  });
+
+  it('the customer’s own limit used up offers home, then changing it', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: { ...own, usedToday: sgd(3000), remaining: sgd(0), sendable: sgd(0) } });
+    expect(actions()).toEqual([t('reject.close'), 'Change my limit']);
+  });
+
+  it('a limit of the bank, or a route without Limits, does not offer to change it', () => {
+    const { ownLimit: _own, ...bank } = own;
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: bank });
+    expect(actions()).not.toContain('Change my limit');
+    cleanup();
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: own, limitsScreen: false });
+    expect(actions()).not.toContain('Change my limit');
+  });
+
+  it.each([['LIMIT_EXCEEDED', own], ['PER_PAYMENT_LIMIT_EXCEEDED', onePayment], ['FUNDS_LOCKED', null], ['HUB_REJECTED', null]] as const)('%s starts with the focus on the heading', (code, limit) => {
+    show('account', code, { limit });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
   });
 
   it('a cap for one payment on an amount that cannot change names the figure without a button for it', () => {

@@ -1262,8 +1262,10 @@ export interface components {
             resetsAt: string;
             /** @description The limit for one payment; absent when there is none */
             perPayment?: components["schemas"]["Money"];
-            /** @description The most one payment of this type can be now, under every limit that applied; zero when nothing can be sent today. Offer this amount, not `remaining`. Absent on a payment declined before this field existed. */
+            /** @description The most one payment of this type can be now, under every limit that applied; zero when nothing can be sent today. Offer this amount, not `remaining`. */
             sendable?: components["schemas"]["Money"];
+            /** @description True when `daily` is the limit the customer set, lower than every limit of the bank, so the customer can change it. Absent otherwise. */
+            ownLimit?: boolean;
         };
         /** @description Exactly one of `value` and `qrPayload`. The party is the signed-in customer; it is not part of the body. */
         LookupRequest: {

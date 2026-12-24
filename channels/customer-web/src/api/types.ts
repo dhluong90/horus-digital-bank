@@ -22,6 +22,8 @@ export interface DailyLimit {
   perPayment?: Money;
   /** The most the customer can send now, within every limit that applies. Absent from older servers. */
   sendable?: Money;
+  /** Present when `daily` is the limit the customer set, so they can change it. */
+  ownLimit?: boolean;
 }
 
 type GeneratedStatus = P['schemas']['PaymentStatus'];
@@ -48,6 +50,7 @@ export function dailyLimitOf(status: PaymentStatus | null | undefined): DailyLim
     resetsAt: l.resetsAt,
     ...(isMoney(l.perPayment) ? { perPayment: l.perPayment } : {}),
     ...(isMoney(l.sendable) ? { sendable: l.sendable } : {}),
+    ...(l.ownLimit === true ? { ownLimit: true } : {}),
   };
 }
 

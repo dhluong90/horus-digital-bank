@@ -13,10 +13,10 @@ export const PAY_ROUTES = ['transfer', 'account', 'paynow', 'qr', 'bill'] as con
 export type PayRoute = (typeof PAY_ROUTES)[number];
 
 /** A next step on the refusal screen. The first one is the primary button. */
-export type RefusalAction = 'sendLeft' | 'change' | 'again' | 'checkAgain' | 'scanAgain' | 'payAgain' | 'moneyLock' | 'home' | 'done';
+export type RefusalAction = 'sendLeft' | 'change' | 'again' | 'checkAgain' | 'scanAgain' | 'payAgain' | 'moneyLock' | 'changeLimit' | 'home' | 'done';
 
-/** Which body the screen draws: the daily limit gauge, the most one payment can be, the locked rows, the opening time, or a heading and one sentence. */
-export type RefusalKind = 'dailyLimit' | 'onePayment' | 'locked' | 'coolingOff' | 'plain';
+/** Which body the screen draws: the daily limit gauge, the most one payment can be, a limit of zero, the locked rows, the opening time, or a heading and one sentence. */
+export type RefusalKind = 'dailyLimit' | 'onePayment' | 'limitZero' | 'locked' | 'coolingOff' | 'plain';
 
 /** The wording stems under `reject.<key>.title` and `reject.<key>.body`. */
 export const WORDED = [
@@ -68,6 +68,10 @@ export interface RefusalContext {
   noLimitLeft?: boolean | undefined;
   /** True when the server gave the most that can be sent now within every limit. */
   sendableKnown?: boolean | undefined;
+  /** True when nothing can be sent although the day is not used up: the limit for one payment is zero, and midnight changes nothing. */
+  onePaymentZero?: boolean | undefined;
+  /** True when the customer's own daily limit refused and the route can open Limits, where it is changed. */
+  canChangeLimit?: boolean | undefined;
 }
 
 const ANY_ROUTE: ReadonlySet<string> = new Set([
@@ -115,12 +119,13 @@ export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalCon
     case 'FUNDS_LOCKED':
       return plan('locked', 'FUNDS_LOCKED', [change, ctx.canOpenMoneyLock ? 'moneyLock' : 'home']);
     case 'LIMIT_EXCEEDED':
-      if (ctx.noLimitLeft) return plan('dailyLimit', 'LIMIT_EXCEEDED', ['home']);
-      return plan('dailyLimit', 'LIMIT_EXCEEDED', ctx.amountEditable ? ['sendLeft', change, 'home'] : [change, 'home']);
+      if (ctx.onePaymentZero) return plan('limitZero', 'PER_PAYMENT_LIMIT_EXCEEDED', ['home']);
+      if (ctx.noLimitLeft) return plan('dailyLimit', 'LIMIT_EXCEEDED', ctx.canChangeLimit ? ['home', 'changeLimit'] : ['home']);
+      return plan('dailyLimit', 'LIMIT_EXCEEDED', [...(ctx.amountEditable ? (['sendLeft'] as const) : []), change, ...(ctx.canChangeLimit ? (['changeLimit'] as const) : []), 'home']);
     case 'PER_PAYMENT_LIMIT_EXCEEDED':
       // Without the figure the bank's sentence stands; it never says "today", because midnight changes nothing here.
       if (!ctx.sendableKnown) return plan('plain', 'PER_PAYMENT_LIMIT_EXCEEDED', [change, 'home'], { namesAmount: true, body: 'bank' });
-      if (ctx.noLimitLeft) return plan('onePayment', 'PER_PAYMENT_LIMIT_EXCEEDED', ['home'], { namesAmount: true });
+      if (ctx.noLimitLeft) return plan('limitZero', 'PER_PAYMENT_LIMIT_EXCEEDED', ['home']);
       return plan('onePayment', 'PER_PAYMENT_LIMIT_EXCEEDED', ctx.amountEditable ? ['sendLeft', change, 'home'] : [change, 'home'], { namesAmount: true });
     case 'NEW_PAYEE_CAP_EXCEEDED':
     case 'INSUFFICIENT_FUNDS':
