@@ -1924,7 +1924,10 @@ paths:
       tags:
       - payment-blocks
       summary: Apply an operator payment block immediately with a lapse time
-      description: Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
+      description: >-
+        Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator. A block on a
+        payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and
+        nothing is saved.
       security:
       - oidc:
         - payments:write
@@ -1972,6 +1975,7 @@ paths:
         '503':
           $ref: '#/components/responses/Problem503'
       x-horus-error-codes:
+      - PAYMENT_TYPE_UNKNOWN
       - VALIDATION_FAILED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -2017,7 +2021,9 @@ paths:
       tags:
       - payment-blocks
       summary: Second-person approval for an immediate operator payment block
-      description: Approves a pending block by a second operator so it remains active beyond the initial lapse window.
+      description: >-
+        Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses
+        is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse.
       security:
       - oidc:
         - payments:write
@@ -2058,6 +2064,7 @@ paths:
       - BLOCK_STATE_CONFLICT
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
+      - PAYMENT_TYPE_UNKNOWN
       - FOUR_EYES_REQUIRED
       - IDEMPOTENCY_KEY_REUSE_MISMATCH
       - IDEMPOTENCY_IN_FLIGHT
@@ -2068,7 +2075,9 @@ paths:
       tags:
       - payment-blocks
       summary: Lift an active operator payment block
-      description: Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
+      description: >-
+        Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same
+        customer stays in force and in the list until it is lifted itself.
       security:
       - oidc:
         - payments:write
@@ -2844,8 +2853,10 @@ paths:
       - kill-switch
       summary: Approve a proposed kill switch change
       description: >-
-        A second operator approves the change; it applies to the next new order of the payment type, under any of its names, and replaces
-        every switch stored for it. The proposer cannot approve their own change.
+        A second operator approves the change; it applies to the next new order of the payment type, under any of its names. A stop
+        joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change.
+        A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`;
+        reject it and propose a new one.
         Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
       security:
       - oidc:
@@ -2885,6 +2896,7 @@ paths:
       x-horus-error-codes:
       - KILL_SWITCH_CHANGE_NOT_FOUND
       - KILL_SWITCH_CHANGE_STATE_CONFLICT
+      - KILL_SWITCH_CHANGED
       - VERSION_CONFLICT
       - PRECONDITION_REQUIRED
       - PAYMENT_TYPE_UNKNOWN
@@ -2957,7 +2969,7 @@ paths:
       summary: List the kill switches in force
       description: >-
         Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now.
-        Off wins when an earlier release stored two names. `paymentTypes` lists the types a switch can be set on. Operator session only.
+        A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session only.
       security:
       - oidc:
         - payments:operator
@@ -8314,7 +8326,8 @@ components:
       type: object
       properties:
         paymentType:
-          $ref: '#/components/schemas/PaymentType'
+          type: string
+          description: A payment type, under any of its names.
     CreateBlockRequest:
       type: object
       required:
@@ -8323,7 +8336,8 @@ components:
         partyId:
           type: string
         paymentType:
-          $ref: '#/components/schemas/PaymentType'
+          type: string
+          description: A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type.
         reason:
           type: string
           maxLength: 200
@@ -8456,6 +8470,38 @@ components:
         reason:
           type: string
         occurredAt:
+          type: string
+          format: date-time
+        replacedSwitches:
+          type: array
+          description: On `TYPE_SWITCH_APPROVED`, the stored switches the approval removed. Absent when there were none.
+          items:
+            $ref: '#/components/schemas/ReplacedSwitch'
+    ReplacedSwitch:
+      type: object
+      description: A stored switch of a payment type that an approval removed.
+      required:
+      - changeId
+      - paymentType
+      - killSwitch
+      - reason
+      - approvedBy
+      - approvedAt
+      properties:
+        changeId:
+          type: string
+        paymentType:
+          type: string
+          description: The name the switch was stored under.
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
           type: string
           format: date-time
     ControlAuditList:
@@ -8811,6 +8857,11 @@ components:
         version:
           type: integer
           format: int64
+        liftsChangeIds:
+          type: array
+          description: On a request to resume, the change ids of the stops it lifts, as they stood when it was proposed.
+          items:
+            type: string
     KillSwitchChangeList:
       type: object
       required:
@@ -8837,6 +8888,30 @@ components:
         reason:
           type: string
         changeId:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
+        stops:
+          type: array
+          description: Every stop in force for the type, newest first. Empty while the type is on. Resuming lifts them all.
+          items:
+            $ref: '#/components/schemas/KillSwitchStop'
+    KillSwitchStop:
+      type: object
+      required:
+      - changeId
+      - reason
+      - approvedBy
+      - approvedAt
+      properties:
+        changeId:
+          type: string
+        reason:
           type: string
         proposedBy:
           type: string

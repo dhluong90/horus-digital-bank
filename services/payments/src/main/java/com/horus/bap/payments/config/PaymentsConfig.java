@@ -77,13 +77,14 @@ class PaymentsConfig {
     }
 
     @Bean
-    ControlStore controlStore(JdbcClient jdbc) {
-        return new JdbcControlStore(jdbc);
+    ControlStore controlStore(JdbcClient jdbc, tools.jackson.databind.ObjectMapper json) {
+        return new JdbcControlStore(jdbc, json);
     }
 
     @Bean
-    ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock) {
-        return new ControlService(store, events, clock, Ulid::next);
+    ControlUseCase controlUseCase(ControlStore store, EventPublisher events, Clock clock,
+                                  com.horus.bap.payments.application.service.SwitchTypes types) {
+        return new ControlService(store, events, clock, Ulid::next, types);
     }
 
     @Bean

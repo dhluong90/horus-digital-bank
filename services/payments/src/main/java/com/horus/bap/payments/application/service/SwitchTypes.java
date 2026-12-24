@@ -1,5 +1,7 @@
 package com.horus.bap.payments.application.service;
 
+import com.horus.bap.commons.web.ProblemException;
+import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.TypeKillSwitch;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -11,9 +13,10 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Decides which payment type a kill switch is for (#650). A payment type can have more than one name: an earlier back office saved
+ * Decides which payment type a kill switch or an operator block is for (#650). A payment type can have more than one name: an earlier back office saved
  * {@code SG_FAST} while the app sends {@code SG_FAST_ACCOUNT}. A switch is kept under the name orders are sent under, and a switch stored
  * under any other name of the type still stops its orders. A payment type with no other name is its own switch.
+ * An operator block that names a payment type is read the same way.
  *
  * <p>These are not the names of {@link LimitTypes}: an own transfer has a limit of its own but is sent, and so stopped, as
  * {@code INTERNAL_TRANSFER}.
@@ -28,13 +31,15 @@ public final class SwitchTypes {
 
     /**
      * @param paymentTypes every payment type of the bank profile
-     * @param sentAsByOtherName each other name of a type and the name its orders are sent under
+     * @param sentAsByOtherName each other name of a type and the name its orders are sent under; a name mapped to itself is no other
+     *     name, which is how a bank takes a packaged one away (an override cannot delete a key)
      * @param notSent payment types no order uses, so a switch on one would stop nothing
      */
     public SwitchTypes(Set<String> paymentTypes, Map<String, String> sentAsByOtherName, Set<String> notSent) {
-        this.sentAsByOtherName = Map.copyOf(sentAsByOtherName);
+        this.sentAsByOtherName = sentAsByOtherName.entrySet().stream().filter(e -> !e.getKey().equals(e.getValue()))
+            .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
         this.sentAsByOtherName.forEach((other, sentAs) -> {
-            if (!paymentTypes.contains(other) || !paymentTypes.contains(sentAs) || sentAsByOtherName.containsKey(sentAs)
+            if (!paymentTypes.contains(other) || !paymentTypes.contains(sentAs) || this.sentAsByOtherName.containsKey(sentAs)
                     || notSent.contains(other) || notSent.contains(sentAs)) {
                 throw new IllegalArgumentException("kill switch alias " + other + " must be another name of a payment type orders are sent under, not of " + sentAs);
             }
@@ -62,6 +67,24 @@ public final class SwitchTypes {
     /** @return true when orders of this payment type exist, so a switch on it stops something */
     public boolean canSwitch(String paymentType) {
         return paymentType != null && offered.contains(canonical(paymentType));
+    }
+
+    /** Refuses a payment type no order is sent under: a switch or a block on it would look in force and stop nothing. */
+    public void requireSent(String paymentType) {
+        if (!canSwitch(paymentType)) {
+            throw ProblemException.unprocessable("PAYMENT_TYPE_UNKNOWN", "Unknown payment type",
+                "No payment is sent as " + paymentType + ", so this would stop nothing.");
+        }
+    }
+
+    /** @return the block under the name its orders are sent under; one without a payment type is for every type and stays so */
+    public PaymentBlock named(PaymentBlock block) {
+        return block.paymentType() == null ? block : block.named(canonical(block.paymentType()));
+    }
+
+    /** @return true when the block, stored under any name, covers this customer and payment type; no type asks about any type */
+    public boolean covers(PaymentBlock block, String partyId, String paymentType) {
+        return named(block).appliesTo(partyId, paymentType == null ? null : canonical(paymentType));
     }
 
     /** @return every name of the payment type, the one its switch is kept under first */

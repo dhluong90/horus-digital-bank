@@ -1269,6 +1269,43 @@ components:
         version:
           type: integer
           format: int64
+        liftsChangeIds:
+          type: array
+          description: On a request to resume a payment type, the change ids of the stops it lifts.
+          items:
+            type: string
+        replacedSwitches:
+          type: array
+          description: On `payments.control.type-switch-approved.v1`, the stored switches the approval removed.
+          items:
+            $ref: '#/components/schemas/ReplacedSwitch'
+    ReplacedSwitch:
+      type: object
+      description: A stored switch of a payment type that an approval removed.
+      required:
+      - changeId
+      - paymentType
+      - killSwitch
+      - reason
+      - approvedBy
+      - approvedAt
+      properties:
+        changeId:
+          type: string
+        paymentType:
+          type: string
+          description: The name the switch was stored under.
+        killSwitch:
+          type: boolean
+        reason:
+          type: string
+        proposedBy:
+          type: string
+        approvedBy:
+          type: string
+        approvedAt:
+          type: string
+          format: date-time
     EnvelopeControlChanged:
       type: object
       required:

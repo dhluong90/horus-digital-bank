@@ -2,6 +2,7 @@ package com.horus.bap.payments.adapter.in.web;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.KillSwitchUseCase.TypeState;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
@@ -126,10 +127,11 @@ final class Dtos {
 
     record KillSwitchChangeDto(String changeId, String paymentType, boolean killSwitch, String status, String reason,
                                String proposedBy, Instant proposedAt, String decidedBy, Instant decidedAt,
-                               String decisionReason, long version) {
+                               String decisionReason, long version, List<String> liftsChangeIds) {
         static KillSwitchChangeDto of(KillSwitchChange c) {
             return new KillSwitchChangeDto(c.changeId(), c.paymentType(), c.switchOff(), c.status().name(), c.reason(),
-                c.proposedBy(), c.proposedAt(), c.decidedBy(), c.decidedAt(), c.decisionReason(), c.version());
+                c.proposedBy(), c.proposedAt(), c.decidedBy(), c.decidedAt(), c.decisionReason(), c.version(),
+                c.switchOff() ? null : c.lifts());
         }
     }
 
@@ -137,10 +139,25 @@ final class Dtos {
     }
 
     record TypeKillSwitchDto(String paymentType, boolean killSwitch, String reason, String changeId, String proposedBy,
-                             String approvedBy, Instant approvedAt) {
-        static TypeKillSwitchDto of(TypeKillSwitch k) {
+                             String approvedBy, Instant approvedAt, List<KillSwitchStopDto> stops) {
+        static TypeKillSwitchDto of(TypeState state) {
+            TypeKillSwitch k = state.current();
             return new TypeKillSwitchDto(k.paymentType(), k.switchOff(), k.reason(), k.changeId(), k.proposedBy(),
-                k.approvedBy(), k.approvedAt());
+                k.approvedBy(), k.approvedAt(), state.stops().stream().map(KillSwitchStopDto::of).toList());
+        }
+    }
+
+    record KillSwitchStopDto(String changeId, String reason, String proposedBy, String approvedBy, Instant approvedAt) {
+        static KillSwitchStopDto of(TypeKillSwitch k) {
+            return new KillSwitchStopDto(k.changeId(), k.reason(), k.proposedBy(), k.approvedBy(), k.approvedAt());
+        }
+    }
+
+    record ReplacedSwitchDto(String changeId, String paymentType, boolean killSwitch, String reason, String proposedBy,
+                             String approvedBy, Instant approvedAt) {
+        static ReplacedSwitchDto of(TypeKillSwitch k) {
+            return new ReplacedSwitchDto(k.changeId(), k.paymentType(), k.switchOff(), k.reason(), k.proposedBy(), k.approvedBy(),
+                k.approvedAt());
         }
     }
 
@@ -164,10 +181,12 @@ final class Dtos {
     }
 
     record ControlAuditDto(String auditId, String controlKind, String subjectId, String partyId,
-                           String action, String actor, String reason, Instant occurredAt) {
+                           String action, String actor, String reason, Instant occurredAt,
+                           List<ReplacedSwitchDto> replacedSwitches) {
         static ControlAuditDto of(ControlAuditEntry a) {
             return new ControlAuditDto(a.auditId(), a.controlKind().name(), a.subjectId(), a.partyId(),
-                a.action(), a.actor(), a.reason(), a.occurredAt());
+                a.action(), a.actor(), a.reason(), a.occurredAt(),
+                a.replacedSwitches().isEmpty() ? null : a.replacedSwitches().stream().map(ReplacedSwitchDto::of).toList());
         }
     }
 

@@ -6,11 +6,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
 /**
- * The names of a payment type that share one kill switch (#650).
+ * The names of a payment type that share one kill switch (#650). An operator block on a payment type uses the same names.
  *
  * @param aliases other names of a payment type (key) and the name its orders are sent under (value); both are in
- *     {@code payments.v2.payment-types}. A type not listed has a switch of its own
- * @param notSent payment types of the profile that no order uses; a switch on one is refused, because it would stop nothing
+ *     {@code payments.v2.payment-types}. A type not listed, or mapped to itself, has a switch of its own
+ * @param notSent payment types of the profile that no order uses; a switch or block on one is refused, because it would stop nothing
  */
 @Validated
 @ConfigurationProperties("payments.kill-switch")

@@ -116,7 +116,8 @@ payments:
   # One kill switch per kind of payment (#650). aliases: <other name of a payment type>: <the name its orders are sent under>. A switch is
   # kept under the second name, and one stored under the first still stops those orders. These differ from limit-type-aliases on purpose:
   # an own transfer has its own limit but is sent as INTERNAL_TRANSFER. A type with no other name needs no line.
-  # not-sent: types of the profile no order uses; a switch on one is refused. PaymentTypeControlParityTest holds both lists to the process.
+  # A bank that sends a type of its own under one of these names maps it to itself (SG_FAST: SG_FAST). An operator block uses the same names.
+  # not-sent: types of the profile no order uses; a switch or block on one is refused. PaymentTypeControlParityTest holds both lists to the process.
   kill-switch:
     aliases:
       SG_FAST: SG_FAST_ACCOUNT

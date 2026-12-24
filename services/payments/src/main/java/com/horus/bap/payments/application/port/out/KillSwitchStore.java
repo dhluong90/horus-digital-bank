@@ -25,4 +25,15 @@ public interface KillSwitchStore {
 
     /** Removes the switches stored under these names. */
     void deleteSwitches(String tenantId, Collection<String> paymentTypes);
+
+    /** Holds the payment type until the transaction ends, so two approvals for one type follow each other. */
+    void lockType(String tenantId, String paymentType);
+
+    /** The stops that still stand beside the newest one of their type, which {@link #listSwitches} answers. */
+    List<TypeKillSwitch> listEarlierStops(String tenantId);
+
+    void insertEarlierStop(TypeKillSwitch stop);
+
+    /** Removes the earlier stops stored under these names. */
+    void deleteEarlierStops(String tenantId, Collection<String> paymentTypes);
 }

@@ -3,6 +3,8 @@ package com.horus.bap.payments;
 import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
@@ -20,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -88,7 +91,7 @@ class KillSwitchApiTest {
         reset(killSwitches);
         jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_order, pay_payment_block, pay_payment_control, pay_control_audit, pay_kill_switch_change, "
-                + "pay_kill_switch, pay_idempotency, pay_outbox").update();
+                + "pay_kill_switch, pay_kill_switch_earlier_stop, pay_idempotency, pay_outbox").update();
         jdbc.sql("ALTER TABLE pay_control_audit ENABLE TRIGGER pay_control_audit_no_truncate").update();
     }
 
@@ -297,6 +300,20 @@ class KillSwitchApiTest {
         killSwitches.upsertSwitch(new TypeKillSwitch("bank-a", type, off, "Hub outage", changeId, "op-maker", "op-checker", Instant.parse(at)));
     }
 
+    private void stored(String type, String changeId, String reason) {
+        killSwitches.upsertSwitch(new TypeKillSwitch("bank-a", type, true, reason, changeId, "op-maker", "op-checker",
+            Instant.parse("2026-12-01T00:00:00Z")));
+    }
+
+    /** Stops the type through the API with two operators and answers the change id. */
+    private String stopFor(String reason, String key) throws Exception {
+        String id = changeIdOf(mvc.perform(post("/api/v1/kill-switch-changes").with(MAKER).header("Idempotency-Key", key)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"paymentType\":\"" + TYPE + "\",\"killSwitch\":true,\"reason\":\"" + reason + "\"}")).andExpect(status().isCreated()));
+        decide(id, "approve", CHECKER, "a-" + key).andExpect(status().isOk());
+        return id;
+    }
+
     private boolean stops(String orderType) {
         return gate.refusal("bank-a", "C-1001", orderType).map(r -> r.code().equals("PAYMENT_TYPE_SUSPENDED")).orElse(false);
     }
@@ -389,5 +406,230 @@ class KillSwitchApiTest {
             .andReturn().getResponse().getContentAsString();
         List<String> offered = com.jayway.jsonpath.JsonPath.read(body, "$.paymentTypes");
         assertThat(offered).doesNotHaveDuplicates().containsExactlyInAnyOrderElementsOf(NAMES.keySet());
+    }
+
+    @Test
+    void everyStopOfATypeIsShownToTheApproverAndRecordedWhenTheTypeResumes() throws Exception {
+        stored("OWN_TRANSFER", "ksc_fraud", "Fraud case 77");
+        stored("INTERNAL_TRANSFER", "ksc_maint", "Core maintenance");
+
+        mvc.perform(get("/api/v1/kill-switches").with(CHECKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.data.length()").value(1))
+            .andExpect(jsonPath("$.data[0].stops[*].changeId", containsInAnyOrder("ksc_fraud", "ksc_maint")))
+            .andExpect(jsonPath("$.data[0].stops[*].reason", containsInAnyOrder("Fraud case 77", "Core maintenance")))
+            .andExpect(jsonPath("$.data[0].stops[0].approvedBy").value("op-checker"));
+
+        String id = changeIdOf(proposeType(TYPE, false, "k-on").andExpect(status().isCreated())
+            .andExpect(jsonPath("$.liftsChangeIds", containsInAnyOrder("ksc_fraud", "ksc_maint"))));
+        decide(id, "approve", CHECKER, "a-on").andExpect(status().isOk());
+        assertThat(stops(TYPE)).isFalse();
+
+        // The audit row and the event name each stop that went, in fields of their own and under the name it was stored with.
+        mvc.perform(get("/api/v1/payment-control-audits").with(CHECKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.data[?(@.action == 'TYPE_SWITCH_APPROVED')].replacedSwitches[*].changeId",
+                containsInAnyOrder("ksc_fraud", "ksc_maint")))
+            .andExpect(jsonPath("$.data[?(@.action == 'TYPE_SWITCH_APPROVED')].replacedSwitches[?(@.changeId == 'ksc_fraud')].paymentType")
+                .value("OWN_TRANSFER"))
+            .andExpect(jsonPath("$.data[?(@.action == 'TYPE_SWITCH_APPROVED')].replacedSwitches[?(@.changeId == 'ksc_fraud')].reason")
+                .value("Fraud case 77"))
+            .andExpect(jsonPath("$.data[?(@.action == 'TYPE_SWITCH_APPROVED')].replacedSwitches[?(@.changeId == 'ksc_fraud')].killSwitch")
+                .value(true));
+        assertThat(jdbc.sql("SELECT payload::text FROM pay_outbox WHERE event_type = 'payments.control.type-switch-approved.v1'")
+            .query(String.class).single()).contains("replacedSwitches", "ksc_fraud", "OWN_TRANSFER", "Fraud case 77", "ksc_maint");
+    }
+
+    @Test
+    void aSecondStopOfTheSameTypeKeepsTheFirstUntilTheTypeResumes() throws Exception {
+        String fraud = stopFor("Fraud case 77", "k-1");
+        String maintenance = stopFor("Core maintenance", "k-2");
+
+        mvc.perform(get("/api/v1/kill-switches").with(CHECKER)).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].changeId").value(maintenance))
+            .andExpect(jsonPath("$.data[0].stops[*].changeId", containsInAnyOrder(fraud, maintenance)))
+            .andExpect(jsonPath("$.data[0].stops[*].reason", containsInAnyOrder("Fraud case 77", "Core maintenance")));
+
+        String on = changeIdOf(proposeType(TYPE, false, "k-on").andExpect(jsonPath("$.liftsChangeIds", containsInAnyOrder(fraud, maintenance))));
+        decide(on, "approve", CHECKER, "a-on").andExpect(status().isOk());
+        assertThat(stops(TYPE)).isFalse();
+        mvc.perform(get("/api/v1/kill-switches").with(CHECKER)).andExpect(jsonPath("$.data[0].killSwitch").value(false))
+            .andExpect(jsonPath("$.data[0].stops.length()").value(0));
+
+        // A later stop starts from nothing: the lifted ones do not come back.
+        String later = stopFor("Hub outage", "k-3");
+        mvc.perform(get("/api/v1/kill-switches").with(CHECKER)).andExpect(jsonPath("$.data[0].stops.length()").value(1))
+            .andExpect(jsonPath("$.data[0].stops[0].changeId").value(later));
+    }
+
+    @Test
+    void aResumeRequestCannotLiftAStopItDidNotName() throws Exception {
+        stopFor("Core maintenance", "k-1");
+        String resume = changeIdOf(proposeType(TYPE, false, "k-on"));
+        String fraud = stopFor("Fraud case 77", "k-2");
+
+        decide(resume, "approve", CHECKER, "a-on").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("KILL_SWITCH_CHANGED"));
+        assertThat(stops(TYPE)).isTrue();
+        assertThat(jdbc.sql("SELECT status FROM pay_kill_switch_change WHERE change_id = ?").param(resume).query(String.class).single())
+            .isEqualTo("PENDING_APPROVAL");
+        mvc.perform(get("/api/v1/kill-switches").with(CHECKER)).andExpect(jsonPath("$.data[0].stops.length()").value(2));
+
+        // The old request can be sent back, and a new one names both stops.
+        decide(resume, "reject", CHECKER, "r-on").andExpect(status().isOk());
+        String again = changeIdOf(proposeType(TYPE, false, "k-on2").andExpect(jsonPath("$.liftsChangeIds", hasItem(fraud))));
+        decide(again, "approve", CHECKER, "a-on2").andExpect(status().isOk());
+        assertThat(stops(TYPE)).isFalse();
+    }
+
+    @Test
+    void aResumeRequestMadeBeforeStopsWereNamedCannotLiftOne() throws Exception {
+        stopFor("Core maintenance", "k-1");
+        String resume = changeIdOf(proposeType(TYPE, false, "k-on"));
+        jdbc.sql("UPDATE pay_kill_switch_change SET lifts = DEFAULT WHERE change_id = ?").param(resume).update();
+
+        decide(resume, "approve", CHECKER, "a-on").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("KILL_SWITCH_CHANGED"));
+        assertThat(stops(TYPE)).isTrue();
+    }
+
+    @Test
+    void aStopApprovedAtTheSameMomentAsAResumeIsNeverLost() throws Exception {
+        for (int round = 0; round < 15; round++) {
+            stopFor("Core maintenance", "k-" + round);
+            String resume = changeIdOf(proposeType(TYPE, false, "on-" + round));
+            String fraud = changeIdOf(proposeType(TYPE, true, "off-" + round));
+            String key = "-" + round;
+            var both = List.of(CompletableFuture.supplyAsync(() -> approveStatus(resume, "a-on" + key)),
+                CompletableFuture.supplyAsync(() -> approveStatus(fraud, "a-off" + key)));
+            int resumed = both.get(0).join();
+            assertThat(both.get(1).join()).as("the stop, round %d", round).isEqualTo(200);
+
+            // Resumed first or refused: either way the newer stop is in force afterwards.
+            assertThat(resumed).as("the resume, round %d", round).isIn(200, 409);
+            assertThat(stops(TYPE)).as("round %d", round).isTrue();
+        }
+    }
+
+    private int approveStatus(String changeId, String key) {
+        try {
+            return mvc.perform(post("/api/v1/kill-switch-changes/" + changeId + ":approve").with(CHECKER).header("Idempotency-Key", key)
+                .header("If-Match", "\"1\"")).andReturn().getResponse().getStatus();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void anOrderOfATypeThatIsNotSentIsRefused() throws Exception {
+        mvc.perform(post("/api/v2/payment-orders").with(SERVICE).header("Idempotency-Key", "c-1").contentType(MediaType.APPLICATION_JSON)
+                .content(order("pmt_01JD00000000000000000000K1", "C-1001").replace(TYPE, "SG_INTERNAL_THIRD_PARTY")))
+            .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+            .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_INACTIVE"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Integer.class).single()).isZero();
+    }
+
+    /** An operator block as an earlier release stored it: under the name it was sent with, already approved. */
+    private void storedBlock(String blockId, String partyId, String type) {
+        jdbc.sql("INSERT INTO pay_payment_block (tenant_id, block_id, party_id, payment_type, status, reason, created_by, created_at, "
+                + "expires_at, approved_by, approved_at, version) VALUES ('bank-a', ?, ?, ?, 'APPROVED', 'Scam alert', 'op-maker', now(), "
+                + "now() + interval '1 hour', 'op-checker', now(), 2)").params(blockId, partyId, type).update();
+    }
+
+    private boolean blocks(String partyId, String orderType) {
+        return gate.refusal("bank-a", partyId, orderType).map(r -> r.code().equals("PAYMENT_BLOCKED")).orElse(false);
+    }
+
+    /** The answers are not held to the contract here: its closed list of types in a block answer has no SG_FAST_ACCOUNT yet (#650). */
+    private ResultActions proposeBlock(String partyId, String type, String key) throws Exception {
+        return mvc.perform(post("/api/v1/payment-blocks").with(MAKER).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"partyId\":\"" + partyId + "\",\"paymentType\":\"" + type + "\",\"reason\":\"Scam alert\",\"lapseAfterSeconds\":600}"));
+    }
+
+    private ResultActions decideBlock(String blockId, String op, String version, String key) throws Exception {
+        var req = post("/api/v1/payment-blocks/" + blockId + ":" + op).with(CHECKER).header("Idempotency-Key", key)
+            .header("If-Match", "\"" + version + "\"");
+        if (op.equals("lift")) {
+            req = req.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Customer verified\"}");
+        }
+        return mvc.perform(req);
+    }
+
+    private static String blockIdOf(ResultActions answer) throws Exception {
+        return com.jayway.jsonpath.JsonPath.read(answer.andReturn().getResponse().getContentAsString(), "$.blockId");
+    }
+
+    @Test
+    void aBlockStoredUnderAnyNameStopsEveryOrderOfThatKindForThatCustomerOnly() throws Exception {
+        for (var kind : NAMES.entrySet()) {
+            for (String name : kind.getValue()) {
+                jdbc.sql("TRUNCATE pay_payment_block").update();
+                storedBlock("blk_old", "C-1001", name);
+                NAMES.forEach((other, otherNames) -> otherNames.forEach(order -> {
+                    assertThat(blocks("C-1001", order)).as("block on %s, order of %s", name, order).isEqualTo(other.equals(kind.getKey()));
+                    assertThat(blocks("C-1002", order)).as("another customer, order of %s", order).isFalse();
+                }));
+                // The control check of the customer gives the same answer as the order.
+                mvc.perform(post("/api/v1/payment-controls/C-1001:evaluate").with(SERVICE).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentType\":\"" + kind.getKey() + "\"}"))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("PAYMENT_BLOCKED"));
+            }
+        }
+    }
+
+    @Test
+    void aBlockCanBeSetOnEachTypeTheServerOffersAndIsKeptUnderTheNameOrdersAreSentUnder() throws Exception {
+        String body = mvc.perform(get("/api/v1/kill-switches").with(MAKER)).andReturn().getResponse().getContentAsString();
+        List<String> offered = com.jayway.jsonpath.JsonPath.read(body, "$.paymentTypes");
+        for (String type : offered) {
+            for (String name : NAMES.get(type)) {
+                jdbc.sql("TRUNCATE pay_payment_block").update();
+                proposeBlock("C-1001", " " + name + " ", "b-" + name).andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.paymentType").value(type));
+                assertThat(blocks("C-1001", type)).as("block proposed on %s", name).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void theApproverReadsAnOlderBlockUnderTheNameOfThePaymentsItStops() throws Exception {
+        String id = blockIdOf(proposeBlock("C-1001", "SG_FAST_ACCOUNT", "b-1").andExpect(status().isCreated()));
+        jdbc.sql("UPDATE pay_payment_block SET payment_type = 'SG_FAST'").update();
+
+        mvc.perform(get("/api/v1/payment-blocks").with(CHECKER)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[0].paymentType").value("SG_FAST_ACCOUNT"));
+        mvc.perform(get("/api/v1/payment-blocks/" + id).with(CHECKER)).andExpect(jsonPath("$.paymentType").value("SG_FAST_ACCOUNT"));
+        decideBlock(id, "approve", "1", "b-a").andExpect(status().isOk()).andExpect(jsonPath("$.paymentType").value("SG_FAST_ACCOUNT"));
+        assertThat(blocks("C-1001", "SG_FAST_ACCOUNT")).isTrue();
+    }
+
+    @Test
+    void liftingABlockLeavesNoHiddenOne() throws Exception {
+        storedBlock("blk_old", "C-1001", "SG_FAST");
+        String id = blockIdOf(proposeBlock("C-1001", "SG_FAST_ACCOUNT", "b-1").andExpect(status().isCreated()));
+
+        // Each block has its own reason and its own two people, so lifting one leaves the other: in force, and shown as what it stops.
+        decideBlock(id, "lift", "1", "b-l1").andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LIFTED"));
+        assertThat(blocks("C-1001", "SG_FAST_ACCOUNT")).isTrue();
+        String body = mvc.perform(get("/api/v1/payment-blocks?partyId=C-1001").with(CHECKER)).andReturn().getResponse().getContentAsString();
+        List<String> left = com.jayway.jsonpath.JsonPath.read(body, "$.data[?(@.status=='APPROVED' && @.paymentType=='SG_FAST_ACCOUNT')].blockId");
+        assertThat(left).containsExactly("blk_old");
+
+        decideBlock("blk_old", "lift", "2", "b-l2").andExpect(status().isOk());
+        assertThat(blocks("C-1001", "SG_FAST_ACCOUNT")).isFalse();
+        assertThat(blocks("C-1001", "SG_FAST")).isFalse();
+    }
+
+    @Test
+    void aBlockOnATypeNoOrderUsesIsRefusedAndNothingIsSaved() throws Exception {
+        for (String type : List.of("SG_INTERNAL_THIRD_PARTY", "SG_FASTT")) {
+            proposeBlock("C-1001", type, "b-" + type).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNKNOWN"));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_payment_block").query(Integer.class).single()).isZero();
+
+        // One that was already waiting cannot be approved, only lifted.
+        String id = blockIdOf(proposeBlock("C-1001", "SG_P2P", "b-1").andExpect(status().isCreated()));
+        jdbc.sql("UPDATE pay_payment_block SET payment_type = 'SG_FASTT'").update();
+        decideBlock(id, "approve", "1", "b-a").andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("PAYMENT_TYPE_UNKNOWN"));
+        assertThat(jdbc.sql("SELECT status FROM pay_payment_block").query(String.class).single()).isEqualTo("PENDING_APPROVAL");
+        decideBlock(id, "lift", "1", "b-l").andExpect(status().isOk());
     }
 }

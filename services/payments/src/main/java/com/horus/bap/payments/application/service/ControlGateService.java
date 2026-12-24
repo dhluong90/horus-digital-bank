@@ -42,7 +42,7 @@ public class ControlGateService implements ControlGate {
         }
         Instant now = clock.instant();
         boolean blocked = controls.findEffectiveCandidateBlocks(tenantId, partyId).stream()
-            .anyMatch(b -> b.isEffectiveAt(now) && b.appliesTo(partyId, paymentType));
+            .anyMatch(b -> b.isEffectiveAt(now) && types.covers(b, partyId, paymentType));
         if (blocked) {
             return Optional.of(new Refusal(PAYMENT_BLOCKED, "This payment cannot be made right now. Nothing was sent."));
         }

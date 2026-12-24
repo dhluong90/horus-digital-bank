@@ -80,10 +80,11 @@ class PaymentsV2Config {
     }
 
     @Bean
-    OrderV2Policy orderV2Policy(PaymentsV2Properties p) {
+    OrderV2Policy orderV2Policy(PaymentsV2Properties p, KillSwitchProperties switches) {
         Map<String, String> levels = p.paymentTypes().entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().serviceLevel()));
-        var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()).map(Map.Entry::getKey)
+        var inactive = p.paymentTypes().entrySet().stream().filter(e -> !e.getValue().active()
+                || switches.notSent().contains(e.getKey())).map(Map.Entry::getKey) // no switch can stop a type that is not sent, so none is accepted (#650)
                 .collect(Collectors.toSet());
         var nameCheck = p.paymentTypes().entrySet().stream().filter(e -> e.getValue().nameCheckRequired()).map(Map.Entry::getKey)
                 .collect(Collectors.toSet());

@@ -28,7 +28,7 @@ import org.yaml.snakeyaml.Yaml;
  * duplicate check, payee confirmation) wherever {@code SG_P2P}, the reference proxy type, is named, and by the customer self-limit
  * list. A type of another kind must be one of the types known below, so a new kind has to be classified here on purpose.
  * The kill switch of a type is kept under the name its orders are sent under, so payments and the back office must know each type the
- * process sends (#650).
+ * process sends (#650). An operator block on a type uses the same names.
  */
 @RuleSetTest("rules/pay-limits.yaml")
 class PaymentTypeControlParityTest {
@@ -320,7 +320,7 @@ class PaymentTypeControlParityTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void PAR_011_a_switch_can_be_set_on_each_type_the_process_sends_and_on_no_other() throws IOException {
+    void PAR_011_a_switch_or_block_can_be_set_on_each_type_the_process_sends_and_on_no_other() throws IOException {
         // Given the types orders are sent under, and the types payments offers a switch for
         Set<String> sent = under(yaml(Path.of("src/main/resources/application.yml")), "payment-process", "payment-types").keySet();
         Map<String, Object> payments = yaml(ROOT.resolve("services/payments/src/main/resources/application.yml"));
@@ -330,11 +330,16 @@ class PaymentTypeControlParityTest {
         offered.removeAll((List<String>) killSwitch.get("not-sent"));
         // Then they are the same: a switch meets the orders it is for, and none is offered that stops nothing
         assertThat(sent).isNotEmpty();
-        assertThat(offered).as("types a switch can be set on (payments.kill-switch)").containsExactlyInAnyOrderElementsOf(sent);
+        assertThat(offered).as("types a switch or block can be set on (payments.kill-switch)").containsExactlyInAnyOrderElementsOf(sent);
+        // And the contract lets an operator ask for each of them, for both controls
+        Map<String, Object> schemas = under(yaml(ROOT.resolve("services/payments/api/openapi.yaml")), "components", "schemas");
+        for (String request : List.of("CreateBlockRequest", "ProposeKillSwitchChangeRequest")) {
+            assertThat(under(schemas, request, "properties", "paymentType")).as(request + ".paymentType").doesNotContainKeys("$ref", "enum");
+        }
     }
 
     @Test
-    void PAR_012_the_back_office_names_each_type_a_switch_can_be_set_on_in_its_own_words() throws IOException {
+    void PAR_012_the_back_office_names_each_type_a_switch_or_block_can_be_set_on_in_its_own_words() throws IOException {
         // Given the wording table of the back office
         String words = Files.readString(ROOT.resolve("channels/back-office-web/src/i18n/en.ts"));
         Map<String, String> typeByWord = new LinkedHashMap<>();
