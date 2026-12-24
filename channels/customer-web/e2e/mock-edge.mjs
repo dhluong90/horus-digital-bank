@@ -92,8 +92,8 @@ function markScheduled(p) {
 const payments = new Map();
 const keys = new Map();
 const streams = new Set();
-const m4 = createM4();
 const m6 = createM6({ push: (p) => push(p), tokens, challenges, ulid });
+const m4 = createM4({ abroad: () => m6.asOrders(payments) });
 const sessions = new Set();
 function reset() {
   accounts = [

@@ -30,6 +30,8 @@ export const activityEn = {
   'activity.type.INTERNAL_TRANSFER': 'Transfer',
   'activity.type.SG_INTERNAL_OWN': 'Transfer',
   'activity.type.SG_INTERNAL_THIRD_PARTY': 'Transfer',
+  'activity.type.SG_SWIFT_OUT': 'Overseas bank transfer',
+  'activity.type.SG_XB_PAYNOW': 'Overseas PayNow link',
   'activity.type.other': 'Payment',
   'activity.line': '{what} · {time}',
   'activity.line.progress': '{what} · {time}',

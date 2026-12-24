@@ -93,6 +93,7 @@ export const overseasEn = {
   'os.rejected.default': 'Nothing was sent. Your money did not move.',
   'os.rejected.again': 'Get a new rate',
   'os.track.title': 'Payment',
+  'os.track.onWay': 'On its way',
   'os.track.where': 'Where it is',
   'os.track.loading': 'Loading the steps',
   'os.track.error': 'We could not load the steps. Please try again.',

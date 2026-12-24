@@ -32,7 +32,7 @@ export function groupByDay(entries: ActEntry[], from: Date = now()): Array<{ lab
   return groups;
 }
 
-const KNOWN_TYPES = new Set(['SG_FAST', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_BILL', 'BILL_PAYMENT', 'OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_INTERNAL_OWN', 'SG_INTERNAL_THIRD_PARTY']);
+const KNOWN_TYPES = new Set(['SG_FAST', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_BILL', 'BILL_PAYMENT', 'OWN_TRANSFER', 'INTERNAL_TRANSFER', 'SG_INTERNAL_OWN', 'SG_INTERNAL_THIRD_PARTY', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW']);
 
 /** A type this app does not know reads as a plain "Payment" (D-107). */
 export const methodLabel = (type: string | undefined): string =>

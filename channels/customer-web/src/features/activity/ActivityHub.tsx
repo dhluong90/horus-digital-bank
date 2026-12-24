@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Account, HeldPayment } from '../../api/types';
 import type { Alert } from '../../api/activityApi';
+import { AbroadTracking } from './AbroadDetail';
 import { ActivityList, type Opened } from './ActivityList';
 import { AlertMoney, AlertsView, EntryView } from './EntryAndAlerts';
 import { PaymentDetail } from './PaymentDetail';
@@ -11,6 +12,7 @@ import './activity.css';
 type Screen =
   | { k: 'root' }
   | { k: 'payment'; paymentId: string }
+  | { k: 'tracking'; paymentId: string }
   | { k: 'receipt'; paymentId: string }
   | { k: 'ask'; paymentId: string }
   | { k: 'sent'; paymentId: string }
@@ -46,7 +48,9 @@ export function ActivityHub({ root, accounts, held = [], heldLoading = false, on
 
   switch (top.k) {
     case 'payment':
-      return <PaymentDetail paymentId={top.paymentId} accounts={accounts} onBack={pop} onReceipt={() => push({ k: 'receipt', paymentId: top.paymentId })} onAsk={() => push({ k: 'ask', paymentId: top.paymentId })} onCase={() => push({ k: 'case', paymentId: top.paymentId })} onDone={toRoot} />;
+      return <PaymentDetail paymentId={top.paymentId} accounts={accounts} onBack={pop} onTrack={() => push({ k: 'tracking', paymentId: top.paymentId })} onReceipt={() => push({ k: 'receipt', paymentId: top.paymentId })} onAsk={() => push({ k: 'ask', paymentId: top.paymentId })} onCase={() => push({ k: 'case', paymentId: top.paymentId })} onDone={toRoot} />;
+    case 'tracking':
+      return <AbroadTracking paymentId={top.paymentId} onBack={pop} onDone={toRoot} />;
     case 'receipt':
       return <ReceiptView paymentId={top.paymentId} accounts={accounts} onBack={pop} onDone={toRoot} />;
     case 'ask':

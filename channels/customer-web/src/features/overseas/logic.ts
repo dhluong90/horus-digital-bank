@@ -1,6 +1,7 @@
-import type { FxQuote, CorridorRoute, OverseasCreditorView } from '../../api/overseasApi';
+import type { FxQuote, CorridorRoute, OverseasCreditorView, OverseasTracking } from '../../api/overseasApi';
 import type { PaymentRequest, PaymentStatus } from '../../api/types';
-import type { Money } from '../../money';
+import { t } from '../../i18n';
+import { formatMoney, type Money } from '../../money';
 
 /**
  * Is this payment one abroad?
@@ -17,6 +18,33 @@ export type RouteKind = CorridorRoute['route'];
 
 /** The payment type the order and the quote are sent with, by route. */
 export const PAYMENT_TYPE: Record<RouteKind, 'SG_SWIFT_OUT' | 'SG_XB_PAYNOW'> = { SWIFT: 'SG_SWIFT_OUT', PAYNOW_XB: 'SG_XB_PAYNOW' };
+
+/** The route of a payment read from activity or a receipt, or null when it is not a payment abroad. */
+export function routeOfType(paymentType: string | undefined): RouteKind | null {
+  if (paymentType === PAYMENT_TYPE.SWIFT) return 'SWIFT';
+  return paymentType === PAYMENT_TYPE.PAYNOW_XB ? 'PAYNOW_XB' : null;
+}
+
+export interface WhereItIs {
+  title: string;
+  line: string;
+  /** True only when the money is with the person it was sent to. */
+  arrived: boolean;
+}
+
+/**
+ * Where a payment abroad stands, in the bank's words. A settled bank transfer has only left us: it arrives with its CREDITED step. The
+ * instant route has no steps, so there settled is the arrival.
+ */
+export function whereItIs({ route, tracking, gets, name }: { route: RouteKind; tracking: OverseasTracking; gets: Money | null; name?: string | undefined }): WhereItIs {
+  if (tracking.late && tracking.lateNotice) return { title: tracking.lateNotice.title ?? '', line: tracking.lateNotice.line ?? '', arrived: false };
+  const last = [...tracking.steps].sort((a, b) => a.sequence - b.sequence).at(-1);
+  if (last) return { title: last.title, line: last.line, arrived: tracking.steps.some((s) => s.step === 'CREDITED') };
+  if (route === 'PAYNOW_XB' && (tracking.status === 'SETTLED' || tracking.status === 'COMPLETED')) {
+    return { title: t('os.arrived.title'), line: gets && name ? t('os.arrived.line', { amount: formatMoney(gets), name }) : '', arrived: true };
+  }
+  return { title: t('os.track.onWay'), line: t(`os.route.${route}.sub`), arrived: false };
+}
 
 /** Whole seconds left on a quote, never negative. The server decides; this only draws the countdown. */
 export function secondsLeft(expiresAt: string, nowMs: number): number {
