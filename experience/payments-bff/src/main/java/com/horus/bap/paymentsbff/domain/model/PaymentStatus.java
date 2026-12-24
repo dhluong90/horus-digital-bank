@@ -126,7 +126,11 @@ public record PaymentStatus(String paymentId, State status, String type, String 
     }
 
     /** How the daily limit stood when a payment was declined: set only for REJECTED with LIMIT_EXCEEDED. */
-    public record LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt) {
+    public record LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt, Money perPayment, Money sendable) {
+
+        public LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt) {
+            this(daily, usedToday, remaining, resetsAt, null, null);
+        }
     }
 
     public enum State { PENDING, PENDING_AUTH, COMPLETED, REJECTED }

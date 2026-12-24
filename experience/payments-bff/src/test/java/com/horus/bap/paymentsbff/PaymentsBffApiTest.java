@@ -157,7 +157,24 @@ class PaymentsBffApiTest {
                 .andExpect(jsonPath("$.limit.usedToday.amountMinor").value(120000))
                 .andExpect(jsonPath("$.limit.remaining.currency").value("SGD"))
                 .andExpect(jsonPath("$.limit.remaining.amountMinor").value(180000))
-                .andExpect(jsonPath("$.limit.resetsAt").value("2026-11-27T16:00:00Z"));
+                .andExpect(jsonPath("$.limit.resetsAt").value("2026-11-27T16:00:00Z"))
+                // an older payment-process sends neither figure: the fields are left out, not null
+                .andExpect(jsonPath("$.limit.perPayment").doesNotExist()).andExpect(jsonPath("$.limit.sendable").doesNotExist());
+    }
+
+    /** #628: a refusal by the limit for one payment carries that limit and the most the customer can send now. */
+    @Test
+    void aRefusalByTheLimitForOnePaymentCarriesWhatCanBeSentNow() throws Exception {
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.REJECTED, "OWN_TRANSFER", E, S,
+                Money.ofMinor("SGD", 21000), null, "PER_PAYMENT_LIMIT_EXCEEDED", "Send SGD 200.00 or less.",
+                new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 500000), Money.zero("SGD"), Money.ofMinor("SGD", 500000),
+                        Instant.parse("2026-11-27T16:00:00Z"), Money.ofMinor("SGD", 20000), Money.ofMinor("SGD", 20000)),
+                Instant.parse("2026-11-27T09:14:02Z"), null)));
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.reasonCode").value("PER_PAYMENT_LIMIT_EXCEEDED"))
+                .andExpect(jsonPath("$.limit.perPayment.amountMinor").value(20000))
+                .andExpect(jsonPath("$.limit.sendable.amountMinor").value(20000))
+                .andExpect(jsonPath("$.limit.daily.amountMinor").value(500000));
     }
 
     @Test

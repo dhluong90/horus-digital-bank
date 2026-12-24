@@ -124,4 +124,22 @@ class RefusalWordingTest {
         assertThat(RefusalWording.channelCode("CASE_CHANGED")).isEqualTo("CASE_CHANGED");
         assertThat(RefusalWording.wordingFor("CASE_CHANGED")).isPresent();
     }
+
+    /** #628: the bank caps one payment at S$200; the type allows S$200,000 a day. */
+    @Test
+    void aRefusalByTheLimitForOnePaymentNamesItAndNeverSaysToday() {
+        var limit = new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 500_000), Money.ofMinor("SGD", 138_500), Money.ofMinor("SGD", 361_500),
+                Instant.EPOCH, Money.ofMinor("SGD", 20_000), Money.ofMinor("SGD", 20_000));
+
+        assertThat(RefusalWording.forCustomer("PER_PAYMENT_LIMIT_EXCEEDED", limit))
+                .isEqualTo("This payment is over your limit of SGD 200.00 for one payment of this type. No money moved. Send SGD 200.00 or less.");
+        // a limit of zero leaves nothing to send, so no amount is offered
+        var none = new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 200_000), Money.zero("SGD"), Money.ofMinor("SGD", 200_000), Instant.EPOCH,
+                Money.zero("SGD"), Money.zero("SGD"));
+        assertThat(RefusalWording.forCustomer("PER_PAYMENT_LIMIT_EXCEEDED", none))
+                .isEqualTo("This payment is over your limit of SGD 0.00 for one payment of this type. No money moved.");
+        // without figures the fixed wording gives none
+        assertThat(RefusalWording.forCustomer("PER_PAYMENT_LIMIT_EXCEEDED", null))
+                .isEqualTo("This payment is over the per-payment limit for this type of payment. No money moved. Lower the amount.");
+    }
 }
