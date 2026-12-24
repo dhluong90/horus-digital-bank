@@ -301,7 +301,7 @@ Back-office APIs for signed-in operators; a customer or service token never open
 | `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject what another person prepared, clear a lapsed lease, export unmasked evidence with a reason; cannot claim |
 | `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence with a reason |
 
-Maker and checker also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, held payments, recalls). For these the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665).
+Maker and checker also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, held payments, recalls). For these the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665). The role itself is mapped on the client `payments-operator`; without that mapping no operator token carries it and every call answers `403`.
 
 The demo realm seeds `aisha` (maker), `daniel` (checker) and `mei` (viewer) beside `op-maker` and `op-checker`; passwords come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD` (demo defaults only in the realm file).
 

@@ -1527,6 +1527,12 @@
   },
   "scopeMappings": [
     {
+      "client": "payments-operator",
+      "roles": [
+        "payments-operator"
+      ]
+    },
+    {
       "clientScope": "svc:payments.callback-ops",
       "roles": [
         "payments-ops-maker",

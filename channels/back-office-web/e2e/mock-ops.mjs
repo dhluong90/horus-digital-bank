@@ -16,10 +16,12 @@ const MAKE = 'svc:payments.ops.make';
 const CHECK = 'svc:payments.ops.check';
 // Limits, switches, blocks, held payments and recalls: the realm gives these to the maker and the checker, not the viewer (scopeMappings).
 const OPERATOR = ['payments:operator', 'svc:payments.callback-ops', 'svc:payments.recall-approve'];
+// The realm role the API asks for on every call, whatever the scope.
+const SESSION = 'payments-operator';
 const USERS = {
-  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker'], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
-  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker'], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
-  mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer'], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
+  aisha: { sub: 'usr_aisha.tan', name: 'Aisha Tan', roles: ['payments-ops-maker', SESSION], scope: [READ, MAKE, ...OPERATOR], blurb: 'Maker. Prepares repairs and requests.' },
+  daniel: { sub: 'usr_daniel.koh', name: 'Daniel Koh', roles: ['payments-ops-checker', SESSION], scope: [READ, CHECK, ...OPERATOR], blurb: 'Checker. Approves what a maker prepares.' },
+  mei: { sub: 'usr_mei.ong', name: 'Mei Ong', roles: ['payments-ops-viewer', SESSION], scope: [READ], blurb: 'Viewer. Reads and exports masked evidence.' },
 };
 
 // The bank profile's failure reasons (payments.ops.repair.failed-reasons); the case detail lists them as `failedReasons`.
@@ -112,7 +114,7 @@ const logAudit = (c, action, u, role, detail) => c.audit.push({ action, actor: u
 const roleOf = (u) => (u.scopes.has(CHECK) ? 'CHECKER' : 'MAKER');
 const need = (res, u, ...scopes) => {
   if (!u) { problem(res, 401, 'UNAUTHENTICATED', 'Sign in again', 'The token is missing or not valid.'); return false; }
-  if (!scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
+  if (!u.roles.includes(SESSION) || !scopes.some((s) => u.scopes.has(s))) { problem(res, 403, 'FORBIDDEN', 'Not allowed', 'Your role does not open this operation.'); return false; }
   return true;
 };
 const fourEyes = (res) => problem(res, 422, 'FOUR_EYES_REQUIRED', 'A second person is required', 'The person who prepared this cannot approve it. Another operator must decide.');

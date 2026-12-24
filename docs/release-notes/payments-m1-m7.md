@@ -55,7 +55,7 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
   - Transfers to another customer get their own S$3,000 a day and no longer share it with own transfers.
   - Payments answers with the limit's own name: send `SG_BILL`, read `BILL_PAYMENT`. A bank cap on an unknown type is now `422`.
 
-- **Viewers could approve** limits, switches and blocks (#665). A bank with its own realm must change three client scopes itself; the update does not. [Steps](../guides/payments/operations.md).
+- **Viewers could approve** limits, switches and blocks, and decide held payments and recalls (#665). A bank with its own realm must change it there itself, in the order given, or every operator is locked out. [Steps](../guides/payments/operations.md).
 
 ## Known limits
 

@@ -180,11 +180,11 @@ class ServiceOnlyScopeTest {
         }
         List<String> holders = new ArrayList<>();
         realm.path("users").forEach(u -> u.path("realmRoles").forEach(r -> {
-            if (r.asString().equals("payments-operator")) {
+            if (r.asString().startsWith("payments-op")) { // the operator role, and maker, checker and viewer (#665)
                 holders.add(u.path("username").asString());
             }
         }));
-        assertThat(holders).doesNotContain("satish", "rohan");
+        assertThat(holders).as("people with an operator role").contains("op-maker", "mei").doesNotContain("satish", "rohan");
     }
 
     /** #665: Mei, the viewer, reads and nothing else. Limits, switches, blocks, held payments and recalls belong to the maker and the checker. */
@@ -213,7 +213,7 @@ class ServiceOnlyScopeTest {
             for (JsonNode r : m.path("roles")) {
                 open |= roles.contains(r.asString());
             }
-            if (open) {
+            if (open && m.has("clientScope")) {
                 scopes.add(m.path("clientScope").asString());
             }
         });

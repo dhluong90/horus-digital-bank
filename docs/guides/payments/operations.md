@@ -54,13 +54,14 @@ All under `payments.ops.*`, each with a default and a validation:
 
 ### A bank with its own realm: take the operator scopes away from viewers
 
-Earlier releases gave the three scopes above to everyone with the role `payments-operator`. A viewer needs that role to read, so a viewer could also approve limits, switches and blocks (#665). An update does not change a realm that exists. In Keycloak:
+Earlier releases gave the three scopes above to everyone with the role `payments-operator`. A viewer needs that role to read, so a viewer could also ask for and approve limits, switches and blocks, release or cancel a held payment, and decide a recall (#665). An update does not change a realm that exists. In Keycloak, in this order:
 
-1. Give every person who asks for or approves limits, switches, blocks, held payments or recalls the role `payments-ops-maker` or `payments-ops-checker`. Someone with only `payments-operator` loses these rights in step 2. The two roles also open the repair queue.
-2. In the client scopes `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve`, tab Scope, assign `payments-ops-maker` and `payments-ops-checker`, then remove `payments-operator`.
-3. Leave the role `payments-operator` on every operator, viewers too. Without it they cannot read.
-4. Sign in as a viewer: the back office shows no Approvals, and `GET /api/v1/bank-limit-changes` answers `403`. A token issued before step 2 keeps its scopes until it expires.
-5. Read the control audit for approvals made by viewers in the past.
+1. Give every person who does this work the role `payments-ops-maker` or `payments-ops-checker`. Someone with only `payments-operator` loses these rights in step 3. The two roles also open the repair queue.
+2. **Do not skip this step: without it every operator is locked out after step 3.** Open the operator client, tab Client scopes, the scope that ends in `-dedicated`, tab Scope. If "Full scope allowed" is off, assign the realm role `payments-operator`. If it is on, there is nothing to do. Repeat for each client in `PAYMENTS_OPERATOR_CLIENTS`.
+3. In each of the client scopes `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve`, tab Scope, first assign `payments-ops-maker` and `payments-ops-checker`, then remove `payments-operator`. Keep this order: Keycloak gives a client scope with no role to everyone who signs in at that client, viewers too.
+4. Leave the role `payments-operator` on every operator, viewers too. The API refuses everyone without it.
+5. Sign in again as each role. A maker and a checker open Limits and switches (`GET /api/v1/bank-limit-changes` answers `200`). A viewer finds a payment with Search, has no Approvals in the menu, and gets `403` from the same address. A token issued before step 3 keeps its scopes until it expires.
+6. Look for decisions viewers made in the past. Limits, switches and blocks are in `GET /api/v1/payment-control-audits`, held payments in the table `pay_callback_hold_audit`, recalls in `pay_recall_audit`.
 
 Passwords of the demo users come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD`; the realm file holds demo defaults only.
 
