@@ -13,22 +13,28 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.function.Supplier;
 
-/** Kill switch and operator block lifecycle with automatic lapsing and full audit (W19). */
+/**
+ * Kill switch and operator block lifecycle with automatic lapsing and full audit (W19). A block on a payment type is saved, checked and
+ * shown under the name orders are sent under ({@link SwitchTypes}, #650), also when an earlier release stored it under another name.
+ */
 public class ControlService implements ControlUseCase {
 
     private final ControlStore store;
     private final EventPublisher events;
     private final Clock clock;
     private final Supplier<String> ids;
+    private final SwitchTypes types;
 
-    public ControlService(ControlStore store, EventPublisher events, Clock clock, Supplier<String> ids) {
+    public ControlService(ControlStore store, EventPublisher events, Clock clock, Supplier<String> ids, SwitchTypes types) {
         this.store = store;
         this.events = events;
         this.clock = clock;
         this.ids = ids;
+        this.types = types;
     }
 
     @Override
@@ -38,7 +44,8 @@ public class ControlService implements ControlUseCase {
         PaymentControl control = store.findControl(tenantId, partyId)
             .orElseGet(() -> PaymentControl.empty(tenantId, partyId));
         List<PaymentBlock> active = store.findEffectiveCandidateBlocks(tenantId, partyId).stream()
-            .filter(b -> b.isEffectiveAt(now) && b.appliesTo(partyId, paymentType))
+            .filter(b -> b.isEffectiveAt(now) && types.covers(b, partyId, paymentType))
+            .map(types::named)
             .toList();
 
         boolean blocked = !active.isEmpty();
@@ -94,10 +101,14 @@ public class ControlService implements ControlUseCase {
 
     @Override
     public PaymentBlock createBlock(CreateBlock c) {
+        boolean everyType = c.paymentType() == null || c.paymentType().isBlank();
+        if (!everyType) {
+            types.requireSent(c.paymentType());
+        }
         Instant now = clock.instant();
         String blockId = "blk_" + ids.get();
         PaymentBlock block = PaymentBlock.create(
-            c.tenantId(), blockId, c.partyId(), c.paymentType(), c.reason(), c.actor(), now, c.expiresAt());
+            c.tenantId(), blockId, c.partyId(), everyType ? null : types.canonical(c.paymentType()), c.reason(), c.actor(), now, c.expiresAt());
         store.insertBlock(block);
         audit(c.tenantId(), ControlKind.OPERATOR_BLOCK, blockId, block.partyId(), "BLOCK_CREATED", c.actor(), c.reason(), now);
         events.controlChanged("payments.control.block-created.v1", c.tenantId(), blockId, c.correlationId(), blockPayload(block));
@@ -107,7 +118,7 @@ public class ControlService implements ControlUseCase {
     @Override
     public PaymentBlock approveBlock(ApproveBlock c) {
         Instant now = clock.instant();
-        PaymentBlock block = store.findBlockForUpdate(c.tenantId(), c.blockId())
+        PaymentBlock block = store.findBlockForUpdate(c.tenantId(), c.blockId()).map(types::named)
             .orElseThrow(() -> new BlockNotFound(c.blockId()));
         if (block.version() != c.expectedVersion()) {
             throw new ControlVersionConflict(
@@ -118,6 +129,9 @@ public class ControlService implements ControlUseCase {
         }
         if (block.status() != BlockStatus.PENDING_APPROVAL) {
             throw new BlockStateConflict("Payment block " + c.blockId() + " is " + block.status());
+        }
+        if (block.paymentType() != null) {
+            types.requireSent(block.paymentType());
         }
         if (block.createdBy().equals(c.actor())) {
             throw new FourEyesViolation("Block approver must differ from creator");
@@ -136,7 +150,7 @@ public class ControlService implements ControlUseCase {
     @Override
     public PaymentBlock liftBlock(LiftBlock c) {
         Instant now = clock.instant();
-        PaymentBlock block = store.findBlockForUpdate(c.tenantId(), c.blockId())
+        PaymentBlock block = store.findBlockForUpdate(c.tenantId(), c.blockId()).map(types::named)
             .orElseThrow(() -> new BlockNotFound(c.blockId()));
         if (block.version() != c.expectedVersion()) {
             throw new ControlVersionConflict(
@@ -162,13 +176,18 @@ public class ControlService implements ControlUseCase {
     @Override
     public PaymentBlock getBlock(String tenantId, String blockId) {
         sweepLapsed(tenantId, clock.instant(), null);
-        return store.findBlock(tenantId, blockId).orElseThrow(() -> new BlockNotFound(blockId));
+        return store.findBlock(tenantId, blockId).map(types::named).orElseThrow(() -> new BlockNotFound(blockId));
     }
 
     @Override
     public List<PaymentBlock> listBlocks(String tenantId, String partyId) {
         sweepLapsed(tenantId, clock.instant(), null);
-        return store.listBlocks(tenantId, partyId);
+        return store.listBlocks(tenantId, partyId).stream().map(types::named).toList();
+    }
+
+    @Override
+    public Set<String> namesOf(String paymentType) {
+        return types.names(paymentType);
     }
 
     @Override
@@ -181,7 +200,7 @@ public class ControlService implements ControlUseCase {
             if (!candidate.hasLapsedAt(now)) {
                 continue;
             }
-            PaymentBlock lapsed = candidate.lapse();
+            PaymentBlock lapsed = types.named(candidate).lapse();
             if (store.updateBlock(lapsed, candidate.version())) {
                 audit(tenantId, ControlKind.OPERATOR_BLOCK, lapsed.blockId(), lapsed.partyId(),
                     "BLOCK_LAPSED", "system:lapse-sweep", lapsed.reason(), now);

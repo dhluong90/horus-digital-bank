@@ -2,6 +2,7 @@ package com.horus.bap.payments.adapter.in.web;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.horus.bap.commons.money.Money;
+import com.horus.bap.payments.application.port.in.KillSwitchUseCase.TypeState;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReleaseResult;
 import com.horus.bap.payments.application.port.in.LimitUseCase.ReservationView;
 import com.horus.bap.payments.application.port.in.OrderUseCase.Created;
@@ -23,6 +24,8 @@ import com.horus.bap.payments.domain.model.ProxyLookup;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
 
 /** Wire shapes of the payments API (api/openapi.yaml). Money is {currency, amountMinor}. */
 final class Dtos {
@@ -74,11 +77,21 @@ final class Dtos {
     record LiftBlockRequest(String reason) {
     }
 
-    record BlockDto(String blockId, String partyId, String paymentType, String status, String reason,
+    /**
+     * @param paymentType the first name of the blocked type that the contract lists; null when it lists none (#650, D-144)
+     * @param orderPaymentType the name orders of the blocked type are sent under; null only for a block on every type
+     */
+    record BlockDto(String blockId, String partyId, String paymentType, String orderPaymentType, String status, String reason,
                     String createdBy, Instant createdAt, Instant expiresAt, String approvedBy, Instant approvedAt,
                     String liftedBy, Instant liftedAt, String liftedReason, long version) {
-        static BlockDto of(PaymentBlock b) {
-            return new BlockDto(b.blockId(), b.partyId(), b.paymentType(), b.status().name(), b.reason(),
+        /** The closed list {@code PaymentType} of the contract. Which of them names a type comes from the configured names. */
+        static final Set<String> LISTED = Set.of("INTERNAL_TRANSFER", "OWN_TRANSFER", "SG_INTERNAL_OWN", "SG_INTERNAL_THIRD_PARTY", "SG_P2P",
+            "SG_FAST", "SG_BILL", "BILL_PAYMENT");
+
+        static BlockDto of(PaymentBlock b, Function<String, Set<String>> namesOf) {
+            String listed = b.paymentType() == null ? null
+                : namesOf.apply(b.paymentType()).stream().filter(LISTED::contains).findFirst().orElse(null);
+            return new BlockDto(b.blockId(), b.partyId(), listed, b.paymentType(), b.status().name(), b.reason(),
                 b.createdBy(), b.createdAt(), b.expiresAt(), b.approvedBy(), b.approvedAt(),
                 b.liftedBy(), b.liftedAt(), b.liftedReason(), b.version());
         }
@@ -126,10 +139,11 @@ final class Dtos {
 
     record KillSwitchChangeDto(String changeId, String paymentType, boolean killSwitch, String status, String reason,
                                String proposedBy, Instant proposedAt, String decidedBy, Instant decidedAt,
-                               String decisionReason, long version) {
+                               String decisionReason, long version, List<String> liftsChangeIds) {
         static KillSwitchChangeDto of(KillSwitchChange c) {
             return new KillSwitchChangeDto(c.changeId(), c.paymentType(), c.switchOff(), c.status().name(), c.reason(),
-                c.proposedBy(), c.proposedAt(), c.decidedBy(), c.decidedAt(), c.decisionReason(), c.version());
+                c.proposedBy(), c.proposedAt(), c.decidedBy(), c.decidedAt(), c.decisionReason(), c.version(),
+                c.switchOff() ? null : c.lifts());
         }
     }
 
@@ -137,37 +151,54 @@ final class Dtos {
     }
 
     record TypeKillSwitchDto(String paymentType, boolean killSwitch, String reason, String changeId, String proposedBy,
-                             String approvedBy, Instant approvedAt) {
-        static TypeKillSwitchDto of(TypeKillSwitch k) {
+                             String approvedBy, Instant approvedAt, List<KillSwitchStopDto> stops) {
+        static TypeKillSwitchDto of(TypeState state) {
+            TypeKillSwitch k = state.current();
             return new TypeKillSwitchDto(k.paymentType(), k.switchOff(), k.reason(), k.changeId(), k.proposedBy(),
-                k.approvedBy(), k.approvedAt());
+                k.approvedBy(), k.approvedAt(), state.stops().stream().map(KillSwitchStopDto::of).toList());
         }
     }
 
-    record TypeKillSwitchListDto(List<TypeKillSwitchDto> data) {
+    record KillSwitchStopDto(String changeId, String reason, String proposedBy, String approvedBy, Instant approvedAt) {
+        static KillSwitchStopDto of(TypeKillSwitch k) {
+            return new KillSwitchStopDto(k.changeId(), k.reason(), k.proposedBy(), k.approvedBy(), k.approvedAt());
+        }
+    }
+
+    record ReplacedSwitchDto(String changeId, String paymentType, boolean killSwitch, String reason, String proposedBy,
+                             String approvedBy, Instant approvedAt) {
+        static ReplacedSwitchDto of(TypeKillSwitch k) {
+            return new ReplacedSwitchDto(k.changeId(), k.paymentType(), k.switchOff(), k.reason(), k.proposedBy(), k.approvedBy(),
+                k.approvedAt());
+        }
+    }
+
+    record TypeKillSwitchListDto(List<TypeKillSwitchDto> data, List<String> paymentTypes) {
     }
 
     record ControlsDto(String partyId, boolean killSwitch, String killSwitchReason, Instant killSwitchActivatedAt,
                        boolean blocked, boolean allowed, String reasonCode, String reasonMessage,
                        List<BlockDto> activeBlocks, long version, Instant updatedAt) {
-        static ControlsDto of(ControlEvaluation e) {
+        static ControlsDto of(ControlEvaluation e, Function<String, Set<String>> namesOf) {
             return new ControlsDto(e.partyId(), e.killSwitch(), e.killSwitchReason(), e.killSwitchActivatedAt(),
                 e.blocked(), e.allowed(), e.reasonCode(), e.reasonMessage(),
-                e.activeBlocks().stream().map(BlockDto::of).toList(), e.version(), e.updatedAt());
+                e.activeBlocks().stream().map(b -> BlockDto.of(b, namesOf)).toList(), e.version(), e.updatedAt());
         }
 
-        static ControlsDto fromControl(PaymentControl c, ControlEvaluation eval) {
+        static ControlsDto fromControl(PaymentControl c, ControlEvaluation eval, Function<String, Set<String>> namesOf) {
             return new ControlsDto(c.partyId(), c.killSwitch(), c.killSwitchReason(), c.killSwitchActivatedAt(),
                 eval.blocked(), eval.allowed(), eval.reasonCode(), eval.reasonMessage(),
-                eval.activeBlocks().stream().map(BlockDto::of).toList(), c.version(), c.updatedAt());
+                eval.activeBlocks().stream().map(b -> BlockDto.of(b, namesOf)).toList(), c.version(), c.updatedAt());
         }
     }
 
     record ControlAuditDto(String auditId, String controlKind, String subjectId, String partyId,
-                           String action, String actor, String reason, Instant occurredAt) {
+                           String action, String actor, String reason, Instant occurredAt,
+                           List<ReplacedSwitchDto> replacedSwitches) {
         static ControlAuditDto of(ControlAuditEntry a) {
             return new ControlAuditDto(a.auditId(), a.controlKind().name(), a.subjectId(), a.partyId(),
-                a.action(), a.actor(), a.reason(), a.occurredAt());
+                a.action(), a.actor(), a.reason(), a.occurredAt(),
+                a.replacedSwitches().isEmpty() ? null : a.replacedSwitches().stream().map(ReplacedSwitchDto::of).toList());
         }
     }
 

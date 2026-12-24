@@ -819,7 +819,7 @@ export interface paths {
         put?: never;
         /**
          * Apply an operator payment block immediately with a lapse time
-         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
+         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator. A block on a payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved.
          */
         post: operations["createPaymentBlock"];
         delete?: never;
@@ -859,7 +859,7 @@ export interface paths {
         put?: never;
         /**
          * Second-person approval for an immediate operator payment block
-         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window.
+         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse.
          */
         post: operations["approvePaymentBlock"];
         delete?: never;
@@ -879,7 +879,7 @@ export interface paths {
         put?: never;
         /**
          * Lift an active operator payment block
-         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
+         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same customer stays in force and in the list until it is lifted itself.
          */
         post: operations["liftPaymentBlock"];
         delete?: never;
@@ -1131,7 +1131,7 @@ export interface paths {
         put?: never;
         /**
          * Propose switching a payment type off or on
-         * @description The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator approves it. Operator session only: a customer, exchanged or service token is refused with 403. Emits `payments.control.type-switch-proposed.v1` and writes an audit entry.
+         * @description The maker proposes to switch a payment type off for every customer, or back on. Nothing changes until a different operator approves it. A payment type known by more than one name has one switch, kept under the name its orders are sent under: the answer names it, whichever name was asked for. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved. Operator session only: a customer, exchanged or service token is refused with 403. Emits `payments.control.type-switch-proposed.v1` and writes an audit entry.
          */
         post: operations["proposeKillSwitchChange"];
         delete?: never;
@@ -1171,7 +1171,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed kill switch change
-         * @description A second operator approves the change; it applies to the next new order. The proposer cannot approve their own change. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
+         * @description A second operator approves the change; it applies to the next new order of the payment type, under any of its names. A stop joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change. A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`; reject it and propose a new one. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
          */
         post: operations["approveKillSwitchChange"];
         delete?: never;
@@ -1209,7 +1209,7 @@ export interface paths {
         };
         /**
          * List the kill switches in force
-         * @description Lists the payment types that were ever switched and whether each is off now. Operator session only.
+         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session only.
          */
         get: operations["listKillSwitches"];
         put?: never;
@@ -1251,7 +1251,7 @@ export interface paths {
         put?: never;
         /**
          * Reserve daily limit headroom atomically
-         * @description Atomically checks headroom against the daily counter for a limit type and creates a reservation with an expiry timestamp.
+         * @description Atomically checks headroom against the daily counter for a limit type and creates a reservation with an expiry timestamp. A refusal is `422 LIMIT_EXCEEDED` and `violations[0].code` says which limit refused: `PER_PAYMENT_LIMIT_EXCEEDED` (a bank cap for one payment) or `DAILY_LIMIT_EXCEEDED`. When both refuse, the one that leaves the customer less is named.
          */
         post: operations["reserveLimit"];
         delete?: never;
@@ -1329,7 +1329,7 @@ export interface paths {
         };
         /**
          * Read reserved daily total for a party and limit type
-         * @description Returns the current reserved daily total for a party, limitType, businessDate, and currency.
+         * @description Returns the current reserved daily total for a party, limitType, businessDate, and currency, and the limits that apply to it. Another name of a limit is accepted and answered under the limit's own name (SG_BILL is BILL_PAYMENT).
          */
         get: operations["getLimitCounter"];
         put?: never;
@@ -3292,11 +3292,13 @@ export interface components {
             reason?: string;
         };
         EvaluateControlRequest: {
-            paymentType?: components["schemas"]["PaymentType"];
+            /** @description A payment type, under any of its names. */
+            paymentType?: string;
         };
         CreateBlockRequest: {
             partyId?: string;
-            paymentType?: components["schemas"]["PaymentType"];
+            /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type. */
+            paymentType?: string;
             reason: string;
             /** Format: int64 */
             lapseAfterSeconds?: number;
@@ -3309,7 +3311,18 @@ export interface components {
         PaymentBlock: {
             blockId: string;
             partyId?: string;
+            /**
+             * @description The blocked payment type, when this closed list has a name for it: `SG_FAST` for a block on `SG_FAST_ACCOUNT`. It is left out
+             *     for a type the list has no name for, so a missing `paymentType` alone does not mean every type. Read `orderPaymentType`.
+             */
             paymentType?: components["schemas"]["PaymentType"];
+            /**
+             * @description The blocked payment type under the name its orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), present on
+             *     every block that names a type. Clients must accept a name they do not know. Only a block with neither this field nor
+             *     `paymentType` covers every type.
+             * @example SG_FAST_ACCOUNT
+             */
+            orderPaymentType?: string;
             status: components["schemas"]["BlockStatus"];
             reason: string;
             createdBy: string;
@@ -3356,6 +3369,20 @@ export interface components {
             reason?: string;
             /** Format: date-time */
             occurredAt: string;
+            /** @description On `TYPE_SWITCH_APPROVED`, the stored switches the approval removed. Absent when there were none. */
+            replacedSwitches?: components["schemas"]["ReplacedSwitch"][];
+        };
+        /** @description A stored switch of a payment type that an approval removed. */
+        ReplacedSwitch: {
+            changeId: string;
+            /** @description The name the switch was stored under. */
+            paymentType: string;
+            killSwitch: boolean;
+            reason: string;
+            proposedBy?: string;
+            approvedBy: string;
+            /** Format: date-time */
+            approvedAt: string;
         };
         ControlAuditList: {
             data: components["schemas"]["ControlAuditEntry"][];
@@ -3365,7 +3392,11 @@ export interface components {
         /** @enum {string} */
         BankLimitChangeStatus: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
         ProposeBankLimitChangeRequest: {
-            /** @description The payment type bucket the cap applies to, as named by the limit rule set (for example SG_P2P). */
+            /**
+             * @description The payment type bucket the cap applies to, as named by the limit rule set (for example SG_P2P). Another name of the same
+             *     limit is accepted and answered under the limit's own name: SG_BILL is BILL_PAYMENT, SG_FAST_ACCOUNT is SG_FAST,
+             *     SG_INTERNAL_OWN is INTERNAL_TRANSFER. A name no payment counts under is refused with 422.
+             */
             limitType: string;
             /** @description Channel the cap applies to; omit or ALL for every channel. */
             channel?: string;
@@ -3475,7 +3506,7 @@ export interface components {
          */
         KillSwitchChangeStatus: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
         ProposeKillSwitchChangeRequest: {
-            /** @description A payment type code from the bank profile. */
+            /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. */
             paymentType: string;
             /** @description true switches the type off for every customer; false switches it back on. */
             killSwitch: boolean;
@@ -3499,6 +3530,8 @@ export interface components {
             decisionReason?: string;
             /** Format: int64 */
             version: number;
+            /** @description On a request to resume, the change ids of the stops it lifts, as they stood when it was proposed. */
+            liftsChangeIds?: string[];
         };
         KillSwitchChangeList: {
             data: components["schemas"]["KillSwitchChange"][];
@@ -3512,9 +3545,29 @@ export interface components {
             approvedBy: string;
             /** Format: date-time */
             approvedAt: string;
+            /** @description Every stop in force for the type, newest first. Empty while the type is on. Resuming lifts them all. */
+            stops?: components["schemas"]["KillSwitchStop"][];
+        };
+        KillSwitchStop: {
+            changeId: string;
+            reason: string;
+            proposedBy?: string;
+            approvedBy: string;
+            /** Format: date-time */
+            approvedAt: string;
         };
         KillSwitchList: {
             data: components["schemas"]["KillSwitch"][];
+            /**
+             * @description The payment types a switch can be set on, each once, by code.
+             * @example [
+             *       "INTERNAL_TRANSFER",
+             *       "SG_BILL",
+             *       "SG_FAST_ACCOUNT",
+             *       "SG_P2P"
+             *     ]
+             */
+            paymentTypes?: string[];
         };
         BankLimitChangeList: {
             data: components["schemas"]["BankLimitChange"][];
@@ -3534,6 +3587,11 @@ export interface components {
         };
         ReserveLimitRequest: {
             partyId: string;
+            /**
+             * @description The limit type the limit rule set returned. The answer names the limit the payment counts under, which can differ: another
+             *     name of a limit is answered under the limit's own name (SG_BILL is BILL_PAYMENT), also when only the order named by paymentId
+             *     has that type.
+             */
             limitType: string;
             /** @description Channel of the payment; lets a bank cap set for one channel apply. Omit when unknown. */
             channel?: string;
@@ -3584,6 +3642,16 @@ export interface components {
             reservedTotal: components["schemas"]["Money"];
             /** Format: date-time */
             updatedAt: string;
+            limits?: components["schemas"]["AppliedLimits"];
+        };
+        /** @description The limits kept here that apply on top of the rule set's own: a caller's daily and per-payment limit can only be lowered by them. A field is absent when nothing is set. */
+        AppliedLimits: {
+            /** @description The strictest approved bank cap for a day */
+            bankDaily?: components["schemas"]["Money"];
+            /** @description The strictest approved bank cap for one payment */
+            bankPerPayment?: components["schemas"]["Money"];
+            /** @description The customer's own daily limit in force; a raise still waiting does not count */
+            customerDaily?: components["schemas"]["Money"];
         };
         /** @enum {string} */
         ProxyLookupStatus: "PENDING" | "CONFIRMED" | "EXPIRED";
@@ -4761,7 +4829,7 @@ export interface components {
         MandateId: string;
         /** @description The customer's current device, from the session. Used to find the cooling-off of a newly bound device; without it no cooling-off applies. */
         DeviceId: string;
-        /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. */
+        /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. Another name of a limit is accepted (SG_BILL is BILL_PAYMENT); the answer and the step-up binding use the limit's own name. */
         CustomerLimitType: string;
         /** @description Lock id from lockFunds. */
         MoneyLockId: string;
@@ -7090,6 +7158,8 @@ export interface operations {
                 limitType: string;
                 currency?: string;
                 businessDate?: string;
+                /** @description The channel whose bank caps `limits` shows, for example MOBILE or WEB. Without it every cap of the limit type applies. */
+                channel?: string;
             };
             header?: {
                 /** @description Set by the edge, passed unchanged (AP-15). */
@@ -7627,7 +7697,7 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
             };
             path: {
-                /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. */
+                /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. Another name of a limit is accepted (SG_BILL is BILL_PAYMENT); the answer and the step-up binding use the limit's own name. */
                 limitType: components["parameters"]["CustomerLimitType"];
             };
             cookie?: never;
@@ -7666,7 +7736,7 @@ export interface operations {
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
             };
             path: {
-                /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. */
+                /** @description The payment type, the `limitType` of the limit rule set, for example SG_P2P. Another name of a limit is accepted (SG_BILL is BILL_PAYMENT); the answer and the step-up binding use the limit's own name. */
                 limitType: components["parameters"]["CustomerLimitType"];
             };
             cookie?: never;

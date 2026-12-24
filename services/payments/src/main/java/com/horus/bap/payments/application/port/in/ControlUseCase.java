@@ -6,6 +6,7 @@ import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 /** Manage kill-switch settings and operator payment blocks, and evaluate controls for a party (W19). */
 public interface ControlUseCase {
@@ -60,6 +61,9 @@ public interface ControlUseCase {
     PaymentBlock getBlock(String tenantId, String blockId);
 
     List<PaymentBlock> listBlocks(String tenantId, String partyId);
+
+    /** @return every name of a payment type a block can carry: the one orders are sent under first, then the others by code */
+    Set<String> namesOf(String paymentType);
 
     List<ControlAuditEntry> listAudit(String tenantId, String partyId, int limit);
 }

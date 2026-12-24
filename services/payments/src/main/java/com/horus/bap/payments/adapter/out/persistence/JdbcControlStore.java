@@ -6,6 +6,7 @@ import com.horus.bap.payments.domain.model.ControlAuditEntry;
 import com.horus.bap.payments.domain.model.ControlKind;
 import com.horus.bap.payments.domain.model.PaymentBlock;
 import com.horus.bap.payments.domain.model.PaymentControl;
+import com.horus.bap.payments.domain.model.TypeKillSwitch;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -13,13 +14,19 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 
 public class JdbcControlStore implements ControlStore {
 
-    private final JdbcClient jdbc;
+    private static final TypeReference<List<TypeKillSwitch>> SWITCHES = new TypeReference<>() {};
 
-    public JdbcControlStore(JdbcClient jdbc) {
+    private final JdbcClient jdbc;
+    private final ObjectMapper json;
+
+    public JdbcControlStore(JdbcClient jdbc, ObjectMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
     }
 
     @Override
@@ -195,8 +202,9 @@ public class JdbcControlStore implements ControlStore {
     public void insertAudit(ControlAuditEntry e) {
         jdbc.sql("""
             INSERT INTO pay_control_audit (
-                tenant_id, audit_id, control_kind, subject_id, party_id, action, actor, reason, occurred_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tenant_id, audit_id, control_kind, subject_id, party_id, action, actor, reason, occurred_at,
+                replaced_switches
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
             """)
             .params(
                 e.tenantId(),
@@ -207,7 +215,8 @@ public class JdbcControlStore implements ControlStore {
                 e.action(),
                 e.actor(),
                 e.reason(),
-                ts(e.occurredAt())
+                ts(e.occurredAt()),
+                e.replacedSwitches().isEmpty() ? null : json.writeValueAsString(e.replacedSwitches())
             )
             .update();
     }
@@ -222,7 +231,7 @@ public class JdbcControlStore implements ControlStore {
                  LIMIT ?
                 """)
                 .params(tenantId, limit)
-                .query(JdbcControlStore::mapAudit)
+                .query(this::mapAudit)
                 .list();
         }
         return jdbc.sql("""
@@ -232,7 +241,7 @@ public class JdbcControlStore implements ControlStore {
              LIMIT ?
             """)
             .params(tenantId, partyId, limit)
-            .query(JdbcControlStore::mapAudit)
+            .query(this::mapAudit)
             .list();
     }
 
@@ -276,7 +285,8 @@ public class JdbcControlStore implements ControlStore {
         );
     }
 
-    private static ControlAuditEntry mapAudit(ResultSet rs, int n) throws SQLException {
+    private ControlAuditEntry mapAudit(ResultSet rs, int n) throws SQLException {
+        String replaced = rs.getString("replaced_switches");
         return new ControlAuditEntry(
             rs.getString("tenant_id"),
             rs.getString("audit_id"),
@@ -286,7 +296,8 @@ public class JdbcControlStore implements ControlStore {
             rs.getString("action"),
             rs.getString("actor"),
             rs.getString("reason"),
-            instant(rs.getTimestamp("occurred_at"))
+            instant(rs.getTimestamp("occurred_at")),
+            replaced == null ? List.of() : json.readValue(replaced, SWITCHES)
         );
     }
 }

@@ -265,6 +265,52 @@ class ScheduledPaymentsApiTest {
                 .single()).isEqualTo(3L); // created, run 2 announced, run 3 skipped
     }
 
+    /**
+     * What a stop leaves running (#650): the first payment of a plan is an order made together with the plan, so a stop that comes
+     * between the two does not reach it. The next occurrence asks for a new order and is refused.
+     */
+    private void theFirstPaymentIsSentAndTheNextRefused(Runnable stop, String code) throws Exception {
+        String first = pmt();
+        String body = create(first, "SG_INTERNAL_OWN", "2026-12-30", MONTHLY_3).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString();
+        String sti = com.jayway.jsonpath.JsonPath.read(body, "$.schedule.standingInstructionId");
+        stop.run();
+        create(pmt(), "SG_INTERNAL_OWN", null, null).andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value(code));
+
+        NOW.set(day("2026-12-30"));
+        assertThat(orders.activateDue(10)).isEqualTo(1);
+        assertThat(statusOf(first)).isEqualTo("INITIATED");
+
+        NOW.set(day("2027-02-01"));
+        assertThat(instructions.announceDue(10)).isEqualTo(1);
+        create(pmt(), "SG_INTERNAL_OWN", "2027-02-01", "{\"standingInstructionId\":\"" + sti + "\",\"occurrence\":2}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value(code));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_order").query(Long.class).single()).isEqualTo(1L);
+    }
+
+    @Test
+    void aSwitchLeavesTheFirstPaymentOfAnEarlierPlanAndStopsTheNext() throws Exception {
+        try {
+            theFirstPaymentIsSentAndTheNextRefused(() -> jdbc.sql("INSERT INTO pay_kill_switch (tenant_id, payment_type, switch_off, reason, "
+                    + "change_id, proposed_by, approved_by, approved_at) VALUES ('bank-a', 'INTERNAL_TRANSFER', true, 'Hub outage', 'ksc_1', "
+                    + "'op-maker', 'op-checker', now())").update(), "PAYMENT_TYPE_SUSPENDED");
+        } finally {
+            jdbc.sql("DELETE FROM pay_kill_switch").update();
+        }
+    }
+
+    @Test
+    void anOperatorBlockLeavesTheFirstPaymentOfAnEarlierPlanAndStopsTheNext() throws Exception {
+        try {
+            theFirstPaymentIsSentAndTheNextRefused(() -> jdbc.sql("INSERT INTO pay_payment_block (tenant_id, block_id, party_id, payment_type, "
+                    + "status, reason, created_by, created_at, expires_at, approved_by, approved_at, version) VALUES ('bank-a', 'blk_1', 'C-1001', "
+                    + "'INTERNAL_TRANSFER', 'APPROVED', 'Scam alert', 'op-maker', now(), now() + interval '1 hour', 'op-checker', now(), 2)")
+                    .update(), "PAYMENT_BLOCKED");
+        } finally {
+            jdbc.sql("DELETE FROM pay_payment_block").update();
+        }
+    }
+
     @Test
     void aStoppedPlanMakesNoMoreOccurrencesAndTheAuditTrailCannotBeChanged() throws Exception {
         String first = pmt();
