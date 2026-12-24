@@ -71,7 +71,7 @@ An operator block (`POST /api/v1/payment-blocks`) does the same for one customer
 | Waiting for the customer's signature, a call-back or a review | **Still sent** once signed or released |
 | Direct debit collected by a biller | **Not stopped.** It makes no order here |
 
-To hold one of these, cancel the scheduled payment or do not release the held one. Whether a stop should hold scheduled payments is an open question (#653).
+**Operators cannot stop a scheduled payment yet.** Only the customer can, by cancelling it in the app before its day; the back office has no screen for it. A payment held for a call-back or a review is sent only when it is released, so do not release it. Whether a stop should also hold scheduled payments is an open question ([#653](https://github.com/dhluong90/horus-digital-bank/issues/653)).
 
 **More than one stop.** A type can be stopped for two reasons at once, for example a fraud case and a maintenance window. `stops` on `GET /api/v1/kill-switches` lists each with its reason and approver, and the approval screen shows them all. Resuming lifts every one, and the audit row and the event name each in `replacedSwitches`. A request to resume lifts only the stops it was asked for: if another stop came in since, approval answers `409 KILL_SWITCH_CHANGED`. Send the request back and ask again. A block is lifted by itself; another block of the same customer stays.
 
@@ -80,6 +80,7 @@ To hold one of these, cancel the scheduled payment or do not release the held on
 1. **A switch or block saved then starts to work at once.** Read `GET /api/v1/kill-switches` and `GET /api/v1/payment-blocks` before you update, and lift what you no longer want.
 2. **A request to resume that is still waiting cannot be approved** while the type is stopped, because it does not say which stops it lifts. Send it back and ask again.
 3. A waiting request to stop a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`. Reject it.
+4. **If you have your own operator tool, change it to read `orderPaymentType` on a block.** `paymentType` is left out for a type its closed list has no name for: `SG_FAMILY_ALLOWANCE`, `SG_XB_PAYNOW` and `SG_SWIFT_OUT`. A tool that reads only `paymentType` shows such a block as one on every type, so an operator could think the customer is fully blocked. Only a block with both fields missing covers every type. The back office here already reads the new field.
 
 ## Run it
 
