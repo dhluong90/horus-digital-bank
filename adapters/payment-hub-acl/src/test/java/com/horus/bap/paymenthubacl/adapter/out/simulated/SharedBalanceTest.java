@@ -7,6 +7,9 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymenthubacl.application.port.in.HubInbound;
 import com.horus.bap.paymenthubacl.application.port.in.HubSimulatorControl.Script;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Acknowledged;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyQuery;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyRegistrationRequest;
+import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.ProxyResolved;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Rejected;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.SubmitOutcome;
 import com.horus.bap.paymenthubacl.application.port.out.PaymentHubBackend.Unavailable;
@@ -34,6 +37,12 @@ class SharedBalanceTest {
 
     static final String TENANT = "bank-a";
     static final String SATISH = "100-200001-1";
+    static final String SAVINGS = "100-200002-9";
+    /** Rohan's SGD account at this bank, where his PayNow mobile +6591230001 is registered. */
+    static final String ROHAN = "100-300001-5";
+    static final String ROHAN_MOBILE = "+6591230001";
+    /** Rohan's USD account at this bank. */
+    static final String ROHAN_USD = "100-300002-3";
     static final Duration WAIT = Duration.ofSeconds(5);
 
     final Books books = new Books();
@@ -86,6 +95,30 @@ class SharedBalanceTest {
                 Instant.now().plusSeconds(30), SATISH, "Satish Kumar",
                 new PaymentInstruction.Creditor("ACCOUNT", "200-100777-3", "DBSSSGSG", null, null, null, "Tan Mei Ling"),
                 "Dinner", null, holdReference);
+    }
+
+    /** Satish moves money from Everyday to his own Savings: an account at this bank, so the creditor names no other bank. */
+    static PaymentInstruction ownTransfer(String e2e, long minor, String toAccount, String bankCode) {
+        return new PaymentInstruction("pmt_" + e2e, e2e, null, ServiceLevel.INSTANT, Money.ofMinor("SGD", minor), null,
+                Instant.now().plusSeconds(30), SATISH, "Satish Kumar",
+                new PaymentInstruction.Creditor("ACCOUNT", toAccount, bankCode, null, null, null, null), null, null, null);
+    }
+
+    /** Rohan registers his mobile through this bank on {@code account}; Satish's app then looks it up and confirms Rohan's masked name. */
+    String paynowLookup(String account) {
+        hub.registerProxy(TENANT, new ProxyRegistrationRequest("MOBILE", ROHAN_MOBILE, "C-ROHAN", account, "Rohan Nair"));
+        return ((ProxyResolved) hub.lookupProxy(TENANT, new ProxyQuery("MOBILE", ROHAN_MOBILE, null))).lookupId();
+    }
+
+    /** Satish pays a PayNow proxy: the hub is told only the lookup id the payer confirmed. */
+    static PaymentInstruction paynow(String e2e, long minor, String lookupId) {
+        return new PaymentInstruction("pmt_" + e2e, e2e, null, ServiceLevel.INSTANT, Money.ofMinor("SGD", minor), null,
+                Instant.now().plusSeconds(30), SATISH, "Satish Kumar",
+                new PaymentInstruction.Creditor("PROXY", null, null, null, null, lookupId, "R**** N***"), "Lunch", null, null);
+    }
+
+    long booksTotal() {
+        return books.balanceMinor + books.savingsMinor + books.rohanMinor;
     }
 
     void script(String e2e, String scenario, List<String> sequence) {
@@ -192,6 +225,71 @@ class SharedBalanceTest {
         }
     }
 
+    /** #591, AT-01: S$100.00 from Everyday to Savings. Both legs are booked under the hub reference, and the books balance. */
+    @Test
+    void anOwnTransferDebitsEverydayAndCreditsSavingsUnderOneReference() {
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, ownTransfer("E2E-OWN-1", 10_000, SAVINGS, null));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-OWN-1", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 10000",
+                "CREDIT " + ack.hubReference() + " 10000 on " + SAVINGS);
+        assertThat(books.balanceMinor).isEqualTo(490_000);
+        assertThat(books.savingsMinor).isEqualTo(1_010_000);
+        assertThat(books.balanceMinor + books.savingsMinor).isEqualTo(500_000 + 1_000_000); // nothing left the bank
+    }
+
+    @Test
+    void aTransferToAnAccountAtThisBankByItsOwnCodeIsCreditedToo() {
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, ownTransfer("E2E-OWN-2", 2_500, SAVINGS, "horussgsg"));
+
+        await().atMost(WAIT).until(() -> books.calls.size() == 2);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500",
+                "CREDIT " + ack.hubReference() + " 2500 on " + SAVINGS);
+    }
+
+    @Test
+    void anOwnTransferToAnAccountTheCoreDoesNotKnowIsRefusedWithAc01AndNothingIsBooked() {
+        SubmitOutcome out = hub.submit(TENANT, ownTransfer("E2E-OWN-3", 10_000, "100-999999-9", null));
+
+        assertThat(out).isEqualTo(new Rejected("AC01", null));
+        assertThat(hub.status(TENANT, "E2E-OWN-3")).isEmpty();
+        assertThat(books.calls).isEmpty();
+    }
+
+    @Test
+    void aFailedCreditLegIsRetriedUntilBothLegsAreBookedOnce() {
+        books.failCreditNext = 2;
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, ownTransfer("E2E-OWN-4", 10_000, SAVINGS, null));
+
+        await().atMost(WAIT).until(() -> books.calls.size() == 2);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 10000",
+                "CREDIT " + ack.hubReference() + " 10000 on " + SAVINGS);
+        assertThat(books.balanceMinor + books.savingsMinor).isEqualTo(1_500_000);
+    }
+
+    @Test
+    void aReturnedOwnTransferTakesTheMoneyBackFromSavings() {
+        script("E2E-OWN-5", "RETURN_AFTER_SETTLEMENT", null);
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, ownTransfer("E2E-OWN-5", 10_000, SAVINGS, null));
+
+        await().atMost(WAIT).until(() -> books.calls.size() == 4);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 10000",
+                "CREDIT " + ack.hubReference() + " 10000 on " + SAVINGS,
+                "DEBIT RTN-" + ack.hubReference() + " 10000 on " + SAVINGS,
+                "CREDIT RTN-" + ack.hubReference() + " 10000");
+        assertThat(books.balanceMinor).isEqualTo(500_000);
+        assertThat(books.savingsMinor).isEqualTo(1_000_000);
+    }
+
+    @Test
+    void aPaymentToAnotherBankBooksOnlyTheDebit() {
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, pay("E2E-OTHER-1", 12_000, null));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-OTHER-1", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000");
+        assertThat(books.savingsMinor).isEqualTo(1_000_000);
+    }
+
     @Test
     void aRejectedPaymentIsNeverBooked() {
         script("E2E-RJCT-1", "REJECT_AFTER_ACCEPT", null);
@@ -219,6 +317,112 @@ class SharedBalanceTest {
         assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 12000");
     }
 
+    /** #602: S$25.00 by PayNow to Rohan's mobile, registered at this bank. Both legs are booked under the hub reference. */
+    @Test
+    void aPayNowPaymentToAProxyAtThisBankDebitsThePayerAndCreditsThePayee() {
+        String lookup = paynowLookup(ROHAN);
+        long before = booksTotal();
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, paynow("E2E-PN-1", 2_500, lookup));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-PN-1", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500",
+                "CREDIT " + ack.hubReference() + " 2500 on " + ROHAN);
+        assertThat(books.balanceMinor).isEqualTo(497_500);
+        assertThat(books.rohanMinor).isEqualTo(202_500);
+        assertThat(booksTotal()).isEqualTo(before); // nothing left the bank
+    }
+
+    @Test
+    void aReplayedPayNowSubmissionBooksNothingTwice() {
+        String lookup = paynowLookup(ROHAN);
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, paynow("E2E-PN-2", 2_500, lookup));
+        assertThat(hub.submit(TENANT, paynow("E2E-PN-2", 2_500, lookup))).isEqualTo(ack);
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-PN-2", HubStatus.ACSC));
+        assertThat(books.calls).hasSize(2);
+        assertThat(booksTotal()).isEqualTo(500_000 + 1_000_000 + 200_000);
+    }
+
+    @Test
+    void aReturnedPayNowPaymentReversesBothLegs() {
+        String lookup = paynowLookup(ROHAN);
+        script("E2E-PN-3", "RETURN_AFTER_SETTLEMENT", null);
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, paynow("E2E-PN-3", 2_500, lookup));
+
+        await().atMost(WAIT).until(() -> books.calls.size() == 4);
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500",
+                "CREDIT " + ack.hubReference() + " 2500 on " + ROHAN,
+                "DEBIT RTN-" + ack.hubReference() + " 2500 on " + ROHAN,
+                "CREDIT RTN-" + ack.hubReference() + " 2500");
+        assertThat(books.balanceMinor).isEqualTo(500_000);
+        assertThat(books.rohanMinor).isEqualTo(200_000);
+    }
+
+    @Test
+    void aPayNowPaymentToAProxyAtAnotherBankBooksOnlyTheDebit() {
+        hub.setProxy(TENANT, "MOBILE", "+6591112222", "T** W** M***", "DBSSSGSG", null);
+        String lookup = ((ProxyResolved) hub.lookupProxy(TENANT, new ProxyQuery("MOBILE", "+6591112222", null))).lookupId();
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, paynow("E2E-PN-4", 2_500, lookup));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-PN-4", HubStatus.ACSC));
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500");
+    }
+
+    @Test
+    void anOnUsPayeeInAnotherCurrencyIsRefusedWithAg01AndNothingIsBooked() {
+        assertThat(hub.submit(TENANT, ownTransfer("E2E-CCY-1", 10_000, ROHAN_USD, null))).isEqualTo(new Rejected("AG01", null));
+        assertThat(hub.submit(TENANT, paynow("E2E-CCY-2", 10_000, paynowLookup(ROHAN_USD)))).isEqualTo(new Rejected("AG01", null));
+        assertThat(hub.status(TENANT, "E2E-CCY-1")).isEmpty();
+        assertThat(books.calls).isEmpty();
+    }
+
+    @Test
+    void aTransferToThePayersOwnAccountIsRefusedWithAc01() {
+        assertThat(hub.submit(TENANT, ownTransfer("E2E-SELF-1", 10_000, SATISH, null))).isEqualTo(new Rejected("AC01", null));
+        hub.registerProxy(TENANT, new ProxyRegistrationRequest("MOBILE", "+6591234567", "C-SATISH", SATISH, "Satish Kumar"));
+        String own = ((ProxyResolved) hub.lookupProxy(TENANT, new ProxyQuery("MOBILE", "+6591234567", null))).lookupId();
+        assertThat(hub.submit(TENANT, paynow("E2E-SELF-2", 10_000, own))).isEqualTo(new Rejected("AC01", null));
+        assertThat(books.calls).isEmpty();
+    }
+
+    @Test
+    void aProxyHeldAtThisBankWithNoAccountBehindItIsRefusedWithAc01() {
+        hub.setProxy(TENANT, "UEN", "202400001A", "H**** S****", "HORUSSGSG", null);
+        String lookup = ((ProxyResolved) hub.lookupProxy(TENANT, new ProxyQuery("UEN", "202400001A", null))).lookupId();
+        assertThat(hub.submit(TENANT, paynow("E2E-NOACC-1", 1_000, lookup))).isEqualTo(new Rejected("AC01", null));
+        assertThat(books.calls).isEmpty();
+    }
+
+    /**
+     * #602: the credit leg cannot be booked after every attempt. The payment is not settled: it stays at ACSP, so the bank's status
+     * checks mark it UNKNOWN and open a repair case, and no ACSC is ever sent for a transfer that only debited.
+     */
+    @Test
+    void aCreditLegThatIsNeverBookedLeavesThePaymentUnsettledForRepair() {
+        books.failCreditNext = 100;
+        script("E2E-STUCK-1", "SETTLE", List.of("ACCP", "ACSP", "ACSC"));
+        Acknowledged ack = (Acknowledged) hub.submit(TENANT, paynow("E2E-STUCK-1", 2_500, paynowLookup(ROHAN)));
+
+        await().atMost(WAIT).until(() -> books.creditAttempts.get() >= 5);
+        await().pollDelay(Duration.ofMillis(200)).atMost(WAIT).until(() -> true);
+        assertThat(books.creditAttempts.get()).isEqualTo(5);
+        assertThat(pushedStatus("E2E-STUCK-1", HubStatus.ACSC)).isFalse();
+        var status = hub.status(TENANT, "E2E-STUCK-1").orElseThrow();
+        assertThat(status.status()).isEqualTo(HubStatus.ACSP);
+        assertThat(status.status().isFinal()).isFalse();
+        assertThat(books.calls).containsExactly("DEBIT " + ack.hubReference() + " 2500");
+        assertThat(hub.describe(TENANT)).contains("unbooked=1");
+    }
+
+    @Test
+    void anOwnTransferIsSettledOnlyAfterBothLegsAreBooked() {
+        books.failCreditNext = 2;
+        hub.submit(TENANT, ownTransfer("E2E-ORDER-1", 10_000, SAVINGS, null));
+
+        await().atMost(WAIT).until(() -> pushedStatus("E2E-ORDER-1", HubStatus.ACSC));
+        assertThat(books.calls).hasSize(2); // the ACSC went out after the credit was booked
+    }
+
     @Test
     void theLinkIsOffByDefault() {
         SimulatedHubProperties defaults = new SimulatedHubProperties(false, null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -226,15 +430,19 @@ class SharedBalanceTest {
         assertThat(defaults.coreLink().enabled()).isFalse();
     }
 
-    /** The core's books for one account, booking each reference once like the core simulator. */
+    /** The core's books for Satish's Everyday and Savings, booking each reference once per direction like the core simulator. */
     static final class Books implements SimulatedCoreLink {
         final List<String> calls = new CopyOnWriteArrayList<>();
         final Map<String, String> booked = new HashMap<>();
         volatile long balanceMinor = 500_000;
+        volatile long savingsMinor = 1_000_000;
+        volatile long rohanMinor = 200_000;
+        final java.util.concurrent.atomic.AtomicInteger creditAttempts = new java.util.concurrent.atomic.AtomicInteger();
         volatile long earmarkedMinor;
         volatile String status = "ACTIVE";
         volatile boolean reachable = true;
         volatile int failNext;
+        volatile int failCreditNext;
 
         @Override
         public void advanceClock(String tenantId, java.time.Duration by) {
@@ -253,24 +461,48 @@ class SharedBalanceTest {
         }
 
         @Override
+        public AccountCheck checkAccount(String tenantId, String accountId, String currency) {
+            if (!reachable) {
+                return AccountCheck.UNREACHABLE;
+            }
+            if (ROHAN_USD.equals(accountId)) {
+                return "USD".equals(currency) ? AccountCheck.KNOWN : AccountCheck.OTHER_CURRENCY;
+            }
+            return SATISH.equals(accountId) || SAVINGS.equals(accountId) || ROHAN.equals(accountId) ? AccountCheck.KNOWN : AccountCheck.UNKNOWN;
+        }
+
+        @Override
         public synchronized void debit(String tenantId, String accountId, Money amount, String reference, String holdId) {
-            book(reference, "DEBIT " + reference + " " + amount.minorUnits() + (holdId == null ? "" : " hold " + holdId),
-                    -amount.minorUnits());
+            book(accountId, reference, "DEBIT", amount.minorUnits() + (holdId == null ? "" : " hold " + holdId), -amount.minorUnits());
         }
 
         @Override
         public synchronized void credit(String tenantId, String accountId, Money amount, String reference) {
-            book(reference, "CREDIT " + reference + " " + amount.minorUnits(), amount.minorUnits());
+            if (!SATISH.equals(accountId)) {
+                creditAttempts.incrementAndGet();
+            }
+            if (failCreditNext > 0 && !SATISH.equals(accountId)) {
+                failCreditNext--;
+                throw new IllegalStateException("core-acl answered 503");
+            }
+            book(accountId, reference, "CREDIT", String.valueOf(amount.minorUnits()), amount.minorUnits());
         }
 
-        private void book(String reference, String call, long delta) {
+        private void book(String accountId, String reference, String direction, String detail, long delta) {
             if (failNext > 0) {
                 failNext--;
                 throw new IllegalStateException("core-acl answered 503");
             }
-            if (booked.putIfAbsent(reference, call) == null) {
+            String call = direction + " " + reference + " " + detail + (SATISH.equals(accountId) ? "" : " on " + accountId);
+            if (booked.putIfAbsent(reference + " " + direction, call) == null) {
                 calls.add(call);
-                balanceMinor += delta;
+                if (SAVINGS.equals(accountId)) {
+                    savingsMinor += delta;
+                } else if (ROHAN.equals(accountId)) {
+                    rohanMinor += delta;
+                } else {
+                    balanceMinor += delta;
+                }
             }
         }
     }

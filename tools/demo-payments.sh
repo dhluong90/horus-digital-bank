@@ -308,7 +308,9 @@ scene_config_change() {
   rules maker GET "/versions/$cc_orig/export?format=json" >/dev/null
   # One type, one rule: the daily limit of SG_FAST (rule LIM-FAST-PRESTIGE, the one that applies to Satish, a PRESTIGE customer; it also limits
   # SG_FAST_ACCOUNT) goes from the seeded S$200,000 to S$10, and its message changes with it. A rule set says money as "<amount> SGD", in dollars.
-  jq '(.rules[] | select(.id == "LIM-FAST-PRESTIGE") | .then) |= (.dailyLimit = "10.00 SGD" | .perTxnLimit = "10.00 SGD" | .reasonMessage = "'"'"'Within the prestige FAST limit of S$10 a day.'"'"'")' <<<"$body" > "$edit"
+  # Only the daily limit changes: the per-payment cap stays at its seeded value, so the refusal is the daily one (LIMIT_EXCEEDED, with the new
+  # S$10 in its words). Lowering the per-payment cap too would be refused first, as PER_PAYMENT_LIMIT_EXCEEDED (#564, #595).
+  jq '(.rules[] | select(.id == "LIM-FAST-PRESTIGE") | .then) |= (.dailyLimit = "10.00 SGD" | .reasonMessage = "'"'"'Within the prestige FAST limit of S$10 a day.'"'"'")' <<<"$body" > "$edit"
   jq -e '.rules[] | select(.id == "LIM-FAST-PRESTIGE")' "$edit" >/dev/null || die "pay-limits version $cc_orig has no rule LIM-FAST-PRESTIGE"
   demo_cleanup_hooks="$demo_cleanup_hooks restore_rules"
   say "      pay-limits version $cc_orig is in force (hash ${cc_orig_hash:0:12}). Nothing in the repository, the jars or the images is touched in this scene."

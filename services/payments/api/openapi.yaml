@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.28.0
+  version: 0.29.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -6965,7 +6965,7 @@ components:
           - RAISE_MONEY_CASE
         reasonCode:
           type: string
-          description: Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons.
+          description: Required for `RESOLVE_FAILED` and `RELEASE`; one of the bank's failure reasons, listed in `RepairCaseDetail.failedReasons`. Refused with 422 `VALIDATION_FAILED` for `RESOLVE_SETTLED` and `RAISE_MONEY_CASE`, which take no reason.
         note:
           type: string
           maxLength: 500
@@ -7143,6 +7143,11 @@ components:
             $ref: '#/components/schemas/RepairAuditLine'
         moneyCase:
           $ref: '#/components/schemas/MoneyCase'
+        failedReasons:
+          type: array
+          description: The reason codes a maker may give with `RELEASE` or `RESOLVE_FAILED`, from the bank profile. The screen offers these and nothing else.
+          items:
+            type: string
     OpsPaymentHit:
       type: object
       description: One search hit. Names are masked.

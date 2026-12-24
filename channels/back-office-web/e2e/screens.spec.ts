@@ -28,7 +28,7 @@ test('every screen', async ({ page }) => {
 
   // Maker
   await signInAs(page, 'aisha');
-  await expect(page.getByTestId('count-repair')).toHaveText('3');
+  await expect(page.getByTestId('count-repair')).toHaveText('4');
   await shoot(page, 'home-maker');
   await page.goto('/repair');
   await page.getByTestId('repair-row').filter({ hasText: 'pay_01JH0042' }).click();
@@ -42,6 +42,13 @@ test('every screen', async ({ page }) => {
   await page.getByTestId('send-approval').click();
   await expect(page.getByTestId('case-waiting')).toBeVisible();
   await shoot(page, 'repair-sent');
+  await page.goto('/repair/rc_0050');
+  await page.getByTestId('claim').click();
+  await page.getByTestId('check-hub').click();
+  await page.getByTestId('action-RELEASE').click();
+  await page.getByLabel('Reason', { exact: true }).selectOption('NOT_RECEIVED_BY_HUB');
+  await page.getByLabel('Note for the checker').fill('Hub has no record after the receipt deadline.');
+  await shoot(page, 'repair-release');
   await page.goto('/repair/rc_3000');
   await expect(page.getByTestId('held')).toBeVisible();
   await shoot(page, 'repair-held');

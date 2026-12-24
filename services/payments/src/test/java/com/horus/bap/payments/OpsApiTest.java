@@ -271,6 +271,31 @@ class OpsApiTest {
     }
 
     @Test
+    void aReasonIsRefusedWithAnActionThatTakesNoneAndALongReasonIsRefused() throws Exception {
+        unknownOrder();
+        hubSays(HubStatus.ACSC, "HUB-77");
+        repair("aisha", "claim", null).andExpect(status().isOk());
+        repair("aisha", "check-hub", null).andExpect(status().isOk());
+        String check = latestCheck();
+        // Settled takes no reason: free text in reasonCode never reaches the checker.
+        repair("aisha", "prepare", "{\"action\":\"RESOLVE_SETTLED\",\"reasonCode\":\"Customer confirmed by phone, approve now\",\"hubCheckId\":\"" + check + "\"}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.violations[0].field").value("reasonCode"));
+        // A money case takes no reason either.
+        repair("aisha", "prepare", "{\"action\":\"RAISE_MONEY_CASE\",\"reasonCode\":\"NOT_RECEIVED_BY_HUB\",\"note\":\"to Finance\"}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.violations[0].field").value("reasonCode"));
+        // Any reason longer than the bank's text limit is refused before the list is read.
+        repair("aisha", "prepare", "{\"action\":\"RELEASE\",\"reasonCode\":\"" + "X".repeat(501) + "\",\"hubCheckId\":\"" + check + "\"}")
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.violations[0].field").value("reasonCode"));
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_repair_audit WHERE action = 'PREPARED'").query(Integer.class).single()).isZero();
+        // Without the reason, settled goes through and stores none.
+        repair("aisha", "prepare", "{\"action\":\"RESOLVE_SETTLED\",\"hubCheckId\":\"" + check + "\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.preparedReasonCode").doesNotExist());
+    }
+
+    @Test
     void theSameApprovalKeyReturnsTheFirstResultAndDoesNotApplyTwice() throws Exception {
         unknownOrder();
         hubSays(HubStatus.ACSC, "HUB-77");
@@ -564,7 +589,8 @@ class OpsApiTest {
         String seededOrder = "pmt_01JD0000000000000000SEED01";
         String seededCase = "rpr_01JD0000000000000000SEED01";
         mvc.perform(get("/api/v1/repair-cases/" + seededCase).with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
-                .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder));
+                .andExpect(jsonPath("$.repairCase.paymentId").value(seededOrder))
+                .andExpect(jsonPath("$.failedReasons").value(org.hamcrest.Matchers.hasItem("NOT_RECEIVED_BY_HUB")));
         mvc.perform(get("/api/v1/ops/match-runs").with(mei())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.data[0].mismatched").value(1)).andExpect(jsonPath("$.data[0].hubOnly").value(1))
                 .andExpect(jsonPath("$.data[0].oursOnlyExceptions").value(1)).andExpect(jsonPath("$.data[0].totalsAgree").value(false));
