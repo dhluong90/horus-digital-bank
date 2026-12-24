@@ -11,6 +11,9 @@ export interface PaymentOutcome {
 
 const POLL_MS = 1500;
 const PUSH_GRACE_MS = 4000;
+// After COMPLETED the payment read can lag the push (#619): read again after these waits, then give up silently.
+export const REFERENCE_RETRY_MS = [250, 500, 1000, 1500] as const;
+const RETRY_AFTER_CAP_MS = 2000;
 
 function parseStatus(raw: string): PaymentStatus | null {
   try {
@@ -37,6 +40,9 @@ export function usePaymentOutcome(paymentId: string): PaymentOutcome {
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let polling = false;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    let referenceTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelled = false;
+    let retryAfter: number | null = null;
 
     const accept = (next: PaymentStatus) => {
       if (next.paymentId !== paymentId || done.current) return;
@@ -44,21 +50,37 @@ export function usePaymentOutcome(paymentId: string): PaymentOutcome {
       if (isTerminal(next.status)) {
         done.current = true;
         stop();
-        // The pushed update may leave out the hub's reference (#597): read the payment once to show it on the receipt.
-        if (next.status === 'COMPLETED' && !next.hubReference) {
-          fetchPayment(paymentId).then(
-            ({ payment }) => {
-              const ref = payment.hubReference;
-              if (ref) setStatus((s) => (s && s.paymentId === paymentId ? { ...s, hubReference: ref } : s));
-            },
-            () => undefined,
-          );
-        }
+        // The pushed update may leave out the hub's reference (#597, #619): read again a few times until it shows.
+        if (next.status === 'COMPLETED' && !next.hubReference) fetchReference(0);
       }
+    };
+
+    const fetchReference = (attempt: number) => {
+      const wait = REFERENCE_RETRY_MS[attempt];
+      if (wait === undefined) return;
+      referenceTimer = setTimeout(() => {
+        fetchPayment(paymentId).then(
+          ({ payment, retryAfterSeconds }) => {
+            if (cancelled) return;
+            const ref = payment.hubReference;
+            if (ref) {
+              setStatus((s) => (s && s.paymentId === paymentId ? { ...s, hubReference: ref } : s));
+            } else {
+              retryAfter = retryAfterSeconds;
+              fetchReference(attempt + 1);
+            }
+          },
+          () => {
+            if (!cancelled) fetchReference(attempt + 1);
+          },
+        );
+      }, Math.max(wait, Math.min((retryAfter ?? 0) * 1000, RETRY_AFTER_CAP_MS)));
+      retryAfter = null;
     };
 
     const stop = () => {
       source?.close();
+      clearTimeout(referenceTimer);
       polling = false;
       clearTimeout(pollTimer);
       clearTimeout(graceTimer);
@@ -102,7 +124,10 @@ export function usePaymentOutcome(paymentId: string): PaymentOutcome {
       fetchPayment(paymentId).then(({ payment }) => accept(payment), () => undefined);
     }
 
-    return stop;
+    return () => {
+      cancelled = true;
+      stop();
+    };
   }, [paymentId]);
 
   return { status, channel };
