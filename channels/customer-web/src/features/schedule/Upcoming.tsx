@@ -13,7 +13,7 @@ import { dailyLimitOf } from '../../api/types';
 import { Row } from '../payacct/Sent';
 import { FailureLine } from '../payacct/FailureLine';
 import { useAttempt, type Attempt } from '../payacct/useAttempt';
-import { dateTile, formatDate } from './schedule';
+import { dateTile, formatDate, todayIso } from './schedule';
 import { planLine } from './plan';
 
 type Sel = { kind: 'plan'; id: string } | { kind: 'once'; id: string };
@@ -253,9 +253,11 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
     setNote(null);
     setSheet({ what: 'skip', date });
   };
-  // The plan has moved past the date on the sheet. Only a try with no answer may still go again: its key can bring back that
-  // answer. A first try would skip the next payment instead.
-  const moved = sheet?.what === 'skip' && next !== sheet.date && !skip.isPending && !tries.of(id, sheet.date).lost;
+  // The plan has moved past the date on the sheet. Only a try with no answer may still go again, and only while its date is
+  // ahead: its key can bring back that answer. Any other try would skip the next payment instead.
+  const lost = sheet?.what === 'skip' && tries.of(id, sheet.date).lost;
+  const moved = sheet?.what === 'skip' && next !== sheet.date && !skip.isPending && (!lost || sheet.date <= todayIso());
+  const movedNote = moved ? [lost ? t('up.skip.unsure') : '', next ? t('up.skip.moved', { date: formatDate(next) }) : ''].filter(Boolean).join(' ') : '';
 
   const doSkip = (date: string) => {
     skipping.clear();
@@ -296,10 +298,10 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
             <MoneyInline money={plan.amount} />
           </div>
         </div>
-        {note || (moved && next) ? (
+        {note || movedNote ? (
           <p className="sline" role="status">
             <Icon name={note ? 'check' : 'info'} />
-            <span>{note ?? t('up.skip.moved', { date: formatDate(next ?? '') })}</span>
+            <span>{note ?? movedNote}</span>
           </p>
         ) : null}
         {live && next ? (

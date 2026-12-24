@@ -8,6 +8,7 @@ import { NoticeView } from '../../components/NoticeView';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
 import { Order } from './Order';
 import { QuoteView } from './Quote';
@@ -25,9 +26,7 @@ const wordsOf = (e: unknown) => (e instanceof ApiError ? e.problem.detail : null
 export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account>; onExit: () => void }) {
   const corridors = useCorridors();
   const create = useCreatePayment();
-  // Kept from the start: accounts read again in another order must not change where the money comes from.
-  const [fromId] = useState(accounts[0]?.accountId);
-  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
+  const [from] = useSource(accounts);
   const [step, setStep] = useState<Step>('country');
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);

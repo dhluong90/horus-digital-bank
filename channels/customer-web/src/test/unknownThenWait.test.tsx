@@ -12,11 +12,14 @@ import { DuplicateWarning } from '../features/duplicate/DuplicateWarning';
 import { DirectDebits } from '../features/giro/DirectDebits';
 import { Limits } from '../features/limits/Limits';
 import { MoneyLock } from '../features/moneylock/MoneyLock';
-import { PayAccount } from '../features/payacct/PayAccount';
+import { PayAccount, Sending } from '../features/payacct/PayAccount';
 import { Sent } from '../features/payacct/Sent';
+import { Order } from '../features/overseas/Order';
+import { Overseas } from '../features/overseas/Overseas';
 import { Payees } from '../features/payees/Payees';
 import { PayProxy } from '../features/paynow/PayProxy';
 import { Receive } from '../features/paynow/Receive';
+import { Booking } from '../features/schedule/Booking';
 import { Upcoming } from '../features/schedule/Upcoming';
 import { ConfirmItsYou, deliverToPayment } from '../features/stepup/ConfirmItsYou';
 import { TransferFlow } from '../features/transfer/TransferFlow';
@@ -43,9 +46,9 @@ const tooMany = () => problem(429, 'RATE_LIMITED', { 'Retry-After': '1' });
 
 let plan = firstPlan;
 let payees = [payee];
-let limit: object;
-let locks: object[];
-let mandates: object[];
+let limit: object = {};
+let locks: object[] = [];
+let mandates: object[] = [];
 let verified = 0;
 const reads = [
   http.get('*/v1/payments/fast-participants', () => HttpResponse.json({ data: [{ bankCode: 'DBSSSGSG', bankName: 'Other Bank', active: true }] })),
@@ -114,6 +117,11 @@ const readAgain = async () => {
     await client.refetchQueries();
   });
 };
+/** The accounts are read again and the list has changed. */
+const relist = async (next: Account[]) => {
+  const { ui, client, view } = shown;
+  await act(async () => view.rerender(<QueryClientProvider client={client}>{cloneElement(ui, { accounts: next } as object)}</QueryClientProvider>));
+};
 const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 /** The last match: a confirmation sheet sits after the row that opened it, sometimes with the same words. */
 const button = (name: string | RegExp) => screen.getAllByRole('button', { name }).at(-1) as HTMLElement;
@@ -149,9 +157,9 @@ interface Case {
 const PAYMENT = /\/v1\/payments$/;
 const cases: Case[] = [
   { screen: 'move money', path: PAYMENT, look: 'Check Activity', send: 'Move S$5.00', retry: 'Try again', start: async () => { show(<TransferFlow accounts={accounts} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
-  { screen: 'pay an account', path: PAYMENT, look: 'Check Activity', send: /^Send S\$5/, start: async () => { show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} />); await digits('5'); await press('Review'); } },
-  { screen: 'pay with PayNow', path: PAYMENT, look: 'Check Activity', send: /^(Send|Pay) S\$5/, start: async () => { show(<PayProxy mode="proxy" accounts={accounts} payee={proxyPayee} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
-  { screen: 'pay a bill', path: PAYMENT, look: 'Check Activity', send: 'Pay S$5.00', start: async () => { show(<PayBill accounts={accounts} onExit={nothing} onUpcoming={nothing} />); await press(/Sunrise/); await userEvent.type(await screen.findByLabelText('Account number'), '4821009317'); await press('Continue'); await digits('5'); await press('Review'); } },
+  { screen: 'pay an account', path: PAYMENT, look: 'Check Activity', send: /^Send S\$5/, retry: 'Try again', start: async () => { show(<PayAccount accounts={accounts} payee={payee} onExit={nothing} />); await digits('5'); await press('Review'); } },
+  { screen: 'pay with PayNow', path: PAYMENT, look: 'Check Activity', send: /^(Send|Pay) S\$5/, retry: 'Try again', start: async () => { show(<PayProxy mode="proxy" accounts={accounts} payee={proxyPayee} onExit={nothing} />); await press('Continue'); await digits('5'); await press('Review'); } },
+  { screen: 'pay a bill', path: PAYMENT, look: 'Check Activity', send: 'Pay S$5.00', retry: 'Try again', start: async () => { show(<PayBill accounts={accounts} onExit={nothing} onUpcoming={nothing} />); await press(/Sunrise/); await userEvent.type(await screen.findByLabelText('Account number'), '4821009317'); await press('Continue'); await digits('5'); await press('Review'); } },
   { screen: 'answer the repeat warning', path: /duplicate-answer$/, send: "Don't send it again", start: async () => { show(<DuplicateWarning paymentId="pmt_1" earlier={{ payeeNameMasked: 'Mei L***', amount: sgd(500), createdAt: later(-60_000) }} amount={sgd(500)} name="Mei Lin" onAnswered={nothing} />); } },
   { screen: 'ask for a payment back', path: /\/recall$/, send: 'Send request', start: async () => { show(<AskBack paymentId="pmt_1" onBack={nothing} onSent={nothing} onExisting={nothing} />); } },
   { screen: 'skip a scheduled payment', path: /:skip$/, send: 'Skip this payment', start: async () => { show(<Upcoming accounts={accounts} onPay={nothing} onExit={nothing} />); await press(/S\$50\.00/); await press(/^Skip/); } },
@@ -220,9 +228,149 @@ describe('an answer that never came, then too many tries', () => {
     await press(/^Send S\$5/);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('We did not get an answer. We do not know yet if this was sent. Trying again here is safe. Check Activity before you start a new payment.');
-    await press(/^Send S\$5/);
+    await press('Try again');
     await waitFor(() => expect(seen).toHaveLength(2));
     expect(seen[1]).toEqual(seen[0]);
+  });
+
+  it.each(cases.filter((c) => ['pay an account', 'pay with PayNow', 'pay a bill', 'lock money'].includes(c.screen)))('$screen: an account that is no longer listed is not swapped for another', async (c) => {
+    const seen = command(c.path, [lost, tooMany]);
+    await c.start();
+    await press(c.send);
+    await screen.findByText(/We did not get an answer/);
+    await relist([accounts[1] as Account]);
+    await press(c.retry ?? c.send);
+    await waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[0]?.text).toContain('"a1"');
+    expect(seen[1]).toEqual(seen[0]);
+  });
+
+  it.each([
+    ['listed in another order', [...accounts].reverse()],
+    ['no longer listed', [accounts[1] as Account]],
+  ])('pay abroad: an account %s between two tries changes neither the request nor its key', async (_, next) => {
+    server.use(
+      http.get('*/v1/payments/overseas/corridors', () => HttpResponse.json({ data: [{ country: 'US', name: 'United States', currency: 'USD', routes: [{ route: 'SWIFT', purposeRequired: false, purposes: [], beneficiaryFields: ['NAME'], identifierMethods: [] }] }] })),
+      http.post('*/v1/payments/fx-quotes', () =>
+        HttpResponse.json({ quoteId: 'fxq_1', paymentType: 'SG_SWIFT_OUT', country: 'US', creditAmount: { currency: 'USD', amountMinor: 500 }, convertedAmount: sgd(671), rate: '1.3412', displayRate: { baseCurrency: 'USD', quoteCurrency: 'SGD', value: '1.3412' }, feeOptions: [{ chargeBearer: 'SHA', fee: sgd(1500), total: sgd(2171), estimate: false }], quotedAt: later(0), expiresAt: later(120_000) }),
+      ),
+    );
+    const seen = command(PAYMENT, [lost, lost]);
+    show(<Overseas accounts={accounts} onExit={nothing} />);
+    await press(/United States/);
+    await userEvent.type(await screen.findByLabelText('Full name, as on their account'), 'Maria Gonzalez');
+    await press('Continue');
+    await digits('5');
+    await press('Get my rate');
+    await press('Continue');
+    await screen.findByText('We did not get an answer');
+    await relist(next);
+    await press('Try again');
+    await press('Continue');
+    await waitFor(() => expect(seen).toHaveLength(2));
+    expect(seen[0]?.text).toContain('"a1"');
+    expect(seen[0]?.key).toBeTruthy();
+    expect(seen[1]).toEqual(seen[0]);
+  });
+});
+
+describe('leaving the code sheet', () => {
+  const needsCode = () => problem(403, 'STEP_UP_REQUIRED');
+  const waiting = (over: object = {}) => () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING_AUTH', type: 'SG_FAST_ACCOUNT', amount: sgd(500), createdAt: later(0), ...over });
+  const signed = /\/pmt_1\/step-up$/;
+  /** Every screen that opens the sheet, up to the open sheet, and the command the code allows. */
+  const sheets: Array<{ screen: string; path: RegExp; open: () => Promise<void> }> = [
+    { screen: 'a payment to a new payee', path: signed, open: async () => { server.use(http.post(PAYMENT, () => HttpResponse.json({ paymentId: 'pmt_1', status: 'PENDING' }, { status: 202 }))); show(<PayAccount accounts={accounts} payee={{ ...payee, newPayee: true }} onExit={nothing} />); await digits('5'); await press('Review'); await press(/^Send S\$5/); } },
+    { screen: 'a payment the bank wants approved', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting({ authentication: { kind: 'SIGNING' } }))); show(<Sending paymentId="pmt_1" amount={sgd(500)} name="Mei Lin" rows={[]} onReject={nothing} onExit={nothing} />); } },
+    { screen: 'a scheduled payment', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting())); show(<Booking paymentId="pmt_1" amount={sgd(500)} who="Mei Lin" rows={[]} onBooked={nothing} onReject={nothing} onSeeUpcoming={nothing} onExit={nothing} />); } },
+    { screen: 'a payment abroad', path: signed, open: async () => { server.use(http.get('*/v1/payments/pmt_1', waiting({ creditor: { country: 'US', nameMasked: 'M*** G***', caseVersion: 'v1' } }))); show(<Order paymentId="pmt_1" route="SWIFT" debit={sgd(500)} onNewRate={nothing} onTrack={nothing} onExit={nothing} />); await press('Confirm and pay'); } },
+    { screen: 'a direct debit', path: /:approve$/, open: async () => { mandates = [mandate({ status: 'PENDING_APPROVAL' })]; show(<DirectDebits accounts={accounts} onExit={nothing} />); await press(/City Water/); await press('Approve'); } },
+    { screen: 'a higher limit', path: /:set$/, open: async () => { command(/:set$/, [needsCode]); limit = { limitType: 'SG_P2P', currency: 'SGD', bankMaximum: sgd(500000), limit: sgd(200000), used: sgd(0) }; show(<Limits onExit={nothing} />); await press(/PayNow/); await digits('3000'); await press('Save limit'); } },
+    { screen: 'unlocking money', path: /:request-unlock$|:unlock$/, open: async () => { locks = [{ lockId: 'lck_1', accountId: 'a1', amount: sgd(300000), status: 'LOCKED', lockedAt: later(-1000), balance: sgd(500000), availableBalance: sgd(200000) }]; show(<MoneyLock accounts={accounts} onExit={nothing} />); await press('Unlock money'); } },
+    { screen: 'a PayNow link', path: /\/proxy-registrations$/, open: async () => { show(<Receive accounts={accounts} onExit={nothing} />); await userEvent.type(await screen.findByRole('textbox'), '91234567'); await press(/^Link/); } },
+    { screen: 'a payee being renamed', path: /:rename$/, open: async () => { command(/:rename$/, [needsCode]); show(<Payees onPay={nothing} onSubview={nothing} />); await press(/Mei Lin/); await press('Rename'); await userEvent.type(await screen.findByRole('textbox'), ' Tan'); await press('Save name'); } },
+    { screen: 'a payee saved after paying', path: /\/payees$/, open: async () => { command(/\/payees$/, [needsCode]); show(<Sent amount={sgd(500)} name="Mei Lin" rows={[]} onDone={nothing} save={{ label: 'Mei Lin', input: { name: 'Mei Lin', bankCode: 'DBSSSGSG', accountNumber: '1234567890' }, binding: {} }} />); await press(/^Save Mei/); } },
+  ];
+  /** Holds the answer to the code until it is let go. */
+  const heldCheck = () => {
+    let letGo: () => void = nothing;
+    const held = new Promise<void>((r) => (letGo = r));
+    let asked = 0;
+    let answered = 0;
+    server.use(
+      http.post('*/v1/payments/step-ups/sup_1/verify', async () => {
+        asked++;
+        await held;
+        answered++;
+        return HttpResponse.json({ challengeId: 'sup_1', status: 'VERIFIED', stepUpToken: 'sut_held' });
+      }),
+    );
+    return { asked: () => asked, answer: async () => { letGo(); await waitFor(() => expect(answered).toBe(1)); await act(() => new Promise((r) => setTimeout(r, 100))); } };
+  };
+
+  it.each(sheets)('$screen: Cancel while the code is checked sends nothing afterwards', async ({ path, open }) => {
+    await open();
+    await screen.findByLabelText('Code');
+    const seen = command(path, []);
+    const check = heldCheck();
+    await enterCode();
+    await waitFor(() => expect(check.asked()).toBe(1));
+    await press('Cancel');
+    await check.answer();
+    expect(seen).toHaveLength(0);
+    expect(JSON.stringify(shown.client.getMutationCache().getAll().map((m) => m.state))).not.toContain('sut_held');
+  });
+
+  it.each(sheets)('$screen: without Cancel the same steps do send it', async ({ path, open }) => {
+    await open();
+    await screen.findByLabelText('Code');
+    const seen = command(path, []);
+    const check = heldCheck();
+    await enterCode();
+    await waitFor(() => expect(check.asked()).toBe(1));
+    await check.answer();
+    await waitFor(() => expect(seen).toHaveLength(1));
+    expect(seen[0]?.text).toContain('sut_held');
+  });
+
+  it.each(sheets)('$screen: once it has left, the way out does not say cancel', async ({ path, open }) => {
+    await open();
+    await screen.findByLabelText('Code');
+    let left = false;
+    let end: () => void = nothing;
+    const held = new Promise<void>((r) => (end = r));
+    server.use(http.all(path, async () => { left = true; await held; return problem(503, 'SERVICE_UNAVAILABLE'); }));
+    try {
+      await enterCode();
+      await waitFor(() => expect(left).toBe(true));
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      await press('Close');
+      expect(document.body.textContent).not.toMatch(/cancelled|not sent|nothing (was|has)/i);
+    } finally {
+      end();
+    }
+  });
+
+  it('Cancel during Face ID does not even check the proof', async () => {
+    let scanned: (c: unknown) => void = nothing;
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get: () => new Promise((r) => (scanned = r)) } });
+    try {
+      server.use(http.post('*/v1/payments/step-ups', () => HttpResponse.json({ ...challenge(), method: 'PASSKEY', methodData: { nonce: 'AAAA' } }, { status: 201 })));
+      const check = heldCheck();
+      const seen = command(signed, []);
+      show(<ConfirmItsYou action="PAYMENT_ORDER_SIGN" binding={{}} doing="payment" onToken={(token, key, left) => deliverToPayment('pmt_1', token, key, left)} onCancel={nothing} />);
+      await press('Use Face ID');
+      await press('Cancel');
+      const bytes = new ArrayBuffer(4);
+      await act(async () => {
+        scanned({ id: 'cred', response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes } });
+        await new Promise((r) => setTimeout(r, 100));
+      });
+      expect(check.asked()).toBe(0);
+      expect(seen).toHaveLength(0);
+    } finally {
+      Reflect.deleteProperty(navigator, 'credentials');
+    }
   });
 });
 
@@ -381,6 +529,19 @@ describe('skipping one payment of a plan', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('The next payment is now Fri, 5 Feb.');
     expect(seen).toHaveLength(answers.length);
+  });
+
+  it('closes when the plan moves on and the date on the sheet has come, even after a try with no answer', async () => {
+    plan = { ...plan, nextRun: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10) };
+    const seen = command(/:skip$/, [lost]);
+    show(upcoming);
+    await openSkip();
+    await press('Skip this payment');
+    await screen.findByText(/We did not get an answer/);
+    await readAgain();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Check Activity to see if it was paid. The next payment is now Fri, 5 Feb.');
+    expect(seen).toHaveLength(1);
   });
 
   it('keeps the key for the same date when it is opened again, and takes a new one for the next date', async () => {

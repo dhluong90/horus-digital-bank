@@ -13,6 +13,7 @@ import { t } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput, type Money } from '../../money';
 import { FailureLine } from '../payacct/FailureLine';
 import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { Sending } from '../payacct/PayAccount';
 import { Row } from '../payacct/Sent';
 import { Booking } from '../schedule/Booking';
@@ -46,14 +47,12 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
   const [figures, setFigures] = useState<BillerFigures | null>(null);
   const [text, setText] = useState('');
   const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
-  // Kept from the start: accounts read again in another order must not change where the money comes from.
-  const [fromId, setFromId] = useState(accounts[0]?.accountId ?? null);
+  const [from, setFrom] = useSource(accounts);
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const remember = useRememberScheduled();
 
-  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const currency = from?.balance.currency ?? 'SGD';
   const minor = parseAmountInput(text, currency);
   const amount: Money | null = minor === null ? null : { currency, amountMinor: minor };
@@ -137,7 +136,7 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
           selected={from.accountId}
           onBack={() => setStep('review')}
           onChoose={(a) => {
-            setFromId(a.accountId);
+            setFrom(a);
             setIntentKey(null);
             setStep('review');
           }}
@@ -489,7 +488,7 @@ function ReviewStep(props: {
       </div>
       <Dock>
         <button type="button" className="btn primary" disabled={create.isPending || attempt.waiting} onClick={send}>
-          {create.isPending ? t('bill.working') : t(later ? 'bill.schedule' : 'bill.pay', { amount: formatMoney(amount) })}
+          {create.isPending ? t('bill.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t(later ? 'bill.schedule' : 'bill.pay', { amount: formatMoney(amount) })}
         </button>
       </Dock>
     </div>

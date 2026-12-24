@@ -14,6 +14,7 @@ import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
 import { FailureLine } from '../payacct/FailureLine';
 import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { Row, type SavePayee } from '../payacct/Sent';
 import { ProxyEntry, proxyValueOf, type ProxyDraft } from './ProxyEntry';
 import { QrEntry } from './QrEntry';
@@ -38,9 +39,7 @@ const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED',
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
 export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
-  // Kept from the start: accounts read again in another order must not change where the money comes from.
-  const [fromId, setFromId] = useState(accounts[0]?.accountId ?? null);
-  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
+  const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>('to');
   const [draft, setDraft] = useState<ProxyDraft>({ method: METHOD_OF_TYPE[payee?.proxyType ?? ''] ?? 'PAYNOW_MOBILE', text: '' });
@@ -194,7 +193,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
           selected={from.accountId}
           onBack={() => setStep('review')}
           onChoose={(a) => {
-            setFromId(a.accountId);
+            setFrom(a);
             intentKey.current = null;
             setStep('review');
           }}
@@ -332,7 +331,7 @@ function Review(props: {
               attempt.clear();
               pay();
             }}>
-            {busy || create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
+            {busy || create.isPending ? t('transfer.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t('acct.send', { amount: formatMoney(amount) })}
           </button>
         </Dock>
       }

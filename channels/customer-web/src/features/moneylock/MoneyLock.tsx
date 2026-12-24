@@ -16,6 +16,7 @@ import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { FailureHint, FailureLine } from '../payacct/FailureLine';
 import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -94,9 +95,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
   const keepKey = useRef({ unlock: '', key: '' });
   const lockKey = useRef<string | null>(null);
   const seenUnlocking = useRef<{ lockId: string; accountId: string } | null>(null);
-  // Kept from the start: accounts read again in another order must not change whose money is locked.
-  const [sourceId] = useState(accounts[0]?.accountId);
-  const source = accounts.find((a) => a.accountId === sourceId) ?? accounts[0];
+  const [source] = useSource(accounts);
   const waitHours = useUnlockWaitHours();
   const availability = useMoneyLockAvailability(source?.accountId);
 

@@ -18,6 +18,7 @@ import { formatMoney, parseAmountInput } from '../../money';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
 import { FailureLine } from './FailureLine';
 import { useAttempt } from './useAttempt';
+import { useSource } from './useSource';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
 import { rejectionOf } from '../refusal/resolve';
@@ -37,9 +38,7 @@ interface Props {
 
 export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const banks = useBanks();
-  // Kept from the start: accounts read again in another order must not change where the money comes from.
-  const [fromId, setFromId] = useState(accounts[0]?.accountId ?? null);
-  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
+  const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
   const [bank, setBank] = useState<Participant | null>(null);
@@ -144,7 +143,7 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
         />
       );
     case 'source':
-      return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFromId(a.accountId); setIntentKey(null); setStep('review'); }} />;
+      return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFrom(a); setIntentKey(null); setStep('review'); }} />;
     case 'review':
       return amount ? (
         <ReviewStep
@@ -489,7 +488,7 @@ function ReviewStep(props: {
       after={
         <Dock>
           <button type="button" className="btn primary" disabled={create.isPending || attempt.waiting} onClick={send}>
-            {create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
+            {create.isPending ? t('transfer.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t('acct.send', { amount: formatMoney(amount) })}
           </button>
         </Dock>
       }

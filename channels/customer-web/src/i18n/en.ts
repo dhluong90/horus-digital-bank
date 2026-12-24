@@ -588,6 +588,7 @@ export const en = {
   'up.skip.do': 'Skip this payment',
   'up.skip.keep': 'Keep it',
   'up.skip.done': 'Skipped. Next payment {date}.',
+  'up.skip.unsure': 'We did not get an answer to your skip. Check Activity to see if it was paid.',
   'up.skip.moved': 'The next payment is now {date}.',
   'up.skip.doneLast': 'Skipped. That was the last payment.',
   'up.stop.title': 'Stop all payments to {name}?',

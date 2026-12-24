@@ -73,6 +73,8 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
   const [code, setCode] = useState('');
   const [codeMode, setCodeMode] = useState(false);
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null);
+  /** The guarded request has left, so leaving the sheet no longer cancels it. */
+  const [sent, setSent] = useState(false);
   // Confirming sends nothing by itself. Saving a payee is offered on the receipt of a payment that did go through, so
   // "nothing was sent" is not said there.
   const saving = doing === 'save';
@@ -87,6 +89,12 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
     return () => open.abort();
   }, []);
 
+  /** Nothing more is sent after this, whatever answer is still on its way. */
+  const leave = () => {
+    left.current.abort();
+    onCancel();
+  };
+
   /** Shows why the confirmation failed; the step-up refusals have their own words. */
   const explain = (e: unknown) => {
     const own = describe(e, saving ? '' : t('stepup.err.nothing'));
@@ -98,16 +106,20 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
     setPhase('starting');
     setProblem(null);
     setConfirmed(null);
+    setSent(false);
     proving.clear();
     command.dismiss();
     setCode('');
+    const { signal } = left.current;
     startStepUp(action, bindingRef.current, crypto.randomUUID()).then(
       (c) => {
+        if (signal.aborted) return;
         setChallenge(c);
         setCodeMode(!canUseFaceId(c));
         setPhase('ready');
       },
       (e: unknown) => {
+        if (signal.aborted) return;
         if (onCaseChanged && e instanceof ApiError && e.code === 'CASE_CHANGED') return onCaseChanged();
         if (onNotPending && isNotPending(e)) return onNotPending();
         explain(e);
@@ -135,6 +147,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
   const send = async (c: Confirmed) => {
     setPhase('working');
     setProblem(null);
+    setSent(true);
     command.clear();
     try {
       await onToken(c.token, c.key, left.current.signal);
@@ -151,6 +164,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
       setProblem(own);
       if (!own) command.fail(e);
       setConfirmed(null);
+      setSent(false);
       setPhase('expired');
     }
   };
@@ -160,17 +174,22 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
     setPhase('working');
     setProblem(null);
     proving.clear();
+    const { signal } = left.current;
     let token: string;
     try {
       const proof = await getProof();
+      if (signal.aborted) return;
       token = (await verifyStepUp(challenge.challengeId, proof, crypto.randomUUID())).stepUpToken;
     } catch (e) {
+      if (signal.aborted) return;
       explain(e);
       // A locked field would keep showing the code that was not taken.
       if (isTooMany(e)) setCode('');
       const over = e instanceof ApiError && ['STEP_UP_EXPIRED', 'STEP_UP_LOCKED', 'STEP_UP_NOT_FOUND', 'STEP_UP_ALREADY_VERIFIED'].includes(e.code ?? '');
       return setPhase(over ? 'expired' : 'ready');
     }
+    // Left while the code was being checked: the token is dropped here and the request never goes out.
+    if (signal.aborted) return;
     await send({ token, key: crypto.randomUUID() });
   };
 
@@ -223,8 +242,8 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
             {t('stepup.starting')}
           </button>
         ) : null}
-        <button type="button" className="btn quiet" onClick={onCancel}>
-          {t(confirmed ? 'stepup.close' : 'stepup.cancel')}
+        <button type="button" className="btn quiet" onClick={leave}>
+          {t(confirmed || sent ? 'stepup.close' : 'stepup.cancel')}
         </button>
       </Dock>
   );
@@ -232,7 +251,7 @@ export function ConfirmItsYou({ action, binding, signing, doing = 'change', onTo
   return (
     <JourneyView
       title={t(signing ? 'stepup.sign.title' : 'stepup.title')}
-      onBack={onCancel}
+      onBack={leave}
       sheetClass="stepsheet"
       after={dock}
     >
