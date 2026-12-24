@@ -159,7 +159,7 @@ class OverseasPaymentsBffApiTest {
         String[][] cases = {{"CREDITOR_KIND_NOT_ALLOWED", "CREDITOR_KIND_NOT_ALLOWED", "This payment cannot be sent to that kind of beneficiary."},
             {"FX_QUOTE_EXPIRED", "FX_QUOTE_EXPIRED", "The rate has run out."}, {"FX_QUOTE_UNKNOWN", "FX_QUOTE_UNKNOWN", "We do not have that rate any more."},
             {"FX_QUOTE_USED", "FX_QUOTE_USED", "This rate was already used."}, {"PURPOSE_NOT_ALLOWED", "PURPOSE_NOT_ALLOWED", "That reason is not offered"},
-            {"NOT_SCREENED", "PAYMENT_DECLINED", "This payment cannot be made right now. Nothing was sent."},
+            {"NOT_SCREENED", "PAYMENT_DECLINED", "The payment could not be completed."},
             {"FX_QUOTE_FROM_THE_FUTURE", "PAYMENT_DECLINED", "The payment could not be completed."}};
         int i = 0;
         for (String[] c : cases) {

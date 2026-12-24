@@ -361,7 +361,7 @@ Expected: with cooling-off on, a payment to a new payee is `REJECTED COOLING_OFF
 Capability: an operator switches a payment type off with a second person; a screening hit refuses or holds the order.
 Scene: terminal.
 Steps: read section 6 (kill switch and operator block) and section 5 (screening).
-Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_BLOCKED` with no reason shown; a possible hit stays `PENDING`, held for review. The same refusal in the app is in R2.
+Expected: the maker proposes `SG_FAST_ACCOUNT` off; nothing changes until `op-checker` approves; then `REJECTED PAYMENT_TYPE_SUSPENDED`. Switching it back on needs both. A true screening hit ends `REJECTED PAYMENT_DECLINED` with no reason shown; a possible hit stays `PENDING`, held for review. The same refusal in the app is in R2.
 
 ---
 
