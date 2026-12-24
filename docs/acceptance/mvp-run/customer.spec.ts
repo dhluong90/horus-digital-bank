@@ -641,52 +641,41 @@ test.describe('X bank cap on bills', () => {
   });
 });
 
-test.describe('X refusals', () => {
-  test.skip(run !== 'X-refusals');
-  // PayNow has its own daily limit in the shipped rules (S$10,000.00 for this customer). It is used up with real payments, no setting is changed.
+test.describe('X refusal for one type of payment', () => {
+  test.skip(run !== 'X-type');
+  // Transfers between own accounts have their own daily limit in the shipped rules (S$3,000.00). It is reached with a real payment, no setting is changed.
   test('a refusal by the daily limit of one type of payment', async ({ page }) => {
     logPaymentReads(page);
     await signIn(page);
-    await pay(page);
-    await page.getByRole('button', { name: /Between my accounts/ }).click();
-    await page.getByRole('button', { name: 'Swap' }).click();
-    console.log('own transfer screen: ' + (await reads(page)));
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await type(page, '8000');
-    await page.getByRole('button', { name: 'Review' }).click();
-    console.log('own transfer review: ' + (await reads(page)));
-    await page.getByRole('button', { name: 'Move S$8,000.00' }).click();
-    await expect(page.getByRole('button', { name: 'Done', exact: true }).or(page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ })).first()).toBeVisible({ timeout: 30_000 });
-    if (!(await page.getByRole('button', { name: 'Done', exact: true }).isVisible())) await stepUp(page);
-    await expect(page.getByText('Moved', { exact: true })).toBeVisible({ timeout: 30_000 });
-    await doneShowsFreshBalance(page, 'own transfer from Savings', ACC.satishEveryday);
-    const paynow = async (digits: string, shown: string) => {
+    const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
+    const done = page.getByRole('button', { name: 'Done', exact: true });
+    const no = page.getByText('Nothing was sent', { exact: true });
+    const fromSavings = async (digits: string, shown: string) => {
       await pay(page);
-      await page.getByRole('button', { name: /^PayNow/ }).click();
-      await page.getByRole('textbox').first().fill('91112222');
-      await page.getByRole('button', { name: 'Check the name' }).click();
-      await page.getByRole('button', { name: 'Continue' }).click({ timeout: 15_000 });
+      await page.getByRole('button', { name: /Between my accounts/ }).click();
+      await page.getByRole('button', { name: 'Swap' }).click();
+      await page.getByRole('button', { name: 'Continue' }).click();
       await type(page, digits);
       await page.getByRole('button', { name: 'Review' }).click();
-      await page.getByRole('button', { name: `Send ${shown}` }).click();
+      await page.getByRole('button', { name: `Move ${shown}` }).click();
+      await sheet.or(done).or(no).first().waitFor({ timeout: 30_000 });
+      if (await sheet.isVisible()) { console.log(`TYPE-DAILY step-up asked for ${shown}`); await stepUp(page); }
+      await done.or(no).first().waitFor({ timeout: 30_000 });
     };
-    for (const [digits, shown] of [['4500', 'S$4,500.00'], ['4400', 'S$4,400.00']] as const) {
-      await paynow(digits, shown);
-      await askedForCode(page);
-      await receipt(page);
-      await doneShowsFreshBalance(page, `PayNow ${shown}`, ACC.satishEveryday);
-      await page.waitForTimeout(62_000);
-    }
+    await fromSavings('2000', 'S$2,000.00');
+    await expect(page.getByText('Moved', { exact: true })).toBeVisible();
+    await doneShowsFreshBalance(page, 'S$2,000.00 from Savings', ACC.satishEveryday);
     const e0 = await book(page, ACC.satishEveryday);
-    await paynow('1300', 'S$1,300.00');
-    const sheet = page.getByRole('heading', { name: /Confirm it’s you|Approve this payment/ });
-    await sheet.or(page.getByText('Nothing was sent', { exact: true })).first().waitFor({ timeout: 30_000 });
-    if (await sheet.isVisible()) { console.log('step-up asked before the refusal'); await stepUp(page); }
+    await fromSavings('1500', 'S$1,500.00');
     await refused(page, 'TYPE-DAILY');
     await refusalShots(page, 'refusal-type-daily');
     moved('Satish Everyday', e0, await book(page, ACC.satishEveryday), 0);
+    await expect(page.getByText('You can still send S$1,000 to Everyday today.')).toBeVisible();
   });
+});
 
+test.describe('X own limit on bills', () => {
+  test.skip(run !== 'X-ownbill');
   // The customer lowers his own Bills limit on the Limits screen: a bill above it must be refused, as a transfer above the transfer limit is.
   test('a bill above the own Bills limit set on the Limits screen', async ({ page }) => {
     logPaymentReads(page);
@@ -701,7 +690,10 @@ test.describe('X refusals', () => {
     await home(page);
     await billOfTwentyRefused(page, 'own-bill-limit-2-result');
   });
+});
 
+test.describe('X refusals', () => {
+  test.skip(run !== 'X-refusals');
   // What the Limits screen says was used, next to what the customer really sent today on this stack.
   test('the Limits screen after payments', async ({ page }) => {
     page.on('response', async (r) => { if (new URL(r.url()).pathname.endsWith('/limits') && r.ok()) console.log('LIMITS API ' + (await r.text()).slice(0, 1500)); });
@@ -722,8 +714,9 @@ test.describe('X refusals', () => {
     await expect(page.getByRole('heading', { name: 'Daily limits' })).toBeVisible();
     await page.waitForTimeout(1500);
     console.log('limits before: ' + (await reads(page)));
+    // S$370.00 of today's bank transfers are in the demo data and count (#636): S$400.00 leaves room for exactly the S$30.00 below.
     await page.getByRole('button', { name: /Bank transfer/ }).click();
-    await type(page, '30');
+    await type(page, '400');
     await page.getByRole('button', { name: 'Save limit' }).click();
     await expect(page.getByText('Your new limit is set')).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'See my limits' }).click();
