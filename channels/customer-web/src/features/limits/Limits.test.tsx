@@ -55,7 +55,7 @@ describe('Limits screens', () => {
     expect(screen.queryByText('Daily limit')).toBeNull();
   });
 
-  it('says the customer has set none, and that the bank's own limits still apply, when no figure is known', async () => {
+  it('says the customer has set none, and that the banks own limits still apply, when no figure is known', async () => {
     more = [{ limitType: 'SG_FAMILY_ALLOWANCE', currency: 'SGD', used: sgd(0) }];
     renderIt();
     const row = await screen.findByRole('button', { name: /Family allowance/ });
