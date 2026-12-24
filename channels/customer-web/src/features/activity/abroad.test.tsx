@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { FakeEventSource } from '../../test/fakeEventSource';
+import { Order } from '../overseas/Order';
 import { Tracking } from '../overseas/Tracking';
 import { ActivityHub } from './ActivityHub';
 
@@ -32,7 +33,7 @@ const WORDS: Record<string, [string, string]> = {
 };
 
 /** What the payments answers say. As in the real ones, the order of a payment abroad carries no payee name; the read of the payment does. */
-let state: { type: string; status: string; tracking: object | null; reason?: string; readable: boolean };
+let state: { type: string; status: string; tracking: object | null; reason?: string; readable: boolean; settledAt?: string };
 /** The payment read follows the process: it completes when the order settles, and is rejected when the network refuses it. */
 const CASE: Record<string, string> = { SENT: 'PENDING', UNKNOWN: 'PENDING', PENDING_REVIEW: 'PENDING', PENDING_AUTH: 'PENDING_AUTH', BLOCKED: 'REJECTED', REJECTED: 'REJECTED', FAILED: 'REJECTED' };
 beforeEach(() => {
@@ -41,7 +42,7 @@ beforeEach(() => {
 
 const payment = () => {
   const [headline, detail] = WORDS[state.status] ?? ['', ''];
-  return { paymentId: PMT, paymentType: state.type, status: state.status, amount: sgd(137620), createdAt: '2026-12-15T01:59:00Z', ...(state.status === 'SETTLED' ? { settledAt: '2026-12-15T02:00:00Z' } : {}), progress: { headline, detail } };
+  return { paymentId: PMT, paymentType: state.type, status: state.status, amount: sgd(137620), createdAt: '2026-12-15T01:59:00Z', ...(state.status === 'SETTLED' || state.settledAt ? { settledAt: state.settledAt ?? '2026-12-15T02:00:00Z' } : {}), progress: { headline, detail } };
 };
 const server = setupServer(
   http.get('*/v1/payments/accounts/:accountId/activity', () =>
@@ -157,6 +158,20 @@ describe('a payment abroad in Activity (#658)', () => {
     );
     expect(await screen.findByText('M*** G***')).toBeInTheDocument();
     expect(screen.getByText('US$1,000.00')).toBeInTheDocument();
+  });
+
+  it('the details of a returned payment do not date the return with the day it was sent', async () => {
+    Object.assign(state, { status: 'RETURNED', settledAt: '2026-12-15T02:00:00Z' });
+    await openDetails(/Overseas bank transfer/);
+    await screen.findByRole('heading', { name: 'It came back' });
+    expect(within(screen.getByRole('list', { name: 'Payment' })).getAllByRole('listitem').at(-1)?.textContent).toBe('Money came back');
+  });
+
+  it('the time in a row stays on one line', async () => {
+    const user = await openDetails(/Overseas bank transfer/);
+    await user.click(await screen.findByRole('button', { name: 'Done' }));
+    const line = (await screen.findByRole('button', { name: /Overseas bank transfer/ })).querySelector('.s')?.textContent;
+    expect(line).toMatch(/^Sent · \d+:\d\d\u00a0[ap]m$/);
   });
 
   it('the row says that a bank transfer was sent', async () => {
@@ -297,6 +312,8 @@ describe('an open page follows its payment abroad (#658)', () => {
       expect(await screen.findByRole('heading', { name: 'It came back' })).toBeInTheDocument();
       expect(screen.getByText('The money is back in your account.')).toBeInTheDocument();
       expect(document.querySelector('.tline .now')).toBeNull();
+      // The last step says it came back. The bank gives no time for that, so none is shown.
+      if (steps.length > 0) expect(within(screen.getByRole('list', { name: 'Where it is' })).getAllByRole('listitem').at(-1)?.textContent).toBe('Money came back');
     });
   });
 
@@ -339,5 +356,87 @@ describe('an open page follows its payment abroad (#658)', () => {
     expect(reads).toBe(before);
     server.events.removeAllListeners();
     await waitFor(() => expect(screen.getByRole('heading', { name: 'With another bank' })).toBeInTheDocument());
+  });
+});
+
+describe('the result after sending, opened again with Back from the tracking (#658)', () => {
+  beforeEach(() => vi.stubGlobal('EventSource', FakeEventSource));
+  const push = () => act(() => FakeEventSource.instances.filter((i) => !i.closed).forEach((i) => i.emit({ paymentId: PMT, status: 'COMPLETED', type: 'SG_FAST_ACCOUNT' })));
+  const onTrack = vi.fn();
+  /** As after Back: nothing is left of the confirmation, only the payment's id, its route and what was debited. */
+  function openResult(route: 'SWIFT' | 'PAYNOW_XB') {
+    state.type = route === 'SWIFT' ? 'SG_SWIFT_OUT' : 'SG_XB_PAYNOW';
+    onTrack.mockClear();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Order paymentId={PMT} route={route} debit={sgd(137620)} onNewRate={() => undefined} onTrack={onTrack} onExit={() => undefined} />
+      </QueryClientProvider>,
+    );
+  }
+  const trackButton = () => screen.findByRole('button', { name: 'Track this payment' });
+
+  it('a bank transfer on its way shows what they get, not what was debited', async () => {
+    openResult('SWIFT');
+    expect(await screen.findByText('It should arrive in 1 to 3 working days')).toBeInTheDocument();
+    expect(await screen.findByText('US$1,000.00')).toBeInTheDocument();
+    expect(screen.queryByText('S$1,376.20')).not.toBeInTheDocument();
+    await userEvent.click(await trackButton());
+    expect(onTrack).toHaveBeenCalledWith('M*** G***', { currency: 'USD', amountMinor: 100000 });
+  });
+
+  it('PayNow that arrived says who got what', async () => {
+    state.tracking = { steps: [], late: false };
+    openResult('PAYNOW_XB');
+    expect(await screen.findByText('Arrived')).toBeInTheDocument();
+    expect(await screen.findByText('US$1,000.00 reached M*** G***.')).toBeInTheDocument();
+    expect(screen.queryByText('S$1,376.20')).not.toBeInTheDocument();
+  });
+
+  it('a credited bank transfer uses the words of its last step', async () => {
+    state.tracking = { steps: [SENT, AT_BANK, CREDITED], late: false };
+    openResult('SWIFT');
+    expect(await screen.findByText('Credited')).toBeInTheDocument();
+    expect(screen.queryByText(/working days/)).not.toBeInTheDocument();
+  });
+
+  it('a late payment says so, and not to pay again', async () => {
+    state.tracking = { steps: [SENT], ...LATE };
+    openResult('SWIFT');
+    expect(await screen.findByText('We are looking into it')).toBeInTheDocument();
+    expect(screen.getByText('Do not pay again. We will tell you.')).toBeInTheDocument();
+    expect(screen.queryByText(/working days/)).not.toBeInTheDocument();
+  });
+
+  it('PayNow whose tracking cannot be read has not arrived', async () => {
+    state.tracking = null;
+    openResult('PAYNOW_XB');
+    await trackButton();
+    expect(screen.getByText('On its way')).toBeInTheDocument();
+    expect(screen.queryByText(/arrived|reached/i)).not.toBeInTheDocument();
+  });
+
+  it.each(['SWIFT', 'PAYNOW_XB'] as const)('%s that came back: no longer sent or arrived, and the amount is the customer\'s own', async (route) => {
+    Object.assign(state, { status: 'RETURNED', tracking: { steps: route === 'SWIFT' ? [SENT] : [], late: false } });
+    openResult(route);
+    expect(await screen.findByText('It came back')).toBeInTheDocument();
+    expect(screen.getByText('The money is back in your account.')).toBeInTheDocument();
+    expect(screen.getByText('S$1,376.20')).toBeInTheDocument();
+    expect(screen.queryByText('US$1,000.00')).not.toBeInTheDocument();
+    expect(screen.queryByText(/arrived|reached|working days/i)).not.toBeInTheDocument();
+  });
+
+  it.each(['SWIFT', 'PAYNOW_XB'] as const)('%s refused or returned while the result is open: a live update changes the page', async (route) => {
+    state.tracking = { steps: route === 'SWIFT' ? [SENT] : [], late: false };
+    openResult(route);
+    await trackButton();
+    Object.assign(state, { status: 'RETURNED' });
+    push();
+    expect(await screen.findByText('It came back')).toBeInTheDocument();
+    Object.assign(state, { status: 'FAILED', reason: 'The receiving bank refused it. No money moved.' });
+    push();
+    expect(await screen.findByText('It was not sent')).toBeInTheDocument();
+    expect(await screen.findByText('The receiving bank refused it. No money moved.')).toBeInTheDocument();
+    expect(screen.queryByText(/arrived|reached|working days|came back/i)).not.toBeInTheDocument();
+    expect(track()).toBeNull();
   });
 });

@@ -50,3 +50,6 @@ export const isMoved = (p: ActPayment): boolean => MOVED.has(p.status);
 
 export const when = (iso: string | undefined): string => (iso ? formatInstant(iso) : '');
 export const clock = (iso: string | undefined): string => (iso ? formatTime(iso) : '');
+
+/** The time in a row, never broken before "pm". */
+export const rowClock = (iso: string | undefined): string => clock(iso).replace(/\s/g, '\u00a0');

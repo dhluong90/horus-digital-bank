@@ -9,7 +9,7 @@ import { t } from '../../i18n';
 import { routeOfType } from '../overseas/logic';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
-import { clock, entryInstant, groupByDay, methodLabel, signed } from './format';
+import { entryInstant, groupByDay, methodLabel, rowClock, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
 
@@ -147,7 +147,7 @@ function ProgressRow({ payment, onOpen }: { payment: ActPayment; onOpen: () => v
         </span>
         <span className="m">
           <span className="t">{payment.payeeName ?? methodLabel(payment.paymentType)}</span>
-          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: clock(payment.createdAt) })}</span>
+          <span className="s">{t('activity.line.progress', { what: payment.progress.headline || methodLabel(payment.paymentType), time: rowClock(payment.createdAt) })}</span>
         </span>
         <span className="v">{out ? formatMoney(out) : ''}</span>
       </button>
@@ -183,7 +183,7 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
       </span>
       <span className="m">
         <span className="t">{name}</span>
-        <span className="s">{sub ? t('activity.line', { what: sub, time: clock(entryInstant(entry)) }) : clock(entryInstant(entry))}</span>
+        <span className="s">{sub ? t('activity.line', { what: sub, time: rowClock(entryInstant(entry)) }) : rowClock(entryInstant(entry))}</span>
       </span>
       <span className={entry.direction === 'CREDIT' ? 'v in' : 'v'}>{signed(entry.amount, entry.direction)}</span>
     </>

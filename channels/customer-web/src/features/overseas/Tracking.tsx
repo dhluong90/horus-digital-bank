@@ -93,6 +93,12 @@ export function Tracking({
                     <span>{when(s.trackedAt)}</span>
                   </li>
                 ))}
+              {where?.state === 'RETURNED' ? (
+                // The bank does not say when it came back, so no time is shown.
+                <li className="done">
+                  <b>{t('detail.cameBack')}</b>
+                </li>
+              ) : null}
             </ol>
           </>
         ) : null}

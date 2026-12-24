@@ -106,9 +106,9 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
               </li>
             ))}
             {returned ? (
+              // `settledAt` is when it left for good, not when it came back: the bank does not say that, so no time is shown.
               <li className="done">
                 <b>{t('detail.cameBack')}</b>
-                <span>{when(p.settledAt)}</span>
               </li>
             ) : null}
           </ol>

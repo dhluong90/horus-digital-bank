@@ -230,3 +230,48 @@ test('a bank transfer abroad that came back says so when the customer comes back
   await snap(again, '40-details-returned');
   await again.context().close();
 });
+
+for (const [name, pay, gets, title, shot] of [
+  ['bank transfer', payByBank, 'US$1,000.00', 'It should arrive in 1 to 3 working days', 'bank'],
+  ['PayNow', payByPayNow, '₹9,000.00', 'Arrived', 'paynow'],
+] as const) {
+  test(`${name}: Back from the tracking shows what they get, and no longer once it came back`, async ({ page }) => {
+    await page.request.post(`${edge}/__reset`);
+    await logIn(page);
+    await pay(page);
+    await page.getByRole('button', { name: 'Track this payment' }).click();
+    await expect(page.getByText('You paid')).toBeVisible();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page.getByText(title)).toBeVisible();
+    await expect(page.getByText(gets).first()).toBeVisible();
+    await expect(page.getByText(/^S\$/)).toHaveCount(0);
+    await snap(page, `41-result-back-${shot}`);
+
+    await page.request.post(`${edge}/__m6/return`);
+    await expect(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+      await expect(page.getByText('It came back')).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await expect(page.getByText(/^S\$\d/).first()).toBeVisible();
+    await expect(page.getByText(/Arrived|reached|working days/)).toHaveCount(0);
+    await snap(page, `42-result-returned-${shot}`);
+  });
+}
+
+test('a late payment abroad keeps its time on one line, and its result says not to pay again', async ({ page, browser }) => {
+  await page.request.post(`${edge}/__reset`);
+  await logIn(page);
+  await payByBank(page);
+  await page.request.post(`${edge}/__m6/late`);
+  await page.getByRole('button', { name: 'Track this payment' }).click();
+  await expect(page.getByRole('heading', { name: 'We are looking into it' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByText('We are looking into it')).toBeVisible();
+  await expect(page.getByText('Do not pay again. We will tell you.')).toBeVisible();
+  await expect(page.getByText(/working days/)).toHaveCount(0);
+  await snap(page, '43-result-late');
+  const again = await signInAgain(browser, SIZES[0]);
+  await expect(again.getByRole('button', { name: /Overseas bank transfer/ })).toBeVisible();
+  await snap(again, '44-activity-late');
+  await again.context().close();
+});
