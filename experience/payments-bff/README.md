@@ -71,7 +71,7 @@ its `toString` prints the country and quote only.
   in one call (the keyed reference of ADR-0014 and the masked view together), answers `409 CASE_CHANGED` if the view moved, `422` if `caseVersion` is
   missing, `503` if the reference is missing (never a fall back to an account), and otherwise gives iam the reference as the binding fact and the masked
   line as the display. The reference goes to iam only: not to the app, a log, a metric label or an error body.
-- **Words.** Overseas refusals use fixed text (same as payment-process). `NOT_SCREENED` and the other screening codes show as `PAYMENT_DECLINED` with "This
-  payment cannot be made right now. Nothing was sent. Contact us if you need help."; the app is never told that a screen ran or what it found.
+- **Words.** Overseas refusals use fixed text (same as payment-process). `NOT_SCREENED` and the other screening codes show as `PAYMENT_DECLINED` with "The
+  payment could not be completed. No money moved. Please contact us if you need help."; the app is never told that a screen ran or what it found.
 - **Demo.** `tools/demo-m6.sh` places a SWIFT order, signs it, moves the hub clock with `clock:advance` (simulator control 1.4.0) to follow the tracking,
   and lets a rate lapse. It needs the creditor key files that `tools/gen-dev-creditor-keys.sh` writes (ADR-0014).

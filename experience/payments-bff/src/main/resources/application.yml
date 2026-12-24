@@ -59,6 +59,8 @@ payments-bff:
       SG_FAST_ACCOUNT: SG_FAST_ACCOUNT
       PAYNOW_PROXY: SG_P2P
       SGQR: SG_P2P
+      SG_XB_PAYNOW: SG_XB_PAYNOW
+      SG_SWIFT_OUT: SG_SWIFT_OUT
       FAMILY_ALLOWANCE: SG_FAMILY_ALLOWANCE   # #340: a PayNow type added by configuration only
     # Channel types paid like PAYNOW_PROXY (the lookup of a name check, no account, no QR); built-in types need no entry.
     proxy-types: [FAMILY_ALLOWANCE]
