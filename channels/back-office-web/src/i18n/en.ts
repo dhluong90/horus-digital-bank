@@ -347,6 +347,7 @@ export const en = {
   'search.results': 'Search results',
   'search.prompt': 'Enter one detail to start.',
   'search.found': '{n} payments found, newest first.',
+  'search.foundOne': '1 payment found',
   'search.noneTitle': 'No payment found',
   'search.noneText': 'Check the detail and try again.',
   'search.colPayment': 'Payment',

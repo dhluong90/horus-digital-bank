@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, isTooMany, isUnknown, NotSentError } from '../../api/client';
 import { useDirectDebits, useGiroAction, type GiroAction } from '../../api/giroApi';
 import type { Account, DirectDebit, Money } from '../../api/types';
 import { AmountPad } from '../../components/AmountPad';
@@ -14,6 +14,7 @@ import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { maskReference } from '../bills/mask';
 import { Row } from '../payacct/Sent';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
+import { useAttempt } from '../payacct/useAttempt';
 
 type Screen =
   | { name: 'list' }
@@ -25,7 +26,8 @@ type Screen =
   | { name: 'approved'; who: string; limit: Money }
   | { name: 'declined'; who: string }
   | { name: 'cancelled'; who: string }
-  | { name: 'notice'; body: string; back: Screen };
+  | { name: 'notice'; body: string; back: Screen }
+  | { name: 'held'; retry: () => void; back: Screen };
 
 interface Props {
   accounts: ReadonlyArray<Account>;
@@ -65,13 +67,17 @@ function wording(e: unknown): string {
 export function DirectDebits({ accounts, onExit }: Props) {
   const list = useDirectDebits();
   const act = useGiroAction();
+  const attempt = useAttempt('change');
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   // The limit the customer is choosing for a request or an existing direct debit; null until they change it.
   const [chosen, setChosen] = useState<Money | null>(null);
   // One key per intent so a retry never acts twice.
   const keys = useRef<Record<string, string>>({});
   const keyFor = (k: string) => (keys.current[k] ??= crypto.randomUUID());
-  const done = (k: string) => delete keys.current[k];
+  /** A limit that was changed: choosing an earlier one again is a new request, so none of its old keys may answer for it. */
+  const limitChanged = (id: string) => {
+    for (const k of Object.keys(keys.current)) if (k.startsWith(`limit-${id}-`)) delete keys.current[k];
+  };
 
   const all = list.data ?? [];
   const byId = (id: string) => all.find((d) => d.mandateId === id);
@@ -80,12 +86,22 @@ export function DirectDebits({ accounts, onExit }: Props) {
     setScreen({ name: 'list' });
   };
 
-  const run = async (k: string, action: GiroAction, ok: (after: DirectDebit) => void, back: Screen) => {
+  /** `asks` is the code sheet, for a call that carries its token: if the token ran out before a retry, the customer confirms once more. */
+  const run = async (key: string, action: GiroAction, ok: (after: DirectDebit) => void, back: Screen, asks?: Screen, again = false): Promise<void> => {
+    if (!again) attempt.fresh();
     try {
-      const after = await act.mutateAsync({ action, idempotencyKey: keyFor(k) });
-      done(k);
+      const after = await act.mutateAsync({ action, idempotencyKey: key });
+      attempt.dismiss();
       ok(after);
     } catch (e) {
+      const refusal = e instanceof ApiError ? e.code : undefined;
+      // When the direct debit network did not answer, only the direct debit itself can say how it ended.
+      if (refusal !== 'MANDATE_RESULT_UNKNOWN' && (isTooMany(e) || isUnknown(e) || e instanceof NotSentError)) {
+        // The same key and token go again: if an earlier try was done after all, the bank answers with its result.
+        attempt.fail(e);
+        return setScreen({ name: 'held', retry: () => void run(key, action, ok, back, asks, true), back });
+      }
+      if (again && asks && refusal === 'STEP_UP_INVALID') return setScreen(asks);
       setScreen({ name: 'notice', body: wording(e), back });
     }
   };
@@ -214,7 +230,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
               type="button"
               className="btn quiet"
               disabled={act.isPending}
-              onClick={() => void run(`reject-${d.mandateId}`, { kind: 'reject', mandateId: d.mandateId }, () => setScreen({ name: 'declined', who: d.billerName }), screen)}
+              onClick={() => void run(keyFor(`reject-${d.mandateId}`), { kind: 'reject', mandateId: d.mandateId }, () => setScreen({ name: 'declined', who: d.billerName }), screen)}
             >
               {t('giro.decline')}
             </button>
@@ -234,14 +250,14 @@ export function DirectDebits({ accounts, onExit }: Props) {
           hint={t(isRequest ? 'giro.limit.hintApprove' : 'giro.limit.hintEdit')}
           onBack={() => setScreen(isRequest ? { name: 'request', id: d.mandateId } : { name: 'detail', id: d.mandateId })}
           onSave={(m) => {
+            setChosen(m);
             if (isRequest) {
-              setChosen(m);
               setScreen({ name: 'request', id: d.mandateId });
               return;
             }
             const raise = m.amountMinor > (d.perDebitLimit?.amountMinor ?? 0);
             if (raise) return setScreen({ name: 'stepup', id: d.mandateId, what: 'raise', limit: m });
-            void run(`limit-${d.mandateId}-${m.amountMinor}`, { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
+            void run(keyFor(`limit-${d.mandateId}-${m.amountMinor}`), { kind: 'set-limit', mandateId: d.mandateId, limit: m }, () => { limitChanged(d.mandateId); setChosen(null); setScreen({ name: 'detail', id: d.mandateId }); }, { name: 'detail', id: d.mandateId });
           }}
         />
       );
@@ -258,7 +274,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
           action={what === 'approve' ? 'MANDATE_APPROVE' : what === 'raise' ? 'MANDATE_LIMIT_RAISE' : 'MANDATE_CANCEL'}
           binding={binding}
           onCancel={() => setScreen(back)}
-          onToken={async (token) => {
+          onToken={async (token, key) => {
             const action: GiroAction =
               what === 'approve'
                 ? { kind: 'approve', mandateId: d.mandateId, limit, stepUpToken: token }
@@ -266,15 +282,17 @@ export function DirectDebits({ accounts, onExit }: Props) {
                   ? { kind: 'set-limit', mandateId: d.mandateId, limit, stepUpToken: token }
                   : { kind: 'cancel', mandateId: d.mandateId, stepUpToken: token };
             await run(
-              `${what}-${d.mandateId}-${limit.amountMinor}`,
+              key,
               action,
               () => {
                 setChosen(null);
+                limitChanged(d.mandateId);
                 if (what === 'approve') setScreen({ name: 'approved', who: d.billerName, limit });
                 else if (what === 'raise') setScreen({ name: 'detail', id: d.mandateId });
                 else setScreen({ name: 'cancelled', who: d.billerName });
               },
               back,
+              screen,
             );
           }}
         />
@@ -399,6 +417,19 @@ export function DirectDebits({ accounts, onExit }: Props) {
           dock={<ListDock onList={toList} onDone={onExit} />}
         />
       );
+    case 'held': {
+      const { back, retry } = screen;
+      // Said once when the call fails and once when the wait is over; nothing counts down in between.
+      return (
+        <NoticeView
+          title={attempt.notice?.title ?? ''}
+          body={attempt.notice?.body ?? ''}
+          tone="wait"
+          primary={{ label: t('common.retry'), disabled: attempt.waiting || act.isPending, onClick: retry }}
+          secondary={{ label: t('common.back'), onClick: () => setScreen(back) }}
+        />
+      );
+    }
     case 'notice': {
       const back = screen.back;
       return (

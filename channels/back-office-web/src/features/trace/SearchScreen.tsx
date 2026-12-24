@@ -11,6 +11,7 @@ import { formatMoney, parseAmountInput } from '../../money';
 import { navigate, useHistoryState } from '../../router';
 import { formatWhen } from '../../time';
 import { useSearch, type SearchParams } from '../../api/queries';
+import { foundWords } from './found';
 
 interface Typed {
   partyId?: string;
@@ -111,7 +112,7 @@ function SearchBody({ typed }: { typed: Typed }) {
     <Panes area="search" list={list} side={side}>
       <div className="mh">
         <h1>{t('search.results')}</h1>
-        <p>{active ? (result.data ? t('search.found', { n: hits.length }) : ' ') : t('search.prompt')}</p>
+        <p>{active ? (result.data ? foundWords(hits.length) : ' ') : t('search.prompt')}</p>
       </div>
       {result.isLoading ? <Skeleton /> : null}
       {result.error ? <LoadError error={result.error} /> : null}
@@ -134,7 +135,7 @@ function SearchBody({ typed }: { typed: Typed }) {
             <tbody>
               {hits.map((h) => (
                 <tr key={h.paymentId} className={`click${selected?.paymentId === h.paymentId ? ' on' : ''}`} onClick={() => setPick(h.paymentId)} data-testid="hit">
-                  <td>
+                  <td className="ref">
                     <button type="button" onClick={() => setPick(h.paymentId)} style={{ font: 'inherit', fontWeight: 600 }}>
                       {h.hubReference ?? h.endToEndId ?? h.paymentId}
                     </button>

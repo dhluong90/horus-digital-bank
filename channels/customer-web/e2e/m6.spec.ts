@@ -180,3 +180,33 @@ test('a refusal shows the bank words as given, with no screening detail', async 
   await expect(page.getByText(/screen|sanction|watchlist/i)).toHaveCount(0);
   await snap(page, '26-refused');
 });
+
+test('an order with no answer, then too many tries: neither message says nothing was sent, and the order keeps its key (#642, #645)', async ({ page }) => {
+  await signIn(page);
+  await openOverseas(page);
+  await fillUs(page);
+  const keys: string[] = [];
+  await page.route(/\/v1\/payments$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    keys.push(route.request().headers()['idempotency-key'] ?? '');
+    if (keys.length === 1) return route.abort('connectionreset');
+    if (keys.length === 2) return route.fulfill({ status: 429, contentType: 'application/problem+json', headers: { 'Retry-After': '1' }, body: JSON.stringify({ status: 429, code: 'RATE_LIMITED', title: 'Too many requests' }) });
+    return route.continue();
+  });
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'We did not get an answer' })).toBeVisible();
+  await expect(page.getByText('We do not know yet if this was sent. Check Activity before you try again.')).toBeVisible();
+  await expect(page.getByText(/Nothing was/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Too many tries' })).toBeVisible();
+  await expect(page.getByText(/This try did not go through\..*Check Activity/)).toBeVisible();
+  await expect(page.getByText(/Nothing was/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeEnabled({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Check who gets it' })).toBeVisible();
+  expect(keys).toHaveLength(3);
+  expect(new Set(keys).size).toBe(1);
+  expect(keys[0]).toBeTruthy();
+});

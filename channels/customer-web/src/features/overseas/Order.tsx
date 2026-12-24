@@ -76,8 +76,9 @@ export function Order({ paymentId, route, debit, onNewRate, onTrack, onExit }: P
           action="PAYMENT_ORDER_SIGN"
           binding={{ paymentId, caseVersion: signing.caseVersion }}
           signing={{ amount: debit, to: view.nameMasked ?? '', ...(view.accountMasked ? { account: view.accountMasked } : {}) }}
-          onToken={async (token) => {
-            await deliverToPayment(paymentId, token);
+          doing="payment"
+          onToken={async (token, key, left) => {
+            await deliverToPayment(paymentId, token, key, left);
             setConfirmed(true);
           }}
           onCaseChanged={() => {

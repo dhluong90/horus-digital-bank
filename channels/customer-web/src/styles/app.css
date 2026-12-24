@@ -106,6 +106,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .flabel{display:block;margin-top:var(--s-4);font-size:14px;font-weight:600;color:var(--c-ink-2)}
 .hint{font-size:13px;color:var(--c-ink-3);margin-top:8px;line-height:1.45}
 .hint.error{color:var(--c-error);font-weight:600}
+.hint.calm{color:var(--c-ink-2);font-weight:600}
 .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--c-mint-2);border-top-color:var(--c-accent);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 
@@ -167,6 +168,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .skeleton{background:linear-gradient(90deg,var(--c-mint) 25%,var(--c-ground) 50%,var(--c-mint) 75%);background-size:200% 100%;animation:shimmer 1.4s infinite;border-radius:var(--r-hero)}
 @keyframes shimmer{to{background-position:-200% 0}}
 .banner{display:flex;gap:10px;align-items:flex-start;padding:12px 0;background:none;color:var(--c-error);font-size:14px;font-weight:600;line-height:1.45;margin-top:var(--s-4)}
+.banner.calm{color:var(--c-ink-2)}
 .banner .ic{width:20px;height:20px;margin-top:1px;flex:none}
 .banner span b{display:block;font-weight:700}
 
@@ -255,7 +257,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .notice .mark{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--c-mint-2);color:var(--c-ink-2);margin-bottom:8px}
 .notice.error .mark{background:var(--c-error-soft);color:var(--c-error)}
 .notice h2{font-size:var(--t-title);line-height:1.25;font-weight:700}
-.notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch}
+.notice p{color:var(--c-ink-2);line-height:1.5;max-width:30ch;text-wrap:balance}
 .amountwrap{padding-top:8px}
 .amountwrap .amount{margin:16px 0 4px}
 .who{margin-top:4px}
@@ -313,7 +315,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .mlbullets .ic{color:var(--c-accent);width:18px;height:18px;flex:none}
 .mlwait{display:flex;gap:8px;align-items:center;margin-top:14px}
 .mlwait .ic{width:16px;height:16px;flex:none}
-.hint.error .ic{width:16px;height:16px;vertical-align:-3px}
+.hint.error .ic,.hint.calm .ic{width:16px;height:16px;vertical-align:-3px}
 .terminus.wait{background:var(--c-ink-2)}
 
 .btn .sym{font-size:.8em;font-weight:600;margin-right:.14em}
@@ -346,7 +348,7 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(-
 .signcard{margin:16px 0 0}
 .limfacts{margin-top:16px}
 .mlamount .limfacts{margin-top:auto}
-.mlamount .hint.error{margin-bottom:12px}
+.mlamount .hint.error,.mlamount .hint.calm{margin-bottom:12px}
 .amount{font-variant-numeric:proportional-nums;font-kerning:normal}
 
 /* ---------- Repeat-payment warning (screens 20 and 21) ---------- */
