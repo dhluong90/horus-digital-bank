@@ -9,7 +9,7 @@ import { BANK_TIME_ZONE } from '../../clock';
 import { t } from '../../i18n';
 import type { Money } from '../../money';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
-import { retryAfterOf } from './problems';
+import { isTooMany, retryAfterOf } from './problems';
 
 export type Rows = ReadonlyArray<readonly [label: string, value: string]>;
 
@@ -55,6 +55,7 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
   const add = useAddPayee();
   const cooldown = useCooldown();
   const [phase, setPhase] = useState<'idle' | 'working' | 'stepup' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
   const aborted = useRef(false);
 
   const done = () => setPhase('saved');
@@ -73,6 +74,8 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
       if (e instanceof ApiError && e.code === 'STEP_UP_REQUIRED') return setPhase('stepup');
       const wait = retryAfterOf(e);
       if (wait) cooldown.start(wait);
+      // The payment on this screen was sent, so the shared "nothing was sent" words would be wrong here.
+      setSaveError(isTooMany(e) ? `${t('stepup.err.RATE.title')}. ${wait ? t('stepup.err.RATE.body', { seconds: String(wait) }) : t('stepup.err.RATE.noWait')}` : t('save.fail'));
       setPhase('error');
     }
   };
@@ -116,7 +119,7 @@ export function Sent({ amount, name, rows, completedAt, hubReference, save, copy
               <>
                 {phase === 'error' ? (
                   <p className="hint error" role="alert" style={{ textAlign: 'center' }}>
-                    {t('save.fail')}
+                    {saveError}
                   </p>
                 ) : null}
                 <button type="button" className="savepayee" disabled={phase === 'working' || cooldown.active} onClick={() => void trySave()}>

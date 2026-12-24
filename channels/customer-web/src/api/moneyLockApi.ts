@@ -131,7 +131,8 @@ export function useCancelUnlock() {
 
 /** The BFF's own sentence for a refusal, as given: its `detail`, else its `title`. Offline or an unreadable answer has none, so null. */
 export function bffWording(e: unknown): string | null {
-  if (!(e instanceof ApiError)) return null;
+  // A rate limit is worded by the app: the edge's own text ("Retry after 42 seconds") is not for customers.
+  if (!(e instanceof ApiError) || e.problem.status === 429) return null;
   const { detail, title } = e.problem;
   for (const text of [detail, title]) if (typeof text === 'string' && text.trim() !== '') return text;
   return null;

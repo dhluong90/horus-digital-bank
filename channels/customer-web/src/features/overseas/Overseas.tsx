@@ -5,9 +5,10 @@ import { createLookup } from '../../api/proxyApi';
 import { useCreatePayment } from '../../api/queries';
 import type { Account, Money, ProxyLookup } from '../../api/types';
 import { NoticeView } from '../../components/NoticeView';
+import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
-import { noticeFor } from '../payacct/problems';
+import { isTooMany, noticeFor, retryAfterOf } from '../payacct/problems';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
 import { Order } from './Order';
 import { QuoteView } from './Quote';
@@ -20,7 +21,7 @@ type Bearer = 'OUR' | 'SHA' | 'BEN';
 
 /** The bank's own words for a refusal, as given; the app's frame only when the bank gave none. */
 function refusalOf(e: unknown): { title: string; body: string } {
-  if (e instanceof ApiError && e.problem.detail) return { title: t('os.error.title'), body: e.problem.detail };
+  if (e instanceof ApiError && e.problem.detail && !isTooMany(e)) return { title: t('os.error.title'), body: e.problem.detail };
   const n = noticeFor(e);
   return { title: n.title, body: n.body };
 }
@@ -45,6 +46,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const [moved, setMoved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<{ title: string; body: string } | null>(null);
+  const cooldown = useCooldown();
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [debit, setDebit] = useState<Money | null>(null);
   const [trackFor, setTrackFor] = useState<{ who: string; gets: Money | null } | null>(null);
@@ -65,6 +67,12 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
 
   const afterWho = () => setStep(route?.purposeRequired ? 'purpose' : 'amount');
 
+  const refuse = (e: unknown) => {
+    setRefusal(refusalOf(e));
+    const wait = retryAfterOf(e);
+    if (wait) cooldown.start(wait);
+  };
+
   const checkName = () => {
     setChecking(true);
     lookupKey.current ??= crypto.randomUUID();
@@ -77,7 +85,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       (e: unknown) => {
         lookupKey.current = null;
         setChecking(false);
-        setRefusal(refusalOf(e));
+        refuse(e);
         setStep('refused');
       },
     );
@@ -97,7 +105,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       },
       (e: unknown) => {
         setBusy(false);
-        setRefusal(refusalOf(e));
+        refuse(e);
         setStep(e instanceof ApiError && e.code === 'CORRIDOR_CAP_EXCEEDED' ? 'cap' : 'refused');
       },
     );
@@ -141,7 +149,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         },
         onError: (e) => {
           setBusy(false);
-          setRefusal(refusalOf(e));
+          refuse(e);
           setStep('refused');
         },
       },
@@ -237,7 +245,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       );
     }
     case 'refused':
-      return <NoticeView title={refusal?.title ?? t('os.error.title')} body={refusal?.body ?? ''} tone="wait" primary={{ label: t('os.error.retry'), onClick: () => setStep(quote ? 'quote' : 'who') }} secondary={{ label: t('reject.close'), onClick: onExit }} />;
+      return <NoticeView title={refusal?.title ?? t('os.error.title')} body={refusal?.body ?? ''} tone="wait" primary={{ label: t('os.error.retry'), disabled: cooldown.active, onClick: () => setStep(quote ? 'quote' : 'who') }} secondary={{ label: t('reject.close'), onClick: onExit }} />;
     case 'order':
       return paymentId && debit && route ? (
         <Order

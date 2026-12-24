@@ -6,7 +6,7 @@ import { MoneyInline } from '../../components/Money';
 import { formatMoney } from '../../money';
 import { Dock, JRow, JourneyView } from '../../components/Chrome';
 import { t } from '../../i18n';
-import { noticeFor, retryAfterOf } from '../payacct/problems';
+import { isTooMany, noticeFor, retryAfterOf } from '../payacct/problems';
 import { canUseFaceId, faceIdProof } from './proof';
 
 interface Props {
@@ -19,6 +19,13 @@ interface Props {
   onCancel: () => void;
   /** The bank says what was shown has changed (409 CASE_CHANGED): nothing was started. The screen that showed it shows it again. */
   onCaseChanged?: () => void;
+}
+
+interface StepProblem {
+  title: string;
+  body: string;
+  /** The bank said how long to wait. */
+  timed?: boolean;
 }
 
 type Phase = 'starting' | 'ready' | 'working' | 'expired';
@@ -43,7 +50,7 @@ export async function deliverToPayment(paymentId: string, token: string): Promis
 export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onCaseChanged }: Props) {
   const [phase, setPhase] = useState<Phase>('starting');
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
-  const [problem, setProblem] = useState<{ title: string; body: string } | null>(null);
+  const [problem, setProblem] = useState<StepProblem | null>(null);
   const [code, setCode] = useState('');
   const [codeMode, setCodeMode] = useState(false);
   const [waitUntil, setWaitUntil] = useState<number>(0);
@@ -188,7 +195,12 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
         {problem ? (
           <div className="stepnote" role="alert">
             <h2>{problem.title}</h2>
-            <p>{blocked ? t('stepup.err.RATE.body', { seconds: String(secondsLeft) }) : problem.body}</p>
+            {/* The wait is read out once, when it starts, and once when it is over; the seconds in between only show. */}
+            {blocked ? (
+              <p aria-live="off">{t('stepup.err.RATE.body', { seconds: String(secondsLeft) })}</p>
+            ) : (
+              <p>{problem.timed ? t('stepup.err.RATE.over') : problem.body}</p>
+            )}
           </div>
         ) : null}
         {phase === 'ready' || phase === 'working' ? (
@@ -218,18 +230,18 @@ export function ConfirmItsYou({ action, binding, signing, onToken, onCancel, onC
 }
 
 /** Plain words for each step-up failure. Rate limits set the wait from Retry-After. */
-function describe(e: unknown, setWait: (until: number) => void): { title: string; body: string } {
+function describe(e: unknown, setWait: (until: number) => void): StepProblem {
+  if (isTooMany(e)) {
+    const s = retryAfterOf(e);
+    if (s) setWait(Date.now() + s * 1000);
+    return { title: t('stepup.err.RATE.title'), body: s ? t('stepup.err.RATE.body', { seconds: String(s) }) : t('stepup.err.RATE.noWait'), timed: s !== null };
+  }
   if (e instanceof ApiError) {
     switch (e.code) {
       case 'STEP_UP_PROOF_INVALID':
         return { title: t('stepup.err.PROOF.title'), body: t('stepup.err.PROOF.body') };
       case 'STEP_UP_INVALID':
         return { title: t('stepup.err.INVALID.title'), body: t('stepup.err.INVALID.body') };
-      case 'STEP_UP_RATE_LIMITED': {
-        const s = retryAfterOf(e);
-        if (s) setWait(Date.now() + s * 1000);
-        return { title: t('stepup.err.RATE.title'), body: s ? t('stepup.err.RATE.body', { seconds: String(s) }) : t('stepup.err.RATE.noWait') };
-      }
       case 'STEP_UP_EXPIRED':
       case 'STEP_UP_NOT_FOUND':
       case 'STEP_UP_ALREADY_VERIFIED':

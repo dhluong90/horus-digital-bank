@@ -209,7 +209,7 @@ test('name check states: not found, timed out, unavailable, too many', async ({ 
   await expect(page.getByRole('heading', { name: 'We could not check the name' })).toBeVisible();
   await page.getByRole('button', { name: 'Back' }).click();
   await check('1003000042');
-  await expect(page.getByRole('heading', { name: 'Too many name checks' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Too many tries' })).toBeVisible();
   await expect(page.getByText('Wait 30 seconds, then try again.')).toBeVisible();
 });
 

@@ -14,6 +14,8 @@ import { formatMoney, parseAmountInput, toAmountInput } from '../../money';
 import { maskReference } from '../bills/mask';
 import { Row } from '../payacct/Sent';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
+import { isTooMany, noticeFor } from '../payacct/problems';
+import { useCooldown } from '../../components/useCooldown';
 
 type Screen =
   | { name: 'list' }
@@ -25,7 +27,8 @@ type Screen =
   | { name: 'approved'; who: string; limit: Money }
   | { name: 'declined'; who: string }
   | { name: 'cancelled'; who: string }
-  | { name: 'notice'; body: string; back: Screen };
+  | { name: 'notice'; body: string; back: Screen }
+  | { name: 'tooMany'; title: string; body: string; timed: boolean; retry: () => void; back: Screen };
 
 interface Props {
   accounts: ReadonlyArray<Account>;
@@ -65,6 +68,7 @@ function wording(e: unknown): string {
 export function DirectDebits({ accounts, onExit }: Props) {
   const list = useDirectDebits();
   const act = useGiroAction();
+  const cooldown = useCooldown();
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   // The limit the customer is choosing for a request or an existing direct debit; null until they change it.
   const [chosen, setChosen] = useState<Money | null>(null);
@@ -80,12 +84,23 @@ export function DirectDebits({ accounts, onExit }: Props) {
     setScreen({ name: 'list' });
   };
 
-  const run = async (k: string, action: GiroAction, ok: (after: DirectDebit) => void, back: Screen) => {
+  /** `confirmAgain` is set on a retry with a step-up token: if the token ran out during the wait, the customer confirms once more. */
+  const run = async (k: string, action: GiroAction, ok: (after: DirectDebit) => void, back: Screen, asks?: Screen, confirmAgain = false): Promise<void> => {
     try {
       const after = await act.mutateAsync({ action, idempotencyKey: keyFor(k) });
       done(k);
       ok(after);
     } catch (e) {
+      if (isTooMany(e)) {
+        const n = noticeFor(e);
+        if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
+        // The bank did nothing with the call, so the same call with the same key and token is sent again.
+        return setScreen({ name: 'tooMany', title: n.title, body: n.body, timed: n.retryAfterSeconds !== null, retry: () => void run(k, action, ok, back, asks, true), back });
+      }
+      if (confirmAgain && asks && e instanceof ApiError && e.code === 'STEP_UP_INVALID') {
+        done(k);
+        return setScreen(asks);
+      }
       setScreen({ name: 'notice', body: wording(e), back });
     }
   };
@@ -234,8 +249,8 @@ export function DirectDebits({ accounts, onExit }: Props) {
           hint={t(isRequest ? 'giro.limit.hintApprove' : 'giro.limit.hintEdit')}
           onBack={() => setScreen(isRequest ? { name: 'request', id: d.mandateId } : { name: 'detail', id: d.mandateId })}
           onSave={(m) => {
+            setChosen(m);
             if (isRequest) {
-              setChosen(m);
               setScreen({ name: 'request', id: d.mandateId });
               return;
             }
@@ -275,6 +290,7 @@ export function DirectDebits({ accounts, onExit }: Props) {
                 else setScreen({ name: 'cancelled', who: d.billerName });
               },
               back,
+              screen,
             );
           }}
         />
@@ -399,6 +415,19 @@ export function DirectDebits({ accounts, onExit }: Props) {
           dock={<ListDock onList={toList} onDone={onExit} />}
         />
       );
+    case 'tooMany': {
+      const { back, retry } = screen;
+      // Said once when the call is refused and once when the wait is over; nothing counts down in between.
+      return (
+        <NoticeView
+          title={screen.title}
+          body={screen.timed && !cooldown.active ? t('err.tooMany.over') : screen.body}
+          tone="wait"
+          primary={{ label: t('common.retry'), disabled: cooldown.active || act.isPending, onClick: retry }}
+          secondary={{ label: t('common.back'), onClick: () => setScreen(back) }}
+        />
+      );
+    }
     case 'notice': {
       const back = screen.back;
       return (

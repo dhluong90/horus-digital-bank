@@ -283,6 +283,7 @@ function ToStep(props: {
   const { bank, number } = props;
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const cooldown = useCooldown();
   const [touched, setTouched] = useState(false);
   const own = bank?.bankCode === OWN_BANK_CODE;
   const valid = !!bank && formatOk(bank, number);
@@ -302,7 +303,9 @@ function ToStep(props: {
       },
       (e: unknown) => {
         setChecking(false);
-        setNotice(noticeFor(e));
+        const n = noticeFor(e);
+        setNotice(n);
+        if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
       },
     );
   };
@@ -313,7 +316,7 @@ function ToStep(props: {
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: notice.tone === 'error' ? t('acct.changeNumber') : t('common.retry'), onClick: () => (notice.tone === 'error' ? setNotice(null) : next()) }}
+        primary={{ label: notice.tone === 'error' ? t('acct.changeNumber') : t('common.retry'), disabled: cooldown.active, onClick: () => (notice.tone === 'error' ? setNotice(null) : next()) }}
         secondary={{ label: t('common.back'), onClick: () => setNotice(null) }}
       />
     );

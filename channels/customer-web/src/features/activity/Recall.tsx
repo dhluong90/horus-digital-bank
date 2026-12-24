@@ -7,6 +7,7 @@ import { MoneyInline } from '../../components/Money';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney } from '../../money';
 import { noticeFor } from '../payacct/problems';
+import { useTooMany } from '../payacct/useTooMany';
 import { LoadError } from './LoadError';
 import { methodLabel, clock, when } from './format';
 
@@ -20,11 +21,14 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
   const send = useRequestRecall(paymentId);
   const [reason, setReason] = useState<string>(REASONS[0]);
   const [refused, setRefused] = useState(false);
+  const [waitLine, setWaitLine] = useState<string | null>(null);
+  const tooMany = useTooMany();
   const key = useRef(crypto.randomUUID());
   const p = receipt.data?.payment;
 
   const submit = () => {
     setRefused(false);
+    setWaitLine(null);
     send.mutate(
       { reason, idempotencyKey: key.current },
       {
@@ -33,6 +37,7 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
           if (e instanceof ApiError && e.code === 'RECALL_ALREADY_OPEN') return onExisting();
           // A different intent after a refusal gets a new key; the same intent retried keeps its key.
           if (e instanceof ApiError && REFUSED_CODES.has(e.code ?? '')) setRefused(true);
+          setWaitLine(tooMany.lineFor(e));
         },
       },
     );
@@ -99,10 +104,10 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
                 </span>
               </div>
             ) : null}
-            {failure ? <ErrorBanner>{failure.body}</ErrorBanner> : null}
+            {failure ? <ErrorBanner>{waitLine ?? failure.body}</ErrorBanner> : null}
           </div>
           <Dock>
-            <button type="button" className="btn primary" disabled={send.isPending || refused} onClick={submit}>
+            <button type="button" className="btn primary" disabled={send.isPending || refused || tooMany.waiting} onClick={submit}>
               {send.isPending ? t('ask.sending') : t('ask.send')}
             </button>
           </Dock>

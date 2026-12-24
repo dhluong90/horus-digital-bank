@@ -7,6 +7,7 @@ import { exponentOf, formatMoney, type Money } from '../../money';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
 import type { Account, PaymentStatus } from '../../api/types';
+import { useTooMany } from '../payacct/useTooMany';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import { rejectionOf } from '../refusal/resolve';
 import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
@@ -232,13 +233,14 @@ function groupTyped(text: string): string {
 function ReviewStep(props: { from: Account; to: Account; state: FlowState; amount: Money | null; dispatch: Dispatch }) {
   const { from, to, state, amount, dispatch } = props;
   const create = useCreatePayment();
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tooMany = useTooMany();
   if (!amount) return null;
 
   const confirm = () => {
     const idempotencyKey = state.intentKey ?? crypto.randomUUID();
     dispatch({ type: 'intent', key: idempotencyKey });
-    setFailed(false);
+    setError(null);
     create.mutate(
       { idempotencyKey, body: { type: 'OWN_TRANSFER', fromAccountId: from.accountId, toAccountId: to.accountId, amount } },
       {
@@ -247,7 +249,7 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
           if (e.problem.status === 422 && e.code && e.code !== 'IDEMPOTENCY_KEY_REUSE_MISMATCH') {
             dispatch({ type: 'rejected', code: e.code, message: e.problem.detail ?? null });
           } else {
-            setFailed(true);
+            setError(tooMany.lineFor(e) ?? t('transfer.submitError'));
           }
         },
       },
@@ -260,7 +262,7 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
       onBack={() => dispatch({ type: 'goto', screen: 'amount' })}
       after={
         <Dock>
-          <button type="button" className="btn primary" disabled={create.isPending} onClick={confirm}>
+          <button type="button" className="btn primary" disabled={create.isPending || tooMany.waiting} onClick={confirm}>
             {create.isPending ? (
               <>
                 <span className="spin" aria-hidden="true" />
@@ -289,7 +291,7 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
           <span className="cap1">{t('transfer.none')}</span>
         </JRow>
       </dl>
-      {failed ? <ErrorBanner>{t('transfer.submitError')}</ErrorBanner> : null}
+      {error ? <ErrorBanner>{error}</ErrorBanner> : null}
     </JourneyView>
   );
 }

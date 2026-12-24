@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/client';
 import { groupTyped } from '../../components/AmountPad';
-import { noticeFor } from './problems';
+import { noticeFor, tooManyLine } from './problems';
 
 const err = (status: number, code: string, retryAfterSeconds?: number) => new ApiError({ status, code, ...(retryAfterSeconds ? { retryAfterSeconds } : {}) });
 
@@ -13,9 +13,18 @@ describe('plain wording for failures', () => {
     }
   });
 
-  it('a rate limit says how long to wait when Retry-After is known', () => {
-    expect(noticeFor(err(429, 'RATE_LIMITED', 30)).body).toBe('Wait 30 seconds, then try again.');
-    expect(noticeFor(err(429, 'RATE_LIMITED')).body).toBe('Wait a few minutes, then try again.');
+  it('every rate limit says there were too many tries, that nothing changed and when to try again', () => {
+    for (const code of ['RATE_LIMITED', 'STEP_UP_RATE_LIMITED', 'FX_QUOTE_RATE_LIMITED']) {
+      expect(noticeFor(err(429, code, 30))).toMatchObject({ title: 'Too many tries', body: 'Nothing was sent or changed. Wait 30 seconds, then try again.', tone: 'wait', retryAfterSeconds: 30 });
+    }
+    expect(noticeFor(err(429, 'RATE_LIMITED', 1)).body).toBe('Nothing was sent or changed. Wait 1 second, then try again.');
+    expect(noticeFor(err(429, 'RATE_LIMITED', 840)).body).toBe('Nothing was sent or changed. Wait 14 minutes, then try again.');
+    expect(noticeFor(err(429, 'RATE_LIMITED')).body).toBe('Nothing was sent or changed. Wait a few minutes, then try again.');
+  });
+
+  it('the one-line form is only for a rate limit', () => {
+    expect(tooManyLine(err(429, 'RATE_LIMITED', 42))).toBe('Too many tries. Nothing was sent or changed. Wait 42 seconds, then try again.');
+    expect(tooManyLine(err(409, 'LIMIT_CHANGED'))).toBeNull();
   });
 
   it('a network failure is offline, and no code reaches the screen', () => {

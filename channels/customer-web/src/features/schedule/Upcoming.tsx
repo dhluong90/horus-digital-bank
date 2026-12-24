@@ -11,6 +11,7 @@ import { t } from '../../i18n';
 import { formatMoney } from '../../money';
 import { dailyLimitOf } from '../../api/types';
 import { Row } from '../payacct/Sent';
+import { useTooMany } from '../payacct/useTooMany';
 import { dateTile, formatDate } from './schedule';
 import { planLine } from './plan';
 
@@ -197,14 +198,14 @@ function OnceRow({ entry, onOpen }: { entry: OnceScheduled; onOpen: () => void }
 }
 
 /** The sheet that asks once more before something that cannot be undone. It sits where the dock sits. */
-function ConfirmSheet(props: { id: string; title: string; body: string; doLabel: string; keepLabel: string; pending: boolean; error: string | null; onDo: () => void; onKeep: () => void }) {
+function ConfirmSheet(props: { id: string; title: string; body: string; doLabel: string; keepLabel: string; pending: boolean; waiting: boolean; error: string | null; onDo: () => void; onKeep: () => void }) {
   return (
     <div className="dupsheet" role="dialog" aria-modal="true" aria-labelledby={props.id}>
       <span className="grab" aria-hidden="true" />
       <h2 id={props.id}>{props.title}</h2>
       <p>{props.body}</p>
       {props.error ? <ErrorBanner>{props.error}</ErrorBanner> : null}
-      <button type="button" className="btn primary" disabled={props.pending} onClick={props.onDo}>
+      <button type="button" className="btn primary" disabled={props.pending || props.waiting} onClick={props.onDo}>
         {props.pending ? t('up.working') : props.doLabel}
       </button>
       <button type="button" className="btn quiet" disabled={props.pending} onClick={props.onKeep}>
@@ -223,6 +224,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
   const stop = usePlanAction('stop');
   const [sheet, setSheet] = useState<null | 'skip' | 'stop'>(null);
   const [error, setError] = useState<string | null>(null);
+  const tooMany = useTooMany();
   const [note, setNote] = useState<string | null>(null);
   // One key per intent: a retry of the same tap never skips twice.
   const keys = useRef({ skip: crypto.randomUUID(), stop: crypto.randomUUID() });
@@ -249,7 +251,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
           setSheet(null);
           setNote(after.nextRun ? t('up.skip.done', { date: formatDate(after.nextRun) }) : t('up.skip.doneLast'));
         },
-        onError: (e) => setError(failure(e)),
+        onError: (e) => setError(tooMany.lineFor(e) ?? failure(e)),
       },
     );
   };
@@ -257,7 +259,7 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
     setError(null);
     stop.mutate(
       { instructionId: id, idempotencyKey: keys.current.stop },
-      { onSuccess: () => onStopped(name), onError: (e) => setError(failure(e)) },
+      { onSuccess: () => onStopped(name), onError: (e) => setError(tooMany.lineFor(e) ?? failure(e)) },
     );
   };
 
@@ -321,9 +323,9 @@ function PlanDetail({ id, onBack, onStopped }: { id: string; onBack: () => void;
         )}
       </div>
       {sheet === 'skip' && next ? (
-        <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: formatDate(next) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} error={error} onDo={doSkip} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="skip-h" title={t('up.skip.title', { date: formatDate(next) })} body={t('up.skip.body')} doLabel={t('up.skip.do')} keepLabel={t('up.skip.keep')} pending={skip.isPending} waiting={tooMany.waiting} error={error} onDo={doSkip} onKeep={() => setSheet(null)} />
       ) : sheet === 'stop' ? (
-        <ConfirmSheet id="stop-h" title={t('up.stop.title', { name })} body={t('up.stop.body')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} error={error} onDo={doStop} onKeep={() => setSheet(null)} />
+        <ConfirmSheet id="stop-h" title={t('up.stop.title', { name })} body={t('up.stop.body')} doLabel={t('up.stop.do')} keepLabel={t('up.stop.keep')} pending={stop.isPending} waiting={tooMany.waiting} error={error} onDo={doStop} onKeep={() => setSheet(null)} />
       ) : null}
     </div>
   );
@@ -336,6 +338,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
   const cancel = useCancelScheduled();
   const [sheet, setSheet] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tooMany = useTooMany();
   const key = useRef(crypto.randomUUID());
   if (!entry) return null;
   const status = q.data;
@@ -398,7 +401,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
     setError(null);
     cancel.mutate(
       { paymentId: id, idempotencyKey: key.current },
-      { onSuccess: () => onCancelled(entry.who), onError: (e) => setError(failure(e)) },
+      { onSuccess: () => onCancelled(entry.who), onError: (e) => setError(tooMany.lineFor(e) ?? failure(e)) },
     );
   };
   return (
@@ -425,7 +428,7 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         </p>
       </div>
       {sheet ? (
-        <ConfirmSheet id="cancel-h" title={t('up.cancel.title')} body={t('up.cancel.body', { name: entry.who, date: formatDate(entry.scheduledFor) })} doLabel={t('up.cancel.do')} keepLabel={t('up.cancel.keep')} pending={cancel.isPending} error={error} onDo={doCancel} onKeep={() => setSheet(false)} />
+        <ConfirmSheet id="cancel-h" title={t('up.cancel.title')} body={t('up.cancel.body', { name: entry.who, date: formatDate(entry.scheduledFor) })} doLabel={t('up.cancel.do')} keepLabel={t('up.cancel.keep')} pending={cancel.isPending} waiting={tooMany.waiting} error={error} onDo={doCancel} onKeep={() => setSheet(false)} />
       ) : (
         <Dock>
           <button type="button" className="btn outline" onClick={() => setSheet(true)}>

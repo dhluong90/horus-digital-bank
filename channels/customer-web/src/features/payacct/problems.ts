@@ -14,23 +14,33 @@ export function retryAfterOf(e: unknown): number | null {
   return typeof v === 'number' && v > 0 ? v : null;
 }
 
+/** The bank stopped the call because there were too many in a short time: the edge limiter or one of the services. The call did nothing. */
+export const isTooMany = (e: unknown): boolean => e instanceof ApiError && e.problem.status === 429;
+
+function tooManyBody(seconds: number | null): string {
+  if (seconds === null) return t('err.tooMany.body');
+  if (seconds === 1) return t('err.tooMany.second');
+  return seconds <= 90 ? t('err.tooMany.seconds', { seconds: String(seconds) }) : t('err.tooMany.minutes', { minutes: String(Math.ceil(seconds / 60)) });
+}
+
+/** One line for screens that show a failure as a sentence: too many tries and when to try again, or null for any other failure. */
+export function tooManyLine(e: unknown): string | null {
+  if (!isTooMany(e)) return null;
+  const n = noticeFor(e);
+  return `${n.title}. ${n.body}`;
+}
+
 /** Maps an API or network failure to the plain wording of the design. Codes never reach the screen. */
 export function noticeFor(e: unknown): Notice {
   const retry = retryAfterOf(e);
   const make = (title: MessageKey, body: MessageKey, tone: Notice['tone']): Notice => ({ title: t(title), body: t(body), tone, retryAfterSeconds: retry });
   if (!(e instanceof ApiError)) return make('err.offline.title', 'err.offline.body', 'wait');
+  if (isTooMany(e)) return { title: t('err.tooMany.title'), body: tooManyBody(retry), tone: 'wait', retryAfterSeconds: retry };
   const status = e.problem.status;
   switch (e.code) {
     case 'NAME_CHECK_TIMEOUT':
     case 'NAME_CHECK_UNAVAILABLE':
       return make('err.nameFailed.title', 'err.nameFailed.body', 'wait');
-    case 'RATE_LIMITED':
-      return {
-        title: t('err.tooMany.title'),
-        body: retry ? t('err.tooMany.seconds', { seconds: String(retry) }) : t('err.tooMany.body'),
-        tone: 'wait',
-        retryAfterSeconds: retry,
-      };
     case 'ACCOUNT_NAME_UNAVAILABLE':
       return make('err.noAccount.title', 'err.noAccount.body', 'error');
     case 'PROXY_NOT_FOUND':

@@ -13,6 +13,7 @@ import { formatDay, formatInstant } from '../../clock';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney, parseAmountInput, sharePercent } from '../../money';
 import { noticeFor } from '../payacct/problems';
+import { useTooMany } from '../payacct/useTooMany';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -78,6 +79,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
   const [text, setText] = useState('');
   const [overText, setOverText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const tooMany = useTooMany();
   const saveKey = useRef<string | null>(null);
 
   const toList = () => {
@@ -157,7 +159,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
             <button type="button" className="btn primary" onClick={toList}>
               {t('limits.seeAll')}
             </button>
-            <button type="button" className="btn quiet" disabled={cancelRaise.isPending} onClick={() => keepLower(limit)}>
+            <button type="button" className="btn quiet" disabled={cancelRaise.isPending || tooMany.waiting} onClick={() => keepLower(limit)}>
               {cancelRaise.isPending ? t('limits.keeping') : t('limits.keep')}
             </button>
           </>
@@ -173,7 +175,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
       {
         onSuccess: toList,
         onError: (e) => {
-          setError(bffWording(e) ?? noticeFor(e).body);
+          setError(tooMany.lineFor(e) ?? bffWording(e) ?? noticeFor(e).body);
           if (e instanceof ApiError && (e.code === 'LIMIT_NO_RAISE_WAITING' || e.code === 'LIMIT_CHANGED')) void limits.refetch();
         },
       },
@@ -208,7 +210,7 @@ export function Limits({ onExit }: { onExit: () => void }) {
               return setError(limit.bankMaximum ? t('limits.over', { amount: formatMoney(limit.bankMaximum) }) : (wording ?? noticeFor(e).body));
             }
             if (e instanceof ApiError && e.code?.startsWith('LIMIT_') && wording) return setView({ name: 'notice', body: wording });
-            setError(wording ?? noticeFor(e).body);
+            setError(tooMany.lineFor(e) ?? wording ?? noticeFor(e).body);
           },
         },
       );
@@ -264,11 +266,11 @@ export function Limits({ onExit }: { onExit: () => void }) {
           ) : null}
         </div>
         <Dock>
-          <button type="button" className="btn primary" disabled={!money || refused || setLimit.isPending} onClick={() => save()}>
+          <button type="button" className="btn primary" disabled={!money || refused || setLimit.isPending || tooMany.waiting} onClick={() => save()}>
             {setLimit.isPending ? t('limits.saving') : t('limits.save')}
           </button>
           {limit.pendingLimit && limit.pendingEffectiveAt ? (
-            <button type="button" className="btn quiet" disabled={cancelRaise.isPending} onClick={() => keepLower(limit)}>
+            <button type="button" className="btn quiet" disabled={cancelRaise.isPending || tooMany.waiting} onClick={() => keepLower(limit)}>
               {cancelRaise.isPending ? t('limits.keeping') : t('limits.keep')}
             </button>
           ) : null}

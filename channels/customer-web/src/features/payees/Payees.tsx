@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon';
 import { NoticeView } from '../../components/NoticeView';
 import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
-import { noticeFor, retryAfterOf } from '../payacct/problems';
+import { noticeFor, retryAfterOf, tooManyLine } from '../payacct/problems';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -210,12 +210,8 @@ function failure(e: unknown): string {
     if (e.code === 'PAYEE_LIMIT_REACHED') return t('payees.limit');
     if (e.code === 'PAYEE_NOT_FOUND') return t('payees.gone');
     if (e.code === 'PROXY_NOT_FOUND') return noticeFor(e).title;
-    if (e.code === 'RATE_LIMITED') {
-      const n = noticeFor(e);
-      return `${n.title}. ${n.body}`;
-    }
   }
-  return t('payees.fail');
+  return tooManyLine(e) ?? t('payees.fail');
 }
 
 function AddPayee(props: { banks: Participant[]; onBack: () => void; onSaved: () => void; onNeedStepUp: (p: Pending) => void }) {

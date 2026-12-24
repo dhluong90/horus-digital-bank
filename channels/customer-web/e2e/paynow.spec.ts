@@ -107,7 +107,7 @@ test('PayNow name check states: not registered, timed out, too many, name no lon
   await page.getByRole('button', { name: 'Back to home' }).click();
   await openHubRow(page, /^PayNow/);
   await checkMobile(page, '90000002');
-  await expect(page.getByRole('heading', { name: 'Too many name checks' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Too many tries' })).toBeVisible();
   await expect(page.getByText('Wait 30 seconds, then try again.')).toBeVisible();
   await page.getByRole('button', { name: 'Back to home' }).click();
   await openHubRow(page, /^PayNow/);

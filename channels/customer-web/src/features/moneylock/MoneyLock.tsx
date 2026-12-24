@@ -15,6 +15,7 @@ import { formatInstant } from '../../clock';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { noticeFor } from '../payacct/problems';
+import { useTooMany } from '../payacct/useTooMany';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -89,6 +90,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
   const [text, setText] = useState('');
   const [amountError, setAmountError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const tooMany = useTooMany();
   const lockKey = useRef<string | null>(null);
   const seenUnlocking = useRef<{ lockId: string; accountId: string } | null>(null);
   const source = accounts[0];
@@ -158,7 +160,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             <button type="button" className="btn primary" onClick={back}>
               {t('common.done')}
             </button>
-            <button type="button" className="btn quiet" disabled={cancelUnlock.isPending} onClick={() => keepLocked(lock)}>
+            <button type="button" className="btn quiet" disabled={cancelUnlock.isPending || tooMany.waiting} onClick={() => keepLocked(lock)}>
               {cancelUnlock.isPending ? t('ml.keeping') : t('ml.keep')}
             </button>
           </>
@@ -217,7 +219,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             }
             const wording = bffWording(e);
             if (e instanceof ApiError && e.code?.startsWith('MONEY_LOCK_') && wording) return setView({ name: 'notice', body: wording });
-            setAmountError(wording ?? noticeFor(e).body);
+            setAmountError(tooMany.lineFor(e) ?? wording ?? noticeFor(e).body);
           },
         },
       );
@@ -254,7 +256,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
           ) : null}
         </div>
         <Dock>
-          <button type="button" className="btn primary" disabled={!money || lockFunds.isPending} onClick={submit}>
+          <button type="button" className="btn primary" disabled={!money || lockFunds.isPending || tooMany.waiting} onClick={submit}>
             {lockFunds.isPending ? (
               t('ml.amount.locking')
             ) : money ? (
@@ -278,7 +280,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
       {
         onSuccess: () => setView(null),
         onError: (e) => {
-          setActionError(bffWording(e) ?? noticeFor(e).body);
+          setActionError(tooMany.lineFor(e) ?? bffWording(e) ?? noticeFor(e).body);
           if (e instanceof ApiError && e.code === 'MONEY_LOCK_STATE_CONFLICT') void locks.refetch();
         },
       },
@@ -353,7 +355,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
       </div>
       <Dock>
         {unlocking ? (
-          <button type="button" className="btn outline" disabled={cancelUnlock.isPending} onClick={() => keepLocked(active)}>
+          <button type="button" className="btn outline" disabled={cancelUnlock.isPending || tooMany.waiting} onClick={() => keepLocked(active)}>
             {cancelUnlock.isPending ? t('ml.keeping') : t('ml.keep')}
           </button>
         ) : (

@@ -47,6 +47,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
   const [lookup, setLookup] = useState<ProxyLookup | null>(null);
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const cooldown = useCooldown();
   const [text, setText] = useState('');
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
@@ -77,7 +78,9 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
       (e: unknown) => {
         lookupKey.current = null;
         setChecking(false);
-        setNotice(noticeFor(e));
+        const n = noticeFor(e);
+        setNotice(n);
+        if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
       },
     );
   };
@@ -116,7 +119,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpe
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), onClick: retry && step === 'to' ? () => check() : restart }}
+        primary={{ label: retry ? t('common.retry') : t(mode === 'qr' ? 'reject.scanAgain' : 'acct.changeNumber'), disabled: retry && cooldown.active, onClick: retry && step === 'to' ? () => check() : restart }}
         secondary={{ label: t('reject.close'), onClick: onExit }}
       />
     );

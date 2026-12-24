@@ -5,9 +5,9 @@ import type { Account, ProxyRegistration } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { NoticeView } from '../../components/NoticeView';
-import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
-import { noticeFor, retryAfterOf, type Notice } from '../payacct/problems';
+import { noticeFor, type Notice } from '../payacct/problems';
+import { useTooMany } from '../payacct/useTooMany';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type Kind = 'MOBILE' | 'NRIC';
@@ -27,12 +27,12 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
   const regs = useRegistrations();
   const register = useRegisterProxy();
   const remove = useRemoveRegistration();
-  const cooldown = useCooldown();
+  const tooMany = useTooMany();
   const [view, setView] = useState<View>({ name: 'main' });
   const [kind, setKind] = useState<Kind>('MOBILE');
   const [text, setText] = useState('');
   const [accountId, setAccountId] = useState(accounts[0]?.accountId ?? '');
-  const [removeError, setRemoveError] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const ok = formatOk(kind, text) && accountId !== '';
 
@@ -104,7 +104,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
             <h2>{t('rg.removeTitle')}</h2>
             <p>{t('rg.removeBody', { proxy: reg.maskedProxy })}</p>
           </div>
-          {removeError ? <ErrorBanner>{t('rg.removeFail')}</ErrorBanner> : null}
+          {removeError ? <ErrorBanner>{removeError}</ErrorBanner> : null}
         </div>
         <Dock>
           <button type="button" className="btn primary" onClick={() => setView({ name: 'main' })}>
@@ -113,18 +113,16 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
           <button
             type="button"
             className="btn dangerquiet"
-            disabled={remove.isPending || cooldown.active}
+            disabled={remove.isPending || tooMany.waiting}
             onClick={() => {
-              setRemoveError(false);
+              setRemoveError(null);
               remove.mutate(
                 { registrationId: reg.registrationId, idempotencyKey: crypto.randomUUID() },
                 {
                   onSuccess: () => setView({ name: 'main' }),
                   onError: (e) => {
-                    const wait = retryAfterOf(e);
-                    if (wait) cooldown.start(wait);
                     if (e.code === 'PROXY_REGISTRATION_NOT_FOUND') setView({ name: 'main' });
-                    else setRemoveError(true);
+                    else setRemoveError(tooMany.lineFor(e) ?? t('rg.removeFail'));
                   },
                 },
               );
@@ -158,7 +156,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
                   </b>
                   <span>{accountLabel(accounts, r.accountId)}</span>
                 </span>
-                <button type="button" className="btn quiet small" onClick={() => { setRemoveError(false); setView({ name: 'remove', reg: r }); }}>
+                <button type="button" className="btn quiet small" onClick={() => { setRemoveError(null); setView({ name: 'remove', reg: r }); }}>
                   {t('rg.remove')}
                 </button>
               </li>
