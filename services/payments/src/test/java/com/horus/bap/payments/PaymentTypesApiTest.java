@@ -89,6 +89,19 @@ class PaymentTypesApiTest {
     }
 
     @Test
+    void aSwitchUnderOneNameShowsEveryNameOfThatTypeAsUnavailable() throws Exception {
+        switches.upsertSwitch(new TypeKillSwitch("bank-a", "SG_FAST", true, "scheme outage", "chg_1", "op1", "op2", Instant.now()));
+        switches.upsertSwitch(new TypeKillSwitch("bank-a", "INTERNAL_TRANSFER", true, "scheme outage", "chg_2", "op1", "op2", Instant.now()));
+
+        // The app reads another bank from SG_FAST_ACCOUNT and an own transfer from OWN_TRANSFER.
+        mvc.perform(get("/api/v2/payment-types").with(service("bank-a", "SCOPE_svc:payments.read")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.paymentType=='SG_FAST_ACCOUNT')].available").value(false))
+                .andExpect(jsonPath("$.data[?(@.paymentType=='OWN_TRANSFER')].available").value(false))
+                .andExpect(jsonPath("$.data[?(@.paymentType=='SG_P2P')].available").value(true));
+    }
+
+    @Test
     void aCallerWithoutTheReadScopeIsRefused() throws Exception {
         mvc.perform(get("/api/v2/payment-types").with(service("bank-a", "SCOPE_svc:payments.write")))
                 .andExpect(status().isForbidden());

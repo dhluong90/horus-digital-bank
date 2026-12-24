@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -24,11 +25,11 @@ public class JdbcKillSwitchStore implements KillSwitchStore {
     public void insertChange(KillSwitchChange c) {
         jdbc.sql("""
             INSERT INTO pay_kill_switch_change (tenant_id, change_id, payment_type, switch_off, status, reason, proposed_by,
-                                                proposed_at, version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                                proposed_at, version, lifts)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
             .params(c.tenantId(), c.changeId(), c.paymentType(), c.switchOff(), c.status().name(), c.reason(), c.proposedBy(),
-                Timestamp.from(c.proposedAt()), c.version())
+                Timestamp.from(c.proposedAt()), c.version(), c.lifts().toArray(String[]::new))
             .update();
     }
 
@@ -89,16 +90,45 @@ public class JdbcKillSwitchStore implements KillSwitchStore {
     }
 
     @Override
-    public Optional<TypeKillSwitch> findSwitch(String tenantId, String paymentType) {
-        return jdbc.sql("SELECT * FROM pay_kill_switch WHERE tenant_id = ? AND payment_type = ?")
-            .params(tenantId, paymentType).query(JdbcKillSwitchStore::mapSwitch).optional();
+    public void deleteSwitches(String tenantId, Collection<String> paymentTypes) {
+        jdbc.sql("DELETE FROM pay_kill_switch WHERE tenant_id = ? AND payment_type = ANY (?)")
+            .params(tenantId, paymentTypes.toArray(String[]::new)).update();
+    }
+
+    @Override
+    public void lockType(String tenantId, String paymentType) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").param("pay_kill_switch|" + tenantId + "|" + paymentType)
+            .query((rs, n) -> true).single();
+    }
+
+    @Override
+    public List<TypeKillSwitch> listEarlierStops(String tenantId) {
+        return jdbc.sql("SELECT * FROM pay_kill_switch_earlier_stop WHERE tenant_id = ?")
+            .params(tenantId).query(JdbcKillSwitchStore::mapSwitch).list();
+    }
+
+    @Override
+    public void insertEarlierStop(TypeKillSwitch k) {
+        jdbc.sql("""
+            INSERT INTO pay_kill_switch_earlier_stop (tenant_id, change_id, payment_type, reason, proposed_by, approved_by, approved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """)
+            .params(k.tenantId(), k.changeId(), k.paymentType(), k.reason(), k.proposedBy(), k.approvedBy(), Timestamp.from(k.approvedAt()))
+            .update();
+    }
+
+    @Override
+    public void deleteEarlierStops(String tenantId, Collection<String> paymentTypes) {
+        jdbc.sql("DELETE FROM pay_kill_switch_earlier_stop WHERE tenant_id = ? AND payment_type = ANY (?)")
+            .params(tenantId, paymentTypes.toArray(String[]::new)).update();
     }
 
     private static KillSwitchChange mapChange(ResultSet rs, int row) throws SQLException {
         return new KillSwitchChange(rs.getString("tenant_id"), rs.getString("change_id"), rs.getString("payment_type"),
             rs.getBoolean("switch_off"), KillSwitchChangeStatus.valueOf(rs.getString("status")), rs.getString("reason"),
             rs.getString("proposed_by"), rs.getTimestamp("proposed_at").toInstant(), rs.getString("decided_by"),
-            instant(rs, "decided_at"), rs.getString("decision_reason"), rs.getLong("version"));
+            instant(rs, "decided_at"), rs.getString("decision_reason"), rs.getLong("version"),
+            List.of((String[]) rs.getArray("lifts").getArray()));
     }
 
     private static TypeKillSwitch mapSwitch(ResultSet rs, int row) throws SQLException {

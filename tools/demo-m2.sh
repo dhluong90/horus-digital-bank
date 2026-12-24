@@ -344,7 +344,8 @@ expect "a possible hit waits for review: not sent, not rejected" "$(jq -r .statu
 # ---------------------------------------------------------------------------------------------------------------------
 tokens
 step "6. Kill switch and operator block, maker-checker (#305, #487, D-101)"
-op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST_ACCOUNT","killSwitch":true,"reason":"M2 demo: payment type off"}' >/dev/null
+# SG_FAST is the other name of the type: the switch must stop the orders the app sends as SG_FAST_ACCOUNT (#650).
+op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST","killSwitch":true,"reason":"M2 demo: payment type off"}' >/dev/null
 ks="$(jq -r '.changeId // empty' <<<"$body")"; expect "op-maker proposes switching SG_FAST_ACCOUNT off" "$http" 201 "$ks"
 et="$(etag "$maker" "/api/v1/kill-switch-changes/$ks")"
 op "$maker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null

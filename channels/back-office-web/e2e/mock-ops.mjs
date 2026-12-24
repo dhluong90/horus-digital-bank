@@ -267,7 +267,7 @@ async function api(req, res, url) {
 
   // ---- M2 controls
   if (path === '/api/v1/bank-limit-caps' && method === 'GET') { if (!need(res, u, 'payments:read', 'payments:operator')) return; return json(res, 200, { data: S.caps }); }
-  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches }); }
+  if (path === '/api/v1/kill-switches' && method === 'GET') { if (!need(res, u, 'payments:operator')) return; return json(res, 200, { data: S.switches, paymentTypes: ['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW'] }); }
   if (path === '/api/v1/payment-blocks' && method === 'GET') { if (!need(res, u, 'payments:read')) return; return json(res, 200, { data: S.blocks }); }
   for (const [base, list, idKey, scope] of [['bank-limit-changes', 'limitChanges', 'changeId', 'payments:operator'], ['kill-switch-changes', 'switchChanges', 'changeId', 'payments:operator']]) {
     if (path === `/api/v1/${base}` && method === 'GET') {
@@ -278,7 +278,7 @@ async function api(req, res, url) {
     if (path === `/api/v1/${base}` && method === 'POST') {
       if (!need(res, u, scope)) return;
       const body = await readBody(req);
-      const c = { ...body, [idKey]: nextId(base === 'bank-limit-changes' ? 'lc' : 'ks'), status: 'PENDING_APPROVAL', proposedBy: u.sub, proposedAt: iso(Date.now()), version: 1, ...(base === 'bank-limit-changes' ? { channel: body.channel ?? 'ALL' } : {}) };
+      const c = { ...body, [idKey]: nextId(base === 'bank-limit-changes' ? 'lc' : 'ks'), status: 'PENDING_APPROVAL', proposedBy: u.sub, proposedAt: iso(Date.now()), version: 1, ...(base === 'bank-limit-changes' ? { channel: body.channel ?? 'ALL' } : body.killSwitch ? {} : { liftsChangeIds: stopsOf(body.paymentType).map((x) => x.changeId) }) };
       S[list].push(c);
       return json(res, 201, c, { ETag: '"1"' });
     }
@@ -292,6 +292,9 @@ async function api(req, res, url) {
       const body = await readBody(req);
       if (c.proposedBy === u.sub) return fourEyes(res);
       if (c.status !== 'PENDING_APPROVAL') return problem(res, 409, 'STATE_CONFLICT', 'Already decided', 'This request was already decided.');
+      if (m[2] === 'approve' && c.liftsChangeIds && String([...c.liftsChangeIds].sort()) !== String(stopsOf(c.paymentType).map((x) => x.changeId).sort())) {
+        return problem(res, 409, 'KILL_SWITCH_CHANGED', 'Conflict', 'The stops in force are not the ones this request was made to lift.');
+      }
       c.status = m[2] === 'approve' ? 'APPROVED' : 'REJECTED';
       Object.assign(c, { decidedBy: u.sub, decidedAt: iso(Date.now()), version: c.version + 1, ...(body.reason ? { decisionReason: body.reason } : {}) });
       if (m[2] === 'approve' && base === 'bank-limit-changes') {
@@ -299,8 +302,9 @@ async function api(req, res, url) {
         S.caps.push({ limitType: c.limitType, channel: c.channel, dailyLimit: c.dailyLimit, perPaymentLimit: c.perPaymentLimit, changeId: c.changeId, approvedBy: u.sub, approvedAt: c.decidedAt });
       }
       if (m[2] === 'approve' && base === 'kill-switch-changes') {
+        const stops = c.killSwitch ? [{ changeId: c.changeId, reason: c.reason, proposedBy: c.proposedBy, approvedBy: u.sub, approvedAt: c.decidedAt }, ...stopsOf(c.paymentType)] : [];
         S.switches = S.switches.filter((x) => x.paymentType !== c.paymentType);
-        S.switches.push({ paymentType: c.paymentType, killSwitch: c.killSwitch, reason: c.reason, changeId: c.changeId, approvedBy: u.sub, approvedAt: c.decidedAt });
+        S.switches.push({ paymentType: c.paymentType, killSwitch: c.killSwitch, reason: c.reason, changeId: c.changeId, approvedBy: u.sub, approvedAt: c.decidedAt, stops });
       }
       return json(res, 200, c, { ETag: `"${c.version}"` });
     }
@@ -318,6 +322,10 @@ async function api(req, res, url) {
     return json(res, 200, b, { ETag: `"${b.version}"` });
   }
   return problem(res, 404, 'NOT_FOUND', 'Not found', `${method} ${path} is not part of the stand-in.`);
+}
+
+function stopsOf(type) {
+  return S.switches.find((x) => x.paymentType === type)?.stops ?? [];
 }
 
 function traceOf(p) {

@@ -80,13 +80,24 @@ export function killSwitchItem(c: KillSwitchChange): ApprovalItem {
   };
 }
 
+function blockedCustomer(b: PaymentBlock): string {
+  return b.partyId ? customerLabel(b.partyId) : t('approvals.everyCustomer');
+}
+
+/** The blocked payment type, or undefined for a block on every type. `paymentType` alone is not enough: the API has no listed name for some. */
+function blockedType(b: PaymentBlock): string | undefined {
+  const type = b.orderPaymentType ?? b.paymentType;
+  return type ? word('paymentType', type) : undefined;
+}
+
 export function blockItem(b: PaymentBlock): ApprovalItem {
-  const who = b.partyId ? customerLabel(b.partyId) : word('paymentType', b.paymentType);
+  const who = blockedCustomer(b);
+  const type = blockedType(b);
   return {
     key: `block:${b.blockId}`,
     kind: 'block',
     id: b.blockId,
-    title: t('approvals.blockTitle', { who }),
+    title: type ? t('approvals.blockTypeTitle', { who, type }) : t('approvals.blockTitle', { who }),
     typeLabel: t('approvals.type.block'),
     preparedBy: b.createdBy,
     preparedByName: undefined,
@@ -129,12 +140,32 @@ export function killSwitchDiff(change: KillSwitchChange, current: readonly Schem
   ];
 }
 
+/** The stops in force for the type of this change, newest first: approving a resume lifts them all, a new stop joins them. */
+export function stopsInForce(change: KillSwitchChange, current: readonly Schemas['KillSwitch'][]): Schemas['KillSwitchStop'][] {
+  return current.find((s) => s.paymentType === change.paymentType)?.stops ?? [];
+}
+
+/** Whether the stops in force are others than the ones this resume was asked for; the API then refuses to approve it. */
+export function stopsChanged(change: KillSwitchChange, current: readonly Schemas['KillSwitch'][]): boolean {
+  if (change.killSwitch) return false;
+  const asked = change.liftsChangeIds ?? [];
+  const now = stopsInForce(change, current);
+  return now.length !== asked.length || now.some((s) => !asked.includes(s.changeId));
+}
+
 export function blockDiff(block: PaymentBlock): DiffRowData[] {
-  const appliesTo = block.partyId ? customerLabel(block.partyId) : word('paymentType', block.paymentType);
+  const who = blockedCustomer(block);
+  const type = blockedType(block) ?? t('approvals.allTypes');
   return [
     { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhen(block.expiresAt) }), after: t('diff.blockStays') },
-    { label: t('diff.appliesTo'), before: appliesTo, after: appliesTo },
+    { label: t('diff.appliesTo'), before: who, after: who },
+    { label: t('limits.colType'), before: type, after: type },
   ];
+}
+
+/** Whether approving stops payments: a switch off or a block. The approver is then told what keeps running. */
+export function stopsPayments(item: ApprovalItem): boolean {
+  return item.kind === 'block' || item.killSwitch?.killSwitch === true;
 }
 
 export function repairDiff(c: RepairCase, hub: Schemas['RepairHubCheck'] | undefined): DiffRowData[] {
