@@ -49,9 +49,12 @@ public class CustomerLimitService implements CustomerLimitUseCase {
     private final Clock clock;
     private final ZoneId businessZone;
     private final CustomerLimitPolicy policy;
+    private final LimitTypes types;
 
     public CustomerLimitService(CustomerLimitStore store, BankLimitStore bankCaps, LimitStore counters, CustomerStepUp stepUp,
-                                CustomerLimitEvents events, Transactions tx, Clock clock, ZoneId businessZone, CustomerLimitPolicy policy) {
+                                CustomerLimitEvents events, Transactions tx, Clock clock, ZoneId businessZone, CustomerLimitPolicy policy,
+                                LimitTypes types) {
+        this.types = types;
         this.store = store;
         this.bankCaps = bankCaps;
         this.counters = counters;
@@ -81,10 +84,10 @@ public class CustomerLimitService implements CustomerLimitUseCase {
     }
 
     @Override
-    public CustomerLimit set(String tenantId, String customerId, String key, String limitType, Money requested, String stepUpToken,
+    public CustomerLimit set(String tenantId, String customerId, String key, String type, Money requested, String stepUpToken,
                              String correlationId) {
         requireEnabled();
-        requireType(limitType);
+        String limitType = requireType(type);
         if (requested == null || requested.isNegative() || requested.isZero()) {
             throw ProblemException.validation("limit", "must be more than zero");
         }
@@ -176,9 +179,9 @@ public class CustomerLimitService implements CustomerLimitUseCase {
     }
 
     @Override
-    public CustomerLimit cancelRaise(String tenantId, String customerId, String limitType, String correlationId) {
+    public CustomerLimit cancelRaise(String tenantId, String customerId, String type, String correlationId) {
         requireEnabled();
-        requireType(limitType);
+        String limitType = requireType(type);
         Instant now = clock.instant();
         return tx.inTransaction(() -> {
             CustomerLimit row = store.findForUpdate(tenantId, customerId, limitType).map(l -> materialise(l, now, correlationId))
@@ -236,7 +239,7 @@ public class CustomerLimitService implements CustomerLimitUseCase {
     /** The strictest daily cap of the type over every channel: the most a customer can set, whichever channel they pay by. */
     private Optional<Money> bankMaximum(String tenantId, String limitType) {
         Money strictest = null;
-        for (BankLimitCap cap : bankCaps.findApplicableCaps(tenantId, limitType, null)) {
+        for (BankLimitCap cap : bankCaps.findApplicableCaps(tenantId, types.names(limitType), null)) {
             if (!cap.dailyLimit().currency().getCurrencyCode().equals(policy.currency())) {
                 throw new IllegalStateException("the bank cap for " + limitType + " is in " + cap.dailyLimit().currency() + ", not " + policy.currency());
             }
@@ -276,10 +279,13 @@ public class CustomerLimitService implements CustomerLimitUseCase {
         }
     }
 
-    private void requireType(String limitType) {
+    /** The limit's own name: the row, the step-up binding, the audit and the event all use it, whichever name the caller sent. */
+    private String requireType(String type) {
+        String limitType = types.canonical(type);
         if (limitType == null || !policy.limitTypes().contains(limitType)) {
             throw ProblemException.notFound("LIMIT_TYPE_UNKNOWN", "There is no limit for this type of payment.");
         }
+        return limitType;
     }
 
     private static ProblemException stepUpInvalid() {

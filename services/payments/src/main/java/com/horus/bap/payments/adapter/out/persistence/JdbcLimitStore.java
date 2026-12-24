@@ -77,6 +77,12 @@ public class JdbcLimitStore implements LimitStore {
     }
 
     @Override
+    public Optional<String> findPaymentType(String tenantId, String paymentId) {
+        return jdbc.sql("SELECT payment_type FROM pay_order WHERE tenant_id = ? AND payment_id = ?")
+            .params(tenantId, paymentId).query(String.class).optional();
+    }
+
+    @Override
     public void insertReservation(LimitReservation r) {
         jdbc.sql("""
             INSERT INTO pay_limit_reservation (

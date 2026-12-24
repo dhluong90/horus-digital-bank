@@ -49,6 +49,12 @@ What a Singapore retail customer and a bank operator can now do, and what to wat
 
 - **`PayType` is a string, not an enum, in the payments-bff contract** (PR #534). Regenerate every client generated from the payments-bff or payments contract.
 
+- **Bills have their own limit** (#641). Deploy `payments` first, then publish the new `pay-limits` and `pay-account-validation` rule sets; never the other way round. [Steps](../guides/payments/controls.md).
+  - A bill moves from the S$3,000 a day it shared with own transfers to S$10,000 a day and a payment in the app. Decide the figure before you publish (#647).
+  - Bank caps stored as `SG_BILL`, `SG_FAST_ACCOUNT` or `SG_INTERNAL_OWN` start to apply. Check the caps in force before the update.
+  - Transfers to another customer get their own S$3,000 a day and no longer share it with own transfers.
+  - Payments answers with the limit's own name: send `SG_BILL`, read `BILL_PAYMENT`. A bank cap on an unknown type is now `422`.
+
 ## Known limits
 
 - **Account freeze.** It reaches the hub only in the demo, through the simulator control API, until the operations caller is built as an unscheduled follow-up from An's review on #509. (PR #509)

@@ -17,6 +17,9 @@ public interface LimitStore {
 
     void updateCounter(LimitCounter counter);
 
+    /** The payment type of the order, empty when this tenant has no such order. */
+    Optional<String> findPaymentType(String tenantId, String paymentId);
+
     void insertReservation(LimitReservation reservation);
 
     Optional<LimitReservation> findReservation(String tenantId, String reservationId);
