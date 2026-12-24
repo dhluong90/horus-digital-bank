@@ -28,7 +28,7 @@ The hold ends 24 hours after it began (`SCREENING_HOLD_EXPIRY_HOURS`). A waiting
 
 | Answer | Meaning |
 |---|---|
-| `403` | The person is not a maker (propose) or a checker (decide), or the token lacks the scope |
+| `403` | The person is not a maker (propose) or a checker (decide), the token lacks the scope or the claim `linked_customer_id`, or it is the person's own payment |
 | `409` | Another proposal is waiting, the payment is no longer held, or the time has run out |
 | `412` | The proposal changed since it was read. Read it again |
 | `422 FOUR_EYES_REQUIRED` | The person who proposed cannot decide |
@@ -89,7 +89,7 @@ An update does not change a realm that exists. Until these steps are done, nobod
 1. Finish the section above first. Makers and checkers must hold their own role.
 2. Create the client scope `svc:payments.held-decisions`: protocol OpenID Connect, type None, "Include in token scope" on.
 3. In its tab Scope, assign `payments-ops-maker` and `payments-ops-checker`. **Do this before step 5:** Keycloak gives a client scope with no role to everyone who signs in at that client, viewers too.
-4. In its tab Mappers, add an audience mapper with the custom audience `payments`, and a user attribute mapper from `linked_customer_id` to the claim `linked_customer_id` (String, multivalued, access token only). `svc:payments.recall-approve` has the same two.
+4. In its tab Mappers, add an audience mapper with the custom audience `payments`, and a user attribute mapper from `linked_customer_id` to the claim `linked_customer_id` (String, multivalued, access token only). `svc:payments.recall-approve` has the same two. Every maker and checker needs a value in the user attribute `linked_customer_id`: the customer ids the person holds at the bank, or `NONE`. Without a value the API answers `403 FOUR_EYES_IDENTITY_UNKNOWN`.
 5. Open the operator client, tab Client scopes, and add the scope as Default. Give it to no service client. Repeat for each client in `PAYMENTS_OPERATOR_CLIENTS`.
 6. Sign in again as each role. For a maker and a checker `GET /api/v1/held-payment-decisions` answers `200`, for a viewer `403`.
 
