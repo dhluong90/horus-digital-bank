@@ -314,6 +314,7 @@ export const en = {
   'paymentType.SG_FAMILY_ALLOWANCE': 'Family allowance',
   'paymentType.SG_XB_PAYNOW': 'Overseas by PayNow',
   'paymentType.SG_SWIFT_OUT': 'Overseas by bank transfer',
+  'order.status.SETTLED': 'Settled',
   'order.status.COMPLETED': 'Settled',
   'order.status.SENT': 'Sent',
   'order.status.UNKNOWN': 'Unknown',

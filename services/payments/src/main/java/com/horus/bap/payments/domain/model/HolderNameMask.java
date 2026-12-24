@@ -32,4 +32,27 @@ public final class HolderNameMask {
         }
         return out.toString();
     }
+
+    /**
+     * The stricter mask: every word, the first too, keeps only its first letter and ends in {@code ***}. It is the mask the core puts on the
+     * counterparty of an entry, so a payee reads the same in the activity list, on the receipt and in the entry. "Lim M*** L***" and
+     * "Lim Mei Ling" both become "L*** M*** L***"; masking twice changes nothing.
+     */
+    public static String maskInitials(String name) {
+        if (name == null) {
+            return null;
+        }
+        String trimmed = SEPARATORS.matcher(name).replaceAll(" ").strip();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (String word : SEPARATORS.split(trimmed)) {
+            if (out.length() > 0) {
+                out.append(' ');
+            }
+            out.appendCodePoint(word.codePointAt(0)).append(STARS);
+        }
+        return out.toString();
+    }
 }

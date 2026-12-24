@@ -8,6 +8,7 @@ import { formatMoney } from '../../money';
 import { t } from '../../i18n';
 import { HeldRow } from '../hold/Held';
 import { AccountSheet } from './AccountSheet';
+import { entryWithOwnName, withOwnAccountName } from './ownTransfer';
 import { clock, entryInstant, groupByDay, methodLabel, signed } from './format';
 
 export type Opened = { kind: 'payment'; paymentId: string } | { kind: 'entry'; accountId: string; reference: string };
@@ -46,7 +47,7 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
             </p>
           )
         ) : null}
-        {selected ? <Body key={selected.accountId} accountId={selected.accountId} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
+        {selected ? <Body key={selected.accountId} accountId={selected.accountId} accounts={accounts} held={selected.accountId === main?.accountId ? held : []} heldLoading={heldLoading} onOpen={onOpen} /> : null}
       </div>
       {picking && selected ? (
         <AccountSheet
@@ -63,7 +64,7 @@ export function ActivityList({ accounts, held, heldLoading, onOpen }: Props) {
   );
 }
 
-function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
+function Body({ accountId, accounts, held, heldLoading, onOpen }: { accountId: string; accounts: Account[]; held: HeldPayment[]; heldLoading: boolean; onOpen: Props['onOpen'] }) {
   const q = useAccountActivity(accountId);
   if (q.isPending) {
     return (
@@ -86,8 +87,8 @@ function Body({ accountId, held, heldLoading, onOpen }: { accountId: string; hel
     );
   }
   const pages = q.data.pages;
-  const entries = pages.flatMap((p) => p.entries);
-  const inProgress = pages[0]?.inProgress ?? [];
+  const entries = pages.flatMap((p) => p.entries).map((e) => entryWithOwnName(e, accountId, accounts));
+  const inProgress = (pages[0]?.inProgress ?? []).map((p) => withOwnAccountName(p, accountId, accounts));
   const groups = groupByDay(entries);
   const nothing = entries.length === 0 && inProgress.length === 0 && held.length === 0;
   if (nothing) {

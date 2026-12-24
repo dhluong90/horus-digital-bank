@@ -93,7 +93,8 @@ public class ActivityService implements ActivityUseCase {
         String hubRef = o.submission() == null ? null : o.submission().hubReference();
         Brief b = masked(new Brief(o.paymentId(), o.paymentType(), o.status().name(), o.creditorDisplayName(),
                 o.creditorReference() != null ? o.creditorReference() : o.remittance(), hubRef, o.endToEndId(), o.debtorAccountId(),
-                o.amount(), o.createdAt(), o.settledAt(), o.uetr(), o.hubPending()));
+                o.amount(), o.createdAt(), o.settledAt(), o.uetr(), o.hubPending(),
+                "ACCOUNT".equals(o.creditorKind()) ? o.creditorField("accountNumber") : null));
         String entryId = null;
         LocalDate booked = null;
         if (hubRef != null) {
@@ -117,9 +118,13 @@ public class ActivityService implements ActivityUseCase {
                 named ? e.counterpartyNameMasked() : null, named ? null : e.description(), b == null ? null : masked(b));
     }
 
-    /** The payee name leaves as masked as the order keeps it (D-099); masking twice changes nothing. */
+    /**
+     * The payee name leaves with the core's mask, a letter of each word and {@code ***}, so it reads the same here as on the entry the core
+     * holds. That is never more than the order's own mask (D-099) shows. Masking twice changes nothing.
+     */
     private static Brief masked(Brief b) {
-        return new Brief(b.paymentId(), b.paymentType(), b.status(), b.payeeName() == null ? null : HolderNameMask.mask(b.payeeName()),
-                b.reference(), b.hubReference(), b.endToEndId(), b.debtorAccountId(), b.amount(), b.createdAt(), b.settledAt(), b.uetr(), b.hubPending());
+        return new Brief(b.paymentId(), b.paymentType(), b.status(), b.payeeName() == null ? null : HolderNameMask.maskInitials(b.payeeName()),
+                b.reference(), b.hubReference(), b.endToEndId(), b.debtorAccountId(), b.amount(), b.createdAt(), b.settledAt(), b.uetr(), b.hubPending(),
+                b.creditorAccountId());
     }
 }

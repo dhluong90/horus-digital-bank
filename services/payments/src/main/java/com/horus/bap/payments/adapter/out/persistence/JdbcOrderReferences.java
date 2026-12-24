@@ -17,7 +17,8 @@ public class JdbcOrderReferences implements OrderReferences {
 
     private static final String COLUMNS = """
             o.payment_id, o.payment_type, o.status, o.creditor_display_name, o.remittance_info, o.hub_reference, o.end_to_end_id,
-            o.debtor_account_id, o.currency, o.amount_minor, o.created_at, o.settled_at, o.uetr, o.hub_pending""";
+            o.debtor_account_id, o.currency, o.amount_minor, o.created_at, o.settled_at, o.uetr, o.hub_pending,
+            CASE WHEN o.creditor->>'kind' = 'ACCOUNT' THEN o.creditor->>'accountNumber' END AS creditor_account_id""";
 
     private final JdbcClient jdbc;
 
@@ -62,7 +63,7 @@ public class JdbcOrderReferences implements OrderReferences {
                 rs.getString("creditor_display_name"), rs.getString("remittance_info"), rs.getString("hub_reference"),
                 rs.getString("end_to_end_id"), rs.getString("debtor_account_id"),
                 Money.ofMinor(rs.getString("currency").trim(), rs.getLong("amount_minor")), instant(rs, "created_at"),
-                instant(rs, "settled_at"), rs.getString("uetr"), rs.getBoolean("hub_pending"));
+                instant(rs, "settled_at"), rs.getString("uetr"), rs.getBoolean("hub_pending"), rs.getString("creditor_account_id"));
         return new Row(rs.getString("ref"), b);
     }
 }

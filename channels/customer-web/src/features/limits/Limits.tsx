@@ -27,6 +27,7 @@ const TYPE_LABELS: Record<string, MessageKey> = {
   SG_P2P: 'limits.type.SG_P2P',
   SG_FAST: 'limits.type.SG_FAST',
   BILL_PAYMENT: 'limits.type.BILL_PAYMENT',
+  SG_FAMILY_ALLOWANCE: 'limits.type.SG_FAMILY_ALLOWANCE',
 };
 /** The payment type as the customer knows it. A type this app has no word for reads "Daily limit"; the code never shows. */
 const nameOf = (l: CustomerLimit) => t(TYPE_LABELS[l.limitType] ?? 'limits.type.other');
@@ -52,7 +53,7 @@ function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
     <button type="button" className="limrow" onClick={onOpen}>
       <span className="top">
         <b>{nameOf(limit)}</b>
-        <span className="amt">{shown ? <MoneyInline money={shown} /> : null}</span>
+        <span className="amt">{shown ? <MoneyInline money={shown} /> : t('limits.noneSet')}</span>
         <Icon name="chev" />
       </span>
       <span className="gtrack" aria-hidden="true">
@@ -61,6 +62,7 @@ function Row({ limit, onOpen }: { limit: CustomerLimit; onOpen: () => void }) {
       <span className="sub">
         <MoneyInline money={used} /> {t('limits.usedToday')}
       </span>
+      {shown ? null : <span className="sub">{t('limits.bankStill')}</span>}
       {limit.pendingLimit && limit.pendingEffectiveAt ? (
         <span className="sub wait">
           <Icon name="clock" /> <span><Pending limit={limit} /></span>

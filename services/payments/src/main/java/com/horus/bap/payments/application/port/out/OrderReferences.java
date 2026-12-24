@@ -9,9 +9,10 @@ import java.util.Map;
 /** Reads of our own orders to join to what the core shows (#322). Read only; every query carries the tenant and the customer. */
 public interface OrderReferences {
 
-    /** What the customer sees of one order beside a core entry. {@code payeeName} is the masked name the order holds. */
+    /** What the customer sees of one order beside a core entry. {@code payeeName} is the masked name the order holds; {@code creditorAccountId} is the account number of an ACCOUNT creditor. */
     record Brief(String paymentId, String paymentType, String status, String payeeName, String reference, String hubReference,
-                 String endToEndId, String debtorAccountId, Money amount, Instant createdAt, Instant settledAt, String uetr, boolean hubPending) {
+                 String endToEndId, String debtorAccountId, Money amount, Instant createdAt, Instant settledAt, String uetr, boolean hubPending,
+                 String creditorAccountId) {
     }
 
     /** Orders of the customer whose hub reference or return reference is one of the given references, by that reference. */
