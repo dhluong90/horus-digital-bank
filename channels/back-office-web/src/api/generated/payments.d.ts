@@ -819,7 +819,7 @@ export interface paths {
         put?: never;
         /**
          * Apply an operator payment block immediately with a lapse time
-         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator.
+         * @description Creates an immediate operator block that lapses automatically at expiresAt unless approved by a second operator. A block on a payment type stops its orders under any of the type's names. A type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN` and nothing is saved.
          */
         post: operations["createPaymentBlock"];
         delete?: never;
@@ -859,7 +859,7 @@ export interface paths {
         put?: never;
         /**
          * Second-person approval for an immediate operator payment block
-         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window.
+         * @description Approves a pending block by a second operator so it remains active beyond the initial lapse window. A block on a type no order uses is refused with `422 PAYMENT_TYPE_UNKNOWN`; it can only be lifted or left to lapse.
          */
         post: operations["approvePaymentBlock"];
         delete?: never;
@@ -879,7 +879,7 @@ export interface paths {
         put?: never;
         /**
          * Lift an active operator payment block
-         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event.
+         * @description Lifts a pending or approved operator block, recording the lift reason and emitting a control event. Another block of the same customer stays in force and in the list until it is lifted itself.
          */
         post: operations["liftPaymentBlock"];
         delete?: never;
@@ -1171,7 +1171,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a proposed kill switch change
-         * @description A second operator approves the change; it applies to the next new order of the payment type, under any of its names, and replaces every switch stored for it. The proposer cannot approve their own change. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
+         * @description A second operator approves the change; it applies to the next new order of the payment type, under any of its names. A stop joins the stops already in force; resuming lifts them all. The proposer cannot approve their own change. A request to resume is refused with `KILL_SWITCH_CHANGED` when the stops in force are not the ones in its `liftsChangeIds`; reject it and propose a new one. Orders that already exist are not touched. Operator session only. Emits `payments.control.type-switch-approved.v1`.
          */
         post: operations["approveKillSwitchChange"];
         delete?: never;
@@ -1209,7 +1209,7 @@ export interface paths {
         };
         /**
          * List the kill switches in force
-         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. Off wins when an earlier release stored two names. `paymentTypes` lists the types a switch can be set on. Operator session only.
+         * @description Lists the payment types that were ever switched, each once under the name its orders are sent under, and whether it is off now. A type can be stopped for more than one reason; `stops` has each. `paymentTypes` lists the types a switch can be set on. Operator session only.
          */
         get: operations["listKillSwitches"];
         put?: never;
@@ -3292,11 +3292,13 @@ export interface components {
             reason?: string;
         };
         EvaluateControlRequest: {
-            paymentType?: components["schemas"]["PaymentType"];
+            /** @description A payment type, under any of its names. */
+            paymentType?: string;
         };
         CreateBlockRequest: {
             partyId?: string;
-            paymentType?: components["schemas"]["PaymentType"];
+            /** @description A payment type orders are sent under (`paymentTypes` of `GET /api/v1/kill-switches`), or another name of it. Leave it out to block every type. */
+            paymentType?: string;
             reason: string;
             /** Format: int64 */
             lapseAfterSeconds?: number;
@@ -3356,6 +3358,20 @@ export interface components {
             reason?: string;
             /** Format: date-time */
             occurredAt: string;
+            /** @description On `TYPE_SWITCH_APPROVED`, the stored switches the approval removed. Absent when there were none. */
+            replacedSwitches?: components["schemas"]["ReplacedSwitch"][];
+        };
+        /** @description A stored switch of a payment type that an approval removed. */
+        ReplacedSwitch: {
+            changeId: string;
+            /** @description The name the switch was stored under. */
+            paymentType: string;
+            killSwitch: boolean;
+            reason: string;
+            proposedBy?: string;
+            approvedBy: string;
+            /** Format: date-time */
+            approvedAt: string;
         };
         ControlAuditList: {
             data: components["schemas"]["ControlAuditEntry"][];
@@ -3503,6 +3519,8 @@ export interface components {
             decisionReason?: string;
             /** Format: int64 */
             version: number;
+            /** @description On a request to resume, the change ids of the stops it lifts, as they stood when it was proposed. */
+            liftsChangeIds?: string[];
         };
         KillSwitchChangeList: {
             data: components["schemas"]["KillSwitchChange"][];
@@ -3512,6 +3530,16 @@ export interface components {
             killSwitch: boolean;
             reason: string;
             changeId: string;
+            proposedBy?: string;
+            approvedBy: string;
+            /** Format: date-time */
+            approvedAt: string;
+            /** @description Every stop in force for the type, newest first. Empty while the type is on. Resuming lifts them all. */
+            stops?: components["schemas"]["KillSwitchStop"][];
+        };
+        KillSwitchStop: {
+            changeId: string;
+            reason: string;
             proposedBy?: string;
             approvedBy: string;
             /** Format: date-time */

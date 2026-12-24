@@ -9,7 +9,7 @@ import { personName, word } from '../../labels';
 import { navigate } from '../../router';
 import { formatWhen } from '../../time';
 import { useDecideControl, useIntentKey, useKillSwitches, useLimitCaps, useRepairAction, useRepairCase } from '../../api/queries';
-import { blockDiff, killSwitchDiff, limitDiff, repairDiff, type ApprovalItem, type ApprovalKind } from './model';
+import { blockDiff, killSwitchDiff, limitDiff, repairDiff, stopsChanged, stopsInForce, stopsPayments, type ApprovalItem, type ApprovalKind } from './model';
 import { useApprovalItems } from './useApprovalItems';
 import { hubSentence } from '../repair/words';
 import { formatMoney } from '../../money';
@@ -25,6 +25,8 @@ interface Decided {
   key: string;
   verb: 'approve' | 'reject';
   title: string;
+  /** What is in force now, for a switch that was approved. */
+  result: string | undefined;
   preparer: string;
   preparedAt: string;
 }
@@ -80,6 +82,7 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
         <div className="mh">
           <h1>{decided.title}</h1>
           <p data-testid="decided">{t(decided.verb === 'approve' ? 'approvals.approved' : 'approvals.rejected')}</p>
+          {decided.result ? <p data-testid="decided-result">{decided.result}</p> : null}
         </div>
         <div className="card pad">
           <FourEyes
@@ -111,7 +114,9 @@ export function ApprovalsScreen({ kind, id }: { kind: string | undefined; id: st
       own={mine(selected)}
       list={list}
       onDecided={(verb) => {
-        setDecided({ key: selected.key, verb, title: selected.title, preparer: personName(selected.preparedBy, selected.preparedByName, me, selected.preparerFallback), preparedAt: selected.preparedAt });
+        const change = verb === 'approve' ? selected.killSwitch : undefined;
+        const result = change ? t(change.killSwitch ? 'approvals.nowStopped' : 'approvals.nowRunning', { type: word('paymentType', change.paymentType) }) : undefined;
+        setDecided({ key: selected.key, verb, title: selected.title, result, preparer: personName(selected.preparedBy, selected.preparedByName, me, selected.preparerFallback), preparedAt: selected.preparedAt });
       }}
     />
   );
@@ -141,6 +146,8 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
             ? blockDiff(item.block)
             : [];
   const waiting = (item.kind === 'limit' && caps.isLoading) || (item.kind === 'killSwitch' && switches.isLoading) || (item.kind === 'repair' && repair.isLoading);
+  const stops = item.killSwitch ? stopsInForce(item.killSwitch, switches.data?.data ?? []) : [];
+  const outdated = item.killSwitch !== undefined && switches.data !== undefined && stopsChanged(item.killSwitch, switches.data.data);
   const repairReason = item.repair?.preparedReasonCode ? word('repair.failedReason', item.repair.preparedReasonCode) : undefined;
   const repairText = item.repair ? [repairReason, item.repair.preparedNote].filter(Boolean).join('. ') || undefined : undefined;
   const reasonText = repairText ?? item.limit?.reason ?? item.killSwitch?.reason ?? item.block?.reason ?? '';
@@ -188,9 +195,14 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
           {t('approvals.ownRequest')}
         </p>
       ) : null}
+      {outdated && !error ? (
+        <p className="hint" role="status" data-testid="stops-changed">
+          {t('approvals.stopsChanged')}
+        </p>
+      ) : null}
       {canDecide && !own && !rejecting ? (
         <div style={{ display: 'grid', gap: 12 }}>
-          <button type="button" className="btn primary block" disabled={pending} onClick={() => decide('approve')} data-testid="approve">
+          <button type="button" className="btn primary block" disabled={pending || waiting || outdated} onClick={() => decide('approve')} data-testid="approve">
             <Icon name="check" size="sm" />
             {t('action.approve')}
           </button>
@@ -248,6 +260,15 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
               <small>{formatWhen(item.preparedAt)}</small>
             </span>
           </div>
+          {stops.map((s) => (
+            <div className="kv" key={s.changeId} data-testid="stop-in-force">
+              <span className="k">{t(item.killSwitch?.killSwitch ? 'approvals.otherStop' : 'approvals.liftsStop')}</span>
+              <span className="v">
+                {s.reason}
+                <small>{t('approvals.stopBy', { name: personName(s.approvedBy, undefined, me), when: formatWhen(s.approvedAt) })}</small>
+              </span>
+            </div>
+          ))}
           {item.repair ? (
             <div className="kv">
               <span className="k">{t('repair.amount')}</span>
@@ -268,6 +289,12 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
                 {t(k)}
               </li>
             ))}
+            {stopsPayments(item) ? (
+              <li data-testid="stop-leaves" style={{ display: 'flex', gap: 12 }}>
+                <span aria-hidden="true" style={{ flex: 'none', width: 16 }} />
+                {t('after.stop.leaves')}
+              </li>
+            ) : null}
           </ul>
         </div>
       ) : own ? null : (

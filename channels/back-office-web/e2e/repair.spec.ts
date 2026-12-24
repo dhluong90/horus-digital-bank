@@ -149,3 +149,54 @@ test('M2: a maker raises a kill switch request with thousand separators in the l
   await page.locator('#limit-per').focus();
   await expect(page.locator('#limit-daily')).toHaveValue('1,234,567.50');
 });
+
+test('M2: a type stopped twice shows both reasons, and a resume asked before the second stop cannot be approved', async ({ page }) => {
+  const ask = async (choice: 'Stop this payment type' | 'Resume this payment type', reason: string) => {
+    await signInAs(page, 'aisha', '/limits');
+    await page.getByTestId('form-switch').click();
+    await expect(page.getByLabel('Payment type').locator('option')).toHaveText(['Choose', 'Bill payment', 'Family allowance', 'Overseas by bank transfer', 'Overseas by PayNow', 'Pay Anyone to an account', 'PayNow', 'Transfer between own accounts']);
+    await page.getByLabel('Payment type').selectOption({ label: 'PayNow' });
+    await page.getByRole('radio', { name: choice }).click();
+    await page.locator('#switch-reason').fill(reason);
+    await page.getByTestId('send-switch').click();
+    await expect(page.getByTestId('sent')).toBeVisible();
+    await signOut(page);
+  };
+  const open = async (title: string, reason: string) => {
+    await signInAs(page, 'daniel', '/approvals');
+    await page.getByTestId('approval-row').filter({ hasText: title }).last().click();
+    await expect(page.locator('.kv', { hasText: reason }).first()).toBeVisible();
+  };
+
+  await ask('Stop this payment type', 'Core maintenance');
+  await open('Stop: PayNow', 'Core maintenance');
+  await expect(page.getByTestId('stop-leaves')).toHaveText('Payments already scheduled or waiting for approval, and direct debits, are not stopped.');
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided-result')).toHaveText('PayNow is stopped.');
+  await signOut(page);
+
+  await ask('Resume this payment type', 'Maintenance is over');
+  await ask('Stop this payment type', 'Fraud case 77');
+  await open('Stop: PayNow', 'Fraud case 77');
+  await expect(page.getByTestId('stop-in-force')).toContainText('Core maintenance');
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided-result')).toHaveText('PayNow is stopped.');
+  await signOut(page);
+
+  await open('Resume: PayNow', 'Maintenance is over');
+  await expect(page.getByTestId('stop-in-force')).toHaveCount(2);
+  await expect(page.getByTestId('stops-changed')).toHaveText('The switch changed after this request. Send it back and ask again.');
+  await expect(page.getByTestId('approve')).toBeDisabled();
+  await page.getByTestId('reject').click();
+  await page.getByLabel('Reason for sending it back').fill('A second stop came in.');
+  await page.getByTestId('reject-send').click();
+  await expect(page.getByTestId('decided')).toBeVisible();
+  await signOut(page);
+
+  await ask('Resume this payment type', 'Both are over');
+  await open('Resume: PayNow', 'Both are over');
+  await expect(page.getByTestId('stop-in-force')).toHaveText([/Fraud case 77/, /Core maintenance/]);
+  await expect(page.getByTestId('stop-leaves')).toHaveCount(0);
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided-result')).toHaveText('PayNow is running again.');
+});

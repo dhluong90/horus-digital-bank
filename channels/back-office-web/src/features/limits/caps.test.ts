@@ -34,7 +34,7 @@ describe('bank caps by channel', () => {
 describe('switch of a payment type', () => {
   it('offers each type of the server once, in plain words', () => {
     const options = switchTypeOptions(['INTERNAL_TRANSFER', 'SG_BILL', 'SG_FAMILY_ALLOWANCE', 'SG_FAST_ACCOUNT', 'SG_P2P', 'SG_SWIFT_OUT', 'SG_XB_PAYNOW']);
-    expect(options.map((o) => o.label)).toEqual(['Bill payment', 'Family allowance', 'Overseas transfer', 'Pay Anyone to an account', 'PayNow', 'PayNow overseas', 'Transfer between own accounts']);
+    expect(options.map((o) => o.label)).toEqual(['Bill payment', 'Family allowance', 'Overseas by bank transfer', 'Overseas by PayNow', 'Pay Anyone to an account', 'PayNow', 'Transfer between own accounts']);
     expect(options.find((o) => o.label.startsWith('Pay Anyone'))?.code).toBe('SG_FAST_ACCOUNT');
   });
 });

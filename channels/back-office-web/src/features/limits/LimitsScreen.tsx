@@ -7,7 +7,8 @@ import { Link } from '../../components/Link';
 import { MoneyInput } from '../../components/MoneyInput';
 import { Panes } from '../../components/Shell';
 import { Empty, LoadError, ProblemNote, Skeleton, Status } from '../../components/parts';
-import { t } from '../../i18n';
+import { t, type MessageKey } from '../../i18n';
+import { en } from '../../i18n/en';
 import { limitTypeWord, word } from '../../labels';
 import { formatMoney, parseAmountInput } from '../../money';
 import { formatWhen } from '../../time';
@@ -70,7 +71,7 @@ export function LimitsScreen() {
           </button>
         ))}
       </div>
-      {form === 'limit' ? <LimitForm knownTypes={[...new Set((caps.data?.data ?? []).map((c) => c.limitType))]} /> : <SwitchForm paymentTypes={switches.data?.paymentTypes ?? []} />}
+      {form === 'limit' ? <LimitForm knownTypes={[...new Set((caps.data?.data ?? []).map((c) => c.limitType))]} /> : switches.error ? <LoadError error={switches.error} /> : <SwitchForm paymentTypes={switches.data?.paymentTypes ?? []} current={switches.data?.data ?? []} />}
     </>
   );
 
@@ -142,6 +143,11 @@ export function LimitsScreen() {
                   </td>
                   <td>
                     <Status tone={s.killSwitch ? 'bad' : 'ok'}>{t(s.killSwitch ? 'diff.switchStopped' : 'diff.switchRunning')}</Status>
+                    {(s.stops ?? []).map((stop) => (
+                      <small key={stop.changeId} style={{ display: 'block' }} data-testid="stop-reason">
+                        {stop.reason}
+                      </small>
+                    ))}
                   </td>
                   <td>
                     <small>{formatWhen(s.approvedAt)}</small>
@@ -229,13 +235,15 @@ export function switchTypeOptions(codes: readonly string[]): { code: string; lab
   return codes.map((code) => ({ code, label: word('paymentType', code) })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
-function SwitchForm({ paymentTypes }: { paymentTypes: readonly string[] }) {
+function SwitchForm({ paymentTypes, current }: { paymentTypes: readonly string[]; current: readonly { paymentType: string; killSwitch: boolean }[] }) {
   const [type, setType] = useState('');
   const [stop, setStop] = useState(true);
   const [reason, setReason] = useState('');
   const propose = useProposeKillSwitch();
   const intent = useIntentKey();
   const ready = type !== '' && reason.trim() !== '';
+  const stoppedNow = current.some((s) => s.paymentType === type && s.killSwitch);
+  const hint = `switchHint.${type}`;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready) return;
@@ -253,6 +261,12 @@ function SwitchForm({ paymentTypes }: { paymentTypes: readonly string[] }) {
             </option>
           ))}
         </select>
+        {type ? (
+          <span className="hint" data-testid="switch-now">
+            {t('limits.now', { state: t(stoppedNow ? 'diff.switchStopped' : 'diff.switchRunning') })}
+          </span>
+        ) : null}
+        {hint in en ? <span className="hint">{t(hint as MessageKey)}</span> : null}
       </div>
       <div className="opts" role="radiogroup" aria-label={t('limits.colState')}>
         {[true, false].map((v) => (
@@ -260,6 +274,7 @@ function SwitchForm({ paymentTypes }: { paymentTypes: readonly string[] }) {
             <span className="r" />
             <span>
               <b>{t(v ? 'limits.stop' : 'limits.resume')}</b>
+              {v && stop ? <small data-testid="stop-leaves">{t('after.stop.leaves')}</small> : null}
             </span>
           </button>
         ))}
@@ -269,7 +284,7 @@ function SwitchForm({ paymentTypes }: { paymentTypes: readonly string[] }) {
         <textarea id="switch-reason" className="input" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
       </div>
       <button type="submit" className="btn primary block" disabled={!ready || propose.isPending} data-testid="send-switch">
-        {t('action.sendForApproval')}
+        {t(stop ? 'limits.askStop' : 'limits.askResume')}
       </button>
       <ProblemNote error={propose.error} />
       {propose.isSuccess ? <Sent /> : null}
