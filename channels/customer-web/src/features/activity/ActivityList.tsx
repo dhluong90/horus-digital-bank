@@ -169,6 +169,8 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
   const abroad = p && routeOfType(p.paymentType) ? methodLabel(p.paymentType) : undefined;
   const name = p?.payeeName ?? entry.counterpartyNameMasked ?? abroad ?? entry.description ?? t('activity.bank');
   const what = p ? methodLabel(p.paymentType) : entry.counterpartyNameMasked && entry.description ? entry.description : t(entry.direction === 'CREDIT' ? 'activity.in' : 'activity.out');
+  // The type is already the name: say how far it got instead, in the bank's words.
+  const sub = name !== what ? what : abroad ? p?.progress.headline : undefined;
   const open = () => {
     if (p) onOpen({ kind: 'payment', paymentId: p.paymentId });
     else if (entry.reference) onOpen({ kind: 'entry', accountId, reference: entry.reference });
@@ -181,7 +183,7 @@ function EntryRow({ entry, accountId, onOpen }: { entry: ActEntry; accountId: st
       </span>
       <span className="m">
         <span className="t">{name}</span>
-        <span className="s">{name === what ? clock(entryInstant(entry)) : t('activity.line', { what, time: clock(entryInstant(entry)) })}</span>
+        <span className="s">{sub ? t('activity.line', { what: sub, time: clock(entryInstant(entry)) }) : clock(entryInstant(entry))}</span>
       </span>
       <span className={entry.direction === 'CREDIT' ? 'v in' : 'v'}>{signed(entry.amount, entry.direction)}</span>
     </>

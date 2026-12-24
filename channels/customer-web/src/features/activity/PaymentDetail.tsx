@@ -11,6 +11,7 @@ import { LoadError } from './LoadError';
 import { StatusHead } from './StatusHead';
 import { usePaymentPush } from './usePaymentPush';
 
+const SETTLED = new Set(['SETTLED', 'COMPLETED']);
 const FINAL = new Set(['SETTLED', 'COMPLETED', 'RETURNED', 'REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED']);
 
 /** Screens 04 to 10, 13 and 22: where one payment stands, in the bank's words, with the next step. */
@@ -35,7 +36,9 @@ export function PaymentDetail({
   onDone: () => void;
 }) {
   const q = useReceipt(paymentId);
-  usePaymentPush(paymentId, !q.data || !FINAL.has(q.data.payment.status));
+  // A settled payment abroad still moves for days: it is credited later, or comes back.
+  const p = q.data?.payment;
+  usePaymentPush(paymentId, !p || !FINAL.has(p.status) || (SETTLED.has(p.status) && routeOfType(p.paymentType) !== null));
   return (
     <div className="view">
       <AppBar title={t('detail.title')} onBack={onBack} />

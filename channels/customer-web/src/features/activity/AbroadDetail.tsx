@@ -16,7 +16,6 @@ import { StatusHead } from './StatusHead';
 
 /** States of the payments order in which the money has left: only then are there steps to follow. */
 const LEFT = new Set(['ROUTED', 'SENT', 'UNKNOWN', 'SETTLED', 'COMPLETED']);
-const NOT_SENT = new Set(['REJECTED', 'BLOCKED', 'FAILED']);
 
 const Loading = () => (
   <div className="content" role="status" aria-label={t('common.loading')}>
@@ -42,32 +41,36 @@ interface Props {
  */
 export function AbroadDetail({ receipt, route, accounts, children, onTrack, onReceipt, onDone }: Props) {
   const p = receipt.payment;
-  const left = LEFT.has(p.status);
+  const sent = LEFT.has(p.status);
   const order = useOverseasPayment(p.paymentId);
-  const tracking = useTracking(p.paymentId, left);
-  if (order.isPending || (left && tracking.isPending && tracking.failureCount === 0)) return <Loading />;
+  const tracking = useTracking(p.paymentId, sent);
+  if (order.isPending || (sent && tracking.isPending && tracking.failureCount === 0)) return <Loading />;
 
   const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const gets = order.data?.creditor?.creditAmount ?? null;
   const name = order.data?.creditor?.nameMasked ?? p.payeeName;
-  const where = tracking.data ? whereItIs({ route, tracking: tracking.data, gets, name }) : null;
-  const returned = p.status === 'RETURNED';
-  const credited = tracking.data?.steps.find((s) => s.step === 'CREDITED');
+  // The receipt, the payment and the tracking are three reads: the first to say that it was refused or came back is right.
+  const where = p.status === 'EXPIRED' ? null : whereItIs({ route, tracking: sent ? tracking.data : undefined, payment: order.data, receipt: p, gets, name });
+  const returned = where?.state === 'RETURNED';
+  const stopped = returned || where?.state === 'NOT_SENT';
+  const left = sent && !stopped;
+  const arrived = where?.state === 'ARRIVED';
+  const settled = p.status === 'SETTLED' || p.status === 'COMPLETED';
+  // The same steps as on the tracking page. "Sent" is the first line already, and the instant route has only its arrival.
+  const passed = left ? [...(tracking.data?.steps ?? [])].sort((a, b) => a.sequence - b.sequence).filter((s) => s.step !== 'SENT').map((s) => ({ title: s.title, at: s.trackedAt })) : [];
+  if (arrived && passed.length === 0) passed.push({ title: where.title, at: p.settledAt ?? '' });
   return (
     <>
       <div className="content">
-        {left ? (
-          where ? <WhereItIs where={where} /> : <WhereItIs where={{ title: t('detail.sent'), line: t('os.track.error'), arrived: false }} />
-        ) : NOT_SENT.has(p.status) ? (
-          <div className="sthead" role="status">
-            <span className="sttile">
-              <Icon name="info" />
-            </span>
-            <div>
-              <h2>{t('os.rejected.title')}</h2>
-              <p>{order.data?.reasonMessage ?? t('os.rejected.default')}</p>
-            </div>
-          </div>
+        {where ? (
+          <WhereItIs where={where} />
+        ) : sent ? (
+          <>
+            <WhereItIs where={{ state: 'MOVING', title: t('detail.sent'), line: t('os.track.error'), ...(p.status === 'UNKNOWN' ? { note: p.progress.detail } : {}) }} />
+            <button type="button" className="btn outline small" onClick={() => void tracking.refetch()}>
+              {t('common.retry')}
+            </button>
+          </>
         ) : (
           <StatusHead payment={p} />
         )}
@@ -78,11 +81,11 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
           </div>
           {p.amount ? (
             <span className="amtbig">
-              <MoneyInline money={returned ? p.amount : { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) }} />
+              <MoneyInline money={left ? { currency: p.amount.currency, amountMinor: -Math.abs(p.amount.amountMinor) } : p.amount} />
             </span>
           ) : null}
         </div>
-        {gets ? (
+        {gets && !stopped && p.status !== 'EXPIRED' ? (
           <dl className="panelcard facts-card">
             <div className="kv">
               <dt>{t('os.track.rowGets')}</dt>
@@ -96,12 +99,12 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
               <b>{from ? `${t('detail.sent')} · ${from.name}` : t('detail.sent')}</b>
               <span>{when(p.createdAt)}</span>
             </li>
-            {where?.arrived ? (
-              <li className="done">
-                <b>{where.title}</b>
-                <span>{when(credited?.trackedAt ?? p.settledAt)}</span>
+            {passed.map((s, i) => (
+              <li key={i} className={!arrived && i === passed.length - 1 ? 'now' : 'done'}>
+                <b>{s.title}</b>
+                <span>{when(s.at)}</span>
               </li>
-            ) : null}
+            ))}
             {returned ? (
               <li className="done">
                 <b>{t('detail.cameBack')}</b>
@@ -111,13 +114,13 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
           </ol>
         ) : null}
         {children}
-        {p.status === 'SETTLED' || p.status === 'COMPLETED' ? (
-          <button type="button" className="vst" onClick={onReceipt}>
+        {settled && left ? (
+          <button type="button" className="vst" onClick={arrived ? onTrack : onReceipt}>
             <span className="tile">
-              <Icon name="bill" />
+              <Icon name={arrived ? 'plane' : 'bill'} />
             </span>
             <span className="tx">
-              <b>{t('detail.receipt')}</b>
+              <b>{arrived ? t('os.sent.track') : t('detail.receipt')}</b>
             </span>
             <Icon name="chev" />
           </button>
@@ -125,8 +128,8 @@ export function AbroadDetail({ receipt, route, accounts, children, onTrack, onRe
       </div>
       <Dock>
         {left ? (
-          <button type="button" className="btn primary" onClick={onTrack}>
-            {t('os.sent.track')}
+          <button type="button" className="btn primary" onClick={arrived ? onReceipt : onTrack}>
+            {arrived ? t('detail.receipt') : t('os.sent.track')}
           </button>
         ) : null}
         <button type="button" className={left ? 'btn quiet' : 'btn primary'} onClick={onDone}>

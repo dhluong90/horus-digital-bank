@@ -11,6 +11,8 @@ const PAGE = 20;
 const WORDS = {
   SETTLED: ['Sent', 'The money reached the receiving bank.'],
   UNKNOWN: ['Checking your payment', 'Do not pay again. We will tell you.'],
+  SENT: ['On its way', 'The payment network has it. This usually takes a few seconds.'],
+  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
   PENDING_AUTH: ['Waiting for you', 'Confirm it is you to send this payment.'],
   REJECTED: ['Not sent', 'The payment was not sent and no money moved.'],
@@ -65,13 +67,13 @@ export function createM4({ abroad = () => [] } = {}) {
     let m = path.match(/^\/v1\/payments\/accounts\/([^/]+)\/activity$/);
     if (req.method === 'GET' && m) {
       const far = m[1] === '100-200001-1' ? abroad() : [];
-      const booked = far.filter((p) => p.status === 'SETTLED').map((p) => ({ entryId: `x-${p.paymentId}`, direction: 'DEBIT', amount: p.amount, postedAt: p.settledAt, bookingDate: p.settledAt.slice(0, 10), reference: `HUB-${p.paymentId.slice(-4)}`, payment: p }));
+      const booked = far.filter((p) => p.settledAt).map((p) => ({ entryId: `x-${p.paymentId}`, direction: 'DEBIT', amount: p.amount, postedAt: p.settledAt, bookingDate: p.settledAt.slice(0, 10), reference: `HUB-${p.paymentId.slice(-4)}`, payment: p }));
       const all = entries[m[1]] && [...booked, ...entries[m[1]]];
       if (!all) return problem(res, 404, 'ACCOUNT_NOT_FOUND', 'Not found'), true;
       const from = Number(url.searchParams.get('cursor') ?? 0);
       const data = all.slice(from, from + PAGE);
       const more = from + PAGE < all.length;
-      const inProgress = from === 0 && m[1] === '100-200001-1' ? [...far.filter((p) => p.status === 'UNKNOWN'), orders.get(pid(3))] : [];
+      const inProgress = from === 0 && m[1] === '100-200001-1' ? [...far.filter((p) => p.status === 'UNKNOWN' || p.status === 'SENT'), orders.get(pid(3))] : [];
       return json(res, 200, { data, inProgress, hasNext: more, ...(more ? { nextCursor: String(from + PAGE) } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }
     m = path.match(/^\/v1\/payments\/accounts\/([^/]+)\/activity\/entry$/);

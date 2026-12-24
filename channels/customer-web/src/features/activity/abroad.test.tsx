@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { FakeEventSource } from '../../test/fakeEventSource';
 import { ActivityHub } from './ActivityHub';
 
 // A payment abroad takes days: the customer finds it again in Activity and follows it from there (#658).
@@ -25,11 +26,14 @@ const WORDS: Record<string, [string, string]> = {
   PENDING_REVIEW: ['Checking your payment', 'It is taking a little longer. We will tell you when it is done. No money has moved yet.'],
   BLOCKED: ['On hold', 'This payment is on hold. Nothing was sent. Contact us if you need help.'],
   REJECTED: ['Not sent', 'The payment was not sent and no money moved.'],
+  FAILED: ['Not sent', 'The payment could not be completed. No money moved.'],
   RETURNED: ['It came back', 'The money is back in your account.'],
 };
 
 /** What the payments answers say. As in the real ones, the order of a payment abroad carries no payee name; the read of the payment does. */
 let state: { type: string; status: string; tracking: object | null; reason?: string; readable: boolean };
+/** The payment read follows the process: it completes when the order settles, and is rejected when the network refuses it. */
+const CASE: Record<string, string> = { SENT: 'PENDING', UNKNOWN: 'PENDING', PENDING_REVIEW: 'PENDING', PENDING_AUTH: 'PENDING_AUTH', BLOCKED: 'REJECTED', REJECTED: 'REJECTED', FAILED: 'REJECTED' };
 beforeEach(() => {
   state = { type: 'SG_SWIFT_OUT', status: 'SETTLED', tracking: { steps: [SENT, AT_BANK], late: false }, readable: true };
 });
@@ -49,7 +53,7 @@ const server = setupServer(
   http.get('*/v1/payments/:paymentId', () =>
     state.readable
       ? HttpResponse.json({
-          paymentId: PMT, status: 'COMPLETED', type: 'SG_FAST_ACCOUNT', amount: sgd(137620), ...(state.reason ? { reasonMessage: state.reason } : {}),
+          paymentId: PMT, status: CASE[state.status] ?? 'COMPLETED', type: 'SG_FAST_ACCOUNT', amount: sgd(137620), ...(state.reason ? { reasonMessage: state.reason } : {}),
           creditor: { country: 'US', bank: 'BOFAUS3N', nameMasked: 'M*** G***', accountMasked: '***7890', creditAmount: { currency: 'USD', amountMinor: 100000 }, caseVersion: 'v1' },
         })
       : HttpResponse.json({ status: 503 }, { status: 503 }),
@@ -57,7 +61,11 @@ const server = setupServer(
 );
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterAll(() => server.close());
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  FakeEventSource.reset();
+});
 
 async function openDetails(row: RegExp) {
   const user = userEvent.setup();
@@ -86,7 +94,8 @@ describe('a payment abroad in Activity (#658)', () => {
     const steps = await screen.findByRole('list', { name: 'Where it is' });
     expect(within(steps).getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText('M*** G***')).toBeInTheDocument();
-    expect(screen.getByText('Bank transfer')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Track payment' })).toBeInTheDocument();
+    expect(screen.getByText('Overseas bank transfer')).toBeInTheDocument();
     expect(screen.getByText('S$1,376.20')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Back to Home' })).not.toBeInTheDocument();
 
@@ -103,10 +112,53 @@ describe('a payment abroad in Activity (#658)', () => {
 
   it('a late payment says we are looking into it', async () => {
     Object.assign(state, { status: 'UNKNOWN', tracking: { steps: [SENT], ...LATE } });
+    const user = await openDetails(/Overseas bank transfer/);
+    expect(await screen.findByRole('heading', { name: 'We are looking into it' })).toBeInTheDocument();
+    expect(screen.getByText('Do not pay again. We will tell you.')).toBeInTheDocument();
+    expect(screen.queryByText(/repair|unknown/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Track this payment' }));
+    await screen.findByText('You paid');
+    expect(screen.getByText('Do not pay again. We will tell you.')).toBeInTheDocument();
+  });
+
+  it('a late payment the network still has: do not pay again either', async () => {
+    Object.assign(state, { status: 'SENT', tracking: { steps: [SENT], ...LATE } });
     await openDetails(/Overseas bank transfer/);
     expect(await screen.findByRole('heading', { name: 'We are looking into it' })).toBeInTheDocument();
-    expect(track()).toBeInTheDocument();
-    expect(screen.queryByText(/repair|unknown/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Do not pay again. We will tell you.')).toBeInTheDocument();
+    expect(screen.queryByText(/few seconds/)).not.toBeInTheDocument();
+  });
+
+  it.each(['FAILED', 'REJECTED', 'BLOCKED', 'RETURNED'])('%s: the amounts agree with the message', async (status) => {
+    Object.assign(state, { status, tracking: null });
+    await openDetails(/Overseas bank transfer/);
+    await screen.findByRole('heading', { name: status === 'RETURNED' ? 'It came back' : 'It was not sent' });
+    expect(screen.queryByText('They get')).not.toBeInTheDocument();
+    expect(screen.queryByText('US$1,000.00')).not.toBeInTheDocument();
+    expect(screen.getByText('S$1,376.20')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/[−-]S\$/);
+  });
+
+  it('a payment that has left keeps the minus and what they get', async () => {
+    await openDetails(/Overseas bank transfer/);
+    await screen.findByRole('heading', { name: 'With another bank' });
+    expect(screen.getByText('−S$1,376.20')).toBeInTheDocument();
+    expect(screen.getByText('They get')).toBeInTheDocument();
+    // The details list the same steps as the tracking.
+    expect(within(screen.getByRole('list', { name: 'Payment' })).getAllByRole('listitem').map((li) => li.querySelector('b')?.textContent)).toEqual(['Sent · Everyday', 'With another bank']);
+  });
+
+  it('the row says that a bank transfer was sent', async () => {
+    await openDetails(/Overseas bank transfer.*Sent · /);
+    expect(await screen.findByRole('heading', { name: 'With another bank' })).toBeInTheDocument();
+  });
+
+  it('once it arrived the receipt is the main button, and the tracking stays one tap away', async () => {
+    Object.assign(state, { type: 'SG_XB_PAYNOW', tracking: { steps: [], late: false } });
+    await openDetails(/Overseas PayNow/);
+    await screen.findByRole('heading', { name: 'Arrived' });
+    expect(screen.getByRole('button', { name: 'See receipt' })).toHaveClass('primary');
+    expect(screen.getByRole('button', { name: 'Track this payment' })).not.toHaveClass('primary');
   });
 
   it('a payment just sent is on its way, for days and not for seconds', async () => {
@@ -123,7 +175,7 @@ describe('a payment abroad in Activity (#658)', () => {
     expect(await screen.findByRole('heading', { name: 'Arrived' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Track this payment' }));
     expect(await screen.findByRole('heading', { name: 'Arrived' })).toBeInTheDocument();
-    expect(screen.getByText('PayNow link')).toBeInTheDocument();
+    expect(screen.getByText('Overseas PayNow link')).toBeInTheDocument();
     expect(screen.queryByText('Where it is')).not.toBeInTheDocument();
   });
 
@@ -148,15 +200,133 @@ describe('a payment abroad in Activity (#658)', () => {
 
   it('does not look finished when the steps cannot be read, and still opens', async () => {
     Object.assign(state, { tracking: null, readable: false });
-    await openDetails(/Overseas bank transfer/);
-    expect(await screen.findByText('We could not load the steps. Please try again.')).toBeInTheDocument();
+    const user = await openDetails(/Overseas bank transfer/);
+    expect(await screen.findByText('We could not load the steps.')).toBeInTheDocument();
     expect(document.querySelector('.sttile.moved')).toBeNull();
     expect(screen.queryByText(/reached/i)).not.toBeInTheDocument();
+    Object.assign(state, { tracking: { steps: [SENT, AT_BANK], late: false } });
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'With another bank' })).toBeInTheDocument();
   });
 
   it('offers to ask for it back only when the bank allows it', async () => {
     await openDetails(/Overseas bank transfer/);
     await screen.findByRole('heading', { name: 'With another bank' });
     expect(screen.queryByRole('button', { name: 'Ask for it back' })).not.toBeInTheDocument();
+  });
+});
+
+describe('an open page follows its payment abroad (#658)', () => {
+  const ROUTES = [['bank transfer', 'SG_SWIFT_OUT', /Overseas bank transfer/, [SENT]], ['PayNow', 'SG_XB_PAYNOW', /Overseas PayNow/, []]] as const;
+  const REASON = 'The receiving bank refused it. No money moved.';
+  beforeEach(() => vi.stubGlobal('EventSource', FakeEventSource));
+  const live = () => FakeEventSource.instances.filter((s) => !s.closed);
+  /** As payments-bff pushes an overseas payment: a generic type, and nothing of the person it goes to. */
+  const push = (data: object, event?: string) => act(() => live().forEach((s) => s.emit({ paymentId: PMT, type: 'OWN_TRANSFER', ...data }, event)));
+  const refocus = () => act(() => { window.dispatchEvent(new Event('visibilitychange')); });
+
+  async function openTracking(row: RegExp) {
+    const user = await openDetails(row);
+    await user.click(await screen.findByRole('button', { name: 'Track this payment' }));
+    await screen.findByText('You paid');
+    return user;
+  }
+  const refused = async () => {
+    expect(await screen.findByRole('heading', { name: 'It was not sent' })).toBeInTheDocument();
+    expect(await screen.findByText(REASON)).toBeInTheDocument();
+    expect(screen.queryByText('On its way')).not.toBeInTheDocument();
+    expect(screen.queryByText('Where it is')).not.toBeInTheDocument();
+    expect(screen.queryByText('You paid')).not.toBeInTheDocument();
+    expect(screen.queryByText('US$1,000.00')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/−/);
+    expect(screen.queryByText(/^Sent/)).not.toBeInTheDocument();
+    expect(document.querySelector('.sttile.moved')).toBeNull();
+  };
+
+  describe.each(ROUTES)('%s', (_name, type, row, steps) => {
+    beforeEach(() => Object.assign(state, { type, status: 'SENT', tracking: { steps, late: false } }));
+
+    it('refused while the tracking is open: a live update says it was not sent', async () => {
+      await openTracking(row);
+      Object.assign(state, { status: 'FAILED', reason: REASON });
+      push({ status: 'REJECTED' });
+      await refused();
+    });
+
+    it('refused while the tracking is open: a refetch says it was not sent', async () => {
+      await openTracking(row);
+      Object.assign(state, { status: 'FAILED', reason: REASON });
+      refocus();
+      await refused();
+    });
+
+    it('refused while late: no longer "We are looking into it"', async () => {
+      Object.assign(state, { status: 'UNKNOWN', tracking: { steps, ...LATE } });
+      await openTracking(row);
+      expect(screen.getByRole('heading', { name: 'We are looking into it' })).toBeInTheDocument();
+      Object.assign(state, { status: 'FAILED', reason: REASON });
+      push({ status: 'REJECTED' });
+      await refused();
+    });
+
+    it('refused while the details are open: not sent, and nothing to track', async () => {
+      await openDetails(row);
+      await screen.findByRole('button', { name: 'Track this payment' });
+      Object.assign(state, { status: 'FAILED', reason: REASON });
+      push({ status: 'REJECTED' });
+      await refused();
+      expect(track()).toBeNull();
+    });
+
+    it('returned while the tracking is open: it came back, and no step is current', async () => {
+      Object.assign(state, { status: 'SETTLED' });
+      await openTracking(row);
+      Object.assign(state, { status: 'RETURNED' });
+      refocus();
+      expect(await screen.findByRole('heading', { name: 'It came back' })).toBeInTheDocument();
+      expect(screen.getByText('The money is back in your account.')).toBeInTheDocument();
+      expect(document.querySelector('.tline .now')).toBeNull();
+    });
+  });
+
+  it('a PayNow payment that settles while its details are open has arrived', async () => {
+    Object.assign(state, { type: 'SG_XB_PAYNOW', status: 'SENT', tracking: { steps: [], late: false } });
+    await openDetails(/Overseas PayNow/);
+    await screen.findByRole('heading', { name: 'On its way' });
+    Object.assign(state, { status: 'SETTLED' });
+    push({ status: 'COMPLETED' });
+    expect(await screen.findByRole('heading', { name: 'Arrived' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['without a status', { step: 'CREDITED' }, 'payment.status'],
+    ['with a status it does not know', { status: 'TRACKED' }, 'payment.status'],
+    ['with no event name', { step: 'CREDITED' }, 'message'],
+  ])('a settled bank transfer still moves: an update %s reads the steps again', async (_what, data, event) => {
+    await openDetails(/Overseas bank transfer/);
+    await screen.findByRole('heading', { name: 'With another bank' });
+    state.tracking = { steps: [SENT, AT_BANK, CREDITED], late: false };
+    push(data, event);
+    expect(await screen.findByRole('heading', { name: 'Credited' })).toBeInTheDocument();
+  });
+
+  it('refused before the stream was connected: opening it reads again', async () => {
+    Object.assign(state, { status: 'SENT', tracking: { steps: [SENT], late: false } });
+    await openTracking(/Overseas bank transfer/);
+    Object.assign(state, { status: 'FAILED', reason: REASON });
+    act(() => live().forEach((s) => s.open()));
+    await refused();
+  });
+
+  it("another payment's update changes nothing", async () => {
+    let reads = 0;
+    server.events.on('request:start', () => void (reads += 1));
+    await openTracking(/Overseas bank transfer/);
+    const before = reads;
+    push({ paymentId: 'pmt_other', status: 'REJECTED' });
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(reads).toBe(before);
+    server.events.removeAllListeners();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'With another bank' })).toBeInTheDocument());
   });
 });

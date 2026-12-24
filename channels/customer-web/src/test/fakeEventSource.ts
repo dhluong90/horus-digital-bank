@@ -2,6 +2,7 @@
 export class FakeEventSource {
   static instances: FakeEventSource[] = [];
   onmessage: ((e: MessageEvent<string>) => void) | null = null;
+  onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
   closed = false;
   private listeners = new Map<string, Array<(e: MessageEvent<string>) => void>>();
@@ -14,10 +15,14 @@ export class FakeEventSource {
   close() {
     this.closed = true;
   }
-  /** Delivers a named `payment.status` event, as the real stream does. */
+  /** Delivers a named `payment.status` event, as the real stream does. An event with no name arrives as `message`. */
   emit(data: unknown, type = 'payment.status') {
     const e = new MessageEvent(type, { data: JSON.stringify(data) });
     for (const fn of this.listeners.get(type) ?? []) fn(e);
+    if (type === 'message') this.onmessage?.(e);
+  }
+  open() {
+    this.onopen?.();
   }
   fail() {
     this.onerror?.();

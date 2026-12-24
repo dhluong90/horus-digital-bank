@@ -25,25 +25,60 @@ export function routeOfType(paymentType: string | undefined): RouteKind | null {
   return paymentType === PAYMENT_TYPE.PAYNOW_XB ? 'PAYNOW_XB' : null;
 }
 
+/** How a payment abroad ended without the money reaching anyone. */
+type Stopped = 'NOT_SENT' | 'RETURNED';
+
+const REFUSED = new Set(['REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED']);
+
+/** Reads the states the bank gave for one payment. Any of them can be the first to say that it ended. */
+function stoppedBy(...states: (string | undefined)[]): Stopped | null {
+  if (states.includes('RETURNED')) return 'RETURNED';
+  return states.some((s) => s !== undefined && REFUSED.has(s)) ? 'NOT_SENT' : null;
+}
+
 export interface WhereItIs {
+  /** ARRIVED only when the money is with the person it was sent to. */
+  state: 'MOVING' | 'ARRIVED' | Stopped;
   title: string;
   line: string;
-  /** True only when the money is with the person it was sent to. */
-  arrived: boolean;
+  /** What the customer must not do meanwhile: while the outcome is open, paying again could send the money twice. */
+  note?: string;
+}
+
+interface Read {
+  route: RouteKind;
+  tracking: OverseasTracking | undefined;
+  /** The read of the payment itself: it has the bank's reason when the payment was refused. */
+  payment?: { status?: string; reasonMessage?: string } | undefined;
+  /** The payment on its receipt: its state, and the bank's words for it. */
+  receipt?: { status: string; progress: { detail: string } } | undefined;
+  gets: Money | null;
+  name?: string | undefined;
 }
 
 /**
- * Where a payment abroad stands, in the bank's words. A settled bank transfer has only left us: it arrives with its CREDITED step. The
- * instant route has no steps, so there settled is the arrival.
+ * Where a payment abroad stands, in the bank's words, or null while nothing is known. A payment that was refused or came back says so
+ * whatever its steps say. A settled bank transfer has only left us: it arrives with its CREDITED step. The instant route has no steps,
+ * so there settled is the arrival.
  */
-export function whereItIs({ route, tracking, gets, name }: { route: RouteKind; tracking: OverseasTracking; gets: Money | null; name?: string | undefined }): WhereItIs {
-  if (tracking.late && tracking.lateNotice) return { title: tracking.lateNotice.title ?? '', line: tracking.lateNotice.line ?? '', arrived: false };
+export function whereItIs({ route, tracking, payment, receipt, gets, name }: Read): WhereItIs | null {
+  const stopped = stoppedBy(tracking?.status, payment?.status, receipt?.status);
+  if (stopped === 'NOT_SENT') return { state: stopped, title: t('os.rejected.title'), line: payment?.reasonMessage ?? t('os.rejected.default') };
+  if (stopped === 'RETURNED') return { state: stopped, title: t('os.returned.title'), line: t('os.returned.line') };
+  if (!tracking) return null;
+  // The outcome is open once the network does not answer (UNKNOWN), and from the customer's side also when the payment is only late.
+  const note = receipt?.status === 'UNKNOWN' ? receipt.progress.detail || t('os.late.note') : tracking.late ? t('os.late.note') : undefined;
+  const open = note ? { note } : {};
+  if (tracking.late && tracking.lateNotice) return { state: 'MOVING', title: tracking.lateNotice.title ?? '', line: tracking.lateNotice.line ?? '', ...open };
   const last = [...tracking.steps].sort((a, b) => a.sequence - b.sequence).at(-1);
-  if (last) return { title: last.title, line: last.line, arrived: tracking.steps.some((s) => s.step === 'CREDITED') };
-  if (route === 'PAYNOW_XB' && (tracking.status === 'SETTLED' || tracking.status === 'COMPLETED')) {
-    return { title: t('os.arrived.title'), line: gets && name ? t('os.arrived.line', { amount: formatMoney(gets), name }) : '', arrived: true };
+  if (last) {
+    const credited = tracking.steps.some((s) => s.step === 'CREDITED');
+    return { state: credited ? 'ARRIVED' : 'MOVING', title: last.title, line: last.line, ...(credited ? {} : open) };
   }
-  return { title: t('os.track.onWay'), line: t(`os.route.${route}.sub`), arrived: false };
+  if (route === 'PAYNOW_XB' && (tracking.status === 'SETTLED' || tracking.status === 'COMPLETED')) {
+    return { state: 'ARRIVED', title: t('os.arrived.title'), line: gets && name ? t('os.arrived.line', { amount: formatMoney(gets), name }) : '' };
+  }
+  return { state: 'MOVING', title: t('os.track.onWay'), line: t(`os.route.${route}.sub`), ...open };
 }
 
 /** Whole seconds left on a quote, never negative. The server decides; this only draws the countdown. */

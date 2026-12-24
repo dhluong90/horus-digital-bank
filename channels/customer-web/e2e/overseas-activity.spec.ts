@@ -41,7 +41,7 @@ async function startOverseas(page: Page) {
   await page.getByRole('button', { name: /Overseas/ }).click();
 }
 
-async function payByBank(page: Page) {
+async function payByBank(page: Page, settles = true) {
   await startOverseas(page);
   await page.getByRole('button', { name: /United States/ }).click();
   await page.getByLabel('Full name, as on their account').fill('Maria Gonzalez');
@@ -56,10 +56,10 @@ async function payByBank(page: Page) {
   await page.getByRole('button', { name: 'Get my rate' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await confirmAndPay(page);
-  await expect(page.getByText('It should arrive in 1 to 3 working days')).toBeVisible();
+  await expect(page.getByText(settles ? 'It should arrive in 1 to 3 working days' : 'Sending')).toBeVisible();
 }
 
-async function payByPayNow(page: Page) {
+async function payByPayNow(page: Page, settles = true) {
   await startOverseas(page);
   await page.getByRole('button', { name: /India/ }).click();
   await page.getByRole('button', { name: /PayNow link/ }).click();
@@ -70,7 +70,7 @@ async function payByPayNow(page: Page) {
   await page.getByRole('button', { name: 'Get my rate' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await confirmAndPay(page);
-  await expect(page.getByText('Arrived')).toBeVisible();
+  await expect(page.getByText(settles ? 'Arrived' : 'Sending')).toBeVisible();
 }
 
 /** Another browser with nothing kept from the first: what it shows can only come from the API. */
@@ -80,6 +80,16 @@ async function signInAgain(browser: Browser, size: { width: number; height: numb
   await logIn(page);
   await page.getByRole('button', { name: 'Activity', exact: true }).click();
   return page;
+}
+
+/** A payment shows in Activity once the network has it, a moment after the code. */
+async function openInFlight(page: Page, row: RegExp) {
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('button', { name: 'Activity', exact: true }).click();
+    await expect(page.getByRole('button', { name: row })).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await page.getByRole('button', { name: row }).click();
 }
 
 for (const size of SIZES) {
@@ -106,7 +116,7 @@ for (const size of SIZES) {
     await track.click();
     await expect(again.getByRole('list', { name: 'Where it is' }).getByRole('listitem')).toHaveCount(1);
     await expect(again.getByText('M*** G***')).toBeVisible();
-    await expect(again.getByText('Bank transfer', { exact: true })).toBeVisible();
+    await expect(again.getByText('Overseas bank transfer', { exact: true })).toBeVisible();
     await expect(again.getByText('US$1,000.00').first()).toBeVisible();
     await expect(again.getByText('S$1,356.20')).toBeVisible();
     await snap(again, '32-tracking-bank');
@@ -135,7 +145,7 @@ for (const size of SIZES) {
     await snap(again, '34-details-paynow');
     await again.getByRole('button', { name: 'Track this payment' }).click();
     await expect(again.getByRole('heading', { name: 'Arrived' })).toBeVisible();
-    await expect(again.getByText('PayNow link', { exact: true })).toBeVisible();
+    await expect(again.getByText('Overseas PayNow link', { exact: true })).toBeVisible();
     await expect(again.getByText('You paid')).toBeVisible();
     await snap(again, '35-tracking-paynow');
     await again.getByRole('button', { name: 'Back' }).click();
@@ -152,7 +162,71 @@ test('a late payment abroad says we are looking into it, and nothing about why',
   const again = await signInAgain(browser, SIZES[0]);
   await again.getByRole('button', { name: /Overseas bank transfer/ }).click();
   await expect(again.getByRole('heading', { name: 'We are looking into it' })).toBeVisible();
+  await expect(again.getByText('Do not pay again. We will tell you.')).toBeVisible();
   await expect(again.getByText(/repair|unknown|hold|screen/i)).toHaveCount(0);
   await snap(again, '36-details-late');
+  await again.context().close();
+});
+
+for (const [name, pay, row, shot] of [
+  ['bank transfer', payByBank, /Overseas bank transfer/, 'bank'],
+  ['PayNow', payByPayNow, /Overseas PayNow/, 'paynow'],
+] as const) {
+  test(`${name} refused by the network while its tracking is open: the page says it was not sent`, async ({ page, browser }) => {
+    await page.request.post(`${edge}/__reset`);
+    await page.request.post(`${edge}/__m6/slow`);
+    await logIn(page);
+    await pay(page, false);
+    const again = await signInAgain(browser, SIZES[0]);
+    await openInFlight(again, row);
+    await again.getByRole('button', { name: 'Track this payment' }).click();
+    await expect(again.getByRole('heading', { name: name === 'PayNow' ? 'On its way' : 'Sent from Harbour Bank' })).toBeVisible();
+    await expect(again.getByText('You paid')).toBeVisible();
+
+    await page.request.post(`${edge}/__m6/refuse`);
+    await expect(again.getByRole('heading', { name: 'It was not sent' })).toBeVisible();
+    await expect(again.getByText('The receiving bank could not take this payment. No money moved.')).toBeVisible();
+    await expect(again.getByText(/On its way|Sent from|You paid|Where it is|−/)).toHaveCount(0);
+    await snap(again, `37-tracking-refused-${shot}`);
+    await again.getByRole('button', { name: 'Back' }).click();
+    await expect(again.getByRole('heading', { name: 'It was not sent' })).toBeVisible();
+    await expect(again.getByRole('button', { name: 'Track this payment' })).toHaveCount(0);
+    await snap(again, `38-details-refused-${shot}`);
+    await again.context().close();
+  });
+}
+
+test('a PayNow payment abroad that settles while its details are open has arrived', async ({ page, browser }) => {
+  await page.request.post(`${edge}/__reset`);
+  await page.request.post(`${edge}/__m6/slow`);
+  await logIn(page);
+  await payByPayNow(page, false);
+  const again = await signInAgain(browser, SIZES[0]);
+  await openInFlight(again, /Overseas PayNow/);
+  await expect(again.getByRole('heading', { name: 'On its way' })).toBeVisible();
+  await page.request.post(`${edge}/__m6/settle`);
+  await expect(again.getByRole('heading', { name: 'Arrived' })).toBeVisible();
+  await again.context().close();
+});
+
+test('a bank transfer abroad that came back says so when the customer comes back to the app', async ({ page, browser }) => {
+  await page.request.post(`${edge}/__reset`);
+  await logIn(page);
+  await payByBank(page);
+  const again = await signInAgain(browser, SIZES[0]);
+  await again.getByRole('button', { name: /Overseas bank transfer/ }).click();
+  await again.getByRole('button', { name: 'Track this payment' }).click();
+  await expect(again.getByRole('heading', { name: 'Sent from Harbour Bank' })).toBeVisible();
+  await page.request.post(`${edge}/__m6/return`);
+  // A return is not pushed: the page learns of it when the customer comes back to the app.
+  await expect(async () => {
+    await again.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(again.getByRole('heading', { name: 'It came back' })).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await expect(again.locator('.tline .now')).toHaveCount(0);
+  await snap(again, '39-tracking-returned');
+  await again.getByRole('button', { name: 'Back' }).click();
+  await expect(again.getByRole('heading', { name: 'It came back' })).toBeVisible();
+  await snap(again, '40-details-returned');
   await again.context().close();
 });

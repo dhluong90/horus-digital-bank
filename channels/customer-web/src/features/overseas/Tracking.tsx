@@ -4,14 +4,19 @@ import { MoneyDisplay } from '../../components/Money';
 import { BANK_TIME_ZONE } from '../../clock';
 import { t } from '../../i18n';
 import { formatMoney, type Money } from '../../money';
+import { useReceipt } from '../../api/activityApi';
+import { methodLabel } from '../activity/format';
 import { usePaymentPush } from '../activity/usePaymentPush';
-import { overseasKeys, useTracking } from '../../api/overseasApi';
+import { useOverseasPayment, useTracking } from '../../api/overseasApi';
 import { WhereItIs } from './WhereItIs';
-import { currentStep, whereItIs, type RouteKind } from './logic';
+import { currentStep, PAYMENT_TYPE, whereItIs, type RouteKind } from './logic';
 
 const when = (iso: string) => new Intl.DateTimeFormat('en-SG', { timeZone: BANK_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 
-/** The steps the payment has passed, in the bank's words. One read, then the push stream; no polling loop. */
+/**
+ * The steps the payment has passed, in the bank's words. One read, then the push stream; no polling loop. The payment's own state is
+ * read with them: once it was refused, no step and no debit is shown, because nothing was sent.
+ */
 export function Tracking({
   paymentId,
   who,
@@ -33,41 +38,54 @@ export function Tracking({
   onDone: () => void;
 }) {
   const q = useTracking(paymentId);
-  usePaymentPush(paymentId, true, overseasKeys.tracking(paymentId));
+  const order = useOverseasPayment(paymentId);
+  const receipt = useReceipt(paymentId);
+  usePaymentPush(paymentId, true);
   const data = q.data;
   const last = data ? currentStep(data.steps) : 0;
   const credited = data?.steps.some((s) => s.step === 'CREDITED') ?? false;
+  const where = whereItIs({ route, tracking: data, payment: order.data, receipt: receipt.data?.payment, gets, name: who });
+  const refused = where?.state === 'NOT_SENT';
+  const stopped = refused || where?.state === 'RETURNED';
+  const ended = credited || stopped;
+  // What they get is said only while they can get it. After that the amount is the customer's own.
+  const amount = stopped ? debit : gets;
   return (
     <div className="view">
       <AppBar title={t('os.track.title')} onBack={onBack} />
       <div className="content">
-        {q.isPending ? (
+        {q.isPending && !where ? (
           <p className="muted" role="status">
             {t('os.track.loading')}
           </p>
         ) : null}
-        {q.isError ? (
-          <p className="banner" role="alert">
-            <Icon name="info" />
-            <span>{t('os.track.error')}</span>
-          </p>
+        {q.isError && !refused ? (
+          <>
+            <p className="banner" role="alert">
+              <Icon name="info" />
+              <span>{t('os.track.error')}</span>
+            </p>
+            <button type="button" className="btn outline small" onClick={() => void q.refetch()}>
+              {t('common.retry')}
+            </button>
+          </>
         ) : null}
-        {data ? <WhereItIs where={whereItIs({ route, tracking: data, gets, name: who })} /> : null}
+        {where ? <WhereItIs where={where} /> : null}
         <div className="amtcard">
           <div>
             <b>{who}</b>
-            <span>{t(`os.route.${route}`)}</span>
+            <span>{methodLabel(PAYMENT_TYPE[route])}</span>
           </div>
-          {gets ? <MoneyDisplay money={gets} className="amtbig" /> : null}
+          {amount ? <MoneyDisplay money={amount} className="amtbig" /> : null}
         </div>
-        {data && data.steps.length > 0 ? (
+        {data && data.steps.length > 0 && !refused ? (
           <>
             <div className="caps fieldlbl">{t('os.track.where')}</div>
             <ol className="tline" aria-label={t('os.track.where')}>
               {[...data.steps]
                 .sort((a, b) => a.sequence - b.sequence)
                 .map((s) => (
-                  <li key={s.sequence} className={s.sequence === last && !credited ? 'now' : 'done'}>
+                  <li key={s.sequence} className={s.sequence === last && !ended ? 'now' : 'done'}>
                     <b>{s.title}</b>
                     <span>{when(s.trackedAt)}</span>
                   </li>
@@ -75,7 +93,7 @@ export function Tracking({
             </ol>
           </>
         ) : null}
-        {debit ? (
+        {debit && !stopped ? (
           <dl className="panelcard facts-card">
             <div className="kv">
               <dt>{t('os.track.rowYouPaid')}</dt>

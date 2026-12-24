@@ -92,10 +92,17 @@ test('bank transfer: quote, masked beneficiary, step-up, on its way, tracking', 
   await page.getByRole('button', { name: 'Track this payment' }).click();
   await expect(page.getByRole('heading', { name: 'Sent from Harbour Bank' })).toBeVisible();
   await snap(page, '22-tr-sw1');
+  // Steps and lateness are not pushed (#659): the customer sees them when the page is opened again.
+  const openAgain = async () => {
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Track this payment' }).click();
+  };
   await page.request.post(`${edge}/__m6/advance`);
+  await openAgain();
   await expect(page.getByRole('heading', { name: 'With the intermediary bank' })).toBeVisible();
   await snap(page, '23-tr-sw2');
   await page.request.post(`${edge}/__m6/late`);
+  await openAgain();
   await expect(page.getByRole('heading', { name: 'We are looking into it' })).toBeVisible();
   await expect(page.getByText(/repair|hub|stuck/i)).toHaveCount(0);
   await snap(page, '24-tr-late');
