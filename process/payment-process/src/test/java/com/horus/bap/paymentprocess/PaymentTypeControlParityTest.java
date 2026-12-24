@@ -3,10 +3,14 @@ package com.horus.bap.paymentprocess;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
+import io.github.dhluong90.bpm.expr.api.Money;
+import io.github.dhluong90.bpm.rules.test.RuleSetTest;
+import io.github.dhluong90.bpm.rules.test.RuleSetUnderTest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +29,7 @@ import org.yaml.snakeyaml.Yaml;
  * list. A type of another kind must be one of the types known below, so a new kind has to be classified here on purpose.
  * The kill switch is keyed by the type text in its table (V27) and carries no list, so it needs no entry.
  */
+@RuleSetTest("rules/pay-limits.yaml")
 class PaymentTypeControlParityTest {
 
     private static final String REFERENCE = "SG_P2P";
@@ -189,5 +194,117 @@ class PaymentTypeControlParityTest {
         }
         // Then the type would be declined by its limit; the build fails until the type is declared
         assertThat(missing).as("configured payment types missing from LIM-UNKNOWN-TYPE").isEmpty();
+    }
+
+    // ---- #641: the names must meet, or a limit has no effect ----
+
+    /** The limitType a rule gives a payment of this type, for a channel of the rule set. */
+    private static String limitTypeOf(RuleSetUnderTest limits, String paymentType, String channel) {
+        Map<String, Object> in = new LinkedHashMap<>();
+        in.put("paymentType", paymentType);
+        in.put("channel", channel);
+        in.put("segment", "RETAIL");
+        in.put("projectedDailyTotal", Money.ofMinor("SGD", 2_000));
+        in.put("xbPaynowDailyLimit", Money.ofMinor("SGD", 100_000));
+        in.put("swiftOutDailyLimit", Money.ofMinor("SGD", 5_000_000));
+        return limits.evaluate(in).output("limitType", String.class);
+    }
+
+    /** The other names of a limit type, as the payments service resolves them. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> aliases() throws IOException {
+        Map<String, Object> payments = (Map<String, Object>) yaml(ROOT.resolve("services/payments/src/main/resources/application.yml")).get("payments");
+        return (Map<String, String>) payments.get("limit-type-aliases");
+    }
+
+    private static Set<String> listIn(String file, String pattern) throws IOException {
+        Matcher m = Pattern.compile(pattern).matcher(Files.readString(ROOT.resolve(file)));
+        assertThat(m.find()).as(pattern + " found in " + file).isTrue();
+        return Set.of(m.group(1).replaceAll("['\\s]", "").split(","));
+    }
+
+    private static Set<String> ownLimitTypes() throws IOException {
+        return listIn("services/payments/src/main/resources/application.yml", "limit-types: \\$\\{[A-Z_]+:([A-Z0-9_,]+)}");
+    }
+
+    /** The types the back-office form offers for a bank cap. */
+    private static Set<String> backOfficeTypes() throws IOException {
+        return listIn("channels/back-office-web/src/config.ts", "paymentTypes: \\[([^\\]]+)]");
+    }
+
+    @Test
+    void PAR_007_a_limit_set_on_any_offered_type_meets_the_payments_of_that_type(RuleSetUnderTest limits) throws IOException {
+        // Given every type a bank cap or an own limit can be set on, and every type a profile pays with
+        Set<String> types = new LinkedHashSet<>(backOfficeTypes());
+        types.addAll(ownLimitTypes());
+        for (String[] t : configuredTypes()) {
+            types.add(t[1]);
+        }
+        List<String> gaps = new ArrayList<>();
+        for (String type : types) {
+            // When a payment of the type is limited, on every channel the rule set declares
+            for (String channel : List.of("PWA", "API", "BRANCH")) {
+                String counted = limitTypeOf(limits, type, channel);
+                // Then its counter is the one the limit is stored under
+                if (!counted.equals(aliases().getOrDefault(type, type))) {
+                    gaps.add(type + "/" + channel + " counts under " + counted + ", a limit on it is stored under " + aliases().getOrDefault(type, type));
+                }
+            }
+        }
+        assertThat(types).contains("SG_BILL", "BILL_PAYMENT", "SG_INTERNAL_THIRD_PARTY", "SG_INTERNAL_OWN");
+        assertThat(gaps).as("types whose limit has no effect").isEmpty();
+    }
+
+    @Test
+    void PAR_008_every_own_limit_is_reached_by_a_payment_type_a_profile_sends(RuleSetUnderTest limits) throws IOException {
+        // Given the limit types the profiles' payments count under
+        Set<String> reached = new LinkedHashSet<>();
+        for (String[] t : configuredTypes()) {
+            reached.add(limitTypeOf(limits, t[1], "PWA"));
+        }
+        // Then no own limit is offered that no payment can reach
+        assertThat(reached).as("limit types reached by the profiles").containsAll(ownLimitTypes());
+    }
+
+    /**
+     * Rule sets where SG_BILL is left out of the lists that name BILL_PAYMENT on purpose: it takes the catch-all rows, which are as strict or
+     * stricter (step-up from the first dollar, fail closed on a screening that gave no answer). Naming it there would loosen a control.
+     */
+    private static final Set<String> BILLS_TAKE_THE_STRICTER_CATCH_ALL = Set.of("pay-step-up.yaml", "pay-screening.yaml");
+
+    @Test
+    void PAR_009_a_rule_that_names_one_name_of_a_bill_names_the_other() throws IOException {
+        List<String> gaps = new ArrayList<>();
+        int checked = 0;
+        for (Path ruleSet : ruleSets()) {
+            if (BILLS_TAKE_THE_STRICTER_CATCH_ALL.contains(ruleSet.getFileName().toString())) {
+                continue;
+            }
+            for (Map<String, Object> rule : rules(ruleSet)) {
+                Set<String> named = literals(rule.get("when") instanceof Map<?, ?> w ? w.get("paymentType") : null);
+                if (named.contains("BILL_PAYMENT") || named.contains("SG_BILL")) {
+                    checked++;
+                    if (!named.containsAll(Set.of("BILL_PAYMENT", "SG_BILL"))) {
+                        gaps.add(ruleSet.getFileName() + " " + rule.get("id"));
+                    }
+                }
+            }
+        }
+        assertThat(checked).as("rows compared; the test must not pass by finding nothing").isGreaterThanOrEqualTo(4);
+        assertThat(gaps).as("rules that treat the two names of a bill differently").isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void PAR_010_the_payments_service_knows_every_limit_type_the_rules_count_under() throws IOException {
+        // Given the counters the limit rules name; UNSUPPORTED is only ever declined
+        Set<String> counted = new LinkedHashSet<>();
+        for (Map<String, Object> rule : rules(Path.of("src/main/resources/rules/pay-limits.yaml"))) {
+            counted.addAll(literals(((Map<String, Object>) rule.get("then")).get("limitType")));
+        }
+        counted.remove("UNSUPPORTED");
+        // Then payments.limit-types is that list: a bank limit can be set on each of them, and on nothing no payment counts under
+        Map<String, Object> payments = (Map<String, Object>) yaml(ROOT.resolve("services/payments/src/main/resources/application.yml")).get("payments");
+        assertThat((List<String>) payments.get("limit-types")).as("payments.limit-types").containsExactlyInAnyOrderElementsOf(counted);
     }
 }

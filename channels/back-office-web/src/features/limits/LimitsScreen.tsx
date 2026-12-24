@@ -167,6 +167,15 @@ function Sent() {
   );
 }
 
+/** The types a limit can be asked for, each wording once: a bill has two codes (SG_BILL and BILL_PAYMENT) and one limit. */
+export function limitTypeOptions(known: readonly string[], configured: readonly string[]): string[] {
+  const byWord = new Map<string, string>();
+  for (const code of [...known, ...configured]) {
+    if (!byWord.has(limitTypeWord(code))) byWord.set(limitTypeWord(code), code);
+  }
+  return [...byWord.values()];
+}
+
 function LimitForm({ knownTypes }: { knownTypes: string[] }) {
   const currency = appConfig().currency;
   const [type, setType] = useState('');
@@ -178,7 +187,7 @@ function LimitForm({ knownTypes }: { knownTypes: string[] }) {
   const dailyMinor = parseAmountInput(daily, currency);
   const perMinor = parseAmountInput(per, currency);
   const ready = type.trim() !== '' && dailyMinor !== null && perMinor !== null && reason.trim() !== '';
-  const types = [...new Set([...knownTypes, ...appConfig().paymentTypes])];
+  const types = limitTypeOptions(knownTypes, appConfig().paymentTypes);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || dailyMinor === null || perMinor === null) return;

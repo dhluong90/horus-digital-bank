@@ -71,4 +71,14 @@ class PayAccountValidationRuleSetTest {
         inputs.put("paymentType", "SG_FAMILY_ALLOWANCE");
         assertThat(rules.evaluate(inputs).matchedRuleIds()).containsExactly("AV-CURRENCY-UNSUPPORTED");
     }
+
+    /** #641: a bill from a USD account is refused under both names of a bill. */
+    @Test
+    void aBillNeedsAnSgdAccountUnderEitherName(RuleSetUnderTest rules) {
+        for (String bill : new String[] {"BILL_PAYMENT", "SG_BILL"}) {
+            var inputs = with("accountCurrency", "USD");
+            inputs.put("paymentType", bill);
+            assertThat(rules.evaluate(inputs).matchedRuleIds()).as(bill).containsExactly("AV-CURRENCY-UNSUPPORTED");
+        }
+    }
 }

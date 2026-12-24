@@ -15,7 +15,6 @@ import com.horus.bap.payments.application.service.CustomerLimitPolicy;
 import com.horus.bap.payments.application.service.CustomerLimitService;
 import java.time.Clock;
 import java.time.ZoneId;
-import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -41,9 +40,10 @@ class CustomerLimitConfig {
     @Bean
     CustomerLimitUseCase customerLimitUseCase(CustomerLimitStore store, BankLimitStore bankCaps, LimitStore counters, CustomerStepUp stepUp,
                                               CustomerLimitEvents events, Transactions tx, Clock clock, PaymentsProperties props,
-                                              CustomerLimitProperties p) {
+                                              CustomerLimitProperties p, com.horus.bap.payments.application.service.LimitTypes types) {
         return new CustomerLimitService(store, bankCaps, counters, stepUp, events, tx, clock, ZoneId.of(props.businessZone()),
-                new CustomerLimitPolicy(p.enabled(), Set.copyOf(p.limitTypes()), p.currency(), p.raiseWait(), p.raiseAction()));
+                new CustomerLimitPolicy(p.enabled(), p.limitTypes().stream().map(types::canonical).collect(java.util.stream.Collectors.toUnmodifiableSet()),
+                        p.currency(), p.raiseWait(), p.raiseAction()), types);
     }
 
     @Configuration

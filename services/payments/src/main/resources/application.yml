@@ -103,6 +103,16 @@ payments:
       initial-delay: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_INITIAL_DELAY:PT30S}
       batch: ${PAYMENTS_LIMITS_EXPIRY_SWEEP_BATCH:100}
   business-zone: ${PAYMENTS_BUSINESS_ZONE:Asia/Singapore}
+  # The limit types payments count under: the limitType values of the pay-limits rule set. A bank cap can be set on these and on nothing else.
+  # PaymentTypeControlParityTest holds this list to the rule set.
+  limit-types: [OWN_TRANSFER, INTERNAL_TRANSFER, SG_INTERNAL_THIRD_PARTY, SG_P2P, SG_FAMILY_ALLOWANCE, SG_FAST, BILL_PAYMENT, SG_XB_PAYNOW, SG_SWIFT_OUT]
+  # Other names of a limit type (#641): <name used by the app, the back office or an earlier release>: <one of limit-types>.
+  # Counters, bank caps and customers' own limits of both names are one, and an order of the other name counts there even while an older
+  # pay-limits is published. PaymentTypeControlParityTest holds this list to the rule set.
+  limit-type-aliases:
+    SG_BILL: BILL_PAYMENT
+    SG_FAST_ACCOUNT: SG_FAST
+    SG_INTERNAL_OWN: INTERNAL_TRANSFER
   # Scheduled and recurring payments (#311, #312, D-111): the working-day calendar of the bank profile (sg-banking) and the two jobs.
   # A date on a weekend day or a holiday moves to the next working day; a recurring plan keeps its own date. Operations keep the holiday
   # list; these are the Singapore public holidays that the demo needs.

@@ -5,6 +5,7 @@ import com.horus.bap.payments.domain.model.BankLimitChange;
 import com.horus.bap.payments.domain.model.BankLimitChangeStatus;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public interface BankLimitStore {
 
@@ -20,12 +21,19 @@ public interface BankLimitStore {
 
     void upsertCap(BankLimitCap cap);
 
+    /**
+     * Removes the caps of these names of one limit type for exactly this channel, before the newly approved cap is stored.
+     *
+     * @return the caps removed, so the approval can say what it replaced
+     */
+    List<BankLimitCap> removeCaps(String tenantId, Set<String> limitTypeNames, String channel);
+
     List<BankLimitCap> listCaps(String tenantId);
 
     /**
      * The caps that govern a payment: the one for its channel and the one for every channel, both when both exist. A caller
      * without a channel gets every cap of the payment type, the channel caps as well as ALL, so leaving the channel out can never
-     * be the looser path (fail closed).
+     * be the looser path (fail closed). A cap stored under any of the names of the limit type counts.
      */
-    List<BankLimitCap> findApplicableCaps(String tenantId, String limitType, String channel);
+    List<BankLimitCap> findApplicableCaps(String tenantId, Set<String> limitTypeNames, String channel);
 }

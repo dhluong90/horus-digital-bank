@@ -308,4 +308,51 @@ class CustomerLimitsApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"limit\":{\"currency\":\"SGD\",\"amountMinor\":100}}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("LIMIT_TYPE_UNKNOWN"));
     }
+
+    // ---- #641 ----
+
+    private ResultActions payBill(String key, long amountMinor) throws Exception {
+        return mvc.perform(post("/api/v1/limit-reservations").with(bffFor("bank-a", SATISH)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"partyId":"%s","limitType":"BILL_PAYMENT","paymentId":"pmt_%s","reservationKey":"rk-%s",
+                         "amount":{"currency":"SGD","amountMinor":%d},"limit":{"currency":"SGD","amountMinor":1000000},
+                         "ttlSeconds":900}""".formatted(SATISH, key, key, amountMinor)));
+    }
+
+    /** Satish's own Bills limit of S$10 refuses a S$20 bill, wherever the row was stored; an own limit under the app's name counts too. */
+    @Test
+    void theCustomersBillsLimitHoldsUnderEitherStoredName() throws Exception {
+        for (String stored : new String[] {"BILL_PAYMENT", "SG_BILL"}) {
+            jdbc.sql("DELETE FROM pay_customer_limit").update();
+            jdbc.sql("""
+                    INSERT INTO pay_customer_limit (tenant_id, party_id, limit_type, currency, daily_minor, updated_at)
+                    VALUES ('bank-a', ?, ?, 'SGD', 1000, now())""").params(SATISH, stored).update();
+            payBill("b-" + stored, 2_000).andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.detail").value("This payment is over your daily limit of SGD 10.00 for this type of payment. "
+                            + "You have SGD 10.00 left today."));
+        }
+    }
+
+    /** The most a customer can set for Bills is the bank's cap on bills, whichever name the back office stored it under. */
+    @Test
+    void theBankMaximumOfBillsSeesACapStoredUnderTheOldName() throws Exception {
+        bankCap(300_000);
+        jdbc.sql("UPDATE pay_bank_limit_cap SET limit_type = 'SG_BILL'").update();
+
+        list("bank-a", SATISH).andExpect(jsonPath("$.limits[?(@.limitType=='BILL_PAYMENT')].bankMaximum.amountMinor").value(300_000));
+    }
+
+    /** Every name of the Bills limit sets the one Bills limit; a space around it changes nothing. */
+    @Test
+    void theOwnBillsLimitIsOneWhicheverNameSetsIt() throws Exception {
+        String[] names = {"BILL_PAYMENT", "SG_BILL", " SG_BILL", "BILL_PAYMENT "};
+        for (int i = 0; i < names.length; i++) {
+            mvc.perform(post("/api/v1/customer-limits/{type}:set", names[i]).with(bffFor("bank-a", SATISH)).header("Idempotency-Key", "k-" + i)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"limit\":{\"currency\":\"SGD\",\"amountMinor\":" + (5_000 - i * 1_000) + "}}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.limitType").value("BILL_PAYMENT"));
+        }
+        assertThat(jdbc.sql("SELECT limit_type || ':' || daily_minor FROM pay_customer_limit").query(String.class).list())
+                .containsExactly("BILL_PAYMENT:2000");
+    }
 }

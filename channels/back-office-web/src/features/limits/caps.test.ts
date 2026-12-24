@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { appliesTo } from '../approvals/model';
-import { groupCaps, sortCaps } from './LimitsScreen';
+import { groupCaps, limitTypeOptions, sortCaps } from './LimitsScreen';
 
 const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
 const cap = (limitType: string, channel: string, per: number) => ({ limitType, channel, dailyLimit: sgd(100_000), perPaymentLimit: sgd(per), approvedBy: 'u', approvedAt: '2026-12-23T00:00:00Z' });
@@ -13,6 +13,12 @@ describe('bank caps by channel', () => {
 
   it('names the channel so three caps of one type read differently', () => {
     expect(['ALL', 'WEB', 'MOBILE'].map((ch) => appliesTo({ limitType: 'SG_FAST', channel: ch }))).toEqual(['Pay Anyone (any kind), All channels', 'Pay Anyone (any kind), Web', 'Pay Anyone (any kind), Mobile']);
+  });
+
+  it('offers bills once, also after a cap on bills is in force', () => {
+    const configured = ['SG_P2P', 'SG_FAST', 'SG_BILL', 'SG_INTERNAL_THIRD_PARTY'];
+    expect(limitTypeOptions([], configured)).toEqual(configured);
+    expect(limitTypeOptions(['BILL_PAYMENT'], configured)).toEqual(['BILL_PAYMENT', 'SG_P2P', 'SG_FAST', 'SG_INTERNAL_THIRD_PARTY']);
   });
 
   it('names a payment type once over its channels', () => {

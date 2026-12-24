@@ -11,6 +11,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 public class JdbcBankLimitStore implements BankLimitStore {
@@ -96,16 +97,24 @@ public class JdbcBankLimitStore implements BankLimitStore {
     }
 
     @Override
-    public List<BankLimitCap> findApplicableCaps(String tenantId, String limitType, String channel) {
+    public List<BankLimitCap> removeCaps(String tenantId, Set<String> limitTypeNames, String channel) {
+        return jdbc.sql("DELETE FROM pay_bank_limit_cap WHERE tenant_id = :tenant AND limit_type IN (:types) AND channel = :channel RETURNING *")
+            .param("tenant", tenantId).param("types", limitTypeNames).param("channel", channel)
+            .query(JdbcBankLimitStore::mapCap).list();
+    }
+
+    @Override
+    public List<BankLimitCap> findApplicableCaps(String tenantId, Set<String> limitTypeNames, String channel) {
         if (channel == null || channel.isBlank()) {
-            return jdbc.sql("SELECT * FROM pay_bank_limit_cap WHERE tenant_id = ? AND limit_type = ?")
-                .params(tenantId, limitType).query(JdbcBankLimitStore::mapCap).list();
+            return jdbc.sql("SELECT * FROM pay_bank_limit_cap WHERE tenant_id = :tenant AND limit_type IN (:types)")
+                .param("tenant", tenantId).param("types", limitTypeNames).query(JdbcBankLimitStore::mapCap).list();
         }
         return jdbc.sql("""
             SELECT * FROM pay_bank_limit_cap
-             WHERE tenant_id = ? AND limit_type = ? AND channel IN (?, 'ALL')
+             WHERE tenant_id = :tenant AND limit_type IN (:types) AND channel IN (:channel, 'ALL')
             """)
-            .params(tenantId, limitType, channel.trim().toUpperCase()).query(JdbcBankLimitStore::mapCap).list();
+            .param("tenant", tenantId).param("types", limitTypeNames).param("channel", channel.trim().toUpperCase())
+            .query(JdbcBankLimitStore::mapCap).list();
     }
 
     private static BankLimitChange mapChange(ResultSet rs, int row) throws SQLException {

@@ -71,6 +71,7 @@ class BankLimitCapsApiTest {
         jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_bank_limit_change, pay_bank_limit_cap, pay_control_audit, pay_limit_counter, "
                 + "pay_limit_reservation, pay_idempotency, pay_outbox, pay_customer_limit").update();
+        jdbc.sql("DELETE FROM pay_order").update();
         jdbc.sql("ALTER TABLE pay_control_audit ENABLE TRIGGER pay_control_audit_no_truncate").update();
     }
 
@@ -386,5 +387,205 @@ class BankLimitCapsApiTest {
                 .andExpect(jsonPath("$.limits.bankPerPayment.amountMinor").value(40_000));
         // No channel fails closed, as the reservation does: every cap applies
         position(null).andExpect(jsonPath("$.limits.bankDaily.amountMinor").value(50_000));
+    }
+
+    // ---- #641: a bill has one name in the app and the back office (SG_BILL) and another in the limit rules (BILL_PAYMENT) ----
+
+    private String proposeFor(String key, String limitType, long dailyMinor, long perPaymentMinor) throws Exception {
+        String body = mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(proposal(dailyMinor, perPaymentMinor).replace("SG_P2P", limitType)))
+                .andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
+        return com.jayway.jsonpath.JsonPath.read(body, "$.changeId");
+    }
+
+    /** Satish pays SP Group; the process reserves under the limit type the bill rule returns, S$10,000 a day. */
+    private ResultActions payBill(String key, String limitType, long amountMinor) throws Exception {
+        return mvc.perform(post("/api/v1/limit-reservations").with(MAKER).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"partyId":"%s","limitType":"%s","paymentId":"pmt_%s","reservationKey":"rk-%s","channel":"MOBILE",
+                         "amount":{"currency":"SGD","amountMinor":%d},"limit":{"currency":"SGD","amountMinor":1000000},
+                         "ttlSeconds":900}""".formatted(SATISH, limitType, key, key, amountMinor)));
+    }
+
+    /** A cap as a release before #641 stored it: under the name the back-office form sent. */
+    private void storedCap(String limitType, String channel, long dailyMinor, long perPaymentMinor) {
+        jdbc.sql("""
+                INSERT INTO pay_bank_limit_cap (tenant_id, limit_type, channel, currency, daily_minor, per_payment_minor, change_id,
+                    approved_by, approved_at) VALUES ('bank-a', ?, ?, 'SGD', ?, ?, 'bcc_old', 'op-checker', now())""")
+                .params(limitType, channel, dailyMinor, perPaymentMinor).update();
+    }
+
+    @Test
+    void aBankCapOnBillsRefusesABillOverIt() throws Exception {
+        approve(proposeFor("p1", "SG_BILL", 500_000, 1_000), CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+
+        payBill("b1", "BILL_PAYMENT", 2_000).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("This payment is over the SGD 10.00 limit for a single payment of this type."));
+        payBill("b2", "BILL_PAYMENT", 1_000).andExpect(status().isCreated());
+    }
+
+    @Test
+    void aBillCapStoredUnderTheOldNameStillAppliesAndTheStricterOfTwoWins() throws Exception {
+        storedCap("SG_BILL", "ALL", 500_000, 1_000);
+        payBill("b1", "BILL_PAYMENT", 2_000).andExpect(status().isUnprocessableEntity());
+
+        storedCap("BILL_PAYMENT", "ALL", 500_000, 500);
+        payBill("b2", "BILL_PAYMENT", 800).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("This payment is over the SGD 5.00 limit for a single payment of this type."));
+
+        // A channel cap stored under the old name holds for that channel too
+        jdbc.sql("TRUNCATE pay_bank_limit_cap").update();
+        storedCap("SG_BILL", "MOBILE", 500_000, 1_000);
+        payBill("b3", "BILL_PAYMENT", 2_000).andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void aNewBillCapReplacesTheOneStoredUnderTheOldName() throws Exception {
+        storedCap("SG_BILL", "ALL", 500_000, 1_000);
+        storedCap("SG_BILL", "WEB", 500_000, 700);
+
+        approve(proposeFor("p1", "BILL_PAYMENT", 500_000, 5_000), CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+
+        // The bank raised the cap to S$50: the old S$10 must not keep refusing. The WEB cap is another cap and stays.
+        payBill("b1", "BILL_PAYMENT", 2_000).andExpect(status().isCreated());
+        assertThat(jdbc.sql("SELECT limit_type || '/' || channel FROM pay_bank_limit_cap ORDER BY channel").query(String.class).list())
+                .containsExactly("BILL_PAYMENT/ALL", "SG_BILL/WEB");
+    }
+
+    @Test
+    void aProposalWaitingUnderTheOldNameBecomesTheBillCap() throws Exception {
+        String id = proposeFor("p1", "BILL_PAYMENT", 500_000, 1_000);
+        jdbc.sql("UPDATE pay_bank_limit_change SET limit_type = 'SG_BILL'").update();
+        approve(id, CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+
+        assertThat(jdbc.sql("SELECT limit_type FROM pay_bank_limit_cap").query(String.class).list()).containsExactly("BILL_PAYMENT");
+        payBill("b1", "BILL_PAYMENT", 2_000).andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void aBillCountsOnceWhicheverNameTheCallerUses() throws Exception {
+        payBill("b1", "SG_BILL", 2_000).andExpect(status().isCreated()).andExpect(jsonPath("$.limitType").value("BILL_PAYMENT"));
+        payBill("b2", "BILL_PAYMENT", 3_000).andExpect(status().isCreated());
+
+        assertThat(jdbc.sql("SELECT limit_type || ':' || reserved_minor FROM pay_limit_counter").query(String.class).list())
+                .containsExactly("BILL_PAYMENT:5000");
+    }
+
+    @Test
+    void aCapOnPaymentsToAnAccountAtAnotherBankHoldsForPayAnyone() throws Exception {
+        // The app's type is SG_FAST_ACCOUNT; its limit rule returns SG_FAST
+        approve(proposeFor("p1", "SG_FAST_ACCOUNT", 500_000, 1_000), CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+        payBill("f1", "SG_FAST", 2_000).andExpect(status().isUnprocessableEntity());
+    }
+
+    /** A space around the name must not hide the limit the approval replaces: the checker would read a loosening as a new limit. */
+    @Test
+    void aSpaceAroundTheNameDoesNotHideTheLimitAnApprovalReplaces() throws Exception {
+        String[][] names = {{" SG_BILL", "BILL_PAYMENT"}, {"SG_BILL ", "BILL_PAYMENT"}, {" SG_FAST_ACCOUNT", "SG_FAST"},
+                {"SG_INTERNAL_OWN ", "INTERNAL_TRANSFER"}, {" BILL_PAYMENT ", "BILL_PAYMENT"}};
+        for (int i = 0; i < names.length; i++) {
+            String id = proposeFor("p" + i, names[i][0], 500_000, 500_000);
+            assertThat(jdbc.sql("SELECT limit_type FROM pay_bank_limit_change WHERE change_id = ?").param(id).query(String.class).single())
+                    .as("'" + names[i][0] + "'").isEqualTo(names[i][1]);
+        }
+        payBill("b1", " SG_BILL", 2_000).andExpect(status().isCreated()).andExpect(jsonPath("$.limitType").value("BILL_PAYMENT"));
+        mvc.perform(get("/api/v1/limit-counters").with(MAKER).param("partyId", SATISH).param("limitType", " SG_BILL").param("currency", "SGD"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reservedTotal.amountMinor").value(2_000));
+    }
+
+    /** A limit on a name no payment counts under would be listed as in force and never apply. */
+    @Test
+    void aLimitOnATypeNoPaymentCountsUnderIsRefused() throws Exception {
+        for (String unknown : new String[] {"sg_bill", "BILL_PAYMNT", "UNSUPPORTED"}) {
+            mvc.perform(post("/api/v1/bank-limit-changes").with(MAKER).header("Idempotency-Key", "p-" + unknown)
+                            .contentType(MediaType.APPLICATION_JSON).content(proposal(500_000, 1_000).replace("SG_P2P", unknown)))
+                    .andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_bank_limit_change").query(Integer.class).single()).isZero();
+        assertThat(auditRows("BANK_LIMIT_PROPOSED")).isZero();
+    }
+
+    /** The approval screen shows the change next to the limit in force: both answers use one name and the figures that really apply. */
+    @Test
+    void theCheckerSeesTheLimitThatAppliesWhicheverNamesAreStored() throws Exception {
+        storedCap("BILL_PAYMENT", "ALL", 400_000, 1_000);
+        storedCap("SG_BILL", "ALL", 300_000, 2_000);
+        storedCap("SG_FAST_ACCOUNT", "WEB", 500_000, 700);
+        String id = proposeFor("p1", "BILL_PAYMENT", 500_000, 500_000);
+        jdbc.sql("UPDATE pay_bank_limit_change SET limit_type = 'SG_BILL'").update();
+
+        mvc.perform(get("/api/v1/bank-limit-changes/" + id).with(CHECKER)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.limitType").value("BILL_PAYMENT"));
+        mvc.perform(get("/api/v1/bank-limit-changes").with(CHECKER).param("status", "PENDING_APPROVAL")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].limitType").value("BILL_PAYMENT"));
+        mvc.perform(get("/api/v1/bank-limit-caps").with(CHECKER)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].limitType").value("BILL_PAYMENT"))
+                .andExpect(jsonPath("$.data[0].dailyLimit.amountMinor").value(300_000))
+                .andExpect(jsonPath("$.data[0].perPaymentLimit.amountMinor").value(1_000))
+                .andExpect(jsonPath("$.data[1].limitType").value("SG_FAST"));
+
+        approve(id, CHECKER, "a1", "\"1\"").andExpect(status().isOk());
+
+        // The trail names what the approval took away
+        assertThat(jdbc.sql("SELECT reason FROM pay_control_audit WHERE action = 'BANK_LIMIT_APPROVED'").query(String.class).single())
+                .contains("replaces BILL_PAYMENT daily 400000 per payment 1000 SGD minor, SG_BILL daily 300000 per payment 2000 SGD minor");
+    }
+
+    // ---- the update of a running bank: this release is up, the old rule set still answers INTERNAL_TRANSFER, S$3,000, for a bill ----
+
+    private void order(String key, String paymentType, long amountMinor) {
+        jdbc.sql("""
+                INSERT INTO pay_order (tenant_id, payment_id, payment_type, party_id, debtor_account_id, creditor_account_id, amount_minor,
+                    currency, uetr, status, business_date, created_at)
+                VALUES ('bank-a', ?, ?, ?, 'acc_1', 'acc_2', ?, 'SGD', ?, 'VALIDATED', current_date, now())""")
+                .params("pmt_" + key, paymentType, SATISH, amountMinor, "uetr-" + key).update();
+    }
+
+    private ResultActions underTheOldRules(String key, String paymentType, long amountMinor) throws Exception {
+        order(key, paymentType, amountMinor);
+        return mvc.perform(post("/api/v1/limit-reservations").with(MAKER).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"partyId":"%s","limitType":"INTERNAL_TRANSFER","paymentId":"pmt_%s","reservationKey":"rk-%s","channel":"MOBILE",
+                         "amount":{"currency":"SGD","amountMinor":%d},"limit":{"currency":"SGD","amountMinor":300000},
+                         "ttlSeconds":900}""".formatted(SATISH, key, key, amountMinor)));
+    }
+
+    @Test
+    void aBillCountsUnderBillsAndMeetsItsBankLimitBeforeTheNewRulesArePublished() throws Exception {
+        underTheOldRules("b1", "SG_BILL", 200_000).andExpect(status().isCreated()).andExpect(jsonPath("$.limitType").value("BILL_PAYMENT"));
+        underTheOldRules("t1", "SG_INTERNAL_OWN", 100_000).andExpect(status().isCreated());
+        // The old rules' S$3,000 a day still holds for bills
+        assertThat(refusedBy(underTheOldRules("b2", "SG_BILL", 150_000))).isEqualTo("DAILY_LIMIT_EXCEEDED");
+        // The rules are published: what was used in between is counted, once
+        payBill("b3", "BILL_PAYMENT", 100_000).andExpect(status().isCreated()).andExpect(jsonPath("$.reservedTotal.amountMinor").value(300_000));
+        assertThat(jdbc.sql("SELECT limit_type || ':' || reserved_minor FROM pay_limit_counter ORDER BY 1").query(String.class).list())
+                .containsExactly("BILL_PAYMENT:300000", "INTERNAL_TRANSFER:100000");
+    }
+
+    @Test
+    void theBankLimitOnBillsHoldsBeforeTheNewRulesArePublished() throws Exception {
+        storedCap("BILL_PAYMENT", "ALL", 500_000, 1_000);
+        assertThat(refusedBy(underTheOldRules("b1", "SG_BILL", 2_000))).isEqualTo("PER_PAYMENT_LIMIT_EXCEEDED");
+        // Own transfers do not meet the limit on bills
+        underTheOldRules("t1", "SG_INTERNAL_OWN", 2_000).andExpect(status().isCreated());
+    }
+
+    /** Only a name listed as another name of a limit is moved; which limit the other types share stays the rule set's decision. */
+    @Test
+    void aTypeWithoutAnotherNameCountsWhereTheRuleSetSays() throws Exception {
+        underTheOldRules("t1", "SG_INTERNAL_THIRD_PARTY", 100_000).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.limitType").value("INTERNAL_TRANSFER"));
+    }
+
+    @Test
+    void anOrderOfAnotherBankDoesNotChangeWhereAPaymentCounts() throws Exception {
+        order("x1", "SG_BILL", 1_000);
+        jdbc.sql("UPDATE pay_order SET tenant_id = 'bank-b'").update();
+        mvc.perform(post("/api/v1/limit-reservations").with(MAKER).header("Idempotency-Key", "x1").contentType(MediaType.APPLICATION_JSON).content("""
+                {"partyId":"%s","limitType":"INTERNAL_TRANSFER","paymentId":"pmt_x1","reservationKey":"rk-x1",
+                 "amount":{"currency":"SGD","amountMinor":1000},"limit":{"currency":"SGD","amountMinor":300000},"ttlSeconds":900}""".formatted(SATISH)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.limitType").value("INTERNAL_TRANSFER"));
     }
 }
