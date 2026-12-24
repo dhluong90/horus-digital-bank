@@ -18,13 +18,16 @@
 # no customer client can reach it. The operators sign in as op-maker and op-checker with the authorisation code and PKCE flow.
 #
 # What the script changes and how the exit puts it back (also when a check fails or the script stops part way):
-#   bank caps SG_FAST (ALL, WEB, MOBILE)  raised again to S$500,000.00 per payment by a new maker-checker change, as demo-m3 does
+#   bank caps SG_FAST (ALL, WEB, MOBILE)  no cap is in force before the run; the exit raises each one to S$500,000.00 per payment by a
+#                                         new maker-checker change, as demo-m3 does (raised, not removed: a cap cannot be deleted)
 #   kill switch of SG_FAST_ACCOUNT        switched on again by maker and checker (a change that was proposed and not approved changes nothing)
 #   operator block of Satish              lifted by op-checker
 #   Satish's own SG_FAST limit (S$30.00)  NOT instantly restorable: a raise waits 24 hours by design (D-104) and the script does not
 #                                         bypass that. The exit asks for the raise back to the earlier value (with step-up), so the old
 #                                         limit applies again a day later, and says so. Until then run `make demo-reset` before
 #                                         tools/demo-step-up.sh, or that script ends "FAIL: no step-up challenge" (the S$1,000.00 is refused).
+# A restore that fails (cap, kill switch or block still in force) is printed as WARNING with the answer of the failed call, and makes a
+# run whose checks all passed exit 1. The own limit waiting for its 24 hours does not fail the run: it is by design and is printed as NEXT.
 # D1 to D5 of the first run (#309) are fixed on main (#494, #495); the checks that found them stay as plain checks.
 # Section 3 runs after section 6: a customer who lowers an own limit cannot raise it for 24 hours, so it would refuse every later payment.
 set -uo pipefail
@@ -48,48 +51,67 @@ dc() { docker compose "${files[@]}" "$@"; }
 envf=deploy/.env; envsaved=0; flagged=0
 if [[ -f "$envf" ]]; then cp "$envf" "$work/env.orig"; envsaved=1; fi
 # State the exit has to undo. Each flag is set before the change is made and cleared when the script has put it back itself.
-caps_changed=0; ks_off=0; blk_open=""; lim_lowered=0; lim_before=""
+caps_changed=0; ks_off=0; blk_open=""; lim_lowered=0; lim_before=""; restore_failed=0
+rwarn() { restore_failed=1; say "      WARNING: $*"; }
 restore_controls() {
   [[ "$caps_changed$ks_off$lim_lowered" == 000 && -z "$blk_open" ]] && return 0
   say ""; say "== Putting back what this run changed"
   tokens >/dev/null 2>&1; signin >/dev/null 2>&1
-  local ch c k et
+  local ch c k et ph
   if [[ "$caps_changed" == 1 ]]; then
     for ch in ALL WEB MOBILE; do
-      c="$(propose "$ch" 100000000 50000000)"; [[ -n "$c" && "$(decide "$c")" == 200 ]] \
-        && say "      cap $ch: raised again (change $c)" || say "      WARNING: cap $ch was not put back (change '$c', http $http $body)"
+      op "$capmaker" POST /api/v1/bank-limit-changes "{\"limitType\":\"SG_FAST\"$([[ $ch != ALL ]] && printf ',"channel":"%s"' "$ch"),\"dailyLimit\":$(money 100000000),\"perPaymentLimit\":$(money 50000000),\"reason\":\"M2 demo: restore $ch\"}" >/dev/null
+      c="$(jq -r '.changeId // empty' <<<"$body")"; ph="$http"
+      if [[ -z "$c" ]]; then rwarn "cap $ch was not put back: the proposal answered http $ph $body"; continue; fi
+      et="$(etag "$capchecker" "/api/v1/bank-limit-changes/$c")"
+      op "$capchecker" POST "/api/v1/bank-limit-changes/$c:approve" '' -H "If-Match: $et" >/dev/null
+      if [[ "$http" == 200 ]]; then say "      cap $ch: raised again (change $c)"; else rwarn "cap $ch was not put back: the approval of $c answered http $http $body"; fi
     done
   fi
   if [[ "$ks_off" == 1 ]]; then
     op "$capmaker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST_ACCOUNT","killSwitch":false,"reason":"M2 demo: back on"}' >/dev/null
-    k="$(jq -r '.changeId // empty' <<<"$body")"; et="$(etag "$capchecker" "/api/v1/kill-switch-changes/$k")"
-    op "$capchecker" POST "/api/v1/kill-switch-changes/$k:approve" '' -H "If-Match: $et" >/dev/null
-    [[ "$http" == 200 ]] && say "      kill switch SG_FAST_ACCOUNT: back on" || say "      WARNING: the kill switch is still on (http $http $body)"
+    k="$(jq -r '.changeId // empty' <<<"$body")"; ph="$http"
+    if [[ -z "$k" ]]; then rwarn "the kill switch is still on: the proposal answered http $ph $body"
+    else
+      et="$(etag "$capchecker" "/api/v1/kill-switch-changes/$k")"
+      op "$capchecker" POST "/api/v1/kill-switch-changes/$k:approve" '' -H "If-Match: $et" >/dev/null
+      if [[ "$http" == 200 ]]; then say "      kill switch SG_FAST_ACCOUNT: back on"; else rwarn "the kill switch is still on: the approval of $k answered http $http $body"; fi
+    fi
   fi
   if [[ -n "$blk_open" ]]; then
     et="$(etag "$capchecker" "/api/v1/payment-blocks/$blk_open")"
     op "$capchecker" POST "/api/v1/payment-blocks/$blk_open:lift" '{"reason":"M2 demo: lifted"}' -H "If-Match: $et" >/dev/null
-    [[ "$http" == 200 ]] && say "      block of Satish: lifted" || say "      WARNING: the block of Satish is still in force (http $http $body)"
+    if [[ "$http" == 200 ]]; then say "      block of Satish: lifted"; else rwarn "the block of Satish is still in force: the lift answered http $http $body"; fi
   fi
   if [[ "$lim_lowered" == 1 && -n "$lim_before" && "$lim_before" != null ]]; then
     local tok; tok="$(stepup CUSTOMER_LIMIT_RAISE "{\"limitType\":\"SG_FAST\",\"currency\":\"SGD\",\"amountMinor\":\"$lim_before\"}")"
     api -H "Idempotency-Key: m2-$run-restore" -d "{\"limit\":$(money "$lim_before"),\"stepUpToken\":\"$tok\"}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
-    say "      Satish's own SG_FAST limit is still S\$30.00: the raise back to minor units $lim_before (http $http) takes effect at $(jq -r '.pendingEffectiveAt // "?"' <<<"$body")."
+    if [[ "$http" == 200 ]]; then
+      say "      Satish's own SG_FAST limit is still S\$30.00: the raise back to minor units $lim_before was accepted and takes effect at $(jq -r '.pendingEffectiveAt // "?"' <<<"$body") (24 hours, by design)."
+    else
+      say "      WARNING: Satish's own SG_FAST limit is S\$30.00 and the raise back to minor units $lim_before was refused: http $http $body"
+    fi
     say "      NEXT: a payment above S\$30.00 is refused until then. Run 'make demo-reset' before tools/demo-step-up.sh."
   elif [[ "$lim_lowered" == 1 ]]; then
     say "      NEXT: Satish's own SG_FAST limit is still S\$30.00 (the earlier value was not read). Run 'make demo-reset' before tools/demo-step-up.sh."
   fi
 }
 cleanup() {
+  local rc=$?
   [[ "${M2_DOWN:-0}" != 1 ]] && restore_controls
   [[ "${M2_DOWN:-0}" == 1 ]] && dc down -v >/dev/null 2>&1
   if [[ "$envsaved" == 1 ]]; then cp "$work/env.orig" "$envf"; else rm -f "$envf"; fi
   # Section 7 restarted payment-process with the cooling-off on; put the running stack back too, or the next demo script (proxy-qr) is refused.
   [[ "$flagged" == 1 && "${M2_DOWN:-0}" != 1 ]] && dc up -d --force-recreate --wait payment-process >/dev/null 2>&1
   rm -rf "$work"
+  # Checks that all passed but a control left changed is still a failed run.
+  [[ "$rc" == 0 && "$restore_failed" == 1 ]] && exit 1
+  return 0
 }
 trap cleanup EXIT
 
+# Test hook for the restore (#555): M2_FORCE_FAIL_AT=ks-off|block-open|limit-lowered stops the run there with exit 7, as a failure would.
+force() { [[ "${M2_FORCE_FAIL_AT:-}" == "$1" ]] && { printf 'FAIL: forced stop at %s (M2_FORCE_FAIL_AT)\n' "$1"; exit 7; }; return 0; }
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 ok() { pass=$((pass + 1)); printf 'PASS: %s\n      %s\n' "$1" "${2:-}"; }
@@ -332,6 +354,7 @@ expect "nothing changes before the second person approves" "$(accepted "$s")" AC
 op "$checker" POST "/api/v1/kill-switch-changes/$ks:approve" '' -H "If-Match: $et" >/dev/null
 [[ "$http" == 200 ]] && ks_off=1
 expect "op-checker approves" "$http $(jq -r .status <<<"$body")" "200 APPROVED"
+force ks-off
 id="$(pay_dbs "m2-$run-ks1" 1502)"; s="$(settled "$id" 40)"
 expect "a payment of the switched-off type is refused" "$(brief "$s")" "REJECTED PAYMENT_TYPE_SUSPENDED" "$id $(jq -r .reasonMessage <<<"$s")"
 op "$maker" POST /api/v1/kill-switch-changes '{"paymentType":"SG_FAST_ACCOUNT","killSwitch":false,"reason":"M2 demo: back on"}' >/dev/null
@@ -350,6 +373,7 @@ expect "the maker cannot approve their own block" "$http" 422 "$(jq -r .code <<<
 op "$checker" POST "/api/v1/payment-blocks/$blk:approve" '' -H "If-Match: $et" >/dev/null
 [[ "$http" == 200 ]] && blk_open="$blk"
 expect "op-checker approves the block" "$http" 200 "$(jq -r .status <<<"$body")"
+force block-open
 id="$(pay_dbs "m2-$run-blk1" 1504)"; s="$(settled "$id" 40)"
 expect "a blocked customer's payment is refused" "$(brief "$s")" "REJECTED PAYMENT_BLOCKED" "$id"
 et="$(etag "$checker" "/api/v1/payment-blocks/$blk")"
@@ -368,6 +392,7 @@ lim_before="$(api "$edge/v1/payments/limits" | jq -r '[.limits[] | select(.limit
 lim_lowered=1
 api -H "Idempotency-Key: m2-$run-low" -d "{\"limit\":$(money 3000)}" "$edge/v1/payments/limits/SG_FAST:set" >/dev/null
 expect "lowering my own FAST limit to S\$30.00 applies at once" "$http $(jq -r .limit.amountMinor <<<"$body")" "200 3000"
+force limit-lowered
 id="$(pay_dbs "m2-$run-low1" 4102)"; s="$(settled "$id" 40)"
 if [[ "$(brief "$s")" == "REJECTED LIMIT_EXCEEDED" ]]; then ok "S\$41.00 to another bank is refused by my own S\$30.00 limit" "$id $(jq -c '.limit | {daily, usedToday, remaining}' <<<"$s")"
 else bad "S\$41.00 to another bank is refused by my own S\$30.00 limit " "$id $(accepted "$s"); reserved under limit type $(resv "$id"), so the SG_FAST limit does not see it"; fi
