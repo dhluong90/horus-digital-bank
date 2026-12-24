@@ -46,6 +46,16 @@ describe.each(PAY_ROUTES)('the refusal mapping on the %s route', (route: PayRout
     expect(p.namesAmount).toBe(true);
   });
 
+  it('PER_PAYMENT_LIMIT_EXCEEDED with a known figure leads with sending it, in our words', () => {
+    const p = refusalFor('PER_PAYMENT_LIMIT_EXCEEDED', route, { ...open, sendableKnown: true });
+    expect(pick(p)).toEqual({ kind: 'onePayment', wording: 'PER_PAYMENT_LIMIT_EXCEEDED', actions: ['sendLeft', 'change', 'home'] });
+    expect(p.body).toBe('ours');
+  });
+
+  it('PER_PAYMENT_LIMIT_EXCEEDED that leaves nothing to send offers home only', () => {
+    expect(refusalFor('PER_PAYMENT_LIMIT_EXCEEDED', route, { ...open, sendableKnown: true, noLimitLeft: true }).actions).toEqual(['home']);
+  });
+
   it('LIMIT_EXCEEDED shows the daily limit, with sending what is left first', () => {
     expect(pick(refusalFor('LIMIT_EXCEEDED', route, open))).toEqual({ kind: 'dailyLimit', wording: 'LIMIT_EXCEEDED', actions: ['sendLeft', 'change', 'home'] });
   });

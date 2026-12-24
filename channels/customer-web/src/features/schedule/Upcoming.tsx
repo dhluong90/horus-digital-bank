@@ -348,9 +348,13 @@ function OnceDetail({ id, accounts, onBack, onCancelled, onExit }: { id: string;
         ? limit
           ? t('up.day.limit', { limit: formatMoney(limit.daily) })
           : t('up.day.limitNoFigure')
-        : status.reasonCode === 'INSUFFICIENT_FUNDS'
-          ? t('up.day.funds')
-          : t('up.day.other');
+        : status.reasonCode === 'PER_PAYMENT_LIMIT_EXCEEDED'
+          ? limit?.perPayment
+            ? t('up.day.one', { limit: formatMoney(limit.perPayment) })
+            : t('up.day.oneNoFigure')
+          : status.reasonCode === 'INSUFFICIENT_FUNDS'
+            ? t('up.day.funds')
+            : t('up.day.other');
     return (
       <Outcome
         kicker={t('up.day.kicker')}

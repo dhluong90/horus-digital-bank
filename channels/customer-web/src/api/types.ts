@@ -9,7 +9,7 @@ export type PaymentRequest = P['schemas']['PaymentRequest'];
 export type PaymentState = P['schemas']['PaymentState'];
 
 /**
- * Where today's daily limit stands, sent with a LIMIT_EXCEEDED rejection (agreed with payments-bff, D-053 money).
+ * Where the customer's limits stand, sent with a LIMIT_EXCEEDED or PER_PAYMENT_LIMIT_EXCEEDED rejection (D-053 money).
  * Optional: older servers do not send it, and the screen then explains the rejection without numbers.
  */
 export interface DailyLimit {
@@ -18,6 +18,10 @@ export interface DailyLimit {
   remaining: Money;
   /** RFC 3339: the next midnight in Singapore. */
   resetsAt: string;
+  /** The most one payment can be, when such a limit applies. */
+  perPayment?: Money;
+  /** The most the customer can send now, within every limit that applies. Absent from older servers. */
+  sendable?: Money;
 }
 
 type GeneratedStatus = P['schemas']['PaymentStatus'];
@@ -37,7 +41,14 @@ export function dailyLimitOf(status: PaymentStatus | null | undefined): DailyLim
     !!m && typeof m === 'object' && typeof (m as Money).currency === 'string' && Number.isSafeInteger((m as Money).amountMinor);
   if (!isMoney(l.daily) || !isMoney(l.usedToday) || !isMoney(l.remaining) || typeof l.resetsAt !== 'string') return null;
   if (Number.isNaN(Date.parse(l.resetsAt))) return null;
-  return { daily: l.daily, usedToday: l.usedToday, remaining: l.remaining, resetsAt: l.resetsAt };
+  return {
+    daily: l.daily,
+    usedToday: l.usedToday,
+    remaining: l.remaining,
+    resetsAt: l.resetsAt,
+    ...(isMoney(l.perPayment) ? { perPayment: l.perPayment } : {}),
+    ...(isMoney(l.sendable) ? { sendable: l.sendable } : {}),
+  };
 }
 
 export type Payee = P['schemas']['Payee'];

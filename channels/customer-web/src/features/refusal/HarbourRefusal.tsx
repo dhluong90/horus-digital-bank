@@ -39,7 +39,8 @@ export function HarbourRefusal(props: RefusalProps) {
   const plan = refusalFor(props.rejection?.code ?? null, props.route, {
     amountEditable: props.amountEditable ?? true,
     canOpenMoneyLock: !!props.onOpenMoneyLock,
-    noLimitLeft: limit !== null && limit.remaining.amountMinor <= 0,
+    noLimitLeft: limit !== null && canSend(limit) === null,
+    sendableKnown: !!limit?.sendable,
   });
   return (
     <div className="view result">
@@ -50,6 +51,8 @@ export function HarbourRefusal(props: RefusalProps) {
       <div className="lsheet">
         {plan.kind === 'dailyLimit' ? (
           <OverLimit plan={plan} {...props} />
+        ) : plan.kind === 'onePayment' ? (
+          <OverOnePayment plan={plan} {...props} />
         ) : plan.kind === 'locked' ? (
           <LockedRefusal message={t(bodyKey(plan))}>
             <Actions plan={plan} props={props} />
@@ -62,6 +65,12 @@ export function HarbourRefusal(props: RefusalProps) {
       </div>
     </div>
   );
+}
+
+/** What can still be sent now: the server's figure over every limit, or what is left of the day from an older server. */
+function canSend(limit: DailyLimit): Money | null {
+  const most = limit.sendable ?? limit.remaining;
+  return most.amountMinor > 0 ? most : null;
 }
 
 type Step = Exclude<RefusalAction, 'sendLeft'>;
@@ -140,9 +149,12 @@ function bodyOf(plan: RefusalPlan, rejection: Rejection | null): string | null {
   }
 }
 
+const titleOf = (plan: RefusalPlan, amount: Money | null): string =>
+  plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+
 function Refused(props: RefusalProps & { plan: RefusalPlan }) {
   const { plan, rejection, amount, enteredName } = props;
-  const title = plan.namesAmount && amount ? t('reject.PER_PAYMENT_LIMIT_EXCEEDED.titleAmount', { amount: formatMoneyShort(amount) }) : t(titleKey(plan));
+  const title = titleOf(plan, amount);
   const body = bodyOf(plan, rejection);
   return (
     <>
@@ -182,11 +194,35 @@ function CoolingOff(props: RefusalProps & { plan: RefusalPlan }) {
   );
 }
 
+/** Over the limit for one payment. The day has nothing to do with it: no gauge and no midnight, only the most that can go. */
+function OverOnePayment(props: RefusalProps & { plan: RefusalPlan }) {
+  const { rejection, amount, plan } = props;
+  const most = rejection?.limit ? canSend(rejection.limit) : null;
+  return (
+    <>
+      <div role="alert">
+        <NothingSent />
+        <h1>{titleOf(plan, amount)}</h1>
+        {most ? (
+          <p>
+            {t('limit.one.before')}
+            <b>{formatMoneyShort(most)}</b>
+            {t('limit.one.after')}
+          </p>
+        ) : (
+          <p>{t('limit.one.none')}</p>
+        )}
+      </div>
+      <Actions plan={plan} props={props} remaining={most} />
+    </>
+  );
+}
+
 function OverLimit(props: RefusalProps & { plan: RefusalPlan }) {
   const { rejection, amount, toName, plan } = props;
   const limit = rejection?.limit ?? null;
   const asked = amount ? formatMoneyShort(amount) : null;
-  const remaining = limit && limit.remaining.amountMinor > 0 ? limit.remaining : null;
+  const remaining = limit ? canSend(limit) : null;
   return (
     <>
       <div role="alert">

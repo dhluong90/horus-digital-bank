@@ -4,7 +4,7 @@ import type { DailyLimit } from '../../api/types';
 export interface Rejection {
   code: string | null;
   message: string | null;
-  /** Today's limit position, sent with LIMIT_EXCEEDED when the server knows it. */
+  /** Where the limits stand, sent with a limit refusal when the server knows it. */
   limit: DailyLimit | null;
 }
 
@@ -15,8 +15,8 @@ export type PayRoute = (typeof PAY_ROUTES)[number];
 /** A next step on the refusal screen. The first one is the primary button. */
 export type RefusalAction = 'sendLeft' | 'change' | 'again' | 'checkAgain' | 'scanAgain' | 'payAgain' | 'moneyLock' | 'home' | 'done';
 
-/** Which body the screen draws: the daily limit gauge, the locked rows, the opening time, or a heading and one sentence. */
-export type RefusalKind = 'dailyLimit' | 'locked' | 'coolingOff' | 'plain';
+/** Which body the screen draws: the daily limit gauge, the most one payment can be, the locked rows, the opening time, or a heading and one sentence. */
+export type RefusalKind = 'dailyLimit' | 'onePayment' | 'locked' | 'coolingOff' | 'plain';
 
 /** The wording stems under `reject.<key>.title` and `reject.<key>.body`. */
 export const WORDED = [
@@ -54,7 +54,7 @@ export interface RefusalPlan {
   showsEnteredName: boolean;
   /**
    * Where the sentence under the heading comes from: our wording for every reason we map, the bank's `reasonMessage` only for a reason
-   * we have no words for (and for the limit of one payment, whose cap is not yet a contract field), none when the heading says it all.
+   * we have no words for (and for the limit of one payment when its figure is not known), none when the heading says it all.
    */
   body: 'ours' | 'bank' | 'none';
 }
@@ -64,8 +64,10 @@ export interface RefusalContext {
   amountEditable: boolean;
   /** False when the route has no way to Money Lock: the locked screen then offers home. */
   canOpenMoneyLock: boolean;
-  /** True when the daily limit is known and nothing is left today: every amount would be refused, so home is the only way on. */
+  /** True when the limits are known and leave nothing to send: every amount would be refused, so home is the only way on. */
   noLimitLeft?: boolean | undefined;
+  /** True when the server gave the most that can be sent now within every limit. */
+  sendableKnown?: boolean | undefined;
 }
 
 const ANY_ROUTE: ReadonlySet<string> = new Set([
@@ -116,8 +118,10 @@ export function refusalFor(code: string | null, route: PayRoute, ctx: RefusalCon
       if (ctx.noLimitLeft) return plan('dailyLimit', 'LIMIT_EXCEEDED', ['home']);
       return plan('dailyLimit', 'LIMIT_EXCEEDED', ctx.amountEditable ? ['sendLeft', change, 'home'] : [change, 'home']);
     case 'PER_PAYMENT_LIMIT_EXCEEDED':
-      // The bank's sentence names the cap ("Send S$200 or less"), which the contract does not carry yet: keep it until it does.
-      return plan('plain', 'PER_PAYMENT_LIMIT_EXCEEDED', [change, 'home'], { namesAmount: true, body: 'bank' });
+      // Without the figure the bank's sentence stands; it never says "today", because midnight changes nothing here.
+      if (!ctx.sendableKnown) return plan('plain', 'PER_PAYMENT_LIMIT_EXCEEDED', [change, 'home'], { namesAmount: true, body: 'bank' });
+      if (ctx.noLimitLeft) return plan('onePayment', 'PER_PAYMENT_LIMIT_EXCEEDED', ['home'], { namesAmount: true });
+      return plan('onePayment', 'PER_PAYMENT_LIMIT_EXCEEDED', ctx.amountEditable ? ['sendLeft', change, 'home'] : [change, 'home'], { namesAmount: true });
     case 'NEW_PAYEE_CAP_EXCEEDED':
     case 'INSUFFICIENT_FUNDS':
       return plan('plain', known, [change, 'home']);
@@ -160,7 +164,7 @@ export const BFF_CODE_DECISIONS: Readonly<Record<string, 'mapped' | 'bank' | 'ov
   QR_EXPIRED: 'mapped',
   NAME_MISMATCH: 'mapped',
   LIMIT_EXCEEDED: 'mapped',
-  // Mapped, but keeps the bank's sentence: it names the cap, which the contract does not carry as a field yet.
+  // Mapped, but keeps the bank's sentence when the figure is not known.
   PER_PAYMENT_LIMIT_EXCEEDED: 'mapped',
   INSUFFICIENT_FUNDS: 'mapped',
   FUNDS_LOCKED: 'mapped',
