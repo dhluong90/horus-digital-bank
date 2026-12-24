@@ -14,7 +14,26 @@ A back-office user finds any payment, sees every step and the rule versions that
 | `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject, clear a lapsed lease, export unmasked evidence with a reason |
 | `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace, export masked evidence |
 
-Maker and checker also handle limits, switches and blocks, where one asks and a different person approves, and they decide held payments and recalls. The scopes for this are `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve`. A viewer has none of them.
+Maker and checker also handle limits, switches and blocks, where one asks and a different person approves, and they decide held payments and recalls. The scopes for this are `payments:operator`, `svc:payments.callback-ops`, `svc:payments.recall-approve` and `svc:payments.held-decisions`. A viewer has none of them.
+
+## Decide a payment held for a check
+
+Two people decide, through the API (D-148, D-149). A back-office screen follows later.
+
+1. The maker proposes: `POST /api/v1/held-payment-decisions` with `paymentId`, `outcome` (`RELEASE` lets it go, `REFUSE` stops it) and a `reason`. The answer shows when the hold ends and the seconds left.
+2. A different person with the checker role reads it with `GET /api/v1/held-payment-decisions/{decisionId}`, then calls `:approve`, or `:reject` with a reason. Send the `ETag` of the read as `If-Match`.
+3. After an approval the payment is let go or refused at once. After a `:reject` it stays held, and a maker can propose again.
+
+The hold ends 24 hours after it began (`SCREENING_HOLD_EXPIRY_HOURS`). A waiting proposal does not stop the clock, and after the end nobody can decide. Every command needs an `Idempotency-Key`; sending it again with the same key gives the first answer and changes nothing.
+
+| Answer | Meaning |
+|---|---|
+| `403` | The person is not a maker (propose) or a checker (decide), or the token lacks the scope |
+| `409` | Another proposal is waiting, the payment is no longer held, or the time has run out |
+| `412` | The proposal changed since it was read. Read it again |
+| `422 FOUR_EYES_REQUIRED` | The person who proposed cannot decide |
+
+Who proposed, who decided, when, why and the outcome are in the payment trace and in the table `pay_held_payment_audit`, which can only be added to.
 
 ```mermaid
 sequenceDiagram
@@ -62,6 +81,17 @@ Earlier releases gave the three scopes above to everyone with the role `payments
 4. Leave the role `payments-operator` on every operator, viewers too. The API refuses everyone without it.
 5. Sign in again as each role. A maker and a checker open Limits and switches (`GET /api/v1/bank-limit-changes` answers `200`). A viewer finds a payment with Search, has no Approvals in the menu, and gets `403` from the same address. A token issued before step 3 keeps its scopes until it expires.
 6. Look for decisions viewers made in the past. Limits, switches and blocks are in `GET /api/v1/payment-control-audits`, held payments in the table `pay_callback_hold_audit`, recalls in `pay_recall_audit`.
+
+### A bank with its own realm: let makers and checkers decide held payments
+
+An update does not change a realm that exists. Until these steps are done, nobody can use the decision API (`403`) and a held payment waits until its time runs out. In Keycloak, in this order:
+
+1. Finish the section above first. Makers and checkers must hold their own role.
+2. Create the client scope `svc:payments.held-decisions`: protocol OpenID Connect, type None, "Include in token scope" on.
+3. In its tab Scope, assign `payments-ops-maker` and `payments-ops-checker`. **Do this before step 5:** Keycloak gives a client scope with no role to everyone who signs in at that client, viewers too.
+4. In its tab Mappers, add an audience mapper with the custom audience `payments`, and a user attribute mapper from `linked_customer_id` to the claim `linked_customer_id` (String, multivalued, access token only). `svc:payments.recall-approve` has the same two.
+5. Open the operator client, tab Client scopes, and add the scope as Default. Give it to no service client. Repeat for each client in `PAYMENTS_OPERATOR_CLIENTS`.
+6. Sign in again as each role. For a maker and a checker `GET /api/v1/held-payment-decisions` answers `200`, for a viewer `403`.
 
 Passwords of the demo users come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD`; the realm file holds demo defaults only.
 

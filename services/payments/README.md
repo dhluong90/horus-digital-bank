@@ -46,6 +46,7 @@ Payment order lifecycle with its audit trail and outbox events on `payments.even
 | `PAYMENTS_ON_US_BANK_CODES` | HORUSSGSG | this bank's codes at the hub, comma-separated; a proxy the hub resolves to one of them is on-us |
 | `PAYMENTS_MONEY_LOCK_ENABLED` | false | `features.moneyLock` of the bank profile (#306). Off answers `404 FEATURE_NOT_ENABLED` and runs no release job |
 | `PAYMENTS_RECALL_ENABLED` | true | `features.recalls` of the bank profile (ADR-0013). Off answers a new recall request `422 RECALL_NOT_ALLOWED`; open cases are still decided, sent and drained |
+| `SCREENING_HOLD_EXPIRY_HOURS` | 24 | `screeningHold.expiryHours` of the bank profile (D-148): hours from the hold until nobody can decide the payment, 1 to 720. A change applies to payments held after it. Give `payment-process` the same value |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_WAIT` | PT48H | `moneyLock.unlockWaitHours` of the bank profile: the wait between a proved unlock request and the release (D-102; our choice, not a MAS rule) |
 | `PAYMENTS_MONEY_LOCK_UNLOCK_ACTION` | `MONEY_LOCK_UNLOCK` | the iam step-up action an unlock consumes; iam must list it in its `actions` (binding lockId, accountId, currency, amountMinor) |
 | `PAYMENTS_MONEY_LOCK_INITIAL_DELAY`, `_RELEASE_INTERVAL`, `_RELEASE_BATCH`, `_RELEASE_LEASE` | PT30S, PT10S, 20, PT2M | how long after start-up the release job (and the PLACING sweep) first runs, how often it runs, how many locks one run claims, and how long a replica owns a claimed lock |
@@ -209,6 +210,21 @@ An approved cap is stored in `pay_bank_limit_cap` and read on the next limit res
 
 Every proposal, approval and rejection writes an append-only row in `pay_control_audit` (kind `BANK_LIMIT_CAP`, both users named) and emits `payments.control.limit-cap-{proposed,approved,rejected}.v1`. Until the back office (M5), operators use the API with two operator tokens (scopes `svc:payments.write` and `svc:payments.read`, distinct `sub`).
 
+## Decide a payment held for a check (#676, D-148, D-149)
+Two people decide an order in `PENDING_REVIEW`. There is no screen yet; operators use the API.
+
+| Call | Who | What it does |
+| --- | --- | --- |
+| `POST /api/v1/held-payment-decisions` | maker | Proposes `RELEASE` or `REFUSE` with a reason. One proposal waits per payment (`409` for a second) |
+| `POST /api/v1/held-payment-decisions/{decisionId}:approve` | checker, not the proposer | `RELEASE` moves the order to `VALIDATED`, `REFUSE` to `BLOCKED`, in the same transaction |
+| `POST /api/v1/held-payment-decisions/{decisionId}:reject` | checker, not the proposer | Turns the proposal down with a reason. The payment stays held and can be proposed again |
+| `GET /api/v1/held-payment-decisions`, `GET .../{decisionId}` | maker or checker | Reads decisions, with `holdEndsAt` and the seconds left |
+
+- **Access.** Scope `svc:payments.held-decisions` and the maker or checker role, both checked by the API. The person who pays cannot decide their own payment (`linked_customer_id`). A command needs an `Idempotency-Key`, a decision also `If-Match`.
+- **Time.** The hold ends `SCREENING_HOLD_EXPIRY_HOURS` after it began, and a waiting proposal does not stop the clock. After the end nothing can be proposed or decided. A proposal still waiting when the order leaves the hold becomes `LAPSED`.
+- **One winner.** An approval and the expiry lock the same order. The caller that expires a hold sends `:block` with `onlyIfHeld: true`, which answers `409 PAYMENT_STATE_CONFLICT` when the payment is no longer held.
+- **Record.** `pay_held_payment_audit` is append-only (triggers): who proposed, who decided, when, why and the outcome. The payment trace shows the same steps. Events: `payments.held-payment-decision.{proposed,approved,rejected,lapsed}.v1`, without the reason.
+
 ## Kill switch and operator block (#305, D-101)
 - **Kill switch per payment type.** `POST /api/v1/kill-switch-changes` proposes switching a payment type off or back on (maker); `POST /api/v1/kill-switch-changes/{changeId}:approve` and `:reject` decide it (checker, never the proposer: `422 FOUR_EYES_REQUIRED`). `GET /api/v1/kill-switches` lists the state and `GET /api/v1/kill-switch-changes` the requests. A decision needs `If-Match` (the version, `412` when stale) and an `Idempotency-Key`.
 - **One name per kind of payment (#650).** A payment type can have more than one name. `payments.kill-switch.aliases` maps each other name to the name orders are sent under (`SG_FAST` to `SG_FAST_ACCOUNT`, `BILL_PAYMENT` to `SG_BILL`, `OWN_TRANSFER` and `SG_INTERNAL_OWN` to `INTERNAL_TRANSFER`). A switch or block stored under any name of a type stops its orders. To remove a default alias, map the name to itself (`SG_FAST: SG_FAST`). These are not the limit names: an own transfer has its own limit but no switch of its own. `payments.kill-switch.not-sent` lists types no order uses: a switch or block on one, or on an unknown type, answers `422 PAYMENT_TYPE_UNKNOWN`, and a new v2 order of one answers `PAYMENT_TYPE_INACTIVE`. `GET /api/v1/kill-switches` also returns `paymentTypes`, the types a switch can be set on, which the back office offers.
@@ -301,7 +317,7 @@ Back-office APIs for signed-in operators; a customer or service token never open
 | `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject what another person prepared, clear a lapsed lease, export unmasked evidence with a reason; cannot claim |
 | `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace and the match, export masked evidence with a reason |
 
-Maker and checker also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, held payments, recalls). For these the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665). The role itself is mapped on the client `payments-operator`; without that mapping no operator token carries it and every call answers `403`.
+Maker and checker also get `svc:payments.held-decisions`; there the service checks the maker or checker role itself. They also get `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve` (limits, switches, blocks, call-back holds, recalls). For these three the service checks the scope and `payments.operator.role`, which a viewer has too, so the realm mapping is what keeps a viewer out (#665). The role itself is mapped on the client `payments-operator`; without that mapping no operator token carries it and every call answers `403`.
 
 The demo realm seeds `aisha` (maker), `daniel` (checker) and `mei` (viewer) beside `op-maker` and `op-checker`; passwords come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD` (demo defaults only in the realm file).
 

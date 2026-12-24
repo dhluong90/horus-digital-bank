@@ -210,7 +210,7 @@ Amounts are SGD in minor units (`20000` = SGD 200.00). Rule ids (PAY-R-nnn) are 
 | DBK-F-035 | Satish taps the kill switch; his next payment of any type is rejected `DIGITAL_PAYMENTS_FROZEN` in the same second; unfreezing needs a verified second factor (D-059, D-065; G09). |
 | DBK-F-036 | After a new passkey is registered, a new payee or a payment above the cap is rejected `COOLING_OFF` for 12 hours (the period is configurable); small payments to known payees still work (D-059, G08). |
 | DBK-F-037 | Adding a payee, raising a limit or enrolling a device sends an alert to the old and new contact with a 'not you' action that triggers the kill switch (D-059, G10). |
-| DBK-F-038 | A stub provider returns clear, possible hit and true hit: possible hit waits in review and is cleared by a checker; true hit freezes the funds; a provider outage fails closed (G13). |
+| DBK-F-038 | A stub provider returns clear, possible hit and true hit: possible hit waits in review and two people decide it (D-149); true hit freezes the funds; a provider outage fails closed (G13). |
 | DBK-F-039 | A FAST payment with a fee posts balanced journals through the clearing payable, fee income and tax payable; a hold covers amount plus fee and carries an expiry (G15, G19). |
 | DBK-F-040 | A hold past its expiry is released by a sweep and the customer's available balance returns; an operator can release one by four-eyes action (D-060; defect D1). |
 | DBK-F-041 | An unknown outcome and a core sync failure appear in the queue with history; the maker picks retry, release, force-complete or return; a different checker approves from a diff; self-approval is refused (D-060; G23, G24). |
