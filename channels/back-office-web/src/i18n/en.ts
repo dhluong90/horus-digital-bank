@@ -167,7 +167,7 @@ export const en = {
   'after.switch.2': 'Payments already sent are not changed.',
   'after.block.1': 'The block stays active beyond its first lapse time.',
   'after.block.2': 'The audit trail records both people.',
-  'after.stop.leaves': 'Payments already scheduled or waiting for approval, and direct debits, are not stopped.',
+  'after.stop.leaves': 'Payments already scheduled, waiting for a signature or review, and direct debits, are not stopped.',
 
   // limits
   'limits.title': 'Limits and switches',

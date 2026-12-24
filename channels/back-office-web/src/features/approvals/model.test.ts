@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { KillSwitchChange, PaymentBlock } from '../../api/queries';
 import { blockDiff, blockItem, stopsChanged, stopsInForce, stopsPayments } from './model';
+import { word } from '../../labels';
 
 const block = (over: Partial<PaymentBlock>): PaymentBlock =>
   ({ blockId: 'blk_1', status: 'PENDING_APPROVAL', reason: 'Scam alert', createdBy: 'usr_a', createdAt: '2026-12-24T00:00:00Z', expiresAt: '2026-12-24T12:00:00Z', version: 1, ...over }) as PaymentBlock;
@@ -10,6 +11,17 @@ describe('an operator block in the approvals', () => {
     const both = block({ partyId: 'party_siti', paymentType: 'SG_P2P' });
     expect(blockItem(both).title).toMatch(/^Block payments from .*siti: PayNow$/);
     expect(blockDiff(both).map((r) => r.after).slice(1)).toEqual([expect.stringContaining('siti'), 'PayNow']);
+  });
+
+  it.each<[PaymentBlock['paymentType'] | undefined, string, string]>([
+    ['SG_FAST', 'SG_FAST_ACCOUNT', 'Pay Anyone to an account'],
+    [undefined, 'SG_SWIFT_OUT', word('paymentType', 'SG_SWIFT_OUT')],
+    [undefined, 'SG_NEW_TYPE', word('paymentType', 'SG_NEW_TYPE')],
+  ])('reads the name orders are sent under, so a block listed as %s is not shown as covering every type', (paymentType, orderPaymentType, name) => {
+    const one = block({ partyId: 'party_siti', ...(paymentType ? { paymentType } : {}), orderPaymentType });
+    expect(name).not.toBe('');
+    expect(blockItem(one).title).toMatch(new RegExp(`siti: ${name}$`));
+    expect(blockDiff(one).at(-1)?.after).toBe(name);
   });
 
   it('says every customer and all payment types when one is left out', () => {

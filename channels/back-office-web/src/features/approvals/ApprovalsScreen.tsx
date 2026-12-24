@@ -145,7 +145,8 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
           : item.block
             ? blockDiff(item.block)
             : [];
-  const waiting = (item.kind === 'limit' && caps.isLoading) || (item.kind === 'killSwitch' && switches.isLoading) || (item.kind === 'repair' && repair.isLoading);
+  const waiting = (item.kind === 'limit' && caps.isLoading) || (item.kind === 'killSwitch' && switches.data === undefined) || (item.kind === 'repair' && repair.isLoading);
+  const unread = item.kind === 'killSwitch' && switches.data === undefined ? switches.error : null;
   const stops = item.killSwitch ? stopsInForce(item.killSwitch, switches.data?.data ?? []) : [];
   const outdated = item.killSwitch !== undefined && switches.data !== undefined && stopsChanged(item.killSwitch, switches.data.data);
   const repairReason = item.repair?.preparedReasonCode ? word('repair.failedReason', item.repair.preparedReasonCode) : undefined;
@@ -247,7 +248,7 @@ function Detail({ item, own, list, onDecided }: { item: ApprovalItem; own: boole
         <div className="caps" style={{ marginBottom: 12 }}>
           {t('approvals.whatChanges')}
         </div>
-        {waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
+        {unread ? <LoadError error={unread} /> : waiting ? <Skeleton rows={3} /> : <Diff rows={rows} />}
         <div style={{ marginTop: 16 }}>
           <div className="kv">
             <span className="k">{t('approvals.reason')}</span>

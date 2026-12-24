@@ -170,7 +170,7 @@ test('M2: a type stopped twice shows both reasons, and a resume asked before the
 
   await ask('Stop this payment type', 'Core maintenance');
   await open('Stop: PayNow', 'Core maintenance');
-  await expect(page.getByTestId('stop-leaves')).toHaveText('Payments already scheduled or waiting for approval, and direct debits, are not stopped.');
+  await expect(page.getByTestId('stop-leaves')).toHaveText('Payments already scheduled, waiting for a signature or review, and direct debits, are not stopped.');
   await page.getByTestId('approve').click();
   await expect(page.getByTestId('decided-result')).toHaveText('PayNow is stopped.');
   await signOut(page);
@@ -199,4 +199,30 @@ test('M2: a type stopped twice shows both reasons, and a resume asked before the
   await expect(page.getByTestId('stop-leaves')).toHaveCount(0);
   await page.getByTestId('approve').click();
   await expect(page.getByTestId('decided-result')).toHaveText('PayNow is running again.');
+});
+
+test('a switch request cannot be approved while the stops in force could not be read', async ({ page }) => {
+  await signInAs(page, 'aisha', '/limits');
+  await page.getByTestId('form-switch').click();
+  await page.getByLabel('Payment type').selectOption({ label: 'PayNow' });
+  await page.locator('#switch-reason').fill('Fraud case 77');
+  await page.getByTestId('send-switch').click();
+  await expect(page.getByTestId('sent')).toBeVisible();
+  await signOut(page);
+
+  const switches = '**/api/v1/kill-switches';
+  await page.route(switches, (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ title: 'Unavailable', status: 503, code: 'PAYMENT_CONTROLS_UNAVAILABLE' }) }));
+  await signInAs(page, 'daniel', '/approvals');
+  const request = page.getByTestId('approval-row').filter({ hasText: 'Stop: PayNow' });
+  await request.click();
+  await expect(page.getByRole('main').getByRole('alert')).toBeVisible();
+  await expect(page.getByTestId('diff')).toHaveCount(0);
+  await expect(page.getByTestId('approve')).toBeDisabled();
+  await expect(page.getByTestId('reject')).toBeEnabled();
+
+  await page.unroute(switches);
+  await page.getByTestId('approval-row').first().click();
+  await request.click();
+  await expect(page.getByTestId('diff')).toBeVisible();
+  await expect(page.getByTestId('approve')).toBeEnabled();
 });

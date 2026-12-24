@@ -84,13 +84,20 @@ function blockedCustomer(b: PaymentBlock): string {
   return b.partyId ? customerLabel(b.partyId) : t('approvals.everyCustomer');
 }
 
+/** The blocked payment type, or undefined for a block on every type. `paymentType` alone is not enough: the API has no listed name for some. */
+function blockedType(b: PaymentBlock): string | undefined {
+  const type = b.orderPaymentType ?? b.paymentType;
+  return type ? word('paymentType', type) : undefined;
+}
+
 export function blockItem(b: PaymentBlock): ApprovalItem {
   const who = blockedCustomer(b);
+  const type = blockedType(b);
   return {
     key: `block:${b.blockId}`,
     kind: 'block',
     id: b.blockId,
-    title: b.paymentType ? t('approvals.blockTypeTitle', { who, type: word('paymentType', b.paymentType) }) : t('approvals.blockTitle', { who }),
+    title: type ? t('approvals.blockTypeTitle', { who, type }) : t('approvals.blockTitle', { who }),
     typeLabel: t('approvals.type.block'),
     preparedBy: b.createdBy,
     preparedByName: undefined,
@@ -148,7 +155,7 @@ export function stopsChanged(change: KillSwitchChange, current: readonly Schemas
 
 export function blockDiff(block: PaymentBlock): DiffRowData[] {
   const who = blockedCustomer(block);
-  const type = block.paymentType ? word('paymentType', block.paymentType) : t('approvals.allTypes');
+  const type = blockedType(block) ?? t('approvals.allTypes');
   return [
     { label: t('diff.block'), before: t('diff.blockLapses', { when: formatWhen(block.expiresAt) }), after: t('diff.blockStays') },
     { label: t('diff.appliesTo'), before: who, after: who },
