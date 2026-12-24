@@ -43,7 +43,7 @@ function seed() {
       { paymentId: 'pay_01JH0042', paymentType: 'SG_P2P', partyId: 'party_satish', status: 'UNKNOWN', currency: 'SGD', amountMinor: 25000, endToEndId: 'E2E0042', hubReference: 'HB 1215 0011 0042', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 10.5 * HOUR), repairCaseId: 'rc_0042' },
       { paymentId: 'pay_01JH0050', paymentType: 'SG_FAST', partyId: 'party_satish', status: 'UNKNOWN', currency: 'SGD', amountMinor: 12500, endToEndId: 'E2E0050', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 3 * HOUR), repairCaseId: 'rc_0050' },
       { paymentId: 'pay_01JH0377', paymentType: 'SG_P2P', partyId: 'party_satish', status: 'SENT', currency: 'SGD', amountMinor: 7500, endToEndId: 'E2E0377', hubReference: 'HB 1215 0011 0377', debtorName: 'Satish K****', creditorName: 'Ben L***', createdAt: iso(now - 20 * HOUR) },
-      { paymentId: 'pay_01JH0951', paymentType: 'SG_BILL', partyId: 'party_satish', status: 'COMPLETED', currency: 'SGD', amountMinor: 4800, endToEndId: 'E2E0951', hubReference: 'HB 1210 0011 0951', debtorName: 'Satish K****', creditorName: 'Island Telco', createdAt: iso(now - 5 * 24 * HOUR) },
+      { paymentId: 'pay_01JH0951', paymentType: 'SG_BILL', partyId: 'party_satish', status: 'SETTLED', currency: 'SGD', amountMinor: 4800, endToEndId: 'E2E0951', hubReference: 'HB 1210 0011 0951', debtorName: 'Satish K****', creditorName: 'Island T***', createdAt: iso(now - 5 * 24 * HOUR) },
     ],
     runs: [
       { runId: 'mr_1215', businessDate: '2026-12-15', revision: 2, dayStatus: 'CLOSED_PROVISIONAL', generatedAt: iso(now - 4 * HOUR), ourCount: 1284, hubCount: 1285, matched: 1279, mismatched: 3, hubOnly: 1, oursOnlyExceptions: 1, oursOnlyPending: 0, changedAfterClose: 0, totalsAgree: false, differenceExplained: true, settledAgrees: false, allAgree: false, hubTotals: [], ourTotals: [], totalsDifference: [], createdAt: iso(now - 4 * HOUR) },
@@ -185,7 +185,7 @@ async function api(req, res, url) {
         Object.assign(c, { status: 'DONE', outcome, decidedBy: u.sub, decidedByName: u.name, decidedAt: iso(Date.now()) });
         logAudit(c, 'APPROVED', u, 'CHECKER');
         const p = S.payments.find((x) => x.paymentId === c.paymentId);
-        if (p) p.status = outcome === 'SETTLED' ? 'COMPLETED' : outcome === 'FAILED' ? 'FAILED' : p.status;
+        if (p) p.status = outcome === 'SETTLED' ? 'SETTLED' : outcome === 'FAILED' ? 'FAILED' : p.status;
         return json(res, 200, view(c));
       }
       if (verb === 'reject') {

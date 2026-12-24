@@ -294,6 +294,7 @@ export const en = {
   'paymentType.SG_INTERNAL_OWN': 'Transfer between own accounts',
   'paymentType.OWN_TRANSFER': 'Transfer between own accounts',
   'paymentType.INTERNAL_TRANSFER': 'Internal transfer',
+  'order.status.SETTLED': 'Settled',
   'order.status.COMPLETED': 'Settled',
   'order.status.SENT': 'Sent',
   'order.status.UNKNOWN': 'Unknown',

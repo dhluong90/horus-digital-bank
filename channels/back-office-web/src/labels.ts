@@ -44,9 +44,9 @@ export function customerLabel(partyId: string | undefined): string {
 
 export type Tone = 'ok' | 'wait' | 'bad' | 'idle';
 
-/** Dot colour of an order state: done is green, a person or the hub is awaited amber, a problem red. */
+/** Dot colour of an order state: done is green, a person or the hub is awaited amber, a problem red. SETTLED is the payments contract's finished state; COMPLETED is the old v1 name for it. */
 export function orderTone(status: string): Tone {
-  if (status === 'COMPLETED') return 'ok';
+  if (status === 'SETTLED' || status === 'COMPLETED') return 'ok';
   if (['UNKNOWN', 'REJECTED', 'FAILED', 'RETURNED', 'BLOCKED', 'EXPIRED'].includes(status)) return 'bad';
   return 'wait';
 }

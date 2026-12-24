@@ -32,6 +32,18 @@ test('search, trace with the rule version, and a masked evidence export with a r
   await expect(page.getByTestId('fingerprint')).toHaveText(/^[0-9a-f]{8}( [0-9a-f]{8}){7}$/);
 });
 
+test('a settled bill payment shows its biller and a green dot', async ({ page }) => {
+  await signInAs(page, 'mei', '/search');
+  await page.getByLabel('Reference').fill('0951');
+  await page.getByTestId('search-go').click();
+  const hit = page.getByTestId('hit').first();
+  await expect(hit).toContainText('Island T***');
+  await expect(hit).not.toContainText('—');
+  const dot = hit.locator('.st i');
+  await expect(hit.locator('.st')).toHaveClass(/\bok\b/);
+  await expect(dot).toHaveCSS('background-color', 'rgb(15, 107, 71)');
+});
+
 test('an empty search says so, and a viewer cannot export unmasked even with the box gone', async ({ page }) => {
   await signInAs(page, 'mei', '/search');
   await page.getByLabel('Reference').fill('nothing-like-this');
