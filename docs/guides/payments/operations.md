@@ -14,6 +14,8 @@ A back-office user finds any payment, sees every step and the rule versions that
 | `payments-ops-checker` | `svc:payments.ops.read`, `svc:payments.ops.check` | approve or reject, clear a lapsed lease, export unmasked evidence with a reason |
 | `payments-ops-viewer` | `svc:payments.ops.read` | search, read a trace, export masked evidence |
 
+Maker and checker also handle limits, switches and blocks, where one asks and a different person approves, and they decide held payments and recalls. The scopes for this are `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve`. A viewer has none of them.
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -49,6 +51,16 @@ All under `payments.ops.*`, each with a default and a validation:
 | `match.ours-only-grace` | 5 minutes | Grace before "ours only" counts as a mismatch |
 | `sla.repair-by-kind`, `sla.repair-default` | 4 hours for an `UNKNOWN` order | When a case shows as late |
 | `evidence.min-reason`, `evidence.max-reason` | see `application.yml` | Length of the export reason |
+
+### A bank with its own realm: take the operator scopes away from viewers
+
+Earlier releases gave the three scopes above to everyone with the role `payments-operator`. A viewer needs that role to read, so a viewer could also approve limits, switches and blocks (#665). An update does not change a realm that exists. In Keycloak:
+
+1. Give every person who asks for or approves limits, switches, blocks, held payments or recalls the role `payments-ops-maker` or `payments-ops-checker`. Someone with only `payments-operator` loses these rights in step 2. The two roles also open the repair queue.
+2. In the client scopes `payments:operator`, `svc:payments.callback-ops` and `svc:payments.recall-approve`, tab Scope, assign `payments-ops-maker` and `payments-ops-checker`, then remove `payments-operator`.
+3. Leave the role `payments-operator` on every operator, viewers too. Without it they cannot read.
+4. Sign in as a viewer: the back office shows no Approvals, and `GET /api/v1/bank-limit-changes` answers `403`. A token issued before step 2 keeps its scopes until it expires.
+5. Read the control audit for approvals made by viewers in the past.
 
 Passwords of the demo users come from `OPERATOR_AISHA_PASSWORD`, `OPERATOR_DANIEL_PASSWORD` and `OPERATOR_MEI_PASSWORD`; the realm file holds demo defaults only.
 

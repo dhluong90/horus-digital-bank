@@ -136,6 +136,38 @@ test('M2: a checker approves a limit change and sees the cap before and after; t
   await expect(page.getByRole('cell', { name: 'S$3,000.00' }).first()).toBeVisible();
 });
 
+test('a second operator approves a block another person asked for', async ({ page }) => {
+  await signInAs(page, 'daniel', '/approvals/block/pb_1');
+  await page.getByTestId('approve').click();
+  await expect(page.getByTestId('decided')).toContainText('Approved');
+});
+
+test('a second operator lifts a block that waits for approval, with a reason', async ({ page }) => {
+  await signInAs(page, 'daniel', '/approvals/block/pb_1');
+  await page.getByTestId('reject').click();
+  await page.getByLabel('Reason for sending it back').fill('The customer has the phone back');
+  await page.getByTestId('reject-send').click();
+  await expect(page.getByTestId('decided')).toBeVisible();
+});
+
+test('the person who asked for a block cannot approve it, and a viewer sees no request to approve', async ({ page }) => {
+  await page.route('**/api/v1/payment-blocks', async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    await route.fulfill({ response, body: body.replaceAll('usr_rina.lau', 'usr_aisha.tan') });
+  });
+  await signInAs(page, 'aisha', '/approvals/block/pb_1');
+  await expect(page.getByTestId('own-note')).toBeVisible();
+  await expect(page.getByTestId('approve')).toHaveCount(0);
+  await expect(page.getByTestId('reject')).toHaveCount(0);
+  await signOut(page);
+
+  await signInAs(page, 'mei', '/approvals/block/pb_1');
+  await expect(page.getByRole('heading', { name: 'Approvals' }).first()).toBeVisible();
+  await expect(page.getByTestId('approval-row')).toHaveCount(0);
+  await expect(page.getByTestId('approve')).toHaveCount(0);
+});
+
 test('M2: a maker raises a kill switch request with thousand separators in the limit form', async ({ page }) => {
   await signInAs(page, 'aisha', '/limits');
   await page.getByTestId('form-switch').click();

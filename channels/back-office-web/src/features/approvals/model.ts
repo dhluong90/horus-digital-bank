@@ -103,7 +103,7 @@ export function blockItem(b: PaymentBlock): ApprovalItem {
     preparedByName: undefined,
     preparedAt: b.createdAt,
     preparerFallback: t('who.maker'),
-    decideScope: SCOPE.write,
+    decideScope: SCOPE.operator,
     version: b.version,
     block: b,
   };
