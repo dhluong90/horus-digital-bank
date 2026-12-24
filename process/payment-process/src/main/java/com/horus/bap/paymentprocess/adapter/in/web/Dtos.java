@@ -5,6 +5,7 @@ import com.horus.bap.paymentprocess.domain.model.ExternalCreditor;
 import com.horus.bap.paymentprocess.domain.model.LimitDecision;
 import com.horus.bap.paymentprocess.domain.model.PaymentCase;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.horus.bap.paymentprocess.domain.model.LimitRefusal;
 import java.time.Instant;
 
 /** Wire shapes of the payment-process API (api/openapi.yaml). Money is {currency, amountMinor}. */
@@ -181,14 +182,20 @@ final class Dtos {
         }
     }
 
-    /** The daily limit as the customer sees it; {@code resetsAt} is when the day's total starts again. */
-    record LimitDetailDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt) {
+    /**
+     * The limits as the customer sees them; {@code resetsAt} is when the day's total starts again and {@code sendable} the most one payment
+     * can be now. A refusal by the limit for one payment has them only when {@code sendable} is known.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record LimitDetailDto(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt, MoneyDto perPayment, MoneyDto sendable) {
         static LimitDetailDto of(PaymentCase c) {
             LimitDecision.Detail d = c.limitDecision() == null ? null : c.limitDecision().detail();
-            if (d == null || !"LIMIT_EXCEEDED".equals(c.reasonCode())) {
+            if (d == null || !(LimitRefusal.DAILY.equals(c.reasonCode())
+                    || LimitRefusal.PER_PAYMENT.equals(c.reasonCode()) && d.sendable() != null)) {
                 return null;
             }
-            return new LimitDetailDto(MoneyDto.of(d.daily()), MoneyDto.of(d.usedToday()), MoneyDto.of(d.remaining()), d.resetsAt());
+            return new LimitDetailDto(MoneyDto.of(d.daily()), MoneyDto.of(d.usedToday()), MoneyDto.of(d.remaining()), d.resetsAt(),
+                    d.perPayment() == null ? null : MoneyDto.of(d.perPayment()), d.sendable() == null ? null : MoneyDto.of(d.sendable()));
         }
     }
 

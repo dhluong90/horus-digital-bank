@@ -4,6 +4,8 @@ import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.in.CoolingOffSteps;
 import com.horus.bap.paymentprocess.application.port.in.PaymentSteps;
 import com.horus.bap.paymentprocess.application.port.in.RuleDecisionSteps;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
+import com.horus.bap.paymentprocess.domain.model.LimitRefusal;
 import io.github.dhluong90.bpm.process.spi.HandlerResult;
 import io.github.dhluong90.bpm.process.spi.ServiceCall;
 import io.github.dhluong90.bpm.process.spi.ServiceTaskHandler;
@@ -32,6 +34,22 @@ public final class PaymentProcessSteps {
             steps.recordLimit(serviceTenantId(call), text(call.inputs(), "paymentId"), text(call.inputs(), "decisionId"),
                     text(call.inputs(), "outcome"), money(call.inputs(), "dailyLimit"), money(call.inputs(), "projectedDailyTotal"));
             return HandlerResult.completed(Map.of());
+        });
+    }
+
+    /** Names the limit that binds and keeps the figures the customer is shown (#628); the order is then refused with the reason given back. */
+    public static ServiceTaskHandler recordLimitRefusal(PaymentSteps steps) {
+        return new Local("case.recordLimitRefusal", call -> {
+            Map<String, Object> in = call.inputs();
+            LimitPosition position = Boolean.TRUE.equals(in.get("known"))
+                    ? new LimitPosition(money(in, "reserved"), money(in, "bankDaily"), money(in, "bankPerPayment"), money(in, "customerDaily"))
+                    : null;
+            LimitRefusal r = steps.recordLimitRefusal(serviceTenantId(call), text(in, "paymentId"), text(in, "reasonCode"),
+                    text(in, "reasonMessage"), money(in, "dailyLimit"), money(in, "perTxnLimit"), money(in, "projectedDailyTotal"), position);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("reasonCode", r.reasonCode() == null ? "" : r.reasonCode());
+            out.put("reasonMessage", r.reasonMessage() == null ? "" : r.reasonMessage());
+            return HandlerResult.completed(out);
         });
     }
 

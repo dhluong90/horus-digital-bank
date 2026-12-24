@@ -13,8 +13,20 @@ public record LimitDecision(String ruleSet, int ruleSetVersion, String outcome, 
         this(ruleSet, ruleSetVersion, outcome, ruleId, null);
     }
 
-    /** The daily limit, what the customer had used before this payment, and the instant the day's total starts again. */
-    public record Detail(Money daily, Money usedToday, Instant resetsAt) {
+    public LimitDecision withDetail(Detail d) {
+        return new LimitDecision(ruleSet, ruleSetVersion, outcome, ruleId, d);
+    }
+
+    /**
+     * The daily limit, what the customer had used before this payment, and the instant the day's total starts again. {@code perPayment} is
+     * the limit for one payment (null when there is none) and {@code sendable} the most one payment can be now under every limit that
+     * applies; {@code sendable} is null until a refusal has read those limits.
+     */
+    public record Detail(Money daily, Money usedToday, Instant resetsAt, Money perPayment, Money sendable) {
+
+        public Detail(Money daily, Money usedToday, Instant resetsAt) {
+            this(daily, usedToday, resetsAt, null, null);
+        }
 
         /** What is left today: the limit less what was used, never below zero. */
         public Money remaining() {

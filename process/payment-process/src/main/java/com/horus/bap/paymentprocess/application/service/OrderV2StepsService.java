@@ -11,11 +11,14 @@ import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrde
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Refused;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Reserved;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
+import com.horus.bap.paymentprocess.domain.model.LimitRefusal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /** Payment Order v2 steps and the hub wait decision (ADR-0008, D-082, D-083). */
 public class OrderV2StepsService implements OrderV2Steps {
@@ -75,7 +78,7 @@ public class OrderV2StepsService implements OrderV2Steps {
         HubWaitPolicy forTenant(String tenantId);
     }
 
-    public static final String PER_PAYMENT_LIMIT_EXCEEDED = "PER_PAYMENT_LIMIT_EXCEEDED";
+    public static final String PER_PAYMENT_LIMIT_EXCEEDED = LimitRefusal.PER_PAYMENT;
     public static final String STATUS_UNKNOWN = "STATUS_UNKNOWN";
     public static final String HUB_PENDING_TOO_LONG = "HUB_PENDING_TOO_LONG";
     public static final String HUB_NOT_SUBMITTED = "HUB_NOT_SUBMITTED";
@@ -152,6 +155,11 @@ public class OrderV2StepsService implements OrderV2Steps {
             case Reserved r -> result("RESERVED", "", "", Map.of("reservationId", r.reservationId()));
             case Exceeded e -> result("EXCEEDED", e.reasonCode(), e.reasonMessage(), Map.of("reservationId", ""));
         };
+    }
+
+    @Override
+    public Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel) {
+        return orders.limitPosition(tenantId, partyId, limitType, currency, channel);
     }
 
     @Override

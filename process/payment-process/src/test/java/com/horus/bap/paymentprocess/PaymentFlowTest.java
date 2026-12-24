@@ -179,6 +179,76 @@ class PaymentFlowTest {
         mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
     }
 
+    private static com.horus.bap.paymentprocess.domain.model.LimitPosition position(long reserved, Long bankDaily, Long bankPerPayment) {
+        return new com.horus.bap.paymentprocess.domain.model.LimitPosition(sgd(reserved), bankDaily == null ? null : sgd(bankDaily),
+                bankPerPayment == null ? null : sgd(bankPerPayment), null);
+    }
+
+    private static com.horus.bap.commons.money.Money sgd(long minor) {
+        return com.horus.bap.commons.money.Money.ofMinor("SGD", minor);
+    }
+
+    /** #628: the bank caps one transfer at S$200; the rule set would allow S$3,000. */
+    @Test
+    void aBankCapForOnePaymentIsNamedAsSuchWithWhatCanReallyBeSent() throws Exception {
+        downstream.reserveRefusal = new com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded("PER_PAYMENT_LIMIT_EXCEEDED",
+                "This payment is over the SGD 200.00 limit for a single payment of this type.");
+        downstream.limitPositions.put("INTERNAL_TRANSFER", position(0, 500_000L, 20_000L));
+
+        String id = json.readTree(start("k-cap-one", body(21_000, FakeDownstreams.SAVINGS)).getResponse().getContentAsString())
+                .get("paymentId").asString();
+        JsonNode done = awaitFinished(id);
+
+        assertThat(done.get("reasonCode").asString()).isEqualTo("PER_PAYMENT_LIMIT_EXCEEDED");
+        assertThat(done.at("/limit/perPayment/amountMinor").asLong()).isEqualTo(20_000);
+        assertThat(done.at("/limit/sendable/amountMinor").asLong()).isEqualTo(20_000);
+        mvc.perform(get("/process/v1/payments/" + id).with(satish())).andExpect(openApi().isValid(SPEC));
+    }
+
+    /** #628: the bank caps the day at S$200 and S$190 is used, so S$15 is refused with S$10 left, not the rule set's S$3,000. */
+    @Test
+    void aBankCapForTheDayGivesItsOwnFigures() throws Exception {
+        downstream.reserveRefusal = new com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Exceeded("LIMIT_EXCEEDED",
+                "This payment is over your daily limit of SGD 200.00 for this type of payment. You have SGD 10.00 left today.");
+        downstream.limitPositions.put("INTERNAL_TRANSFER", position(19_000, 20_000L, 20_000L));
+
+        JsonNode done = awaitFinished(json.readTree(start("k-cap-day", body(1_500, FakeDownstreams.SAVINGS)).getResponse()
+                .getContentAsString()).get("paymentId").asString());
+
+        assertThat(done.get("reasonCode").asString()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(done.at("/limit/daily/amountMinor").asLong()).isEqualTo(20_000);
+        assertThat(done.at("/limit/usedToday/amountMinor").asLong()).isEqualTo(19_000);
+        assertThat(done.at("/limit/remaining/amountMinor").asLong()).isEqualTo(1_000);
+        assertThat(done.at("/limit/sendable/amountMinor").asLong()).isEqualTo(1_000);
+    }
+
+    /** #628: the rule set declines S$3,500 at S$3,000 a day, but the bank's cap for one payment is S$200: that is what is told. */
+    @Test
+    void aDeclineByTheRuleSetStillTellsTheLowerBankCap() throws Exception {
+        downstream.limitPositions.put("INTERNAL_TRANSFER", position(0, null, 20_000L));
+
+        JsonNode done = awaitFinished(json.readTree(start("k-rule-cap", body(350_000, FakeDownstreams.SAVINGS)).getResponse()
+                .getContentAsString()).get("paymentId").asString());
+
+        assertThat(done.get("reasonCode").asString()).isEqualTo("PER_PAYMENT_LIMIT_EXCEEDED");
+        assertThat(done.get("reasonMessage").asString()).contains("SGD 200.00").doesNotContain("day");
+        assertThat(done.at("/limit/sendable/amountMinor").asLong()).isEqualTo(20_000);
+    }
+
+    /** #628: when payments cannot say which limits apply the payment stays refused and no figure is given. */
+    @Test
+    void aRefusalWhoseLimitsCannotBeReadGivesNoFigure() throws Exception {
+        downstream.limitExceeded = true;
+        downstream.limitsUnknown = true;
+
+        JsonNode done = awaitFinished(json.readTree(start("k-unknown", body(20_000, FakeDownstreams.SAVINGS)).getResponse()
+                .getContentAsString()).get("paymentId").asString());
+
+        assertThat(done.get("status").asString()).isEqualTo("REJECTED");
+        assertThat(done.get("reasonCode").asString()).isEqualTo("LIMIT_EXCEEDED");
+        assertThat(done.has("limit")).isFalse();
+    }
+
     @Test
     void aTransferOverTheDailyLimitIsDeclinedBeforeAnyReservation() throws Exception {
         MvcResult accepted = start("k-3500", body(350_000, FakeDownstreams.SAVINGS));
