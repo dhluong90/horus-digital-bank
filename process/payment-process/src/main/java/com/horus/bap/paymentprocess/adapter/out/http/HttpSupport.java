@@ -28,7 +28,13 @@ final class HttpSupport {
     }
 
     /** The fields of an RFC 9457 body this service reads. */
-    record Problem(String code, String detail) {
+    record Problem(String code, String detail, java.util.List<Violation> violations) {
+        boolean names(String violation) {
+            return violations != null && violations.stream().anyMatch(v -> violation.equals(v.code()));
+        }
+    }
+
+    record Violation(String field, String code, String message) {
     }
 
     static RestClient client(RestClient.Builder builder, String baseUrl, DownstreamProperties p) {

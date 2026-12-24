@@ -6,16 +6,23 @@ import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.MoneyDto;
 import com.horus.bap.paymentprocess.adapter.out.http.HttpSupport.Problem;
 import com.horus.bap.paymentprocess.application.port.out.DownstreamUnavailableException;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
+import com.horus.bap.paymentprocess.domain.model.LimitRefusal;
 import com.horus.bap.paymentprocess.domain.model.OverseasRefusals;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /** {@code payments} Payment Order v2 over HTTP with the service token of payment-process. */
 public class RestOrdersV2Gateway implements OrdersV2Gateway {
 
+    private static final Logger log = LoggerFactory.getLogger(RestOrdersV2Gateway.class);
     private static final String BASE = "/api/v2/payment-orders";
 
     /** The 422 codes of payments that refuse an order at creation (QR, proxy, kill switch, freeze, block); the order does not exist then. */
@@ -48,6 +55,12 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
     }
 
     record ReservationReply(String reservationId) {
+    }
+
+    record CounterReply(MoneyDto reservedTotal, LimitsReply limits) {
+    }
+
+    record LimitsReply(MoneyDto bankDaily, MoneyDto bankPerPayment, MoneyDto customerDaily) {
     }
 
     @Override
@@ -259,10 +272,37 @@ public class RestOrdersV2Gateway implements OrdersV2Gateway {
         } catch (RestClientResponseException e) {
             Problem p = problem(e);
             if (e.getStatusCode().value() == 422 && p != null && "LIMIT_EXCEEDED".equals(p.code())) {
-                return new Exceeded(p.code(), p.detail() == null ? "Daily limit exceeded" : p.detail());
+                return new Exceeded(p.names(LimitRefusal.PER_PAYMENT) ? LimitRefusal.PER_PAYMENT : p.code(),
+                        p.detail() == null ? "Limit exceeded" : p.detail());
             }
             throw busyOr(e, p);
         }
+    }
+
+    @Override
+    public Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel) {
+        try {
+            CounterReply r = HttpSupport.call("payments", () -> client.get().uri(b -> {
+                b.path("/api/v1/limit-counters").queryParam("partyId", "{party}").queryParam("limitType", "{type}")
+                        .queryParam("currency", "{currency}");
+                return channel == null || channel.isBlank() ? b.build(partyId, limitType, currency)
+                        : b.queryParam("channel", "{channel}").build(partyId, limitType, currency, channel);
+            }).headers(h -> HttpSupport.headers(h, tokens, tenantId, null, null)).retrieve().body(CounterReply.class));
+            if (r == null || r.reservedTotal() == null || r.limits() == null) {
+                return Optional.empty(); // a payments that does not state the limits yet: unknown is not "no limit"
+            }
+            LimitsReply l = r.limits();
+            return Optional.of(new LimitPosition(r.reservedTotal().toMoney(), money(l.bankDaily()), money(l.bankPerPayment()),
+                    money(l.customerDaily())));
+        } catch (DownstreamUnavailableException | RestClientException e) {
+            // The payment is refused either way; only the figures are lost.
+            log.warn("the limits behind a refusal could not be read from payments: {}", e.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    private static Money money(MoneyDto m) {
+        return m == null ? null : m.toMoney();
     }
 
     @Override

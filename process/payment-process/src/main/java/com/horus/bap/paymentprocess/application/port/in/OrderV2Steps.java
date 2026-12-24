@@ -3,8 +3,10 @@ package com.horus.bap.paymentprocess.application.port.in;
 import com.horus.bap.commons.money.Money;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.NewOrder;
 import com.horus.bap.paymentprocess.application.port.out.OrdersV2Gateway.Order;
+import com.horus.bap.paymentprocess.domain.model.LimitPosition;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The steps of {@code payment-order} and {@code pay-hub-submit-v1} that act on the Payment Order v2 (#274). Remote steps
@@ -36,6 +38,9 @@ public interface OrderV2Steps {
      */
     Map<String, Object> reserveLimit(String tenantId, String key, String partyId, String paymentType, String paymentId, Money amount,
                                      Money dailyLimit, Money perPaymentLimit, String channel);
+
+    /** The limits behind a refusal and the day's reserved total, as payments holds them; empty when they cannot be read. */
+    Optional<LimitPosition> limitPosition(String tenantId, String partyId, String limitType, String currency, String channel);
 
     void releaseLimit(String tenantId, String key, String paymentId);
 

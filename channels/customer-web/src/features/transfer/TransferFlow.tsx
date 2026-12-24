@@ -16,6 +16,7 @@ interface Props {
   onExit: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
   onOpenMoneyLock?: () => void;
+  onOpenLimits?: () => void;
 }
 
 /** After this long without a result, the screen says it is taking longer. */
@@ -23,7 +24,7 @@ const SLOW_MS = 10_000;
 
 const label = (a: Account) => `${a.name} ••• ${a.maskedNumber}`;
 
-export function TransferFlow({ accounts, onExit, onOpenMoneyLock }: Props) {
+export function TransferFlow({ accounts, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const [state, dispatch] = useReducer(flowReducer, accounts, initialFlow);
   const from = accounts.find((a) => a.accountId === state.fromId);
   const to = accounts.find((a) => a.accountId === state.toId);
@@ -76,6 +77,7 @@ export function TransferFlow({ accounts, onExit, onOpenMoneyLock }: Props) {
           onChange={() => dispatch({ type: 'retry' })}
           onExit={onExit}
           {...(onOpenMoneyLock ? { onOpenMoneyLock } : {})}
+          {...(onOpenLimits ? { onOpenLimits } : {})}
         />
       );
   }

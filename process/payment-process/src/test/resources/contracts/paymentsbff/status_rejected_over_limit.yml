@@ -29,6 +29,9 @@ response:
         currency: SGD
         amountMinor: 180000
       resetsAt: "2026-11-26T16:00:00Z"
+      sendable:
+        currency: SGD
+        amountMinor: 180000
     createdAt: "2026-11-26T09:05:00Z"
     completedAt: "2026-11-26T09:05:01Z"
   matchers:

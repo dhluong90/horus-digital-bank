@@ -8,6 +8,7 @@ import { t } from '../../i18n';
 import { formatMoneyShort, type Money } from '../../money';
 import { HarbourRefusal } from './HarbourRefusal';
 import { PAY_ROUTES, type PayRoute } from './refusal';
+import { rejectionOf } from './resolve';
 import type { DailyLimit } from '../../api/types';
 
 const sgd = (amountMinor: number): Money => ({ currency: 'SGD', amountMinor });
@@ -33,11 +34,12 @@ interface Options {
   withAmount?: Money | null;
   amountEditable?: boolean;
   moneyLock?: boolean;
+  limitsScreen?: boolean;
 }
 
-function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true }: Options = {}) {
-  const handlers = { onSend: vi.fn(), onChange: vi.fn(), onAgain: vi.fn(), onExit: vi.fn(), onOpenMoneyLock: vi.fn() };
-  const { onOpenMoneyLock, ...rest } = handlers;
+function show(route: PayRoute, code: string | null, { message = null, limit = null, withAmount = amount, amountEditable = true, moneyLock = true, limitsScreen = true }: Options = {}) {
+  const handlers = { onSend: vi.fn(), onChange: vi.fn(), onAgain: vi.fn(), onExit: vi.fn(), onOpenMoneyLock: vi.fn(), onOpenLimits: vi.fn() };
+  const { onOpenMoneyLock, onOpenLimits, ...rest } = handlers;
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <HarbourRefusal
@@ -49,6 +51,7 @@ function show(route: PayRoute, code: string | null, { message = null, limit = nu
         amountEditable={amountEditable}
         {...rest}
         {...(moneyLock ? { onOpenMoneyLock } : {})}
+        {...(limitsScreen ? { onOpenLimits } : {})}
       />
     </QueryClientProvider>,
   );
@@ -213,5 +216,111 @@ describe('the Harbour refusal, details', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(t('cool.title'));
     expect(await screen.findByText(/^Payments open again on 24 Dec, 12:00 pm\.$/)).toBeVisible();
     expect(actions()).toEqual([t('common.done')]);
+  });
+});
+
+describe('the figures a limit refusal shows (#628)', () => {
+  const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+  const shown = () => document.querySelector('.lsheet')?.textContent ?? '';
+  const send = (minor: number) => t('limit.sendNow', { amount: formatMoneyShort(sgd(minor)) });
+
+  // The payment type allows S$5,000 a day; the bank's cap allows S$200 in one payment.
+  const onePayment: DailyLimit = { daily: sgd(500000), usedToday: sgd(1500), remaining: sgd(498500), resetsAt, perPayment: sgd(20000), sendable: sgd(20000) };
+
+  it.each(PAY_ROUTES)('%s: a cap for one payment names and offers the cap, and never speaks of today', async (route) => {
+    const h = show(route, 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: onePayment, message: 'the bank sentence' });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('S$210 is above your limit for one payment');
+    expect(shown()).toContain('You can send up to S$200 in one payment.');
+    expect(shown()).not.toMatch(/today|midnight|refill|4,985|the bank sentence/i);
+    expect(document.querySelector('.gauge')).toBeNull();
+    expect(actions()).toEqual([send(20000), t('reject.change'), t('reject.close')]);
+    await userEvent.click(screen.getByRole('button', { name: send(20000) }));
+    expect(h.onSend).toHaveBeenCalledWith('200');
+  });
+
+  it('a cap for one payment of zero offers no amount', () => {
+    show('account', 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: { ...onePayment, perPayment: sgd(0), sendable: sgd(0) } });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('You cannot make this kind of payment now');
+    expect(shown()).toContain('Your limit for one payment is S$0. Contact us for help.');
+    // the headline does not blame the amount: every amount is refused
+    expect(shown()).not.toMatch(/S\$210|above|today|midnight|Send S\$/i);
+    expect(actions()).toEqual([t('reject.close')]);
+  });
+
+  it('a daily refusal that leaves nothing to send although the day is not used up does not say it is', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(1500), limit: { daily: sgd(20000), usedToday: sgd(19000), remaining: sgd(1000), resetsAt, perPayment: sgd(0), sendable: sgd(0) } });
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('You cannot make this kind of payment now');
+    expect(shown()).not.toMatch(/today|midnight/i);
+    expect(actions()).toEqual([t('reject.close')]);
+  });
+
+  const own: DailyLimit = { daily: sgd(3000), usedToday: sgd(1000), remaining: sgd(2000), resetsAt, sendable: sgd(2000), ownLimit: true };
+
+  it.each(PAY_ROUTES)('%s: the customer’s own limit can be changed from the refusal', async (route) => {
+    const h = show(route, 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: own });
+    expect(actions()).toEqual([send(2000), t('reject.change'), 'Change my limit', t('reject.close')]);
+    await userEvent.click(screen.getByRole('button', { name: 'Change my limit' }));
+    expect(h.onOpenLimits).toHaveBeenCalledTimes(1);
+  });
+
+  it('the customer’s own limit used up offers home, then changing it', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: { ...own, usedToday: sgd(3000), remaining: sgd(0), sendable: sgd(0) } });
+    expect(actions()).toEqual([t('reject.close'), 'Change my limit']);
+  });
+
+  it('a limit of the bank, or a route without Limits, does not offer to change it', () => {
+    const { ownLimit: _own, ...bank } = own;
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: bank });
+    expect(actions()).not.toContain('Change my limit');
+    cleanup();
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(4100), limit: own, limitsScreen: false });
+    expect(actions()).not.toContain('Change my limit');
+  });
+
+  it.each([['LIMIT_EXCEEDED', own], ['PER_PAYMENT_LIMIT_EXCEEDED', onePayment], ['FUNDS_LOCKED', null], ['HUB_REJECTED', null]] as const)('%s starts with the focus on the heading', (code, limit) => {
+    show('account', code, { limit });
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+  });
+
+  it('a cap for one payment on an amount that cannot change names the figure without a button for it', () => {
+    show('qr', 'PER_PAYMENT_LIMIT_EXCEEDED', { withAmount: sgd(21000), limit: onePayment, amountEditable: false });
+    expect(shown()).toContain('You can send up to S$200 in one payment.');
+    expect(actions()).toEqual([t('reject.scanAgain'), t('reject.close')]);
+  });
+
+  it('a daily cap below the payment type shows the cap, what is left of it and that amount to send', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(1500), limit: { daily: sgd(20000), usedToday: sgd(19000), remaining: sgd(1000), resetsAt, perPayment: sgd(20000), sendable: sgd(1000) } });
+    expect(shown()).toContain('S$15 is more than today allows');
+    expect(shown()).toContain('You can still send S$10 to Mei today.');
+    expect(document.querySelector('.glabels')?.textContent).toBe('Sent todayS$190LeftS$10Daily limitS$200');
+    expect(actions()[0]).toBe(send(1000));
+  });
+
+  it('the lowest figure wins when a limit for one payment is under what is left today', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(60000), limit: { daily: sgd(50000), usedToday: sgd(0), remaining: sgd(50000), resetsAt, perPayment: sgd(20000), sendable: sgd(20000) } });
+    expect(shown()).toContain('You can still send S$200 to Mei today.');
+    expect(actions()[0]).toBe(send(20000));
+  });
+
+  it('a daily cap that is used up offers no amount', () => {
+    show('account', 'LIMIT_EXCEEDED', { withAmount: sgd(1500), limit: { daily: sgd(20000), usedToday: sgd(20000), remaining: sgd(0), resetsAt, sendable: sgd(0) } });
+    expect(shown()).toContain(t('limit.usedUp'));
+    expect(actions()).toEqual([t('reject.close')]);
+  });
+});
+
+describe('reading a limit refusal', () => {
+  const limit = { daily: sgd(500000), usedToday: sgd(0), remaining: sgd(500000), resetsAt: '2026-12-24T16:00:00Z', perPayment: sgd(20000), sendable: sgd(20000) };
+  const read = (over: object) => server.use(http.get('*/v1/payments/:id', () => HttpResponse.json({ paymentId: 'pmt_1', status: 'REJECTED', type: 'SG_FAST_ACCOUNT', ...over })));
+
+  it.each(['LIMIT_EXCEEDED', 'PER_PAYMENT_LIMIT_EXCEEDED'])('%s pushed without figures reads them from the payment', async (reasonCode) => {
+    read({ reasonCode, limit });
+    expect((await rejectionOf('pmt_1', { paymentId: 'pmt_1', status: 'REJECTED', type: 'SG_FAST_ACCOUNT', amount: sgd(21000), reasonCode })).limit).toEqual(limit);
+  });
+
+  it('a server that does not send the new figures still gives the daily position', async () => {
+    const { perPayment: _one, sendable: _most, ...older } = limit;
+    read({ reasonCode: 'LIMIT_EXCEEDED', limit: older });
+    expect((await rejectionOf('pmt_1', { paymentId: 'pmt_1', status: 'REJECTED', type: 'SG_FAST_ACCOUNT', amount: sgd(21000), reasonCode: 'LIMIT_EXCEEDED' })).limit).toEqual(older);
   });
 });

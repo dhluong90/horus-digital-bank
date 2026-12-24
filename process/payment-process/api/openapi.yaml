@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payment-process
-  version: 0.13.0
+  version: 0.14.0
   description: 'Process layer: Payment Initiation command API of the `payment-order` process (ADR-0003). Called by `payments-bff` only.
 
     The command is ISO-shaped (pain.001 element meanings in camelCase JSON, D-040); ISO codes the domain does not need are left out.
@@ -913,7 +913,9 @@ components:
           example: R2
     LimitDetail:
       type: object
-      description: How the daily limit stood when this payment was declined. Present only when the payment is REJECTED with LIMIT_EXCEEDED.
+      description: >-
+        The limits as they stood when this payment was declined: the lowest of the rule set's, the bank's caps and the customer's own. Present
+        only when the payment is REJECTED with LIMIT_EXCEEDED or PER_PAYMENT_LIMIT_EXCEEDED, and absent when the limits could not be read.
       required:
       - daily
       - usedToday
@@ -935,6 +937,20 @@ components:
           format: date-time
           description: The next midnight in the bank's time zone (Asia/Singapore by default; 16:00 UTC), when the day's total starts again
           example: '2026-11-27T16:00:00Z'
+        perPayment:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The limit for one payment; absent when there is none
+        sendable:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: >-
+            The most one payment of this type can be now, under every limit that applies; zero when nothing can be sent today.
+        ownLimit:
+          type: boolean
+          description: >-
+            True when `daily` is the limit the customer set, lower than every limit of the bank, so the customer can change it. Absent
+            otherwise.
     PaymentCase:
       type: object
       required:

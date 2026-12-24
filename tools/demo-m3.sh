@@ -100,7 +100,7 @@ if [[ -n "$cap" && "$(approve "$cap")" == 200 ]]; then ok "the SG_FAST cap is lo
 pgq "update payments.pay_order set requested_execution_date = (now() at time zone 'Asia/Singapore')::date - 1 where payment_id = '${idb:-x}' and status = 'SCHEDULED'" >/dev/null
 say "      (demo only: the S\$60.00 order's execution date was moved to yesterday in the payments database)"
 s="$(waitfor "${idb:-x}" 150 '.status == "REJECTED" or .status == "COMPLETED"')"
-expect "the S\$60.00 order ran on its day and was refused by the lower cap" "$(brief "$s")" "REJECTED LIMIT_EXCEEDED" "${idb:-none}"
+expect "the S\$60.00 order ran on its day and was refused by the lower cap" "$(brief "$s")" "REJECTED PER_PAYMENT_LIMIT_EXCEEDED" "${idb:-none}"
 restore_cap; demo_cleanup_hooks=""
 say "      (the cap was raised again so the stack is as it was found)"
 

@@ -29,6 +29,7 @@ interface Props {
   onExit: () => void;
   /** Where "Open Money Lock" goes from a refusal about locked money. */
   onOpenMoneyLock?: (() => void) | undefined;
+  onOpenLimits?: (() => void) | undefined;
 }
 
 const PROXY_TYPE: Record<ProxyMethod, 'MOBILE' | 'NRIC' | 'UEN'> = { PAYNOW_MOBILE: 'MOBILE', PAYNOW_NRIC: 'NRIC', PAYNOW_UEN: 'UEN' };
@@ -36,7 +37,7 @@ const METHOD_OF_TYPE: Record<string, ProxyMethod> = { MOBILE: 'PAYNOW_MOBILE', N
 const LOOKUP_GONE = ['PROXY_LOOKUP_NOT_FOUND', 'PROXY_LOOKUP_ALREADY_CONFIRMED', 'PROXY_LOOKUP_EXPIRED'];
 
 /** Pay a PayNow proxy or a scanned QR: check the name, then amount, review and pay; the server confirms the lookup. */
-export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock }: Props) {
+export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const [fromId, setFromId] = useState<string | null>(null);
   const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const currency = from?.balance.currency ?? 'SGD';
@@ -261,6 +262,7 @@ export function PayProxy({ mode, accounts, payee, onExit, onOpenMoneyLock }: Pro
           onAgain={restart}
           onExit={onExit}
           onOpenMoneyLock={onOpenMoneyLock}
+          onOpenLimits={onOpenLimits}
         />
       );
   }

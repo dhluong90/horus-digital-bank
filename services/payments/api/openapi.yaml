@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments
-  version: 0.29.0
+  version: 0.30.0
   description: 'System domain service: payment order and execution (BIAN Payment Order). Called by `payment-process` with a service token
 
     (client `services`), and by `customer-bff` for the read-only balances query only (D-098). The order is the aggregate of record for the payment''s outcome; it keeps the daily total the limit rule reads.
@@ -3016,7 +3016,10 @@ paths:
       tags:
       - limit-counters
       summary: Reserve daily limit headroom atomically
-      description: Atomically checks headroom against the daily counter for a limit type and creates a reservation with an expiry timestamp.
+      description: >-
+        Atomically checks headroom against the daily counter for a limit type and creates a reservation with an expiry timestamp. A refusal is
+        `422 LIMIT_EXCEEDED` and `violations[0].code` says which limit refused: `PER_PAYMENT_LIMIT_EXCEEDED` (a bank cap for one payment) or
+        `DAILY_LIMIT_EXCEEDED`. When both refuse, the one that leaves the customer less is named.
       security:
       - oidc:
         - payments:write
@@ -3186,7 +3189,7 @@ paths:
       tags:
       - limit-counters
       summary: Read reserved daily total for a party and limit type
-      description: Returns the current reserved daily total for a party, limitType, businessDate, and currency.
+      description: Returns the current reserved daily total for a party, limitType, businessDate, and currency, and the limits that apply to it.
       security:
       - oidc:
         - payments:read
@@ -3214,6 +3217,12 @@ paths:
         schema:
           type: string
           format: date
+      - name: channel
+        in: query
+        required: false
+        description: The channel whose bank caps `limits` shows, for example MOBILE or WEB. Without it every cap of the limit type applies.
+        schema:
+          type: string
       - $ref: '#/components/parameters/CorrelationId'
       responses:
         '200':
@@ -8998,6 +9007,26 @@ components:
         updatedAt:
           type: string
           format: date-time
+        limits:
+          $ref: '#/components/schemas/AppliedLimits'
+    AppliedLimits:
+      type: object
+      description: >-
+        The limits kept here that apply on top of the rule set's own: a caller's daily and per-payment limit can only be lowered by them. A
+        field is absent when nothing is set.
+      properties:
+        bankDaily:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The strictest approved bank cap for a day
+        bankPerPayment:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The strictest approved bank cap for one payment
+        customerDaily:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The customer's own daily limit in force; a raise still waiting does not count
     ProxyLookupStatus:
       type: string
       enum:

@@ -122,11 +122,16 @@ public final class RefusalWording {
     }
 
     /**
-     * The customer message for a refusal. A limit refusal that comes with the figures the process recorded names the daily limit that
-     * applied and what is left today; the figures are the configured limit of the payment type, never a literal here. Any other code,
-     * or a limit refusal without figures, gets the fixed wording of {@link #forCustomer(String)}.
+     * The customer message for a refusal. A limit refusal that comes with the figures the process recorded names the limit that refused:
+     * the daily one with what is left today, or the one for a single payment, which says nothing about today (#628). The figures are the
+     * lowest of every limit that applied, never a literal here. Any other code, or a limit refusal without figures, gets the fixed wording
+     * of {@link #forCustomer(String)}.
      */
     public static String forCustomer(String reasonCode, PaymentStatus.LimitDetail limit) {
+        if ("PER_PAYMENT_LIMIT_EXCEEDED".equals(reasonCode) && limit != null && limit.perPayment() != null) {
+            String over = "This payment is over your limit of " + show(limit.perPayment()) + " for one payment of this type. No money moved.";
+            return limit.perPayment().minorUnits() > 0 ? over + " Send " + show(limit.perPayment()) + " or less." : over + " Contact us if you need help.";
+        }
         if (!"LIMIT_EXCEEDED".equals(reasonCode) || limit == null || limit.daily() == null || limit.remaining() == null) {
             return forCustomer(reasonCode);
         }

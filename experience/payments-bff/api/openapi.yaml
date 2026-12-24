@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.24.0
+  version: 0.25.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -3657,8 +3657,9 @@ components:
     LimitDetail:
       type: object
       description: |
-        How the daily limit stood when this payment was declined. Present only when status is REJECTED and reasonCode is
-        LIMIT_EXCEEDED, and only on the read of the payment (`GET /v1/payments/{paymentId}`); the pushed update carries the
+        The limits as they stood when this payment was declined: the lowest of the payment type's, the bank's caps and the customer's own.
+        Present only when status is REJECTED and reasonCode is LIMIT_EXCEEDED or PER_PAYMENT_LIMIT_EXCEEDED, absent when the limits could
+        not be read (then show no figure), and only on the read of the payment (`GET /v1/payments/{paymentId}`); the pushed update carries the
         status and reason, so read the payment once to get this. Amounts are exact (D-053).
       required:
       - daily
@@ -3681,6 +3682,21 @@ components:
           format: date-time
           description: The next midnight in Asia/Singapore, when the day's total starts again
           example: '2026-11-27T16:00:00Z'
+        perPayment:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The limit for one payment; absent when there is none
+        sendable:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: >-
+            The most one payment of this type can be now, under every limit that applied; zero when nothing can be sent today. Offer this
+            amount, not `remaining`.
+        ownLimit:
+          type: boolean
+          description: >-
+            True when `daily` is the limit the customer set, lower than every limit of the bank, so the customer can change it. Absent
+            otherwise.
     LookupRequest:
       type: object
       description: Exactly one of `value` and `qrPayload`. The party is the signed-in customer; it is not part of the body.

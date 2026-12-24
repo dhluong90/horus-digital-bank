@@ -1243,8 +1243,9 @@ export interface components {
             kind: string;
         };
         /**
-         * @description How the daily limit stood when this payment was declined. Present only when status is REJECTED and reasonCode is
-         *     LIMIT_EXCEEDED, and only on the read of the payment (`GET /v1/payments/{paymentId}`); the pushed update carries the
+         * @description The limits as they stood when this payment was declined: the lowest of the payment type's, the bank's caps and the customer's own.
+         *     Present only when status is REJECTED and reasonCode is LIMIT_EXCEEDED or PER_PAYMENT_LIMIT_EXCEEDED, absent when the limits could
+         *     not be read (then show no figure), and only on the read of the payment (`GET /v1/payments/{paymentId}`); the pushed update carries the
          *     status and reason, so read the payment once to get this. Amounts are exact (D-053).
          */
         LimitDetail: {
@@ -1259,6 +1260,12 @@ export interface components {
              * @example 2026-11-27T16:00:00Z
              */
             resetsAt: string;
+            /** @description The limit for one payment; absent when there is none */
+            perPayment?: components["schemas"]["Money"];
+            /** @description The most one payment of this type can be now, under every limit that applied; zero when nothing can be sent today. Offer this amount, not `remaining`. */
+            sendable?: components["schemas"]["Money"];
+            /** @description True when `daily` is the limit the customer set, lower than every limit of the bank, so the customer can change it. Absent otherwise. */
+            ownLimit?: boolean;
         };
         /** @description Exactly one of `value` and `qrPayload`. The party is the signed-in customer; it is not part of the body. */
         LookupRequest: {

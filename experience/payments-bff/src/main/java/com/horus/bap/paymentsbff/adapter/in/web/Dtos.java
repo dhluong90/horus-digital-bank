@@ -169,10 +169,14 @@ final class Dtos {
     record PaymentAccepted(String paymentId, String status) {
     }
 
-    record LimitDetail(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record LimitDetail(MoneyDto daily, MoneyDto usedToday, MoneyDto remaining, Instant resetsAt, MoneyDto perPayment, MoneyDto sendable,
+                       Boolean ownLimit) {
         static LimitDetail of(PaymentStatus.LimitDetail l) {
             return l == null ? null
-                    : new LimitDetail(MoneyDto.of(l.daily()), MoneyDto.of(l.usedToday()), MoneyDto.of(l.remaining()), l.resetsAt());
+                    : new LimitDetail(MoneyDto.of(l.daily()), MoneyDto.of(l.usedToday()), MoneyDto.of(l.remaining()), l.resetsAt(),
+                            l.perPayment() == null ? null : MoneyDto.of(l.perPayment()),
+                            l.sendable() == null ? null : MoneyDto.of(l.sendable()), l.ownLimit() ? Boolean.TRUE : null);
         }
     }
 

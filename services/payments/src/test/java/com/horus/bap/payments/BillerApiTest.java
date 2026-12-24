@@ -116,6 +116,27 @@ class BillerApiTest {
         return "{\"reference\":\"" + reference + "\"}";
     }
 
+    /**
+     * #622: a biller settled at this bank is paid book to book, so the core must hold its settlement account or the hub refuses the
+     * bill. Compares the billers the migrations leave in the table with the seeded accounts of the simulated core; reads that file as
+     * data, like the realm file in ServiceOnlyScopeTest.
+     */
+    @Test
+    void everyBillerSettledAtThisBankNamesAnAccountTheSimulatedCoreHolds() {
+        var yaml = new org.springframework.beans.factory.config.YamlPropertiesFactoryBean();
+        yaml.setResources(new org.springframework.core.io.FileSystemResource("../../adapters/core-acl/src/main/resources/application.yml"));
+        var core = yaml.getObject();
+        List<String> sgdAccounts = java.util.stream.IntStream.iterate(0,
+                        i -> core.containsKey("acl.core.simulated.accounts[" + i + "].id"), i -> i + 1)
+                .mapToObj(i -> "acl.core.simulated.accounts[" + i + "].")
+                .filter(a -> "SGD".equals(core.getProperty(a + "currency"))).map(a -> core.getProperty(a + "id")).toList();
+        List<String> onUs = jdbc.sql("SELECT settlement_account_id FROM pay_biller WHERE settlement_mode = 'ONUS' ORDER BY biller_code")
+                .query(String.class).list();
+
+        assertThat(onUs).as("billers settled at this bank").isNotEmpty();
+        assertThat(sgdAccounts).as("accounts of the simulated core").containsAll(onUs);
+    }
+
     @Test
     void aReferenceThatFitsTheBillersFormatIsAccepted() throws Exception {
         call("/api/v1/billers/SP-SERVICES:check-reference", "C-1001", "k1", ref("8812345678"))

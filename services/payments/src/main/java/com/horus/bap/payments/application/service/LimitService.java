@@ -6,6 +6,7 @@ import com.horus.bap.payments.application.port.out.EventPublisher;
 import com.horus.bap.payments.application.port.out.BankLimitStore;
 import com.horus.bap.payments.application.port.out.CustomerLimitStore;
 import com.horus.bap.payments.application.port.out.LimitStore;
+import com.horus.bap.payments.domain.model.AppliedLimits;
 import com.horus.bap.payments.domain.model.BankLimitCap;
 import com.horus.bap.payments.domain.model.LimitCounter;
 import com.horus.bap.payments.domain.model.LimitReservation;
@@ -66,39 +67,19 @@ public class LimitService implements LimitUseCase, OrderLimits {
             .orElseThrow(() -> new IllegalStateException("Limit counter missing after ensure"));
 
         counter = expireForCounter(counter, now, c.correlationId());
-        // The bank's approved cap, when there is one, can only lower what the rule set allows; the next payment sees it.
-        Money dailyLimit = c.limit();
-        for (BankLimitCap cap : bankCaps.findApplicableCaps(c.tenantId(), c.limitType(), channel)) {
-            if (!cap.dailyLimit().currency().equals(c.amount().currency())) {
-                throw new IllegalArgumentException("the bank cap for " + c.limitType() + " is in " + cap.dailyLimit().currency()
-                    + ", not " + c.amount().currency());
-            }
-            // The channel cap and the ALL cap both apply; the stricter of each wins. Without a channel every cap applies.
-            if (c.amount().compareTo(cap.perPaymentLimit()) > 0) {
-                throw new LimitExceeded("This payment is over the " + display(cap.perPaymentLimit())
-                    + " limit for a single payment of this type.");
-            }
-            if (cap.dailyLimit().compareTo(dailyLimit) < 0) {
-                dailyLimit = cap.dailyLimit();
-            }
-        }
-        // The customer's own limit (#300) comes on top and can only lower: a raise still waiting does not count.
-        Money customerLimit = customerLimits.find(c.tenantId(), c.partyId(), c.limitType()).map(l -> l.effective()).orElse(null);
-        if (customerLimit != null) {
-            if (!customerLimit.currency().equals(c.amount().currency())) {
-                throw new IllegalArgumentException("the customer limit for " + c.limitType() + " is in " + customerLimit.currency()
-                    + ", not " + c.amount().currency());
-            }
-            if (customerLimit.compareTo(dailyLimit) < 0) {
-                dailyLimit = customerLimit;
-            }
+        // The bank's approved caps and the customer's own limit (#300) can only lower what the rule set allows; the next payment sees them.
+        AppliedLimits limits = appliedLimits(c.tenantId(), c.partyId(), c.limitType(), channel, currency);
+        Money dailyLimit = limits.daily(c.limit());
+        Money left = counter.left(dailyLimit);
+        Money perPayment = limits.bankPerPayment();
+        // When both refuse, the one that leaves the customer less is named; at the same amount it is the one that also holds tomorrow.
+        if (perPayment != null && c.amount().compareTo(perPayment) > 0 && perPayment.compareTo(left) <= 0) {
+            throw new LimitExceeded(LimitExceeded.Kind.PER_PAYMENT_LIMIT_EXCEEDED, "This payment is over the " + display(perPayment)
+                + " limit for a single payment of this type.");
         }
         if (!counter.canReserve(c.amount(), dailyLimit)) {
-            Money left = dailyLimit.minorUnits() > counter.reserved().minorUnits()
-                ? dailyLimit.minus(counter.reserved())
-                : Money.zero(dailyLimit.currency().getCurrencyCode());
-            throw new LimitExceeded("This payment is over your daily limit of " + display(dailyLimit)
-                + " for this type of payment. You have " + display(left) + " left today.");
+            throw new LimitExceeded(LimitExceeded.Kind.DAILY_LIMIT_EXCEEDED, "This payment is over your daily limit of "
+                + display(dailyLimit) + " for this type of payment. You have " + display(left) + " left today.");
         }
 
         LimitCounter updated = counter.add(c.amount(), now);
@@ -166,6 +147,30 @@ public class LimitService implements LimitUseCase, OrderLimits {
         LocalDate day = businessDate != null ? businessDate : now.atZone(businessZone).toLocalDate();
         return store.findCounter(tenantId, partyId, limitType, day, currency)
             .orElseGet(() -> new LimitCounter(tenantId, partyId, limitType, day, Money.zero(currency), now));
+    }
+
+    @Override
+    public AppliedLimits getAppliedLimits(String tenantId, String partyId, String limitType, String channel, String currency) {
+        return appliedLimits(tenantId, partyId, limitType, channel == null || channel.isBlank() ? null : channels.requireKnown(channel), currency);
+    }
+
+    /** Without a channel every cap of the type applies. A raise of the customer's limit still waiting does not count. */
+    private AppliedLimits appliedLimits(String tenantId, String partyId, String limitType, String channel, String currency) {
+        List<BankLimitCap> caps = bankCaps.findApplicableCaps(tenantId, limitType, channel);
+        Money customerDaily = customerLimits.find(tenantId, partyId, limitType).map(l -> l.effective()).orElse(null);
+        for (BankLimitCap cap : caps) {
+            requireCurrency("the bank cap for " + limitType, cap.dailyLimit(), currency);
+        }
+        if (customerDaily != null) {
+            requireCurrency("the customer limit for " + limitType, customerDaily, currency);
+        }
+        return AppliedLimits.of(caps, customerDaily);
+    }
+
+    private static void requireCurrency(String what, Money limit, String currency) {
+        if (!limit.currency().getCurrencyCode().equals(currency)) {
+            throw new IllegalArgumentException(what + " is in " + limit.currency() + ", not " + currency);
+        }
     }
 
     protected ReleaseResult releaseLockedReservation(LimitReservation existing, Instant now, String correlationId) {

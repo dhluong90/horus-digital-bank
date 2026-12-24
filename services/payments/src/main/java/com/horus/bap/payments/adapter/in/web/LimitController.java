@@ -121,10 +121,12 @@ class LimitController {
         @RequestParam String partyId,
         @RequestParam String limitType,
         @RequestParam(defaultValue = "SGD") String currency,
-        @RequestParam(required = false) LocalDate businessDate
+        @RequestParam(required = false) LocalDate businessDate,
+        @RequestParam(required = false) String channel
     ) {
         String tenantId = Caller.current().tenantId();
-        return LimitCounterDto.of(limits.getCounter(tenantId, partyId, limitType, businessDate, currency));
+        return LimitCounterDto.of(limits.getCounter(tenantId, partyId, limitType, businessDate, currency),
+            limits.getAppliedLimits(tenantId, partyId, limitType, channel, currency));
     }
 
     private Instant resolveExpiresAt(ReserveLimitRequest b) {

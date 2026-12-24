@@ -70,7 +70,7 @@ class BankLimitCapsApiTest {
     void clean() {
         jdbc.sql("ALTER TABLE pay_control_audit DISABLE TRIGGER pay_control_audit_no_truncate").update();
         jdbc.sql("TRUNCATE pay_bank_limit_change, pay_bank_limit_cap, pay_control_audit, pay_limit_counter, "
-                + "pay_limit_reservation, pay_idempotency, pay_outbox").update();
+                + "pay_limit_reservation, pay_idempotency, pay_outbox, pay_customer_limit").update();
         jdbc.sql("ALTER TABLE pay_control_audit ENABLE TRIGGER pay_control_audit_no_truncate").update();
     }
 
@@ -329,5 +329,62 @@ class BankLimitCapsApiTest {
         payNowOn("MOBILE", "s1", 30_000).andExpect(status().isUnprocessableEntity());
         payNowOn("WEB", "s2", 30_000).andExpect(status().isUnprocessableEntity());
         payNowOn("MOBILE", "s3", 20_000).andExpect(status().isCreated());
+    }
+
+    /** #628: which limit refused is told apart, so the customer is never told "today" about a limit for one payment. */
+    private static String refusedBy(ResultActions refused) throws Exception {
+        String body = refused.andExpect(status().isUnprocessableEntity()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("LIMIT_EXCEEDED")).andExpect(jsonPath("$.violations[0].field").value("amount"))
+                .andReturn().getResponse().getContentAsString();
+        return com.jayway.jsonpath.JsonPath.read(body, "$.violations[0].code");
+    }
+
+    private ResultActions position(String channel) throws Exception {
+        var get = get("/api/v1/limit-counters").with(CHECKER).param("partyId", SATISH).param("limitType", "SG_P2P");
+        return mvc.perform(channel == null ? get : get.param("channel", channel)).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+    }
+
+    @Test
+    void aRefusalSaysWhetherTheLimitForOnePaymentOrTheDayRefusedIt() throws Exception {
+        // Given a cap of SGD 500.00 a day and SGD 200.00 for one payment
+        approvedCap("ALL", "all", 50_000, 20_000);
+        // Then SGD 210.00 is over the limit for one payment
+        assertThat(refusedBy(payNow("s1", 21_000))).isEqualTo("PER_PAYMENT_LIMIT_EXCEEDED");
+        // and with SGD 400.00 used, SGD 150.00 is over the day
+        payNow("s2", 20_000).andExpect(status().isCreated());
+        payNow("s3", 20_000).andExpect(status().isCreated());
+        assertThat(refusedBy(payNow("s4", 15_000))).isEqualTo("DAILY_LIMIT_EXCEEDED");
+        // and SGD 210.00 is over both: the day is named, because only SGD 100.00 is left of it
+        assertThat(refusedBy(payNow("s5", 21_000))).isEqualTo("DAILY_LIMIT_EXCEEDED");
+    }
+
+    @Test
+    void theStrictestCapForOnePaymentIsTheOneNamed() throws Exception {
+        approvedCap("ALL", "all", 100_000, 40_000);
+        approvedCap("MOBILE", "mob", 100_000, 20_000);
+
+        payNowOn("MOBILE", "s1", 50_000).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("This payment is over the SGD 200.00 limit for a single payment of this type."));
+    }
+
+    @Test
+    void theCounterReadGivesTheStrictestCapsOfTheChannelAndTheCustomersOwnLimit() throws Exception {
+        // With no cap and no limit of the customer's own, the limits object is there and empty
+        position("WEB").andExpect(jsonPath("$.limits").isMap()).andExpect(jsonPath("$.limits").isEmpty());
+
+        approvedCap("ALL", "all", 100_000, 40_000);
+        approvedCap("MOBILE", "mob", 50_000, 45_000);
+        jdbc.sql("INSERT INTO pay_customer_limit (tenant_id, party_id, limit_type, currency, daily_minor, version, updated_at) "
+                + "VALUES ('bank-a', ?, 'SG_P2P', 'SGD', 30000, 1, now())").param(SATISH).update();
+        payNowOn("WEB", "s1", 10_000).andExpect(status().isCreated());
+
+        position("WEB").andExpect(jsonPath("$.reservedTotal.amountMinor").value(10_000))
+                .andExpect(jsonPath("$.limits.bankDaily.amountMinor").value(100_000))
+                .andExpect(jsonPath("$.limits.bankPerPayment.amountMinor").value(40_000))
+                .andExpect(jsonPath("$.limits.customerDaily.amountMinor").value(30_000));
+        position("MOBILE").andExpect(jsonPath("$.limits.bankDaily.amountMinor").value(50_000))
+                .andExpect(jsonPath("$.limits.bankPerPayment.amountMinor").value(40_000));
+        // No channel fails closed, as the reservation does: every cap applies
+        position(null).andExpect(jsonPath("$.limits.bankDaily.amountMinor").value(50_000));
     }
 }

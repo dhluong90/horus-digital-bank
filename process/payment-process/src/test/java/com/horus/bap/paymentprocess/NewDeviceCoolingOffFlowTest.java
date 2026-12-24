@@ -10,6 +10,7 @@ import com.horus.bap.paymentprocess.application.port.out.DeviceGateway;
 import io.github.dhluong90.bpm.process.api.ProcessEngine;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,7 +66,8 @@ class NewDeviceCoolingOffFlowTest {
 
     /** iam stood in: the new phone was bound two hours ago, the old one five days ago. */
     static final class FakeIam implements DeviceGateway {
-        volatile Instant newPhoneBoundAt = Instant.now().minus(Duration.ofHours(2));
+        // PostgreSQL keeps microseconds; Linux clocks give nanoseconds, so the value is cut to microseconds up front.
+        volatile Instant newPhoneBoundAt = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.MICROS);
 
         @Override
         public Optional<DeviceFacts> deviceFacts(String tenantId, String partyId, String deviceId) {
@@ -112,7 +114,7 @@ class NewDeviceCoolingOffFlowTest {
     @BeforeEach
     void reset() {
         downstream.reset();
-        iam.newPhoneBoundAt = Instant.now().minus(Duration.ofHours(2));
+        iam.newPhoneBoundAt = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.MICROS);
         processes = new PaymentProcessDrain(cases, engine, json);
         // Each test starts with no earlier payment of Satish's, so the total it reads is its own.
         jdbc.sql("delete from prc_payment_case").update();

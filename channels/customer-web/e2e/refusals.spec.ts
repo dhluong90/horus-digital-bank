@@ -94,10 +94,10 @@ const toSend: Record<Route, (page: Page) => Promise<string | RegExp>> = {
 };
 
 /** Send on the route, with every read of the payment answered as refused for this reason. */
-async function refuse(page: Page, route: Route, reasonCode: string, reasonMessage: string) {
+async function refuse(page: Page, route: Route, reasonCode: string, reasonMessage: string, limit?: object) {
   const send = await toSend[route](page);
   await page.route('**/v1/payments/stream', (r) => r.abort());
-  await page.route(/\/v1\/payments\/pmt_\w+$/, (r) => r.fulfill({ json: { paymentId: r.request().url().split('/').pop(), status: 'REJECTED', type: 'OWN_TRANSFER', reasonCode, reasonMessage } }));
+  await page.route(/\/v1\/payments\/pmt_\w+$/, (r) => r.fulfill({ json: { paymentId: r.request().url().split('/').pop(), status: 'REJECTED', type: 'OWN_TRANSFER', reasonCode, reasonMessage, ...(limit ? { limit } : {}) } }));
   await page.getByRole('button', { name: send }).click();
 }
 
@@ -160,3 +160,62 @@ for (const route of ROUTES) {
     await expect(page.getByRole('heading', { name: 'Money Lock is on' })).toBeVisible();
   });
 }
+
+const sgd = (amountMinor: number) => ({ currency: 'SGD', amountMinor });
+/** The next midnight in Singapore, as the BFF sends it. */
+const resetsAt = () => new Date((Math.floor((Date.now() + 8 * 3_600_000) / 86_400_000) + 1) * 86_400_000 - 8 * 3_600_000).toISOString();
+
+// #628: the figures are the limits that refused, never the payment type's own.
+test('a bank cap names what can really be sent', async ({ page }) => {
+  await signIn(page);
+  const sheet = page.locator('.lsheet');
+  const again = async () => {
+    await release(page);
+    await page.getByRole('button', { name: 'Back to home' }).click();
+    await page.getByRole('navigation', { name: 'Main' }).waitFor();
+  };
+
+  await refuse(page, 'account', 'PER_PAYMENT_LIMIT_EXCEEDED', 'x', { daily: sgd(500000), usedToday: sgd(0), remaining: sgd(500000), resetsAt: resetsAt(), perPayment: sgd(20000), sendable: sgd(20000) });
+  await expect(page.getByRole('heading', { level: 1, name: 'S$300 is above your limit for one payment' })).toBeVisible({ timeout: 15_000 });
+  await expect(sheet).toContainText('You can send up to S$200 in one payment.');
+  await expect(sheet).not.toContainText(/today|midnight/i);
+  await expect(opts(page)).toHaveText(['Send S$200 now', 'Change amount', 'Back to home']);
+  await snap(page, '80-refusal-cap-one-payment');
+  await again();
+
+  await refuse(page, 'account', 'PER_PAYMENT_LIMIT_EXCEEDED', 'x', { daily: sgd(500000), usedToday: sgd(0), remaining: sgd(500000), resetsAt: resetsAt(), perPayment: sgd(0), sendable: sgd(0) });
+  await expect(page.getByRole('heading', { level: 1, name: 'You cannot make this kind of payment now' })).toBeFocused({ timeout: 15_000 });
+  await expect(sheet).toContainText('Your limit for one payment is S$0. Contact us for help.');
+  await expect(sheet).not.toContainText(/above|today|midnight/i);
+  await expect(opts(page)).toHaveText(['Back to home']);
+  await snap(page, '81-refusal-cap-one-payment-zero');
+  await again();
+
+  await refuse(page, 'account', 'LIMIT_EXCEEDED', 'x', { daily: sgd(20000), usedToday: sgd(19000), remaining: sgd(1000), resetsAt: resetsAt(), perPayment: sgd(20000), sendable: sgd(1000) });
+  await expect(sheet).toContainText('You can still send S$10 to', { timeout: 15_000 });
+  await expect(opts(page)).toHaveText(['Send S$10 now', 'Change amount', 'Back to home']);
+  await snap(page, '82-refusal-cap-daily');
+  await again();
+
+  await refuse(page, 'account', 'LIMIT_EXCEEDED', 'x', { daily: sgd(20000), usedToday: sgd(20000), remaining: sgd(0), resetsAt: resetsAt(), perPayment: sgd(20000), sendable: sgd(0) });
+  await expect(sheet).toContainText('You have used all of today’s limit.', { timeout: 15_000 });
+  await expect(opts(page)).toHaveText(['Back to home']);
+  await snap(page, '83-refusal-cap-daily-zero');
+  await again();
+
+  // The payment type's own limit: no lower cap, S$50 of the day left.
+  await refuse(page, 'account', 'LIMIT_EXCEEDED', 'x', { daily: sgd(200000), usedToday: sgd(195000), remaining: sgd(5000), resetsAt: resetsAt(), sendable: sgd(5000) });
+  await expect(sheet).toContainText('You can still send S$50 to', { timeout: 15_000 });
+  await expect(opts(page)).toHaveText(['Send S$50 now', 'Change amount', 'Back to home']);
+  await snap(page, '84-refusal-type-daily');
+  await again();
+
+  // The customer's own limit: the same figures, and the one limit they can change.
+  await refuse(page, 'account', 'LIMIT_EXCEEDED', 'x', { daily: sgd(3000), usedToday: sgd(1000), remaining: sgd(2000), resetsAt: resetsAt(), sendable: sgd(2000), ownLimit: true });
+  await expect(sheet).toContainText('You can still send S$20 to', { timeout: 15_000 });
+  await expect(opts(page)).toHaveText(['Send S$20 now', 'Change amount', 'Change my limit', 'Back to home']);
+  await snap(page, '85-refusal-own-limit');
+  await release(page);
+  await page.getByRole('button', { name: 'Change my limit' }).click();
+  await expect(page.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
+});

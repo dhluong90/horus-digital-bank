@@ -501,6 +501,11 @@ class PaymentProcessConfig {
     }
 
     @Bean
+    ServiceAdapter limitPositionStep(OrderV2Steps steps) {
+        return OrderV2ProcessSteps.limitPosition(steps);
+    }
+
+    @Bean
     ServiceAdapter releaseLimitStep(OrderV2Steps steps) {
         return OrderV2ProcessSteps.releaseLimit(steps);
     }
@@ -543,6 +548,11 @@ class PaymentProcessConfig {
     @Bean
     ServiceTaskHandler recordLimitStep(PaymentSteps steps) {
         return PaymentProcessSteps.recordLimit(steps);
+    }
+
+    @Bean
+    ServiceTaskHandler recordLimitRefusalStep(PaymentSteps steps) {
+        return PaymentProcessSteps.recordLimitRefusal(steps);
     }
 
     @Bean
