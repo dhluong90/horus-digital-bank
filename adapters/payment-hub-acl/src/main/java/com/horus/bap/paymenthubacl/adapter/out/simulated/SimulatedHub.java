@@ -63,6 +63,13 @@ import org.slf4j.LoggerFactory;
  * transfer: the hub refuses it with AC01 when the core does not know the creditor account, and at ACSC books both legs under the
  * one hub reference, the debit on the debtor and the credit on the creditor, so the bank's books stay balanced. Its return
  * reverses both legs under the return reference.
+ *
+ * <p>A PayNow payment whose proxy lookup resolved to a registration at this bank (#602) is the same book transfer: the hub keeps
+ * the account behind each lookup id it hands out and credits that account. At submission a book transfer is refused with AC01 when
+ * the creditor account is the debtor's own or no account stands behind the proxy, and with AG01 when the creditor account is held
+ * in another currency than the payment. A book transfer is settled (ACSC) only once both legs are booked; when a leg still cannot
+ * be booked after every attempt the order stays at its last status, never final, so the bank's status checks mark the payment
+ * UNKNOWN and send it to the repair queue, and {@link #describe} counts it as unbooked.
  */
 public final class SimulatedHub implements PaymentHubBackend, HubSimulatorControl, AutoCloseable {
 
@@ -167,7 +174,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                 return new Rejected(script.isoOr("AM04"), null);
             }
             order = new Order(in, nextReference(th), now, script, businessDate(now), debit == null ? in.amount() : debit,
-                    onUsAccount(in));
+                    onUsAccount(th, in));
             consume(th, in); // single use: the quote belongs to this order from here on, in the same lock as the check
             th.orders.put(in.endToEndId(), order);
             if (window != null) {
@@ -235,22 +242,28 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
     }
 
     /**
-     * A book transfer needs a creditor account the core knows (#591): an unknown one is refused with AC01 before anything is booked,
-     * so a settled transfer can always credit what it debited. Made outside the hub's lock; null means go on.
+     * A book transfer needs a creditor account the core knows, in the payment's currency, other than the debtor's own (#591, #602):
+     * anything else is refused before anything is booked, so a settled transfer can always credit what it debited. Made outside the
+     * hub's lock; null means go on.
      */
     private SubmitOutcome checkCreditor(String tenantId, TenantHub th, PaymentInstruction in) {
-        String creditorAccount = onUsAccount(in);
-        if (core == SimulatedCoreLink.OFF || creditorAccount == null || answeredWithoutTheCore(th, in)) {
+        OnUs onUs = onUsCreditor(th, in);
+        if (onUs == null || answeredWithoutTheCore(th, in)) {
             return null;
         }
-        return switch (core.checkAccount(tenantId, creditorAccount)) {
+        if (onUs.accountId() != null && onUs.accountId().equals(in.debtorAccountId())) {
+            return refuseAtSubmit(th, in, "AC01"); // the debtor paying its own account
+        }
+        if (core == SimulatedCoreLink.OFF) {
+            return null; // without the core link nothing is booked, so an on-us proxy needs no account behind it
+        }
+        if (onUs.accountId() == null) {
+            return refuseAtSubmit(th, in, "AC01"); // nothing stands behind the proxy to credit
+        }
+        return switch (core.checkAccount(tenantId, onUs.accountId(), in.amount().currency().getCurrencyCode())) {
             case KNOWN -> null;
-            case UNKNOWN -> {
-                synchronized (th) {
-                    th.scripts.remove(in.endToEndId()); // refused at submission: the script is used up
-                }
-                yield new Rejected("AC01", null);
-            }
+            case UNKNOWN -> refuseAtSubmit(th, in, "AC01");
+            case OTHER_CURRENCY -> refuseAtSubmit(th, in, "AG01");
             case UNREACHABLE -> {
                 LOG.warn("simulated hub could not check the creditor account of {}", in.endToEndId());
                 yield new Unavailable();
@@ -258,13 +271,46 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         };
     }
 
-    /** The creditor account when the order is a transfer to an account at this bank, else null. */
-    private String onUsAccount(PaymentInstruction in) {
+    private SubmitOutcome refuseAtSubmit(TenantHub th, PaymentInstruction in, String iso) {
+        synchronized (th) {
+            th.scripts.remove(in.endToEndId()); // refused at submission: the script is used up
+        }
+        return new Rejected(iso, null);
+    }
+
+    /** The creditor of a book transfer inside this bank; {@code accountId} is null when nothing stands behind an on-us proxy. */
+    private record OnUs(String accountId) {
+    }
+
+    /**
+     * The creditor when the order is a transfer to an account at this bank, else null: an ACCOUNT creditor with no bank code or this
+     * bank's own, or a PROXY creditor whose lookup this hub resolved to a registration at this bank (#602).
+     */
+    private OnUs onUsCreditor(TenantHub th, PaymentInstruction in) {
         PaymentInstruction.Creditor c = in.creditor();
-        if (c == null || !"ACCOUNT".equals(c.kind()) || c.accountId() == null || c.accountId().isBlank() || in.overseas()) {
+        if (c == null || in.overseas()) {
             return null;
         }
-        return c.bankCode() == null || c.bankCode().isBlank() || c.bankCode().equalsIgnoreCase(props.ownBankCode()) ? c.accountId() : null;
+        if ("PROXY".equals(c.kind())) {
+            ResolvedProxy p;
+            synchronized (th) {
+                p = c.proxyLookupId() == null ? null : th.lookups.get(c.proxyLookupId());
+            }
+            return p != null && ownBank(p.bankCode()) ? new OnUs(p.accountId()) : null;
+        }
+        if (!"ACCOUNT".equals(c.kind()) || c.accountId() == null || c.accountId().isBlank()) {
+            return null;
+        }
+        return c.bankCode() == null || c.bankCode().isBlank() || ownBank(c.bankCode()) ? new OnUs(c.accountId()) : null;
+    }
+
+    private boolean ownBank(String bankCode) {
+        return bankCode != null && bankCode.equalsIgnoreCase(props.ownBankCode());
+    }
+
+    private String onUsAccount(TenantHub th, PaymentInstruction in) {
+        OnUs onUs = onUsCreditor(th, in);
+        return onUs == null ? null : onUs.accountId();
     }
 
     @Override
@@ -342,9 +388,23 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             default -> { }
         }
         return directory.lookup(tenantId, query.proxyType(), query.proxyValue())
-                .<ProxyOutcome>map(p -> new ProxyResolved(Ulid.prefixed("plk"), p.maskedName(), p.bankCode(),
-                        clock.instant().plus(props.proxyLookupTtl()), p.registeredName()))
+                .<ProxyOutcome>map(p -> resolved(th, p))
                 .orElseGet(ProxyNotFound::new);
+    }
+
+    /**
+     * Hands out a lookup id and keeps what it resolved to, so a payment to it reaches the account the payer confirmed even if the
+     * proxy moves later (#602). Lookups long past their validity are dropped.
+     */
+    private ProxyResolved resolved(TenantHub th, SimulatedProxyDirectory.Entry p) {
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(props.proxyLookupTtl());
+        String lookupId = Ulid.prefixed("plk");
+        synchronized (th) {
+            th.lookups.values().removeIf(l -> l.expiresAt().plus(props.proxyLookupTtl()).isBefore(now));
+            th.lookups.put(lookupId, new ResolvedProxy(p.bankCode(), p.accountId(), expiresAt));
+        }
+        return new ProxyResolved(lookupId, p.maskedName(), p.bankCode(), expiresAt, p.registeredName());
     }
 
     @Override
@@ -531,7 +591,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             return "statusPush=" + th.push + " honoursValidUntil=" + th.honoursValidUntil + " consumesHold=" + th.consumesHold
                     + " window=" + (th.window == null ? "none" : th.window.state + " until " + th.window.endsAt)
                     + " lookupFault=" + th.lookupFault + " held=" + th.held.size() + " orders=" + th.orders.size()
-                    + " quotes=" + th.quotes.size() + " trackingDue=" + th.tracking.size() + " clock=" + clock.instant();
+                    + " quotes=" + th.quotes.size() + " trackingDue=" + th.tracking.size()
+                    + " unbooked=" + th.orders.values().stream().filter(o -> o.unbooked).count() + " clock=" + clock.instant();
         }
     }
 
@@ -998,7 +1059,7 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
                     return;
                 }
             }
-            order = new Order(in, nextReference(th), now, script, businessDate(now), in.amount(), onUsAccount(in));
+            order = new Order(in, nextReference(th), now, script, businessDate(now), in.amount(), onUsAccount(th, in));
             consume(th, in);
             th.orders.put(in.endToEndId(), order);
         }
@@ -1020,6 +1081,15 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             startTracking = s.status == HubStatus.ACSP && !o.status.isFinal() && beginTracking(th, o, now);
             settles = !o.status.isFinal() && s.status == HubStatus.ACSC; // only the first move to ACSC debits
             consumeHold = th.consumesHold && o.holdReference != null;
+            if (settles && o.onUsCreditorAccountId != null && core != SimulatedCoreLink.OFF) {
+                // A book transfer settles only once both legs are booked (#602); a second ACSC while it books changes nothing.
+                if (!o.settling && !o.unbooked) {
+                    o.settling = true;
+                    String holdId = consumeHold ? o.holdReference : null;
+                    later(Duration.ZERO, () -> settleBookTransfer(tenantId, o, s, holdId, 1));
+                }
+                return;
+            }
             // The status of record never leaves a final status; a stale push still goes out, as a real hub may send it.
             if (!o.status.isFinal()) {
                 o.set(s.status, s.iso, now);
@@ -1030,26 +1100,65 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
             push = s.push && th.push;
         }
         if (settles) {
-            // Settled: the core is debited once, keyed by the hub reference, before the status goes out. A book transfer credits
-            // the same amount to the creditor account under the same reference; a retry replays a booked leg and books the other.
+            // Settled: the core is debited once, keyed by the hub reference, before the status goes out.
             String holdId = consumeHold ? o.holdReference : null;
-            deliver(() -> {
-                core.debit(tenantId, o.debtorAccountId, o.debitAmount, o.hubReference, holdId,
-                        new SimulatedCoreLink.EntryDetail("PAYMENT", o.creditorName, o.endToEndId));
-                if (o.onUsCreditorAccountId != null) {
-                    core.credit(tenantId, o.onUsCreditorAccountId, o.debitAmount, o.hubReference,
-                            new SimulatedCoreLink.EntryDetail("CREDIT", o.debtorName, o.endToEndId));
-                }
-            });
+            deliver(() -> core.debit(tenantId, o.debtorAccountId, o.debitAmount, o.hubReference, holdId,
+                    new SimulatedCoreLink.EntryDetail("PAYMENT", o.creditorName, o.endToEndId)));
         }
+        pushStatus(tenantId, message, s, push);
+        if (startTracking) {
+            runDueTracking(tenantId); // SENT is due at once; the later steps wait for the clock
+        }
+    }
+
+    /**
+     * Books both legs of a book transfer under the hub reference, the debit on the debtor and then the credit on the creditor, and
+     * only then moves the order to ACSC and sends the status (#602). A retry replays a booked leg and books the other. When a leg
+     * still fails after the last attempt the order is left at its last status, never final, and counted as unbooked: the bank's
+     * status checks then mark the payment UNKNOWN and open a repair case, so a debit-only transfer never ends as settled.
+     */
+    private void settleBookTransfer(String tenantId, Order o, Step s, String holdId, int attempt) {
+        TenantHub th = hub(tenantId);
+        try {
+            core.debit(tenantId, o.debtorAccountId, o.debitAmount, o.hubReference, holdId,
+                    new SimulatedCoreLink.EntryDetail("PAYMENT", o.creditorName, o.endToEndId));
+            core.credit(tenantId, o.onUsCreditorAccountId, o.debitAmount, o.hubReference,
+                    new SimulatedCoreLink.EntryDetail("CREDIT", o.debtorName, o.endToEndId));
+        } catch (RuntimeException e) {
+            if (attempt < PUSH_ATTEMPTS) {
+                scheduler.schedule(() -> settleBookTransfer(tenantId, o, s, holdId, attempt + 1), props.stepDelay().toMillis(),
+                        TimeUnit.MILLISECONDS);
+                return;
+            }
+            synchronized (th) {
+                o.settling = false;
+                o.unbooked = true;
+            }
+            LOG.error("simulated hub could not book both legs of book transfer {} ({}) after {} attempts: {}; left unsettled for repair",
+                    o.endToEndId, o.hubReference, attempt, e.toString());
+            return;
+        }
+        HubMessage message;
+        boolean push;
+        synchronized (th) {
+            o.settling = false;
+            if (th.orders.get(o.endToEndId) != o || o.status.isFinal()) {
+                return; // reset meanwhile
+            }
+            Instant now = clock.instant();
+            o.set(HubStatus.ACSC, s.iso, now);
+            message = HubMessage.status(nextMessageId(), o.endToEndId, o.hubReference, HubStatus.ACSC, s.iso, o.sequence, now);
+            push = s.push && th.push;
+        }
+        pushStatus(tenantId, message, s, push);
+    }
+
+    private void pushStatus(String tenantId, HubMessage message, Step s, boolean push) {
         if (push) {
             deliver(() -> inbound.get().receive(tenantId, message));
             if (s.duplicate) {
                 deliver(() -> inbound.get().receive(tenantId, message)); // same hub message id, sent twice
             }
-        }
-        if (startTracking) {
-            runDueTracking(tenantId); // SENT is due at once; the later steps wait for the clock
         }
     }
 
@@ -1152,6 +1261,8 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         long referenceSequence;
         long trackingSeq;
         final Map<String, Quote> quotes = new HashMap<>();
+        /** What each proxy lookup id this hub handed out resolved to (#602). */
+        final Map<String, ResolvedProxy> lookups = new HashMap<>();
         /** Tracking steps not yet due, earliest first; they run when the hub's clock passes them (#353). */
         final PriorityQueue<TrackingTask> tracking = new PriorityQueue<>(
                 Comparator.comparing(TrackingTask::dueAt).thenComparingLong(TrackingTask::seq));
@@ -1169,6 +1280,10 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         Window windowFor(ServiceLevel level, Instant now) {
             return window != null && window.levels.contains(level) && now.isBefore(window.endsAt) ? window : null;
         }
+    }
+
+    /** A proxy lookup the hub answered: the bank holding the proxy and, for a registration at this bank, its account. */
+    private record ResolvedProxy(String bankCode, String accountId, Instant expiresAt) {
     }
 
     private static final class Window {
@@ -1205,6 +1320,10 @@ public final class SimulatedHub implements PaymentHubBackend, HubSimulatorContro
         /** The creditor account of a book transfer inside this bank (#591), credited at ACSC; null for any other order. */
         final String onUsCreditorAccountId;
         final String debtorName;
+        /** A book transfer whose legs are being booked before it settles (#602). */
+        boolean settling;
+        /** A book transfer whose legs could not all be booked; it is never settled by the hub (#602). */
+        boolean unbooked;
         /** The cycle named by an injected order; null otherwise. */
         final String settlementCycle;
         boolean trackingBegun;
