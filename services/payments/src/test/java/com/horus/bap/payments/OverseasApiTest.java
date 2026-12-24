@@ -123,12 +123,12 @@ class OverseasApiTest {
     /** The signed-in customer: the quote and the tracking take the party from the token, never from the request. */
     static RequestPostProcessor customer(String party) {
         return jwt().jwt(j -> j.claim("tenant_id", "bank-a").claim("customer_id", party))
-                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"));
     }
 
     static RequestPostProcessor customer(String party, String tenant) {
         return jwt().jwt(j -> j.claim("tenant_id", tenant).claim("customer_id", party))
-                .authorities(new SimpleGrantedAuthority("SCOPE_payments:write"), new SimpleGrantedAuthority("SCOPE_payments:read"));
+                .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.customer.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.customer.read"));
     }
 
     private static Money sgd(long minor) {

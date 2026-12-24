@@ -225,7 +225,7 @@ class PaymentsNegativeTokenTest {
 
     @Test
     void aMissingOrWrongScopeIsForbidden() throws Exception {
-        for (String scope : List.of("", "openid", "svc:ledger.read", "payments:read", "svc:payments.reader")) {
+        for (String scope : List.of("", "openid", "svc:ledger.read", "payments:read", "payments:write", "svc:payments.reader")) {
             var res = probe(bearer(IssuerStub.with(service(), c -> c.claim("scope", scope))));
             assertThat(res.statusCode()).as(scope + ": " + res.body()).isEqualTo(403);
             assertThat(json(res).path("code").asString()).isEqualTo("FORBIDDEN");
