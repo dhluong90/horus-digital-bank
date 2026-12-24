@@ -267,7 +267,7 @@ One command runs every control and prints one PASS or FAIL line per check. The s
 Capability: a cap lowered by one operator and approved by a second refuses the next payment above it; self-approval is refused.
 Scene: terminal, then back-office UI at http://localhost:8083 (the stack `demo-m2.sh` leaves running).
 Steps: in the `tools/demo-m2.sh` output read section 2, "bank caps with four-eyes". Then in the back office: as `op-maker` open Limits, propose a lower cap for one channel; as `op-checker` open Approvals and read the cap before and after; try approving as `op-maker` first.
-Expected: the proposer cannot approve their own cap (`422 FOUR_EYES_REQUIRED`). No cap holds before approval. After approval a S$250.00 payment on the web is refused by the S$200.00 web cap (`REJECTED LIMIT_EXCEEDED`); the stricter of the channel cap and the ALL cap wins.
+Expected: the proposer cannot approve their own cap (`422 FOUR_EYES_REQUIRED`). No cap holds before approval. After approval a S$250.00 payment on the web is refused by the S$200.00 web cap for one payment (`REJECTED PER_PAYMENT_LIMIT_EXCEEDED`); the stricter of the channel cap and the ALL cap wins.
 
 ### AT-08 Own lower limit
 Capability: the customer lowers his own limit and is refused above it; a raise waits.

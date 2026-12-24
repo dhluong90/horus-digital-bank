@@ -241,7 +241,7 @@ Format: Id, Given / When / Then, example. Source: R regulation, M market practic
 | PAY-R-027 | Core down at reserve, stand-in limit 0 / reserved / reject `CORE_UNAVAILABLE` | Mock core in COB mode, `50000` | M |
 | PAY-R-028 | Rail rejects after hold / executed / release hold, no posting, customer told | FAST RJCT on `50000` | M |
 | PAY-R-029 | Step-up pending 300 s / no answer / order EXPIRED, nothing reserved | Bill `150000`, silent 5 min | R, M |
-| PAY-R-030 | Per-transaction cap per type and channel / amount above / reject `LIMIT_EXCEEDED` | PayNow cap `500000`, `600000` rejected | M [VERIFY] |
+| PAY-R-030 | Per-transaction cap per type and channel / amount above / reject `PER_PAYMENT_LIMIT_EXCEEDED` | PayNow cap `500000`, `600000` rejected | M [VERIFY] |
 | PAY-R-031 | Type or customer blocked in Payment Control / initiated / reject `PAYMENT_BLOCKED` | PayNow blocked for Rohan | M |
 | PAY-R-032 | Limit change / maker submits / takes effect only after a different checker approves | PayNow daily `500000` to `300000` | R (four eyes) |
 | PAY-R-033 | New beneficiary added / saved / needs step-up; flagged new until first paid | Ben Lim added | M |

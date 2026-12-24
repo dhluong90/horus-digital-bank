@@ -33,6 +33,8 @@ Limits, confirmations and holds that stop a bad payment before money leaves. Eve
 
 How to change a bank cap: an operator proposes it with `POST /api/v1/bank-limit-changes`; a different operator approves with `:approve` (`Idempotency-Key` and `If-Match` required). The same person approving gets `422 FOUR_EYES_REQUIRED`. Nothing applies before approval.
 
+What a refused customer sees: the limit that refused, and the most they can send now across the payment type, the bank caps and their own limit (`limit.sendable` on `GET /v1/payments/{paymentId}`). A cap for one payment gives `PER_PAYMENT_LIMIT_EXCEEDED` and never speaks of today; a daily cap gives `LIMIT_EXCEEDED`. If the limits cannot be read, no figure is shown.
+
 How to switch off a payment type: `POST /api/v1/kill-switch-changes` by one operator, `:approve` by another. A new order of that type answers `422 PAYMENT_TYPE_SUSPENDED` and nothing is stored. Orders already sent are not touched.
 
 ## Run it
