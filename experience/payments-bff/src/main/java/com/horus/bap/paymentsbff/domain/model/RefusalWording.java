@@ -130,7 +130,7 @@ public final class RefusalWording {
     public static String forCustomer(String reasonCode, PaymentStatus.LimitDetail limit) {
         if ("PER_PAYMENT_LIMIT_EXCEEDED".equals(reasonCode) && limit != null && limit.perPayment() != null) {
             String over = "This payment is over your limit of " + show(limit.perPayment()) + " for one payment of this type. No money moved.";
-            return limit.perPayment().minorUnits() > 0 ? over + " Send " + show(limit.perPayment()) + " or less." : over;
+            return limit.perPayment().minorUnits() > 0 ? over + " Send " + show(limit.perPayment()) + " or less." : over + " Contact us if you need help.";
         }
         if (!"LIMIT_EXCEEDED".equals(reasonCode) || limit == null || limit.daily() == null || limit.remaining() == null) {
             return forCustomer(reasonCode);

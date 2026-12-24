@@ -3691,7 +3691,12 @@ components:
           - $ref: '#/components/schemas/Money'
           description: >-
             The most one payment of this type can be now, under every limit that applied; zero when nothing can be sent today. Offer this
-            amount, not `remaining`. Absent on a payment declined before this field existed.
+            amount, not `remaining`.
+        ownLimit:
+          type: boolean
+          description: >-
+            True when `daily` is the limit the customer set, lower than every limit of the bank, so the customer can change it. Absent
+            otherwise.
     LookupRequest:
       type: object
       description: Exactly one of `value` and `qrPayload`. The party is the signed-in customer; it is not part of the body.

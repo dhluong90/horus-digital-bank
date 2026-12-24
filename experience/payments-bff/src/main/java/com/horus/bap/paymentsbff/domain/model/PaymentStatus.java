@@ -125,11 +125,15 @@ public record PaymentStatus(String paymentId, State status, String type, String 
         return SIGNING.equals(processKind) ? SIGNING : STEP_UP;
     }
 
-    /** How the daily limit stood when a payment was declined: set only for REJECTED with LIMIT_EXCEEDED. */
-    public record LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt, Money perPayment, Money sendable) {
+    /**
+     * How the limits stood when a payment was declined: set only for REJECTED with LIMIT_EXCEEDED or PER_PAYMENT_LIMIT_EXCEEDED, and only
+     * when the process knows what can still be sent. {@code ownLimit} is true when {@code daily} is the limit the customer set.
+     */
+    public record LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt, Money perPayment, Money sendable,
+                              boolean ownLimit) {
 
         public LimitDetail(Money daily, Money usedToday, Money remaining, Instant resetsAt) {
-            this(daily, usedToday, remaining, resetsAt, null, null);
+            this(daily, usedToday, remaining, resetsAt, null, null, false);
         }
     }
 

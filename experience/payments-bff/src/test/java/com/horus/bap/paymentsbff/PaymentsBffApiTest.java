@@ -168,13 +168,26 @@ class PaymentsBffApiTest {
         when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.REJECTED, "OWN_TRANSFER", E, S,
                 Money.ofMinor("SGD", 21000), null, "PER_PAYMENT_LIMIT_EXCEEDED", "Send SGD 200.00 or less.",
                 new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 500000), Money.zero("SGD"), Money.ofMinor("SGD", 500000),
-                        Instant.parse("2026-11-27T16:00:00Z"), Money.ofMinor("SGD", 20000), Money.ofMinor("SGD", 20000)),
+                        Instant.parse("2026-11-27T16:00:00Z"), Money.ofMinor("SGD", 20000), Money.ofMinor("SGD", 20000), false),
                 Instant.parse("2026-11-27T09:14:02Z"), null)));
         mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
                 .andExpect(jsonPath("$.reasonCode").value("PER_PAYMENT_LIMIT_EXCEEDED"))
                 .andExpect(jsonPath("$.limit.perPayment.amountMinor").value(20000))
                 .andExpect(jsonPath("$.limit.sendable.amountMinor").value(20000))
-                .andExpect(jsonPath("$.limit.daily.amountMinor").value(500000));
+                .andExpect(jsonPath("$.limit.daily.amountMinor").value(500000))
+                .andExpect(jsonPath("$.limit.ownLimit").doesNotExist());
+    }
+
+    /** #628: the customer's own limit is named as such, so the app can offer to change it. */
+    @Test
+    void aRefusalByTheCustomersOwnLimitSaysSo() throws Exception {
+        when(process.find(any(), any(), eq(PMT))).thenReturn(Optional.of(new PaymentStatus(PMT, State.REJECTED, "OWN_TRANSFER", E, S,
+                Money.ofMinor("SGD", 4100), null, "LIMIT_EXCEEDED", null,
+                new PaymentStatus.LimitDetail(Money.ofMinor("SGD", 3000), Money.zero("SGD"), Money.ofMinor("SGD", 3000),
+                        Instant.parse("2026-11-27T16:00:00Z"), null, Money.ofMinor("SGD", 3000), true),
+                Instant.parse("2026-11-27T09:14:02Z"), null)));
+        mvc.perform(get("/v1/payments/" + PMT).with(satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.limit.ownLimit").value(true));
     }
 
     @Test
