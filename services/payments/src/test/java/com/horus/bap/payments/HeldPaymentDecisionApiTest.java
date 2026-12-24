@@ -1,0 +1,460 @@
+package com.horus.bap.payments;
+
+import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.openApi;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/**
+ * Two people decide a payment held for a check (#676, D-148, D-149). Aisha (maker) proposes, Daniel (checker) approves, Mei (viewer) does
+ * neither. Satish (C-1001) pays SGD 250.00.
+ */
+@SpringBootTest(properties = {"horus.events.relay-enabled=false", "spring.kafka.admin.fail-fast=false"})
+@AutoConfigureMockMvc
+class HeldPaymentDecisionApiTest {
+
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+
+    static {
+        POSTGRES.start();
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", () -> POSTGRES.getJdbcUrl() + "&currentSchema=payments");
+        r.add("spring.datasource.username", POSTGRES::getUsername);
+        r.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @TestConfiguration
+    static class Security {
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return token -> {
+                throw new IllegalStateException("tests use the jwt() post processor");
+            };
+        }
+    }
+
+    static final String SPEC = "api/openapi.yaml";
+    static final String URL = "/api/v1/held-payment-decisions";
+    static final String SCOPE = "SCOPE_svc:payments.held-decisions";
+    static final String MAKER = "payments-ops-maker";
+    static final String CHECKER = "payments-ops-checker";
+    static final RequestPostProcessor SERVICE = jwt().jwt(j -> j.claim("tenant_id", "bank-a"))
+            .authorities(new SimpleGrantedAuthority("SCOPE_svc:payments.write"), new SimpleGrantedAuthority("SCOPE_svc:payments.read"));
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcClient jdbc;
+
+    @BeforeEach
+    void clean() {
+        jdbc.sql("ALTER TABLE pay_held_payment_audit DISABLE TRIGGER ALL").update();
+        jdbc.sql("TRUNCATE pay_order, pay_idempotency, pay_outbox, pay_held_payment, pay_held_payment_decision, pay_held_payment_audit").update();
+        jdbc.sql("ALTER TABLE pay_held_payment_audit ENABLE TRIGGER ALL").update();
+    }
+
+    // ---- people ------------------------------------------------------------------------------------------------------
+
+    static RequestPostProcessor person(String tenant, String who, List<String> roles, List<String> linked, String... scopes) {
+        List<String> all = new ArrayList<>(roles);
+        all.add("payments-operator");
+        return jwt().jwt(j -> {
+            j.claim("tenant_id", tenant).subject(who).claim("azp", "payments-operator").claim("preferred_username", who)
+                    .claim("realm_access", Map.of("roles", all));
+            if (linked != null) {
+                j.claim("linked_customer_id", linked);
+            }
+        }).authorities(java.util.Arrays.stream(scopes).map(SimpleGrantedAuthority::new).toArray(SimpleGrantedAuthority[]::new));
+    }
+
+    static RequestPostProcessor operator(String who, String... roles) {
+        return person("bank-a", who, List.of(roles), List.of("NONE"), SCOPE);
+    }
+
+    static RequestPostProcessor aisha() {
+        return operator("aisha", MAKER);
+    }
+
+    static RequestPostProcessor daniel() {
+        return operator("daniel", CHECKER);
+    }
+
+    /** A payment id that ends in these two characters. */
+    private static String pmt(String end) {
+        return "pmt_01JD00000000000000000000" + end;
+    }
+
+    // ---- steps -------------------------------------------------------------------------------------------------------
+
+    private ResultActions send(String url, RequestPostProcessor who, String key, String body) throws Exception {
+        return mvc.perform(post(url).with(who).header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private void order(String id) throws Exception {
+        send("/api/v2/payment-orders", SERVICE, "c-" + id, KillSwitchApiTest.order(id, "C-1001")).andExpect(status().isCreated());
+        send("/api/v2/payment-orders/" + id + ":validate", SERVICE, "v-" + id, "{}").andExpect(status().isOk());
+    }
+
+    private void held(String id) throws Exception {
+        order(id);
+        send("/api/v2/payment-orders/" + id + ":hold-for-review", SERVICE, "h-" + id, "{\"reviewCaseId\":\"rc-1\"}").andExpect(status().isOk());
+        assertThat(state(id)).isEqualTo("PENDING_REVIEW");
+    }
+
+    private ResultActions propose(RequestPostProcessor who, String key, String paymentId, String outcome) throws Exception {
+        return send(URL, who, key, "{\"paymentId\":\"" + paymentId + "\",\"outcome\":\"" + outcome + "\",\"reason\":\"Papers seen\"}");
+    }
+
+    private String proposed(String paymentId, String outcome) throws Exception {
+        return JsonPath.read(propose(aisha(), "p-" + paymentId, paymentId, outcome).andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString(), "$.decisionId");
+    }
+
+    private ResultActions approve(RequestPostProcessor who, String key, String id) throws Exception {
+        return mvc.perform(post(URL + "/" + id + ":approve").with(who).header("Idempotency-Key", key).header("If-Match", "\"1\""));
+    }
+
+    private ResultActions reject(RequestPostProcessor who, String key, String id) throws Exception {
+        return mvc.perform(post(URL + "/" + id + ":reject").with(who).header("Idempotency-Key", key).header("If-Match", "\"1\"")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Wrong papers\"}"));
+    }
+
+    private ResultActions expire(String id, String key) throws Exception {
+        return send("/api/v2/payment-orders/" + id + ":block", SERVICE, key, "{\"reasonCode\":\"NOT_DECIDED_IN_TIME\",\"onlyIfHeld\":true}");
+    }
+
+    private String state(String id) {
+        return jdbc.sql("SELECT status FROM pay_order WHERE payment_id = ?").param(id).query(String.class).single();
+    }
+
+    private String decision(String id) {
+        return jdbc.sql("SELECT status FROM pay_held_payment_decision WHERE decision_id = ?").param(id).query(String.class).single();
+    }
+
+    private List<String> audit(String paymentId) {
+        return jdbc.sql("SELECT action || ' ' || proposed_by || ' ' || coalesce(decided_by, '-') || ' ' || coalesce(detail, '-') "
+                + "FROM pay_held_payment_audit WHERE payment_id = ? ORDER BY at, audit_id").param(paymentId).query(String.class).list();
+    }
+
+    private List<String> events() {
+        return jdbc.sql("SELECT event_type FROM pay_outbox WHERE event_type LIKE 'payments.held-payment-decision.%' ORDER BY 1")
+                .query(String.class).list();
+    }
+
+    private void endHold(String id) {
+        jdbc.sql("UPDATE pay_held_payment SET held_at = now() - interval '25 hours', ends_at = now() - interval '1 second' WHERE payment_id = ?")
+                .param(id).update();
+        jdbc.sql("UPDATE pay_held_payment_decision SET hold_ends_at = now() - interval '1 second' WHERE payment_id = ?").param(id).update();
+    }
+
+    // ---- the decision ------------------------------------------------------------------------------------------------
+
+    @Test
+    void aMakerProposesAndACheckerLetsThePaymentGo() throws Exception {
+        held(pmt("01"));
+        String body = propose(aisha(), "k1", pmt("01"), "RELEASE").andExpect(status().isCreated()).andExpect(openApi().isValid(SPEC))
+                .andExpect(header().string("ETag", "\"1\"")).andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
+                .andExpect(jsonPath("$.proposedBy").value("aisha")).andReturn().getResponse().getContentAsString();
+        assertThat(((Number) JsonPath.read(body, "$.secondsLeft")).longValue()).isBetween(86_000L, 86_400L);
+        assertThat(state(pmt("01"))).as("a proposal moves nothing").isEqualTo("PENDING_REVIEW");
+        String id = JsonPath.read(body, "$.decisionId");
+
+        approve(daniel(), "k2", id).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andExpect(header().string("ETag", "\"2\""))
+                .andExpect(jsonPath("$.status").value("APPROVED")).andExpect(jsonPath("$.decidedBy").value("daniel"))
+                .andExpect(jsonPath("$.secondsLeft").doesNotExist());
+        assertThat(state(pmt("01"))).isEqualTo("VALIDATED");
+        assertThat(audit(pmt("01"))).containsExactly("PROPOSED aisha - Papers seen", "APPROVED aisha daniel Papers seen");
+        assertThat(events()).containsExactly("payments.held-payment-decision.approved.v1", "payments.held-payment-decision.proposed.v1");
+        assertThat(jdbc.sql("SELECT count(*) FROM pay_outbox WHERE event_type = 'payments.order.screened.v2'").query(Integer.class).single())
+                .isEqualTo(1);
+        assertThat(jdbc.sql("SELECT string_agg(o::text, ' ') FROM pay_outbox o WHERE event_type LIKE 'payments.held-payment-decision.%'")
+                .query(String.class).single()).doesNotContain("Papers seen").doesNotContain("C-1001").doesNotContain("partyId");
+    }
+
+    @Test
+    void aRefusalNeedsTwoPeopleTooAndKeepsTheReasonOffTheOrder() throws Exception {
+        held(pmt("02"));
+        String id = proposed(pmt("02"), "REFUSE");
+        assertThat(state(pmt("02"))).isEqualTo("PENDING_REVIEW");
+        approve(daniel(), "k2", id).andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("REFUSE"));
+        assertThat(state(pmt("02"))).isEqualTo("BLOCKED");
+        mvc.perform(get("/api/v2/payment-orders/pmt_01JD0000000000000000000002").with(SERVICE)).andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("Papers seen"))));
+    }
+
+    @Test
+    void aProposalTurnedDownLeavesThePaymentHeldAndANewOneMayFollow() throws Exception {
+        held(pmt("03"));
+        String id = proposed(pmt("03"), "RELEASE");
+        propose(operator("ben", MAKER), "k9", pmt("03"), "REFUSE").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HELD_PAYMENT_DECISION_WAITING"));
+        reject(daniel(), "k2", id).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("REJECTED")).andExpect(jsonPath("$.decisionReason").value("Wrong papers"));
+        assertThat(state(pmt("03"))).isEqualTo("PENDING_REVIEW");
+        assertThat(audit(pmt("03"))).containsExactly("PROPOSED aisha - Papers seen", "REJECTED aisha daniel Wrong papers");
+        propose(aisha(), "k3", pmt("03"), "REFUSE").andExpect(status().isCreated());
+    }
+
+    // ---- who ---------------------------------------------------------------------------------------------------------
+
+    @Test
+    void theRoleAndTheScopeAreBothChecked() throws Exception {
+        held(pmt("04"));
+        propose(operator("mei", "payments-ops-viewer"), "a1", pmt("04"), "RELEASE").andExpect(status().isForbidden());
+        propose(daniel(), "a2", pmt("04"), "RELEASE").andExpect(status().isForbidden());
+        propose(person("bank-a", "aisha", List.of(MAKER), List.of("NONE"), "SCOPE_payments:operator", "SCOPE_svc:payments.ops.make"), "a3",
+                pmt("04"), "RELEASE").andExpect(status().isForbidden());
+        propose(SERVICE, "a4", pmt("04"), "RELEASE").andExpect(status().isForbidden());
+        propose(jwt().jwt(j -> j.claim("tenant_id", "bank-a")).authorities(new SimpleGrantedAuthority(SCOPE)), "a5", pmt("04"), "RELEASE")
+                .andExpect(status().isForbidden());
+        String id = proposed(pmt("04"), "RELEASE");
+        for (RequestPostProcessor who : List.of(operator("mei", "payments-ops-viewer"), operator("ben", MAKER), SERVICE)) {
+            approve(who, "b1", id).andExpect(status().isForbidden());
+            reject(who, "b2", id).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(URL).with(operator("mei", "payments-ops-viewer"))).andExpect(status().isForbidden());
+        mvc.perform(get(URL + "/" + id).with(operator("mei", "payments-ops-viewer"))).andExpect(status().isForbidden());
+        assertThat(state(pmt("04"))).isEqualTo("PENDING_REVIEW");
+        assertThat(decision(id)).isEqualTo("PENDING_APPROVAL");
+    }
+
+    @Test
+    void nobodyDecidesTheirOwnProposalEvenWithBothRoles() throws Exception {
+        held(pmt("05"));
+        RequestPostProcessor both = operator("lee", MAKER, CHECKER);
+        String id = JsonPath.read(propose(both, "k1", pmt("05"), "RELEASE").andExpect(status().isCreated()).andReturn().getResponse()
+                .getContentAsString(), "$.decisionId");
+        approve(both, "k2", id).andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        reject(both, "k3", id).andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("FOUR_EYES_REQUIRED"));
+        assertThat(state(pmt("05"))).isEqualTo("PENDING_REVIEW");
+        assertThatThrownBy(() -> jdbc.sql("UPDATE pay_held_payment_decision SET status = 'APPROVED', decided_by = 'lee', decided_at = now()")
+                .update()).hasMessageContaining("check constraint");
+    }
+
+    @Test
+    void anOperatorWhoIsThePayingCustomerOrCannotBeToldApartIsRefused() throws Exception {
+        held(pmt("06"));
+        propose(person("bank-a", "aisha", List.of(MAKER), List.of("C-1001"), SCOPE), "k1", pmt("06"), "RELEASE")
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OPERATOR_IS_PARTY"));
+        propose(person("bank-a", "aisha", List.of(MAKER), null, SCOPE), "k2", pmt("06"), "RELEASE")
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FOUR_EYES_IDENTITY_UNKNOWN"));
+        String id = proposed(pmt("06"), "RELEASE");
+        approve(person("bank-a", "daniel", List.of(CHECKER), List.of("C-1001"), SCOPE), "k3", id)
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("OPERATOR_IS_PARTY"));
+        approve(person("bank-a", "daniel", List.of(CHECKER), null, SCOPE), "k4", id)
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FOUR_EYES_IDENTITY_UNKNOWN"));
+        assertThat(state(pmt("06"))).isEqualTo("PENDING_REVIEW");
+    }
+
+    @Test
+    void anotherBankSeesNothing() throws Exception {
+        held(pmt("07"));
+        String id = proposed(pmt("07"), "RELEASE");
+        RequestPostProcessor maker = person("bank-b", "aisha", List.of(MAKER), List.of("NONE"), SCOPE);
+        RequestPostProcessor checker = person("bank-b", "zoe", List.of(CHECKER), List.of("NONE"), SCOPE);
+        propose(maker, "k1", pmt("07"), "REFUSE").andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        approve(checker, "k2", id).andExpect(status().isNotFound());
+        reject(checker, "k3", id).andExpect(status().isNotFound());
+        mvc.perform(get(URL + "/" + id).with(checker)).andExpect(status().isNotFound());
+        mvc.perform(get(URL).with(checker)).andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    // ---- once, and in time -------------------------------------------------------------------------------------------
+
+    @Test
+    void aRetryGetsTheFirstAnswerAndMovesNothingTwice() throws Exception {
+        held(pmt("08"));
+        String first = propose(aisha(), "k1", pmt("08"), "RELEASE").andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        propose(aisha(), "k1", pmt("08"), "RELEASE").andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(content().json(first));
+        propose(aisha(), "k1", pmt("08"), "REFUSE").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+        String id = JsonPath.read(first, "$.decisionId");
+        approve(daniel(), "k2", id).andExpect(status().isOk());
+        approve(daniel(), "k2", id).andExpect(status().isOk()).andExpect(header().string("Idempotency-Replayed", "true"))
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+        approve(operator("eve", CHECKER), "k2", id).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE_MISMATCH"));
+        approve(operator("eve", CHECKER), "k3", id).andExpect(status().isPreconditionFailed());
+        mvc.perform(post(URL + "/" + id + ":approve").with(operator("eve", CHECKER)).header("Idempotency-Key", "k4").header("If-Match", "\"2\""))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HELD_PAYMENT_DECISION_STATE_CONFLICT"));
+        mvc.perform(post(URL + "/" + id + ":approve").with(daniel()).header("Idempotency-Key", "k5")).andExpect(status().isPreconditionRequired());
+        assertThat(audit(pmt("08"))).hasSize(2);
+        assertThat(events()).hasSize(2);
+    }
+
+    @Test
+    void ofTwoApprovalsAtOnceOneSucceeds() throws Exception {
+        for (int i = 0; i < 8; i++) {
+            String po = pmt("R" + i);
+            held(po);
+            String id = proposed(po, "RELEASE");
+            List<Integer> answers = together(() -> approve(daniel(), "d-" + po, id).andReturn().getResponse().getStatus(),
+                    () -> approve(operator("eve", CHECKER), "e-" + po, id).andReturn().getResponse().getStatus());
+            assertThat(answers).containsOnlyOnce(200).containsAnyOf(409, 412);
+            assertThat(state(po)).isEqualTo("VALIDATED");
+            assertThat(audit(po)).hasSize(2);
+        }
+    }
+
+    @Test
+    void ofAnApprovalAndTheExpiryAtOnceExactlyOneWins() throws Exception {
+        for (int i = 0; i < 10; i++) {
+            String po = pmt("X" + i);
+            held(po);
+            String id = proposed(po, "RELEASE");
+            List<Integer> answers = together(() -> approve(daniel(), "d-" + po, id).andReturn().getResponse().getStatus(),
+                    () -> expire(po, "x-" + po).andReturn().getResponse().getStatus());
+            boolean approved = answers.get(0) == 200;
+            assertThat(answers.get(1)).as("the expiry, approval " + answers.get(0)).isEqualTo(approved ? 409 : 200);
+            assertThat(state(po)).isEqualTo(approved ? "VALIDATED" : "BLOCKED");
+            assertThat(decision(id)).isEqualTo(approved ? "APPROVED" : "LAPSED");
+        }
+    }
+
+    @Test
+    void aWaitingProposalLapsesWhenThePaymentLeavesTheHold() throws Exception {
+        held(pmt("09"));
+        String id = proposed(pmt("09"), "RELEASE");
+        expire(pmt("09"), "x1").andExpect(status().isOk()).andExpect(openApi().isValid(SPEC));
+        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("LAPSED")).andExpect(jsonPath("$.decidedBy").doesNotExist())
+                .andExpect(jsonPath("$.secondsLeft").doesNotExist());
+        assertThat(audit(pmt("09"))).containsExactly("PROPOSED aisha - Papers seen", "LAPSED aisha - -");
+        assertThat(events()).contains("payments.held-payment-decision.lapsed.v1");
+        propose(aisha(), "k5", pmt("09"), "RELEASE").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_NOT_HELD"));
+    }
+
+    @Test
+    void theExpiryNeverBlocksAPaymentThatWasLetGo() throws Exception {
+        held(pmt("10"));
+        approve(daniel(), "k2", proposed(pmt("10"), "RELEASE")).andExpect(status().isOk());
+        expire(pmt("10"), "x1").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC));
+        assertThat(state(pmt("10"))).isEqualTo("VALIDATED");
+    }
+
+    @Test
+    void nothingIsDecidedAfterTheEnd() throws Exception {
+        held(pmt("11"));
+        String id = proposed(pmt("11"), "RELEASE");
+        endHold(pmt("11"));
+        mvc.perform(get(URL + "/" + id).with(daniel())).andExpect(jsonPath("$.secondsLeft").value(0));
+        approve(daniel(), "k2", id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
+        reject(daniel(), "k3", id).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
+        held(pmt("12"));
+        endHold(pmt("12"));
+        propose(aisha(), "k4", pmt("12"), "RELEASE").andExpect(status().isConflict()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
+        assertThat(state(pmt("11"))).isEqualTo("PENDING_REVIEW");
+    }
+
+    @Test
+    void aPaymentHeldBeforeTheUpgradeCountsFromItsLastChange() throws Exception {
+        held(pmt("13"));
+        held(pmt("14"));
+        jdbc.sql("DELETE FROM pay_held_payment").update();
+        jdbc.sql("UPDATE pay_order SET updated_at = now() - interval '25 hours' WHERE payment_id = 'pmt_01JD0000000000000000000014'").update();
+        propose(aisha(), "k1", pmt("13"), "RELEASE").andExpect(status().isCreated());
+        propose(aisha(), "k2", pmt("14"), "RELEASE").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("HELD_PAYMENT_TIME_ENDED"));
+    }
+
+    @Test
+    void onlyAHeldPaymentCanBeDecidedAndTheRequestIsChecked() throws Exception {
+        order(pmt("15"));
+        propose(aisha(), "k1", pmt("15"), "RELEASE").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PAYMENT_NOT_HELD"));
+        propose(aisha(), "k2", pmt("NX"), "RELEASE").andExpect(status().isNotFound());
+        propose(aisha(), "k3", pmt("15"), "MAYBE").andExpect(status().isUnprocessableContent());
+        send(URL, aisha(), "k4", "{\"paymentId\":\"pmt_01JD0000000000000000000015\",\"outcome\":\"RELEASE\",\"reason\":\" \"}").andExpect(status().isUnprocessableContent());
+        send(URL, aisha(), "k5", "{\"paymentId\":\"pmt_01JD0000000000000000000015\",\"outcome\":\"RELEASE\",\"reason\":\"" + "x".repeat(501) + "\"}")
+                .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void theListIsNewestFirstAndPaged() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            held(pmt("L" + i));
+            proposed(pmt("L" + i), "RELEASE");
+        }
+        String page = mvc.perform(get(URL).param("status", "PENDING_APPROVAL").param("limit", "2").with(daniel())).andExpect(status().isOk())
+                .andExpect(openApi().isValid(SPEC)).andExpect(jsonPath("$.data[*].paymentId").value(org.hamcrest.Matchers.contains(pmt("L2"), pmt("L1"))))
+                .andReturn().getResponse().getContentAsString();
+        mvc.perform(get(URL).param("limit", "2").param("cursor", JsonPath.<String>read(page, "$.nextCursor")).with(aisha()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[*].paymentId").value(org.hamcrest.Matchers.contains(pmt("L0"))))
+                .andExpect(jsonPath("$.nextCursor").doesNotExist());
+        mvc.perform(get(URL).param("paymentId", pmt("L1")).with(aisha())).andExpect(jsonPath("$.data.length()").value(1));
+    }
+
+    @Test
+    void theAuditCannotBeChanged() throws Exception {
+        held(pmt("16"));
+        proposed(pmt("16"), "RELEASE");
+        for (String sql : List.of("UPDATE pay_held_payment_audit SET detail = 'x'", "DELETE FROM pay_held_payment_audit",
+                "TRUNCATE pay_held_payment_audit")) {
+            assertThatThrownBy(() -> jdbc.sql(sql).update()).hasMessageContaining("append-only");
+        }
+        assertThat(audit(pmt("16"))).hasSize(1);
+    }
+
+    /** The trace of the payment names both people and the outcome, in order. */
+    @Test
+    void theTraceShowsBothPeople() throws Exception {
+        held(pmt("TR"));
+        approve(daniel(), "a-tr", proposed(pmt("TR"), "RELEASE")).andExpect(status().isOk());
+        String trace = mvc.perform(get("/api/v1/ops/payments/" + pmt("TR") + "/trace")
+                        .with(person("bank-a", "mei", List.of("payments-ops-viewer"), null, "SCOPE_svc:payments.ops.read")))
+                .andExpect(status().isOk()).andExpect(openApi().isValid(SPEC)).andReturn().getResponse().getContentAsString();
+        assertThat(trace).containsSubsequence("PROPOSED RELEASE", "APPROVED RELEASE").contains("aisha", "daniel");
+    }
+
+    private static List<Integer> together(Callable<Integer> a, Callable<Integer> b) throws Exception {
+        CountDownLatch go = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Future<Integer> x = pool.submit(() -> {
+                go.await();
+                return a.call();
+            });
+            Future<Integer> y = pool.submit(() -> {
+                go.await();
+                return b.call();
+            });
+            go.countDown();
+            return List.of(x.get(), y.get());
+        }
+    }
+}

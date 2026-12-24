@@ -1,0 +1,39 @@
+package com.horus.bap.payments.application.port.in;
+
+import com.horus.bap.payments.domain.model.HeldPaymentDecision;
+import com.horus.bap.payments.domain.model.HeldPaymentDecision.Outcome;
+import com.horus.bap.payments.domain.model.HeldPaymentDecision.Status;
+import com.horus.bap.payments.domain.model.ops.OpsActor;
+import java.util.Set;
+
+/** A two-person decision on a payment held for a check (D-148, D-149). Every command runs in the caller's transaction. */
+public interface HeldPaymentUseCase {
+
+    /**
+     * The signed-in person and the customer ids the same person holds. {@code linkedCustomerIds} is null when the token does not say; the
+     * command is then refused, because nobody can tell whether the operator is the paying customer.
+     */
+    record Operator(OpsActor person, Set<String> linkedCustomerIds) {
+    }
+
+    record Propose(String tenantId, String paymentId, Outcome outcome, String reason, Operator maker, String correlationId) {
+    }
+
+    /** {@code reason} is null on an approval. */
+    record Decide(String tenantId, String decisionId, long expectedVersion, String reason, Operator checker, String correlationId) {
+    }
+
+    /** {@code secondsLeft} is null once the proposal no longer waits. */
+    record View(HeldPaymentDecision decision, Long secondsLeft) {
+    }
+
+    View propose(Propose command);
+
+    View approve(Decide command);
+
+    View reject(Decide command);
+
+    View get(String tenantId, String decisionId);
+
+    Paged<View> list(String tenantId, Status status, String paymentId, String cursor, int limit);
+}

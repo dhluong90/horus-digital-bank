@@ -186,6 +186,13 @@ public class OrderV2Service implements OrderV2UseCase {
         this.repairHooks = hooks;
     }
 
+    private volatile java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> holdHooks = () -> null;
+
+    /** Wires the decisions on payments held for a check: they learn when a hold begins and when it is over. Looked up at use, as above. */
+    public void useHoldHooks(java.util.function.Supplier<com.horus.bap.payments.application.port.in.OrderHoldHooks> hooks) {
+        this.holdHooks = hooks;
+    }
+
     private volatile OverseasOrders overseas;
 
     /** Wires the overseas creditor of M6 (#333 to #335): the corridor profile and the firm quote. Not set where no overseas type exists. */
@@ -614,6 +621,9 @@ public class OrderV2Service implements OrderV2UseCase {
             case REJECT -> o -> o.rejected(t.reasonCode(), t.reasonMessage(), now);
         };
         if (t.step() == Step.CLEAR_REVIEW && order.status() != OrderStateV2.PENDING_REVIEW) {
+            throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
+        }
+        if (t.onlyIfHeld() && order.status() != OrderStateV2.PENDING_REVIEW) {
             throw conflict("Order " + paymentId + " is " + order.status() + ", not PENDING_REVIEW.");
         }
         if (t.step() == Step.VALIDATE && order.status() != OrderStateV2.INITIATED) {
@@ -1208,6 +1218,12 @@ public class OrderV2Service implements OrderV2UseCase {
                 hooks.orderUnknown(c.order().tenantId(), c.order().paymentId(), c.order().reasonCode(), correlationId);
             } else if (hooks != null && c.previous() == OrderStateV2.UNKNOWN) {
                 hooks.orderLeftUnknown(c.order().tenantId(), c.order().paymentId(), correlationId);
+            }
+            var held = holdHooks.get();
+            if (held != null && c.order().status() == OrderStateV2.PENDING_REVIEW) {
+                held.orderHeld(c.order().tenantId(), c.order().paymentId(), correlationId);
+            } else if (held != null && c.previous() == OrderStateV2.PENDING_REVIEW) {
+                held.orderLeftHold(c.order().tenantId(), c.order().paymentId(), correlationId);
             }
         }
         return c.order();

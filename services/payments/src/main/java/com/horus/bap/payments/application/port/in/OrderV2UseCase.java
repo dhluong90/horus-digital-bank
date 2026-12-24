@@ -68,7 +68,12 @@ public interface OrderV2UseCase {
     /** A channel transition without contact to another system. Signing is not one: it spends the customer's step-up ({@link #sign}). */
     enum Step { ACTIVATE, VALIDATE, HOLD_FOR_REVIEW, CLEAR_REVIEW, BLOCK, REQUEST_AUTHORISATION, EXPIRE, REJECT }
 
-    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
+    /** {@code onlyIfHeld}: refuse unless the order is still held for a check, so a step sent for a hold never undoes a decision on it. */
+    record Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName, boolean onlyIfHeld) {
+        public Transition(Step step, String reasonCode, String reasonMessage, String creditorDisplayName) {
+            this(step, reasonCode, reasonMessage, creditorDisplayName, false);
+        }
+
         public static Transition of(Step step) {
             return new Transition(step, null, null, null);
         }

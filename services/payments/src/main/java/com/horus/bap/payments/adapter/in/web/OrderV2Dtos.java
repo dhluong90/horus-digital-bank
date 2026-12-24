@@ -44,7 +44,7 @@ final class OrderV2Dtos {
     record ReviewV2(String reviewCaseId) {
     }
 
-    record BlockV2(String reasonCode, String reviewCaseId) {
+    record BlockV2(String reasonCode, String reviewCaseId, Boolean onlyIfHeld) {
     }
 
     /** The customer's one-time step-up token (#381); payments spends it at iam, the caller never names the authorisation. */

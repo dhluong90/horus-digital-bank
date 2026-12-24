@@ -164,7 +164,9 @@ class OrderV2Controller {
     ResponseEntity<OrderV2Dto> block(@PathVariable String paymentId, @RequestHeader("Idempotency-Key") String key,
                                      @RequestBody BlockV2 b) {
         require(b != null && b.reasonCode() != null, "reasonCode");
-        return step(paymentId, key, "block|" + b.reasonCode(), new Transition(Step.BLOCK, b.reasonCode(), null, null));
+        boolean onlyIfHeld = Boolean.TRUE.equals(b.onlyIfHeld());
+        return step(paymentId, key, "block|" + b.reasonCode() + (onlyIfHeld ? "|onlyIfHeld" : ""),
+                new Transition(Step.BLOCK, b.reasonCode(), null, null, onlyIfHeld));
     }
 
     @PostMapping("/{paymentId}:request-authorisation")

@@ -304,6 +304,8 @@ services:
       PAYMENTS_CUSTOMER_LIMITS_RAISE_WAIT: PT24H
       # features.recalls of profiles/bank-a/profile.yaml (ADR-0013): off refuses new recall requests; open cases still drain.
       PAYMENTS_RECALL_ENABLED: "true"
+      # screeningHold.expiryHours of the profile (#676, D-148): how long a payment held for a check can still be decided.
+      SCREENING_HOLD_EXPIRY_HOURS: ${SCREENING_HOLD_EXPIRY_HOURS:-24}
       # The overseas creditor-binding keys (ADR-0014): a mounted file, never a value here. DEV keys from tools/gen-dev-creditor-keys.sh
       # (make demo runs it); a bank mounts its own from its secret store.
       PAYMENTS_CREDITOR_KEYS_FILE: /run/horus/keys/creditor-keys.properties
