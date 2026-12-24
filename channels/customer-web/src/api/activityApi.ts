@@ -20,6 +20,9 @@ export interface ActPayment {
   amount?: Money;
   createdAt?: string;
   settledAt?: string;
+  /** Only a transfer between two of the customer's own accounts names them. */
+  fromAccountId?: string;
+  toAccountId?: string;
   progress: Progress;
 }
 
@@ -115,6 +118,8 @@ export function parsePayment(v: unknown): ActPayment | undefined {
     amount: money(p['amount']),
     createdAt: str(p['createdAt']),
     settledAt: str(p['settledAt']),
+    fromAccountId: str(p['fromAccountId']),
+    toAccountId: str(p['toAccountId']),
     progress: { headline: str(pr?.['headline']) ?? '', detail: str(pr?.['detail']) ?? '' },
   });
 }
