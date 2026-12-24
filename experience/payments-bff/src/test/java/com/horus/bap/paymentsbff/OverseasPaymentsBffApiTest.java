@@ -197,4 +197,16 @@ class OverseasPaymentsBffApiTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(json).doesNotContain("creditorRef").doesNotContain("OVERSEAS1").doesNotContain("igest");
     }
+
+    /** The app opens a finished payment abroad again from Activity, days later: the payee and what they get must still be there (#658). */
+    @Test
+    void aCompletedOverseasPaymentStillReadsBackTheMaskedBeneficiaryAndWhatTheyGet() throws Exception {
+        var view = new OverseasView("US", "CHASUS33", "A*** K***", "***9012", "fxq_1", Money.ofMinor("USD", 100000));
+        when(process.find("bank-a", "C-1001", PMT)).thenReturn(Optional.of(new PaymentStatus(PMT, State.COMPLETED, "SG_SWIFT_OUT", FROM, null,
+                Money.ofMinor("SGD", 134250), null, null, null, null, Instant.parse("2026-12-10T09:00:00Z"), Instant.parse("2026-12-10T09:00:05Z"),
+                null, null, null, null, null, view)));
+        mvc.perform(get("/v1/payments/" + PMT).with(StepUpBffApiTest.satish())).andExpect(status().isOk()).andExpect(openApi().isValid(SPEC))
+                .andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.creditor.nameMasked").value("A*** K***"))
+                .andExpect(jsonPath("$.creditor.creditAmount.currency").value("USD")).andExpect(jsonPath("$.creditor.creditAmount.amountMinor").value(100000));
+    }
 }

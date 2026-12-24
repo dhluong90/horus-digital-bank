@@ -3,6 +3,7 @@
 // Like the real BFF it never returns the beneficiary in clear, nor any digest or reference: the stand-in keeps the typed beneficiary
 // only long enough to mask it. Fees are the demo figures of profiles/bank-a (SWIFT OUR 35.00, SHA 15.00, BEN 0.00).
 import { randomBytes } from 'node:crypto';
+import { progress } from './mock-m4.mjs';
 
 const sgd = (amountMinor) => ({ currency: 'SGD', amountMinor });
 const mask = (name) => String(name).split(/\s+/).filter(Boolean).map((w) => `${w[0]}***`).join(' ');
@@ -25,13 +26,19 @@ const CORRIDORS = [
   ] },
 ];
 
-export function createM6({ push, tokens, challenges, ulid }) {
-  let quotes, orders, issued, holdSeconds;
+export function createM6({ push: pushAll, tokens, challenges, ulid }) {
+  let quotes, orders, issued, holdSeconds, slowNetwork;
+  /**
+   * What payments-bff pushes of a payment abroad: only that it waits for the customer, completed or was refused, with a generic type.
+   * A tracking step, a late payment and a return are not pushed (#659): an open page learns of them when it reads again.
+   */
+  const push = (p) => pushAll({ ...p, type: 'OWN_TRANSFER' });
   function reset() {
     quotes = new Map();
     orders = new Map();
     issued = 0;
     holdSeconds = null;
+    slowNetwork = false;
   }
   reset();
 
@@ -91,7 +98,35 @@ export function createM6({ push, tokens, challenges, ulid }) {
     }, 400);
   }
 
-  const readable = (p, o) => ({ ...p, type: 'SG_FAST_ACCOUNT', ...(p.status === 'PENDING_AUTH' ? { creditor: view(o) } : {}) });
+  const readable = (p, o) => ({ ...p, type: 'SG_FAST_ACCOUNT', creditor: view(o) });
+
+  /**
+   * The same payments as services/payments tells them in activity and receipts: its own states (settled within seconds, long before the
+   * money is credited abroad), the true type, and no payee name, because the order of a payment abroad carries none.
+   */
+  const STATE = { PENDING_AUTH: 'PENDING_AUTH', COMPLETED: 'SETTLED', REJECTED: 'REJECTED' };
+  const stateOf = (o, p) => (o.late ? 'UNKNOWN' : o.network ?? STATE[p?.status]);
+  const asOrders = (payments) => [...orders.values()].reverse().flatMap((o) => {
+    const p = payments.get(o.paymentId);
+    const status = stateOf(o, p);
+    return status ? [{ paymentId: o.paymentId, paymentType: p.type, status, pending: false, amount: p.amount, createdAt: p.createdAt, ...(status === 'SETTLED' || status === 'RETURNED' ? { settledAt: p.completedAt } : {}), progress: progress(status) }] : [];
+  });
+
+  function settle(o, p) {
+    delete o.network;
+    Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+    push(p);
+  }
+
+  /** The network refuses a payment it already had: the money taken for it goes back. */
+  function refuse(o, p, accounts) {
+    o.network = 'FAILED';
+    o.late = false;
+    const from = accounts().find((a) => a.accountId === p.fromAccountId);
+    if (from) { from.balance.amountMinor += p.amount.amountMinor; from.availableBalance.amountMinor += p.amount.amountMinor; }
+    Object.assign(p, { status: 'REJECTED', reasonCode: 'HUB_REJECTED', reasonMessage: 'The receiving bank could not take this payment. No money moved.' });
+    push(p);
+  }
 
   async function handle(req, res, { path, url, json, problem, body, payments, keys, accounts }) {
     const m = req.method;
@@ -127,8 +162,8 @@ export function createM6({ push, tokens, challenges, ulid }) {
       const o = orders.get(tm[1]);
       if (!o) return problem(res, 404, 'PAYMENT_NOT_FOUND', 'Not found'), true;
       const WORDS = { SENT: ['Sent from Harbour Bank', 'It left us and is on its way.'], AT_INTERMEDIARY: ['With the intermediary bank', 'It left us and is on its way.'], CREDITED: ['Credited', 'The receiving bank has the money.'] };
-      const steps = o.steps.map((s, i) => ({ step: s, sequence: i + 1, title: WORDS[s][0], line: WORDS[s][1], trackedAt: new Date(Date.now() - (o.steps.length - i) * 3_600_000).toISOString() }));
-      return json(res, 200, { paymentId: o.paymentId, status: payments.get(o.paymentId)?.status ?? 'PENDING', steps, late: o.late, ...(o.late ? { lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual. Your money is safe.' } } : {}) }, { 'Cache-Control': 'no-store' }), true;
+      const steps = o.steps.map((s, i) => ({ step: s, sequence: i + 1, title: WORDS[s][0], line: WORDS[s][1], trackedAt: new Date(Date.parse(payments.get(o.paymentId).completedAt ?? payments.get(o.paymentId).createdAt) + i * 1000).toISOString() }));
+      return json(res, 200, { paymentId: o.paymentId, status: o.late ? 'SENT' : (stateOf(o, payments.get(o.paymentId)) ?? 'INITIATED'), steps, late: o.late, ...(o.late ? { lateNotice: { title: 'We are looking into it', line: 'This is taking longer than usual. Your money is safe.' } } : {}) }, { 'Cache-Control': 'no-store' }), true;
     }
     if (m === 'POST' && path === '/v1/payments/step-ups') {
       const b = await body(req);
@@ -152,24 +187,37 @@ export function createM6({ push, tokens, challenges, ulid }) {
       setTimeout(() => {
         const from = accounts().find((a) => a.accountId === p.fromAccountId);
         if (from) { from.balance.amountMinor -= p.amount.amountMinor; from.availableBalance.amountMinor -= p.amount.amountMinor; }
-        o.steps = ['SENT'];
-        Object.assign(p, { status: 'COMPLETED', completedAt: new Date().toISOString() });
-        push(p);
+        o.steps = o.route === 'SWIFT' ? ['SENT'] : []; // the hub tracks bank transfers only
+        if (slowNetwork) { o.network = 'SENT'; return; }
+        settle(o, p);
       }, 300);
       return json(res, 202, { paymentId: p.paymentId, status: 'PENDING' }, { Location: `/v1/payments/${p.paymentId}` }), true;
     }
-    // Test hooks: a shorter hold, a changed beneficiary, the next tracking step, a late payment.
+    // Test hooks: a shorter hold, a changed beneficiary, the next tracking step, a late payment, a network that keeps payments in
+    // flight, and how those end: settled or refused. A settled one can come back.
     if (m === 'POST' && path === '/__m6/hold') { holdSeconds = Number(url.searchParams.get('seconds')) || null; return json(res, 204, {}), true; }
     if (m === 'POST' && path === '/__m6/change') { for (const o of orders.values()) o.caseVersion = randomBytes(16).toString('hex'); return json(res, 204, {}), true; }
     if (m === 'POST' && path === '/__m6/advance') {
       for (const o of orders.values()) { const next = o.steps.length === 1 ? 'AT_INTERMEDIARY' : o.steps.length === 2 ? 'CREDITED' : null; if (next) o.steps.push(next); }
-      for (const o of orders.values()) push(payments.get(o.paymentId));
       return json(res, 204, {}), true;
     }
-    if (m === 'POST' && path === '/__m6/late') { for (const o of orders.values()) o.late = true; for (const o of orders.values()) push(payments.get(o.paymentId)); return json(res, 204, {}), true; }
+    if (m === 'POST' && path === '/__m6/slow') { slowNetwork = true; return json(res, 204, {}), true; }
+    if (m === 'POST' && (path === '/__m6/settle' || path === '/__m6/refuse')) {
+      for (const o of orders.values()) {
+        if (o.network !== 'SENT') continue;
+        if (path === '/__m6/settle') settle(o, payments.get(o.paymentId));
+        else refuse(o, payments.get(o.paymentId), accounts);
+      }
+      return json(res, 204, {}), true;
+    }
+    if (m === 'POST' && path === '/__m6/return') {
+      for (const o of orders.values()) if (payments.get(o.paymentId).status === 'COMPLETED') o.network = 'RETURNED';
+      return json(res, 204, {}), true;
+    }
+    if (m === 'POST' && path === '/__m6/late') { for (const o of orders.values()) o.late = true; return json(res, 204, {}), true; }
     return false;
   }
-  return { handle, reset };
+  return { handle, reset, asOrders };
 }
 
 /** A cross-border PayNow lookup (India, UPI). */

@@ -1,36 +1,25 @@
 import type { Account } from '../../api/types';
-import { useReceipt, type ActPayment, type Receipt } from '../../api/activityApi';
+import { useReceipt, type Receipt } from '../../api/activityApi';
 import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyInline } from '../../components/Money';
 import { t } from '../../i18n';
-import { isMoved, clock, methodLabel } from './format';
+import { AbroadDetail } from './AbroadDetail';
+import { routeOfType } from '../overseas/logic';
+import { clock, methodLabel } from './format';
 import { LoadError } from './LoadError';
+import { StatusHead } from './StatusHead';
 import { usePaymentPush } from './usePaymentPush';
 
+const SETTLED = new Set(['SETTLED', 'COMPLETED']);
 const FINAL = new Set(['SETTLED', 'COMPLETED', 'RETURNED', 'REJECTED', 'FAILED', 'BLOCKED', 'EXPIRED']);
-
-/** What the status tile shows: green once the money has moved for good, grey while waiting or when nothing was sent. */
-export function StatusHead({ payment }: { payment: ActPayment }) {
-  const moved = isMoved(payment);
-  return (
-    <div className="sthead" role="status">
-      <span className={moved ? 'sttile moved' : 'sttile'}>
-        <Icon name={moved ? 'check' : 'clock'} />
-      </span>
-      <div>
-        <h2>{payment.progress.headline}</h2>
-        <p>{payment.progress.detail}</p>
-      </div>
-    </div>
-  );
-}
 
 /** Screens 04 to 10, 13 and 22: where one payment stands, in the bank's words, with the next step. */
 export function PaymentDetail({
   paymentId,
   accounts,
   onBack,
+  onTrack,
   onReceipt,
   onAsk,
   onCase,
@@ -39,13 +28,17 @@ export function PaymentDetail({
   paymentId: string;
   accounts: Account[];
   onBack: () => void;
+  /** Follows a payment abroad. */
+  onTrack: () => void;
   onReceipt: () => void;
   onAsk: () => void;
   onCase: () => void;
   onDone: () => void;
 }) {
   const q = useReceipt(paymentId);
-  usePaymentPush(paymentId, !q.data || !FINAL.has(q.data.payment.status));
+  // A settled payment abroad still moves for days: it is credited later, or comes back.
+  const p = q.data?.payment;
+  usePaymentPush(paymentId, !p || !FINAL.has(p.status) || (SETTLED.has(p.status) && routeOfType(p.paymentType) !== null));
   return (
     <div className="view">
       <AppBar title={t('detail.title')} onBack={onBack} />
@@ -57,17 +50,48 @@ export function PaymentDetail({
       ) : q.isError ? (
         <LoadError title={t('detail.error.title')} onRetry={() => void q.refetch()} />
       ) : (
-        <Loaded receipt={q.data} accounts={accounts} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} />
+        <Loaded receipt={q.data} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onAsk={onAsk} onCase={onCase} onDone={onDone} />
       )}
     </div>
   );
 }
 
-function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { receipt: Receipt; accounts: Account[]; onReceipt: () => void; onAsk: () => void; onCase: () => void; onDone: () => void }) {
+function Loaded({ receipt, accounts, onTrack, onReceipt, onAsk, onCase, onDone }: { receipt: Receipt; accounts: Account[]; onTrack: () => void; onReceipt: () => void; onAsk: () => void; onCase: () => void; onDone: () => void }) {
   const p = receipt.payment;
   const from = accounts.find((a) => a.accountId === receipt.fromAccountId);
   const settled = p.status === 'SETTLED' || p.status === 'COMPLETED';
   const returned = p.status === 'RETURNED';
+  const route = routeOfType(p.paymentType);
+  // Abroad it is offered only when the server says so: a bank may not take back what it sent abroad.
+  const request = receipt.recall ? (
+    <button type="button" className="vst" onClick={onCase}>
+      <span className="tile">
+        <Icon name="undo" />
+      </span>
+      <span className="tx">
+        <b>{t('detail.yourRequest')}</b>
+        <span>{t('detail.requestSub')}</span>
+      </span>
+      <Icon name="chev" />
+    </button>
+  ) : settled && (!route || receipt.recallAllowed) ? (
+    <button type="button" className="vst" onClick={onAsk}>
+      <span className="tile">
+        <Icon name="undo" />
+      </span>
+      <span className="tx">
+        <b>{t('detail.askBack')}</b>
+      </span>
+      <Icon name="chev" />
+    </button>
+  ) : null;
+  if (route) {
+    return (
+      <AbroadDetail receipt={receipt} route={route} accounts={accounts} onTrack={onTrack} onReceipt={onReceipt} onDone={onDone}>
+        {request}
+      </AbroadDetail>
+    );
+  }
   return (
     <>
       <div className="content">
@@ -101,28 +125,7 @@ function Loaded({ receipt, accounts, onReceipt, onAsk, onCase, onDone }: { recei
             </li>
           ) : null}
         </ol>
-        {receipt.recall ? (
-          <button type="button" className="vst" onClick={onCase}>
-            <span className="tile">
-              <Icon name="undo" />
-            </span>
-            <span className="tx">
-              <b>{t('detail.yourRequest')}</b>
-              <span>{t('detail.requestSub')}</span>
-            </span>
-            <Icon name="chev" />
-          </button>
-        ) : settled ? (
-          <button type="button" className="vst" onClick={onAsk}>
-            <span className="tile">
-              <Icon name="undo" />
-            </span>
-            <span className="tx">
-              <b>{t('detail.askBack')}</b>
-            </span>
-            <Icon name="chev" />
-          </button>
-        ) : null}
+        {request}
       </div>
       <Dock>
         {settled ? (
