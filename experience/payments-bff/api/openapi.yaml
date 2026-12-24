@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: payments-bff
-  version: 0.25.0
+  version: 0.26.0
   description: 'Payments journey BFF of the customer channel (service catalogue 2.2). Owns `/v1/payments/**` at the edge.
 
     It maps the simple channel form to the ISO-shaped command of `payment-process`, and pushes the result to the app.
@@ -1844,7 +1844,15 @@ paths:
       description: 'Server-sent events (`text/event-stream`). The server sends one `payment.status` event each time a payment of the signed-in
         customer
 
-        changes status, and a `: keep-alive` comment every 20 seconds. The `data` field of an event is one `PaymentStatus` as JSON.
+        waits for the customer or ends, and a `: keep-alive` comment every 20 seconds. The `data` field of an event is one `PaymentStatus` as JSON,
+
+        with the same `type` as `GET /v1/payments/{paymentId}`. A payment that was not sent has one event, always with the same fields.
+
+
+        A `payment.tracking` event says that the tracking of an overseas payment has something new. Its `data` is `{"paymentId": "..."}` and
+
+        nothing else: read `GET /v1/payments/{paymentId}/tracking` again. Ignore event names you do not know (#659).
+
 
         Reconnect with the browser''s standard `Last-Event-ID` handling; events are not replayed, so after a reconnect read
 
@@ -1863,12 +1871,18 @@ paths:
             text/event-stream:
               schema:
                 type: string
-                description: 'Frames of `event: payment.status` and `data: <PaymentStatus JSON>`'
+                description: 'Frames of `event: payment.status` and `data: <PaymentStatus JSON>`, or `event: payment.tracking` and `data: {"paymentId": "..."}`'
               examples:
                 completed:
                   value: 'event: payment.status
 
                     data: {"paymentId":"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA","status":"COMPLETED","type":"OWN_TRANSFER","amount":{"currency":"SGD","amountMinor":20000}}
+
+                    '
+                tracking:
+                  value: 'event: payment.tracking
+
+                    data: {"paymentId":"pmt_01JZ9K3Q7M8T3V5R4N6P2B1CFA"}
 
                     '
         '401':
@@ -3465,7 +3479,7 @@ components:
           type: string
         reasonCode:
           type: string
-          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account) and PAYMENT_BLOCKED (the bank or a check blocked the payment; the cause is never shown); nothing was sent (#305), HOLD_CANCELLED (the bank cancelled a payment it had held for a call-back, or could not reach the customer in time; no money moved; #304). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). PER_PAYMENT_LIMIT_EXCEEDED (one payment is over the per-payment limit of its payment type; no money moved; #564). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
+          description: Set when REJECTED, for example LIMIT_EXCEEDED, INSUFFICIENT_FUNDS, FUNDS_LOCKED (the balance would cover it but active Money Locks hold the money; no money moved), CORE_UNAVAILABLE, COOLING_OFF_ACTIVE (a new device was bound recently; see `opensAt`; no money moved; #302), NAME_MISMATCH (the hub refused because the name does not match the recipient's account; no money moved; #442), PAYMENT_TYPE_SUSPENDED (the bank switched that payment type off), DIGITAL_PAYMENTS_FROZEN (payments are switched off on the account); nothing was sent (#305), PAYMENT_BLOCKED (no longer returned; such a payment reads PAYMENT_DECLINED like any other refusal; #661), HOLD_CANCELLED (the bank cancelled a payment it had held for a call-back, or could not reach the customer in time; no money moved; #304). The repeat warning adds DUPLICATE_DECLINED (the customer chose not to send it again) and DUPLICATE_NOT_CONFIRMED (no answer in time); nothing was sent and no money moved (#303). PER_PAYMENT_LIMIT_EXCEEDED (one payment is over the per-payment limit of its payment type; no money moved; #564). New values may appear; clients show any they do not know as a plain refusal. Only listed codes are shown; anything else is PAYMENT_DECLINED, so the customer is never told the cause (#451)
           example: LIMIT_EXCEEDED
         reasonMessage:
           type: string

@@ -12,24 +12,42 @@ public class PaymentUpdateHub implements PaymentUpdates {
 
     private static final Logger LOG = LoggerFactory.getLogger(PaymentUpdateHub.class);
 
-    private record Listener(String tenantId, String customerId, Consumer<PaymentStatus> sink) {
+    private record Listener(String tenantId, String customerId, Consumer<PaymentStatus> onStatus, Consumer<String> onTracking) {
+
+        boolean isFor(String tenant, String customer) {
+            return tenantId.equals(tenant) && customerId.equals(customer);
+        }
     }
 
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
     @Override
-    public AutoCloseable subscribe(String tenantId, String customerId, Consumer<PaymentStatus> listener) {
-        Listener l = new Listener(tenantId, customerId, listener);
+    public AutoCloseable subscribe(String tenantId, String customerId, Consumer<PaymentStatus> listener, Consumer<String> onTracking) {
+        Listener l = new Listener(tenantId, customerId, listener, onTracking);
         listeners.add(l);
         return () -> listeners.remove(l);
     }
 
     @Override
     public void publish(String tenantId, String customerId, PaymentStatus status) {
+        send(tenantId, customerId, l -> l.onStatus().accept(status));
+    }
+
+    @Override
+    public void publishTracking(String tenantId, String customerId, String paymentId) {
+        send(tenantId, customerId, l -> l.onTracking().accept(paymentId));
+    }
+
+    @Override
+    public boolean isListening(String tenantId, String customerId) {
+        return listeners.stream().anyMatch(l -> l.isFor(tenantId, customerId));
+    }
+
+    private void send(String tenantId, String customerId, Consumer<Listener> message) {
         for (Listener l : listeners) {
-            if (l.tenantId().equals(tenantId) && l.customerId().equals(customerId)) {
+            if (l.isFor(tenantId, customerId)) {
                 try {
-                    l.sink().accept(status);
+                    message.accept(l);
                 } catch (RuntimeException e) {
                     LOG.debug("listener failed, dropping it: {}", e.toString());
                     listeners.remove(l);
