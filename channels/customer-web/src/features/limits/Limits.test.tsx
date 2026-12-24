@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -74,6 +74,24 @@ describe('Limits screens', () => {
     expect(screen.getByRole('button', { name: 'Save limit' })).toBeDisabled();
     await key('0');
     expect(screen.getByRole('button', { name: 'Save limit' })).toBeEnabled();
+  });
+
+  it('too many tries: says when to try again, never the raw answer, and holds Save until then', async () => {
+    server.use(
+      http.post('*/v1/payments/limits/:type\\:set', () => HttpResponse.json({ status: 429, code: 'RATE_LIMITED', title: 'Too many requests', detail: 'Retry after 1 seconds' }, { status: 429, headers: { 'Retry-After': '1' } }), { once: true }),
+    );
+    renderIt();
+    await userEvent.click(await screen.findByRole('button', { name: /PayNow/ }));
+    for (const d of '150') await key(d);
+    await userEvent.click(screen.getByRole('button', { name: 'Save limit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many tries. This try did not go through. Wait 1 second, then try again.');
+    expect(screen.queryByText(/Retry after/)).toBeNull();
+    const save = screen.getByRole('button', { name: 'Save limit' });
+    expect(save).toBeDisabled();
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 3000 });
+    await userEvent.click(save);
+    expect(await screen.findByText('Your new limit is set')).toBeVisible();
+    expect(sets).toEqual([{ limit: sgd(15000) }]);
   });
 
   it('never shows a limit type code, and tolerates a type it has no word for', async () => {

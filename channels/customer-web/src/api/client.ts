@@ -24,6 +24,25 @@ export class ApiError extends Error {
   }
 }
 
+/** The device was offline, so the call never left it. The one failure without an answer where we know nothing was sent. */
+export class NotSentError extends Error {
+  constructor() {
+    super('offline');
+  }
+}
+
+/** Too many calls in a short time (the edge limiter or a service). This call did nothing; an earlier one with the same key may have. */
+export const isTooMany = (e: unknown): boolean => e instanceof ApiError && e.problem.status === 429;
+
+/** The bank is still working on it, or could not say how it ended. */
+const OPEN_CODES = new Set(['IDEMPOTENCY_IN_FLIGHT', 'MANDATE_RESULT_UNKNOWN', 'PAYMENT_NOT_PENDING']);
+
+/** No answer we can trust: a command that failed this way may still have been done. The BFF also answers 503 when its own call times out. */
+export function isUnknown(e: unknown): boolean {
+  if (e instanceof NotSentError) return false;
+  return !(e instanceof ApiError) || e.problem.status >= 500 || OPEN_CODES.has(e.code ?? '');
+}
+
 function randomHex(bytes: number): string {
   const buf = new Uint8Array(bytes);
   crypto.getRandomValues(buf);
@@ -43,7 +62,7 @@ export const traceparent: Middleware = {
 // One origin for the PWA and both BFFs (service catalogue): relative URLs, session cookie included.
 const baseUrl = typeof location === 'undefined' ? 'http://localhost' : location.origin;
 // fetch is looked up per call so test doubles installed after import are honoured.
-const common = { baseUrl, credentials: 'include' as const, fetch: (req: Request) => globalThis.fetch(req) };
+const common = { baseUrl, credentials: 'include' as const, fetch: (req: Request) => (navigator.onLine === false ? Promise.reject(new NotSentError()) : globalThis.fetch(req)) };
 
 /** Fired when a call other than sign-in answers 401: the session is over, so the app goes back to sign-in. */
 export const sessionEvents = new EventTarget();

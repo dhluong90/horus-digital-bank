@@ -41,7 +41,7 @@ export function MatchScreen({ runId }: { runId: string | undefined }) {
             runMatch.mutate({ businessDate: day, key: intent.key() }, { onSuccess: (r) => { intent.done(); navigate(`/match/${r.runId}`); } });
           }}
         >
-          <div className="field" style={{ flex: 1 }}>
+          <div className="field" style={{ flex: 1, minWidth: 0 }}>
             <label htmlFor="match-day">{t('match.runDay')}</label>
             <input id="match-day" type="date" className="input" value={day} onChange={(e) => setDay(e.target.value)} />
           </div>
@@ -206,7 +206,7 @@ function Run({ run, list, everyLine, setEveryLine }: { run: MatchRun; list: Reac
             <tbody>
               {rows.map((i) => (
                 <tr key={i.itemId} className={`click${selected?.itemId === i.itemId ? ' on' : ''}`} onClick={() => setPick(i.itemId)} data-testid="match-row">
-                  <td>
+                  <td className="ref">
                     <button type="button" onClick={() => setPick(i.itemId)} style={{ font: 'inherit', fontWeight: 600 }}>
                       {itemRef(i)}
                     </button>

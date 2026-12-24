@@ -3,10 +3,13 @@ import { Dock, ErrorBanner, JRow, JourneyView } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { t } from '../../i18n';
+import { ApiError } from '../../api/client';
 import { exponentOf, formatMoney, type Money } from '../../money';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
 import type { Account, PaymentStatus } from '../../api/types';
+import { FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import { rejectionOf } from '../refusal/resolve';
 import { amountOf, flowReducer, initialFlow, type FlowState } from './flow';
@@ -232,22 +235,22 @@ function groupTyped(text: string): string {
 function ReviewStep(props: { from: Account; to: Account; state: FlowState; amount: Money | null; dispatch: Dispatch }) {
   const { from, to, state, amount, dispatch } = props;
   const create = useCreatePayment();
-  const [failed, setFailed] = useState(false);
+  const attempt = useAttempt('payment');
   if (!amount) return null;
 
   const confirm = () => {
     const idempotencyKey = state.intentKey ?? crypto.randomUUID();
     dispatch({ type: 'intent', key: idempotencyKey });
-    setFailed(false);
+    attempt.clear();
     create.mutate(
       { idempotencyKey, body: { type: 'OWN_TRANSFER', fromAccountId: from.accountId, toAccountId: to.accountId, amount } },
       {
         onSuccess: (accepted) => dispatch({ type: 'accepted', paymentId: accepted.paymentId }),
         onError: (e) => {
-          if (e.problem.status === 422 && e.code && e.code !== 'IDEMPOTENCY_KEY_REUSE_MISMATCH') {
+          if (e instanceof ApiError && e.problem.status === 422 && e.code && e.code !== 'IDEMPOTENCY_KEY_REUSE_MISMATCH') {
             dispatch({ type: 'rejected', code: e.code, message: e.problem.detail ?? null });
           } else {
-            setFailed(true);
+            attempt.fail(e, t('transfer.submitError'));
           }
         },
       },
@@ -260,14 +263,15 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
       onBack={() => dispatch({ type: 'goto', screen: 'amount' })}
       after={
         <Dock>
-          <button type="button" className="btn primary" disabled={create.isPending} onClick={confirm}>
+          <button type="button" className="btn primary" disabled={create.isPending || attempt.waiting} onClick={confirm}>
             {create.isPending ? (
               <>
                 <span className="spin" aria-hidden="true" />
                 {t('transfer.working')}
               </>
             ) : (
-              t('transfer.move', { amount: formatMoney(amount) })
+              // The words above say trying again is safe, so the button does not look like a second transfer.
+              attempt.notice?.tone === 'wait' ? t('common.retry') : t('transfer.move', { amount: formatMoney(amount) })
             )}
           </button>
         </Dock>
@@ -289,7 +293,7 @@ function ReviewStep(props: { from: Account; to: Account; state: FlowState; amoun
           <span className="cap1">{t('transfer.none')}</span>
         </JRow>
       </dl>
-      {failed ? <ErrorBanner>{t('transfer.submitError')}</ErrorBanner> : null}
+      <FailureLine notice={attempt.notice} />
     </JourneyView>
   );
 }

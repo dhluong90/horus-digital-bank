@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { useReceipt, useRecallCase, useRequestRecall, type RecallCase } from '../../api/activityApi';
-import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyInline } from '../../components/Money';
 import { t, type MessageKey } from '../../i18n';
 import { formatMoney } from '../../money';
-import { noticeFor } from '../payacct/problems';
+import { FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
 import { LoadError } from './LoadError';
 import { methodLabel, clock, when } from './format';
 
@@ -20,24 +21,31 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
   const send = useRequestRecall(paymentId);
   const [reason, setReason] = useState<string>(REASONS[0]);
   const [refused, setRefused] = useState(false);
+  const attempt = useAttempt('change');
   const key = useRef(crypto.randomUUID());
   const p = receipt.data?.payment;
 
+  /** Another reason is another request, so it gets its own key; the same one retried keeps its key. */
+  const choose = (next: string) => {
+    if (next !== reason) key.current = crypto.randomUUID();
+    setReason(next);
+  };
+
   const submit = () => {
     setRefused(false);
+    attempt.clear();
     send.mutate(
       { reason, idempotencyKey: key.current },
       {
         onSuccess: onSent,
         onError: (e) => {
           if (e instanceof ApiError && e.code === 'RECALL_ALREADY_OPEN') return onExisting();
-          // A different intent after a refusal gets a new key; the same intent retried keeps its key.
-          if (e instanceof ApiError && REFUSED_CODES.has(e.code ?? '')) setRefused(true);
+          if (e instanceof ApiError && REFUSED_CODES.has(e.code ?? '')) return setRefused(true);
+          attempt.fail(e);
         },
       },
     );
   };
-  const failure = send.error && !(send.error instanceof ApiError && (REFUSED_CODES.has(send.error.code ?? '') || send.error.code === 'RECALL_ALREADY_OPEN')) ? noticeFor(send.error) : null;
 
   return (
     <div className="view">
@@ -78,7 +86,7 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
             </p>
             <div role="radiogroup" aria-labelledby="ask-why" className="opts-list">
               {REASONS.map((r) => (
-                <button key={r} type="button" role="radio" aria-checked={reason === r} className={reason === r ? 'optrow on' : 'optrow'} onClick={() => setReason(r)}>
+                <button key={r} type="button" role="radio" aria-checked={reason === r} className={reason === r ? 'optrow on' : 'optrow'} onClick={() => choose(r)}>
                   <span className={reason === r ? 'radio on' : 'radio'}>{reason === r ? <Icon name="check" /> : null}</span>
                   <span className="tx">
                     <b>{t(`ask.reason.${r}` as MessageKey)}</b>
@@ -99,10 +107,10 @@ export function AskBack({ paymentId, onBack, onSent, onExisting }: { paymentId: 
                 </span>
               </div>
             ) : null}
-            {failure ? <ErrorBanner>{failure.body}</ErrorBanner> : null}
+            <FailureLine notice={attempt.notice} />
           </div>
           <Dock>
-            <button type="button" className="btn primary" disabled={send.isPending || refused} onClick={submit}>
+            <button type="button" className="btn primary" disabled={send.isPending || refused || attempt.waiting} onClick={submit}>
               {send.isPending ? t('ask.sending') : t('ask.send')}
             </button>
           </Dock>

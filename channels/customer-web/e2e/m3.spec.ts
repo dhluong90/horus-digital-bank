@@ -254,3 +254,61 @@ test('approve with step-up, see the debits, lower the limit without step-up, rai
   await expect(page.getByRole('heading', { name: 'This direct debit is cancelled' })).toBeVisible({ timeout: 15_000 });
   await snap(page, 'g-08-cancelled');
 });
+
+/** The edge's limiter refuses before anything reaches the bank: `times` approvals, each with the wait in the header. */
+async function tooManyApprovals(page: Page, seconds: number, times: number) {
+  let left = times;
+  await page.route(/\/v1\/payments\/direct-debits\/[^/]+:approve$/, (route) =>
+    left-- > 0
+      ? route.fulfill({
+          status: 429,
+          contentType: 'application/problem+json',
+          headers: { 'Retry-After': String(seconds) },
+          body: JSON.stringify({ type: 'about:blank', title: 'Too many requests', status: 429, code: 'RATE_LIMITED', detail: `Retry after ${seconds} seconds` }),
+        })
+      : route.continue(),
+  );
+}
+const openGreatline = async (page: Page) => {
+  await signIn(page, true);
+  await page.getByRole('button', { name: 'Pay', exact: true }).click();
+  await page.getByRole('button', { name: /^Direct debits/ }).click();
+  await page.getByRole('button', { name: /Greatline Insurance/ }).click();
+  await page.getByRole('button', { name: 'Approve' }).click();
+};
+
+test('too many tries on an approval: the wait is said, and the same approval goes through after it (#642)', async ({ page }) => {
+  await tooManyApprovals(page, 3, 1);
+  await openGreatline(page);
+  await confirm(page);
+  await expect(page.getByRole('heading', { name: 'Too many tries' })).toBeVisible();
+  await expect(page.getByText('This try did not go through. Wait 3 seconds, then try again.')).toBeVisible();
+  const again = page.getByRole('button', { name: /^Try again/ });
+  await expect(again).toBeDisabled();
+  await expect(page.getByText('This try did not go through. You can try again now.')).toBeVisible({ timeout: 6_000 });
+  await expect(again).toBeEnabled();
+  await again.click();
+  // The same approval, with no second code.
+  await expect(page.getByRole('heading', { name: 'Direct debit approved' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Greatline Insurance can collect up to S$300.00 each time.')).toBeVisible();
+});
+
+// SHOTS642=<folder> writes the refused approval, while the wait runs and when it is over.
+test('pictures of the refused approval', async ({ page }) => {
+  const folder = process.env['SHOTS642'];
+  test.skip(!folder, 'pictures are taken on request');
+  await tooManyApprovals(page, 12, 1);
+  await openGreatline(page);
+  await confirm(page);
+  await page.waitForTimeout(1_200);
+  const shoot = async (name: string) => {
+    for (const [w, h] of [[390, 844], [1440, 900]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: resolve(folder!, `${w}x${h}-${name}.jpg`), type: 'jpeg', quality: 82, scale: 'css' });
+    }
+  };
+  await shoot('direct-debit-wait');
+  await page.waitForTimeout(12_000);
+  await shoot('direct-debit-wait-over');
+});

@@ -9,10 +9,11 @@ import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyDisplay } from '../../components/Money';
 import { SourcePicker, SourceRow } from '../../components/SourcePicker';
-import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput, toAmountInput, type Money } from '../../money';
-import { noticeFor, type Notice } from '../payacct/problems';
+import { FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { Sending } from '../payacct/PayAccount';
 import { Row } from '../payacct/Sent';
 import { Booking } from '../schedule/Booking';
@@ -46,13 +47,12 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
   const [figures, setFigures] = useState<BillerFigures | null>(null);
   const [text, setText] = useState('');
   const [schedule, setSchedule] = useState<Schedule>(PAY_NOW);
-  const [fromId, setFromId] = useState<string | null>(null);
+  const [from, setFrom] = useSource(accounts);
   const [intentKey, setIntentKey] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const remember = useRememberScheduled();
 
-  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
   const currency = from?.balance.currency ?? 'SGD';
   const minor = parseAmountInput(text, currency);
   const amount: Money | null = minor === null ? null : { currency, amountMinor: minor };
@@ -136,7 +136,7 @@ export function PayBill({ accounts, onExit, onUpcoming, onOpenMoneyLock, onOpenL
           selected={from.accountId}
           onBack={() => setStep('review')}
           onChoose={(a) => {
-            setFromId(a.accountId);
+            setFrom(a);
             setIntentKey(null);
             setStep('review');
           }}
@@ -304,13 +304,12 @@ function BillerList(props: { billers: Biller[]; loading: boolean; failed: boolea
 function RefStep(props: { biller: Biller; label: string; value: string; reference: string; onChange: (v: string) => void; onBack: () => void; onChecked: () => Promise<void> }) {
   const { biller, value } = props;
   const [state, setState] = useState<'idle' | 'checking' | 'notFound'>('idle');
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const cooldown = useCooldown();
+  const attempt = useAttempt('check');
   const fits = fitsFormat(biller.referenceRegex, value);
 
   const next = async () => {
     setState('checking');
-    setNotice(null);
+    attempt.clear();
     try {
       await checkBillReference(biller.billerCode, props.reference);
       await props.onChecked();
@@ -319,9 +318,7 @@ function RefStep(props: { biller: Biller; label: string; value: string; referenc
         setState('notFound');
         return;
       }
-      const n = noticeFor(e);
-      setNotice(n);
-      if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
+      attempt.fail(e);
       setState('idle');
     }
   };
@@ -370,14 +367,10 @@ function RefStep(props: { biller: Biller; label: string; value: string; referenc
             t('bill.ref.hint')
           )}
         </p>
-        {notice ? (
-          <ErrorBanner>
-            {notice.title}. {notice.body}
-          </ErrorBanner>
-        ) : null}
+        <FailureLine notice={attempt.notice} />
       </div>
       <Dock>
-        <button type="button" className="btn primary" disabled={!fits || state === 'checking' || cooldown.active} onClick={() => void next()}>
+        <button type="button" className="btn primary" disabled={!fits || state === 'checking' || attempt.waiting} onClick={() => void next()}>
           {state === 'checking' ? t('bill.ref.checking') : t('common.continue')}
         </button>
       </Dock>
@@ -451,15 +444,14 @@ function ReviewStep(props: {
 }) {
   const { biller, from, amount, schedule } = props;
   const create = useCreatePayment();
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const cooldown = useCooldown();
   const later = isLater(schedule);
+  const attempt = useAttempt(later ? 'schedule' : 'payment');
   const day = scheduleFields(schedule).requestedExecutionDate;
 
   const send = () => {
     const key = props.intentKey ?? crypto.randomUUID();
     props.onKey(key);
-    setNotice(null);
+    attempt.clear();
     create.mutate(
       {
         idempotencyKey: key,
@@ -467,11 +459,7 @@ function ReviewStep(props: {
       },
       {
         onSuccess: (a) => props.onAccepted(a.paymentId),
-        onError: (e) => {
-          const n = noticeFor(e);
-          setNotice(n);
-          if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
-        },
+        onError: (e) => attempt.fail(e),
       },
     );
   };
@@ -496,15 +484,11 @@ function ReviewStep(props: {
             <span>{t('sched.shift')}</span>
           </p>
         ) : null}
-        {notice ? (
-          <ErrorBanner>
-            {notice.title}. {notice.body}
-          </ErrorBanner>
-        ) : null}
+        <FailureLine notice={attempt.notice} />
       </div>
       <Dock>
-        <button type="button" className="btn primary" disabled={create.isPending || cooldown.active} onClick={send}>
-          {create.isPending ? t('bill.working') : t(later ? 'bill.schedule' : 'bill.pay', { amount: formatMoney(amount) })}
+        <button type="button" className="btn primary" disabled={create.isPending || attempt.waiting} onClick={send}>
+          {create.isPending ? t('bill.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t(later ? 'bill.schedule' : 'bill.pay', { amount: formatMoney(amount) })}
         </button>
       </Dock>
     </div>

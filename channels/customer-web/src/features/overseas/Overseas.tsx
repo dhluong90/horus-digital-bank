@@ -7,7 +7,8 @@ import type { Account, Money, ProxyLookup } from '../../api/types';
 import { NoticeView } from '../../components/NoticeView';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
-import { noticeFor } from '../payacct/problems';
+import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { Amount, Countries, NameFound, Purposes, Routes, WhoBank, WhoProxy } from './Entry';
 import { Order } from './Order';
 import { QuoteView } from './Quote';
@@ -18,18 +19,14 @@ import './overseas.css';
 type Step = 'country' | 'route' | 'who' | 'name' | 'purpose' | 'amount' | 'quote' | 'cap' | 'refused' | 'order' | 'track';
 type Bearer = 'OUR' | 'SHA' | 'BEN';
 
-/** The bank's own words for a refusal, as given; the app's frame only when the bank gave none. */
-function refusalOf(e: unknown): { title: string; body: string } {
-  if (e instanceof ApiError && e.problem.detail) return { title: t('os.error.title'), body: e.problem.detail };
-  const n = noticeFor(e);
-  return { title: n.title, body: n.body };
-}
+/** The bank's own words for a refusal, as given. */
+const wordsOf = (e: unknown) => (e instanceof ApiError ? e.problem.detail : null);
 
 /** Pay abroad: country, who, purpose, amount, a firm quote, the masked beneficiary, sign, track. */
 export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account>; onExit: () => void }) {
   const corridors = useCorridors();
   const create = useCreatePayment();
-  const from = accounts[0];
+  const [from] = useSource(accounts);
   const [step, setStep] = useState<Step>('country');
   const [corridor, setCorridor] = useState<Corridor | null>(null);
   const [route, setRoute] = useState<CorridorRoute | null>(null);
@@ -44,7 +41,10 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const [bearer, setBearer] = useState<Bearer>('SHA');
   const [moved, setMoved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<{ title: string; body: string } | null>(null);
+  // The name and the rate are checks; only the order sends money, so only it can have an unknown result.
+  const check = useAttempt('check');
+  const order = useAttempt('order');
+  const failed = order.notice ? order : check;
   const [paymentId, setPaymentId] = useState<string | null>(null);
   const [debit, setDebit] = useState<Money | null>(null);
   const [trackFor, setTrackFor] = useState<{ who: string; gets: Money | null } | null>(null);
@@ -67,6 +67,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
 
   const checkName = () => {
     setChecking(true);
+    check.dismiss();
     lookupKey.current ??= crypto.randomUUID();
     createLookup({ method: proxyMethod, value: proxyValue.trim() }, lookupKey.current).then(
       (l) => {
@@ -77,7 +78,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       (e: unknown) => {
         lookupKey.current = null;
         setChecking(false);
-        setRefusal(refusalOf(e));
+        check.fail(e, wordsOf(e));
         setStep('refused');
       },
     );
@@ -86,6 +87,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
   const getQuote = (minor: number, previous: FxQuote | null) => {
     if (!corridor || !route) return;
     setBusy(true);
+    check.dismiss();
     requestFxQuote({ paymentType: PAYMENT_TYPE[route.route], debtorAccount: { accountId: from.accountId }, country: corridor.country, creditAmount: { currency: corridor.currency, amountMinor: minor } }).then(
       (q) => {
         setBusy(false);
@@ -97,7 +99,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       },
       (e: unknown) => {
         setBusy(false);
-        setRefusal(refusalOf(e));
+        check.fail(e, wordsOf(e));
         setStep(e instanceof ApiError && e.code === 'CORRIDOR_CAP_EXCEEDED' ? 'cap' : 'refused');
       },
     );
@@ -141,7 +143,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
         },
         onError: (e) => {
           setBusy(false);
-          setRefusal(refusalOf(e));
+          order.fail(e, wordsOf(e));
           setStep('refused');
         },
       },
@@ -228,7 +230,7 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       return (
         <NoticeView
           title={t('os.cap.title')}
-          body={refusal?.body ?? ''}
+          body={check.notice?.body ?? ''}
           tone="wait"
           icon="info"
           primary={{ label: t('os.cap.change'), onClick: () => setStep('amount') }}
@@ -237,7 +239,22 @@ export function Overseas({ accounts, onExit }: { accounts: ReadonlyArray<Account
       );
     }
     case 'refused':
-      return <NoticeView title={refusal?.title ?? t('os.error.title')} body={refusal?.body ?? ''} tone="wait" primary={{ label: t('os.error.retry'), onClick: () => setStep(quote ? 'quote' : 'who') }} secondary={{ label: t('reject.close'), onClick: onExit }} />;
+      return (
+        <NoticeView
+          title={failed.notice?.title || t('os.error.title')}
+          body={failed.notice?.body ?? ''}
+          tone="wait"
+          primary={{
+            label: t('os.error.retry'),
+            disabled: failed.waiting,
+            onClick: () => {
+              order.dismiss();
+              setStep(quote ? 'quote' : 'who');
+            },
+          }}
+          secondary={{ label: t('reject.close'), onClick: onExit }}
+        />
+      );
     case 'order':
       return paymentId && debit && route ? (
         <Order

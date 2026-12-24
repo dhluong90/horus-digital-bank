@@ -43,9 +43,10 @@ export function Dock({ children }: { children: ReactNode }) {
   return <div className="dock">{children}</div>;
 }
 
-export function ErrorBanner({ children }: { children: ReactNode }) {
+/** `wait` is calm: not the customer's mistake, and nothing for them to change. */
+export function ErrorBanner({ children, tone = 'error' }: { children: ReactNode; tone?: 'wait' | 'error' }) {
   return (
-    <p className="banner" role="alert">
+    <p className={tone === 'wait' ? 'banner calm' : 'banner'} role="alert">
       <Icon name="info" />
       <span>{children}</span>
     </p>

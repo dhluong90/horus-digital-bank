@@ -14,7 +14,9 @@ import { Outcome, Rows } from '../../components/Outcome';
 import { formatInstant } from '../../clock';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
-import { noticeFor } from '../payacct/problems';
+import { FailureHint, FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
+import { useSource } from '../payacct/useSource';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type View =
@@ -87,11 +89,13 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
   const cancelUnlock = useCancelUnlock();
   const [view, setView] = useState<View | null>(null);
   const [text, setText] = useState('');
-  const [amountError, setAmountError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const locking = useAttempt('change');
+  const keeping = useAttempt('change');
+  // One key per unlock request, so trying again never answers for a later one.
+  const keepKey = useRef({ unlock: '', key: '' });
   const lockKey = useRef<string | null>(null);
   const seenUnlocking = useRef<{ lockId: string; accountId: string } | null>(null);
-  const source = accounts[0];
+  const [source] = useSource(accounts);
   const waitHours = useUnlockWaitHours();
   const availability = useMoneyLockAvailability(source?.accountId);
 
@@ -108,7 +112,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
 
   const back = () => {
     setView(null);
-    setActionError(null);
+    keeping.clear();
   };
 
   if (view?.name === 'notice') {
@@ -121,9 +125,9 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
       <ConfirmItsYou
         action="MONEY_LOCK_UNLOCK"
         binding={{ lockId: lock.lockId }}
-        onToken={async (token) => {
+        onToken={async (token, key) => {
           try {
-            const next = await requestUnlock.mutateAsync({ lockId: lock.lockId, stepUpToken: token, idempotencyKey: crypto.randomUUID() });
+            const next = await requestUnlock.mutateAsync({ lockId: lock.lockId, stepUpToken: token, idempotencyKey: key });
             setView({ name: 'waiting', lock: next });
           } catch (e) {
             // A refusal about the lock itself ends here with the BFF's own sentence; step-up problems stay on the sheet.
@@ -154,11 +158,11 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
         note={t('ml.waiting.plain')}
         dock={
           <>
-            {actionError ? <ErrorBanner>{actionError}</ErrorBanner> : null}
+            <FailureLine notice={keeping.notice} />
             <button type="button" className="btn primary" onClick={back}>
               {t('common.done')}
             </button>
-            <button type="button" className="btn quiet" disabled={cancelUnlock.isPending} onClick={() => keepLocked(lock)}>
+            <button type="button" className="btn quiet" disabled={cancelUnlock.isPending || keeping.waiting} onClick={() => keepLocked(lock)}>
               {cancelUnlock.isPending ? t('ml.keeping') : t('ml.keep')}
             </button>
           </>
@@ -199,7 +203,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
     const submit = () => {
       if (!source || !money) return;
       lockKey.current ??= crypto.randomUUID();
-      setAmountError(null);
+      locking.clear();
       lockFunds.mutate(
         { accountId: source.accountId, amount: money, idempotencyKey: lockKey.current },
         {
@@ -213,11 +217,11 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             if (e instanceof ApiError && e.code === 'MONEY_LOCK_AMOUNT_EXCEEDS_AVAILABLE') {
               lockKey.current = null;
               const wording = bffWording(e);
-              if (wording) return setAmountError(wording);
+              if (wording) return locking.fail(e, wording);
             }
             const wording = bffWording(e);
             if (e instanceof ApiError && e.code?.startsWith('MONEY_LOCK_') && wording) return setView({ name: 'notice', body: wording });
-            setAmountError(wording ?? noticeFor(e).body);
+            locking.fail(e, wording);
           },
         },
       );
@@ -234,14 +238,12 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
             currency={currency}
             onChange={(v) => {
               setText(v);
-              setAmountError(null);
+              locking.fresh();
               lockKey.current = null;
             }}
           />
-          {amountError ? (
-            <p className="hint error" role="alert">
-              <Icon name="info" /> {amountError}
-            </p>
+          {locking.notice ? (
+            <FailureHint notice={locking.notice} />
           ) : source && availability.data ? (
             <p className="hint">{t('transfer.availableIn', { amount: formatMoney(availability.data.availableBalance), name: source.name })}</p>
           ) : null}
@@ -254,7 +256,7 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
           ) : null}
         </div>
         <Dock>
-          <button type="button" className="btn primary" disabled={!money || lockFunds.isPending} onClick={submit}>
+          <button type="button" className="btn primary" disabled={!money || lockFunds.isPending || locking.waiting} onClick={submit}>
             {lockFunds.isPending ? (
               t('ml.amount.locking')
             ) : money ? (
@@ -272,13 +274,15 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
   }
 
   function keepLocked(lock: Lock) {
-    setActionError(null);
+    keeping.clear();
+    const unlock = `${lock.lockId} ${lock.unlockAt ?? ''}`;
+    if (unlock !== keepKey.current.unlock) keepKey.current = { unlock, key: crypto.randomUUID() };
     cancelUnlock.mutate(
-      { lockId: lock.lockId, idempotencyKey: crypto.randomUUID() },
+      { lockId: lock.lockId, idempotencyKey: keepKey.current.key },
       {
         onSuccess: () => setView(null),
         onError: (e) => {
-          setActionError(bffWording(e) ?? noticeFor(e).body);
+          keeping.fail(e, bffWording(e));
           if (e instanceof ApiError && e.code === 'MONEY_LOCK_STATE_CONFLICT') void locks.refetch();
         },
       },
@@ -349,11 +353,11 @@ export function MoneyLock({ accounts, onExit }: { accounts: ReadonlyArray<Accoun
           <Icon name="clock" />
           {unlocking && active.unlockAt ? t('ml.on.unlocking', { at: formatInstant(active.unlockAt) }) : waitHours ? t('ml.on.wait.hours', { hours: hoursText(waitHours) }) : t('ml.on.wait')}
         </p>
-        {actionError ? <ErrorBanner>{actionError}</ErrorBanner> : null}
+        <FailureLine notice={keeping.notice} />
       </div>
       <Dock>
         {unlocking ? (
-          <button type="button" className="btn outline" disabled={cancelUnlock.isPending} onClick={() => keepLocked(active)}>
+          <button type="button" className="btn outline" disabled={cancelUnlock.isPending || keeping.waiting} onClick={() => keepLocked(active)}>
             {cancelUnlock.isPending ? t('ml.keeping') : t('ml.keep')}
           </button>
         ) : (

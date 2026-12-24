@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ErrorBanner } from '../../components/Chrome';
 import { HarbourScene } from '../../components/Harbour';
 import { Icon } from '../../components/Icon';
+import { ApiError } from '../../api/client';
 import { useSignIn } from '../../api/queries';
 import { greetingKey, t } from '../../i18n';
 import { now, wallClock } from '../../clock';
@@ -18,7 +19,7 @@ export function SignIn({ expired = false, onSignedIn }: { expired?: boolean; onS
   };
 
   const failure = signIn.error;
-  const message = failure ? (failure.problem.status === 401 ? t('signin.wrong') : t('signin.unavailable')) : expired ? t('signin.expired') : null;
+  const message = failure ? (failure instanceof ApiError && failure.problem.status === 401 ? t('signin.wrong') : t('signin.unavailable')) : expired ? t('signin.expired') : null;
 
   return (
     <div className="view signin">

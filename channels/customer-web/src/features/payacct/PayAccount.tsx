@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useCooldown } from '../../components/useCooldown';
 import { fetchHolderName, useBanks } from '../../api/payeesApi';
 import { useCreatePayment, useRefreshBalances } from '../../api/queries';
 import { usePaymentOutcome } from '../../api/usePaymentOutcome';
@@ -17,7 +16,9 @@ import { OWN_BANK_CODE } from '../../config';
 import { t } from '../../i18n';
 import { formatMoney, parseAmountInput } from '../../money';
 import { ConfirmItsYou, deliverToPayment } from '../stepup/ConfirmItsYou';
-import { noticeFor, type Notice } from './problems';
+import { FailureLine } from './FailureLine';
+import { useAttempt } from './useAttempt';
+import { useSource } from './useSource';
 import { HarbourRefusal } from '../refusal/HarbourRefusal';
 import type { Rejection } from '../refusal/refusal';
 import { rejectionOf } from '../refusal/resolve';
@@ -37,8 +38,7 @@ interface Props {
 
 export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLimits }: Props) {
   const banks = useBanks();
-  const [fromId, setFromId] = useState<string | null>(null);
-  const from = accounts.find((a) => a.accountId === fromId) ?? accounts[0];
+  const [from, setFrom] = useSource(accounts);
   const currency = from?.balance.currency ?? 'SGD';
   const [step, setStep] = useState<Step>(payee ? 'amount' : 'to');
   const [bank, setBank] = useState<Participant | null>(null);
@@ -143,7 +143,7 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
         />
       );
     case 'source':
-      return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFromId(a.accountId); setIntentKey(null); setStep('review'); }} />;
+      return <SourcePicker accounts={accounts} selected={from.accountId} onBack={() => setStep('review')} onChoose={(a) => { setFrom(a); setIntentKey(null); setStep('review'); }} />;
     case 'review':
       return amount ? (
         <ReviewStep
@@ -170,10 +170,13 @@ export function PayAccount({ accounts, payee, onExit, onOpenMoneyLock, onOpenLim
         <ConfirmItsYou
           action="PAYMENT_ORDER_SIGN"
           binding={{ paymentId }}
-          onToken={async (token) => {
-            await deliverToPayment(paymentId, token);
+          doing="payment"
+          onToken={async (token, key, left) => {
+            await deliverToPayment(paymentId, token, key, left);
             setStep('sending');
           }}
+          // It may have ended before it asked for this. The next step shows how it stands, and asks again if it still has to.
+          onNotPending={() => setStep('sending')}
           onCancel={onExit}
         />
       ) : null;
@@ -282,7 +285,8 @@ function ToStep(props: {
 }) {
   const { bank, number } = props;
   const [checking, setChecking] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const attempt = useAttempt('check');
+  const { notice } = attempt;
   const [touched, setTouched] = useState(false);
   const own = bank?.bankCode === OWN_BANK_CODE;
   const valid = !!bank && formatOk(bank, number);
@@ -294,7 +298,7 @@ function ToStep(props: {
     }
     if (!own) return props.onNext(null);
     setChecking(true);
-    setNotice(null);
+    attempt.dismiss();
     fetchHolderName(number.trim()).then(
       (holder) => {
         setChecking(false);
@@ -302,7 +306,7 @@ function ToStep(props: {
       },
       (e: unknown) => {
         setChecking(false);
-        setNotice(noticeFor(e));
+        attempt.fail(e);
       },
     );
   };
@@ -313,8 +317,8 @@ function ToStep(props: {
         title={notice.title}
         body={notice.body}
         tone={notice.tone}
-        primary={{ label: notice.tone === 'error' ? t('acct.changeNumber') : t('common.retry'), onClick: () => (notice.tone === 'error' ? setNotice(null) : next()) }}
-        secondary={{ label: t('common.back'), onClick: () => setNotice(null) }}
+        primary={{ label: notice.tone === 'error' ? t('acct.changeNumber') : t('common.retry'), disabled: attempt.waiting, onClick: () => (notice.tone === 'error' ? attempt.dismiss() : next()) }}
+        secondary={{ label: t('common.back'), onClick: attempt.dismiss }}
       />
     );
   }
@@ -453,13 +457,12 @@ function ReviewStep(props: {
 }) {
   const { from, payee, amount } = props;
   const create = useCreatePayment();
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const cooldown = useCooldown();
+  const attempt = useAttempt('payment');
 
   const send = () => {
     const key = props.intentKey ?? crypto.randomUUID();
     props.onKey(key);
-    setNotice(null);
+    attempt.clear();
     create.mutate(
       {
         idempotencyKey: key,
@@ -473,11 +476,7 @@ function ReviewStep(props: {
       },
       {
         onSuccess: (a) => props.onAccepted(a.paymentId, payee?.newPayee === true),
-        onError: (e) => {
-          const n = noticeFor(e);
-          setNotice(n);
-          if (n.retryAfterSeconds) cooldown.start(n.retryAfterSeconds);
-        },
+        onError: (e) => attempt.fail(e),
       },
     );
   };
@@ -488,8 +487,8 @@ function ReviewStep(props: {
       onBack={props.onBack}
       after={
         <Dock>
-          <button type="button" className="btn primary" disabled={create.isPending || cooldown.active} onClick={send}>
-            {create.isPending ? t('transfer.working') : t('acct.send', { amount: formatMoney(amount) })}
+          <button type="button" className="btn primary" disabled={create.isPending || attempt.waiting} onClick={send}>
+            {create.isPending ? t('transfer.working') : attempt.notice?.tone === 'wait' ? t('common.retry') : t('acct.send', { amount: formatMoney(amount) })}
           </button>
         </Dock>
       }
@@ -504,7 +503,7 @@ function ReviewStep(props: {
         <Row k={t('acct.arrives')} v={t('acct.instantly')} />
       </dl>
       {payee?.newPayee ? <p className="hint">{t('acct.newPayee')}</p> : null}
-      {notice ? <ErrorBanner>{notice.title}. {notice.body}</ErrorBanner> : null}
+      <FailureLine notice={attempt.notice} />
     </JourneyView>
   );
 }
@@ -548,8 +547,9 @@ export function Sending(props: {
         action="PAYMENT_ORDER_SIGN"
         binding={{ paymentId }}
         {...(status?.authentication?.kind === 'SIGNING' ? { signing: { amount: status.amount, to: name, ...(signAccount ? { account: signAccount } : {}) } } : {})}
-        onToken={async (token) => {
-          await deliverToPayment(paymentId, token);
+        doing="payment"
+        onToken={async (token, key, left) => {
+          await deliverToPayment(paymentId, token, key, left);
           setConfirmed(true);
         }}
         onCancel={props.onExit}

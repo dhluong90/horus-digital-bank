@@ -1,12 +1,14 @@
 import { useRef, useState } from 'react';
 import { answerIsSettled, useAnswerDuplicate } from '../../api/duplicateApi';
 import type { EarlierPayment } from '../../api/types';
-import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
+import { AppBar, Dock } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { MoneyInline } from '../../components/Money';
 import { agoLine } from '../../clock';
 import { t } from '../../i18n';
 import type { Money } from '../../money';
+import { FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join('');
 
@@ -44,18 +46,18 @@ export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPay
   const name = maskedName(props.name);
   const answer = useAnswerDuplicate();
   const [confirming, setConfirming] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const attempt = useAttempt('answer');
   // One key per choice, reused on a retry so the same answer never posts twice.
   const keys = useRef({ yes: crypto.randomUUID(), no: crypto.randomUUID() });
 
   const send = (confirmed: boolean) => {
-    setFailed(false);
+    attempt.clear();
     answer.mutate(
       { paymentId, confirmed, idempotencyKey: confirmed ? keys.current.yes : keys.current.no },
       {
         onSuccess: props.onAnswered,
         // Already answered or timed out: the payment's status is the truth, so follow it.
-        onError: (e) => (answerIsSettled(e) ? props.onAnswered() : setFailed(true)),
+        onError: (e) => (answerIsSettled(e) ? props.onAnswered() : attempt.fail(e, t('dup.error'))),
       },
     );
   };
@@ -77,7 +79,7 @@ export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPay
         <PaymentRow name={earlier.payeeNameMasked} amount={earlier.amount} when={agoLine(earlier.createdAt)} />
         <div className="caps dup-k">{t('dup.this')}</div>
         <PaymentRow name={name} amount={amount} when={t('dup.now')} />
-        {failed ? <ErrorBanner>{t('dup.error')}</ErrorBanner> : null}
+        <FailureLine notice={attempt.notice} />
       </div>
       {confirming ? (
         <div className="dupsheet" role="dialog" aria-modal="true" aria-labelledby="dup-confirm-h">
@@ -88,7 +90,7 @@ export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPay
             {t('dup.confirm.after')}
           </h2>
           <p>{t('dup.confirm.body', { name })}</p>
-          <button type="button" className="btn primary" disabled={answer.isPending} onClick={() => send(true)}>
+          <button type="button" className="btn primary" disabled={answer.isPending || attempt.waiting} onClick={() => send(true)}>
             {t('dup.confirm.yes')}
           </button>
           <button type="button" className="btn quiet" disabled={answer.isPending} onClick={() => setConfirming(false)}>
@@ -97,7 +99,7 @@ export function DuplicateWarning(props: { paymentId: string; earlier: EarlierPay
         </div>
       ) : (
         <Dock>
-          <button type="button" className="btn primary" disabled={answer.isPending} onClick={() => send(false)}>
+          <button type="button" className="btn primary" disabled={answer.isPending || attempt.waiting} onClick={() => send(false)}>
             {t('dup.dont')}
           </button>
           <button type="button" className="btn outline" disabled={answer.isPending} onClick={() => setConfirming(true)}>

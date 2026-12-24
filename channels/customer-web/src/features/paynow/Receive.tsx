@@ -1,13 +1,14 @@
-import { useState } from 'react';
-import { ApiError } from '../../api/client';
+import { useRef, useState } from 'react';
+import { ApiError, isTooMany, isUnknown } from '../../api/client';
 import { useRegisterProxy, useRegistrations, useRemoveRegistration } from '../../api/proxyApi';
 import type { Account, ProxyRegistration } from '../../api/types';
 import { AppBar, Dock, ErrorBanner } from '../../components/Chrome';
 import { Icon } from '../../components/Icon';
 import { NoticeView } from '../../components/NoticeView';
-import { useCooldown } from '../../components/useCooldown';
 import { t } from '../../i18n';
-import { noticeFor, retryAfterOf, type Notice } from '../payacct/problems';
+import { noticeFor, type Notice } from '../payacct/problems';
+import { FailureLine } from '../payacct/FailureLine';
+import { useAttempt } from '../payacct/useAttempt';
 import { ConfirmItsYou } from '../stepup/ConfirmItsYou';
 
 type Kind = 'MOBILE' | 'NRIC';
@@ -27,12 +28,12 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
   const regs = useRegistrations();
   const register = useRegisterProxy();
   const remove = useRemoveRegistration();
-  const cooldown = useCooldown();
+  const removing = useAttempt('change');
+  const removeKey = useRef(crypto.randomUUID());
   const [view, setView] = useState<View>({ name: 'main' });
   const [kind, setKind] = useState<Kind>('MOBILE');
   const [text, setText] = useState('');
   const [accountId, setAccountId] = useState(accounts[0]?.accountId ?? '');
-  const [removeError, setRemoveError] = useState(false);
 
   const ok = formatOk(kind, text) && accountId !== '';
 
@@ -54,14 +55,14 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
       <ConfirmItsYou
         action="PROXY_REGISTER"
         binding={{ proxyType: kind, proxyValue: value, accountId }}
-        onToken={async (token) => {
+        onToken={async (token, key) => {
           try {
-            const reg = await register.mutateAsync({ body: { proxyType: kind, proxyValue: value, accountId, stepUpToken: token }, idempotencyKey: crypto.randomUUID() });
+            const reg = await register.mutateAsync({ body: { proxyType: kind, proxyValue: value, accountId, stepUpToken: token }, idempotencyKey: key });
             setText('');
             setView({ name: 'done', reg });
           } catch (e) {
             // A refusal about the number itself ends here with its own plain screen; step-up problems stay on the sheet.
-            if (e instanceof ApiError && e.code?.startsWith('PROXY_')) return setView({ name: 'notice', notice: noticeFor(e) });
+            if (e instanceof ApiError && e.code?.startsWith('PROXY_') && !isTooMany(e) && !isUnknown(e)) return setView({ name: 'notice', notice: noticeFor(e, 'change') });
             throw e;
           }
         }}
@@ -104,7 +105,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
             <h2>{t('rg.removeTitle')}</h2>
             <p>{t('rg.removeBody', { proxy: reg.maskedProxy })}</p>
           </div>
-          {removeError ? <ErrorBanner>{t('rg.removeFail')}</ErrorBanner> : null}
+          <FailureLine notice={removing.notice} />
         </div>
         <Dock>
           <button type="button" className="btn primary" onClick={() => setView({ name: 'main' })}>
@@ -113,18 +114,16 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
           <button
             type="button"
             className="btn dangerquiet"
-            disabled={remove.isPending || cooldown.active}
+            disabled={remove.isPending || removing.waiting}
             onClick={() => {
-              setRemoveError(false);
+              removing.clear();
               remove.mutate(
-                { registrationId: reg.registrationId, idempotencyKey: crypto.randomUUID() },
+                { registrationId: reg.registrationId, idempotencyKey: removeKey.current },
                 {
                   onSuccess: () => setView({ name: 'main' }),
                   onError: (e) => {
-                    const wait = retryAfterOf(e);
-                    if (wait) cooldown.start(wait);
                     if (e.code === 'PROXY_REGISTRATION_NOT_FOUND') setView({ name: 'main' });
-                    else setRemoveError(true);
+                    else removing.fail(e, t('rg.removeFail'));
                   },
                 },
               );
@@ -158,7 +157,7 @@ export function Receive({ accounts, onExit }: { accounts: ReadonlyArray<Account>
                   </b>
                   <span>{accountLabel(accounts, r.accountId)}</span>
                 </span>
-                <button type="button" className="btn quiet small" onClick={() => { setRemoveError(false); setView({ name: 'remove', reg: r }); }}>
+                <button type="button" className="btn quiet small" onClick={() => { removing.fresh(); removeKey.current = crypto.randomUUID(); setView({ name: 'remove', reg: r }); }}>
                   {t('rg.remove')}
                 </button>
               </li>

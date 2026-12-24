@@ -13,7 +13,7 @@ The step-by-step run of the 26 acceptance cases of the payments goal (the list i
 | Step-up code | `246810` (demo verifier). The step-up sheet opens with "Approve with Face ID" and "Use a code instead". Tap "Use a code instead"; only then the field "Code" appears. Every "enter `246810`" below means: tap "Use a code instead", type the code, Confirm |
 | Back office | http://localhost:8083. Operators `op-maker` / `Maker-demo-1` (maker) and `op-checker` / `Checker-demo-1` (checker). The scripts call the same operator API on `127.0.0.1:8082` (published for the demo only) |
 | Simulated bank | Payment hub control API on `127.0.0.1:8092` (client `acl-demo`). Seeded payees: PayNow mobile `+6591112222` (registered name shown masked as `T** W** M***`); SGQR of Kopi Corner Pte Ltd, S$12.50 fixed |
-| Edge rate limit | 10 commands (POST) a minute per caller. Name checks have their own limit: the app says "Too many name checks. Wait 52 seconds" (the number varies). A `429 RATE_LIMITED` means wait the seconds it names and repeat |
+| Edge rate limit | 10 commands (POST) a minute per caller. Name checks have their own limit: the app says "Too many tries" and to wait 52 seconds (the number varies). A `429 RATE_LIMITED` means wait the seconds it names and repeat |
 
 Check the two tools the mTLS certificates need:
 
