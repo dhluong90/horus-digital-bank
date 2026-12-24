@@ -40,6 +40,11 @@ public record LimitCounter(
         return reserved.minorUnits() + amount.minorUnits() <= limit.minorUnits();
     }
 
+    /** What is left of a daily limit, never below zero. */
+    public Money left(Money daily) {
+        return daily.compareTo(reserved) > 0 ? daily.minus(reserved) : Money.zero(daily.currency().getCurrencyCode());
+    }
+
     public LimitCounter add(Money amount, Instant now) {
         return new LimitCounter(tenantId, partyId, limitType, businessDate, reserved.plus(amount), now);
     }
